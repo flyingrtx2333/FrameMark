@@ -3,49 +3,69 @@ import Foundation
 
 @MainActor
 final class ComfyUISettings: ObservableObject {
-    @Published var host: String { didSet { save() } }
-    @Published var port: String { didSet { save() } }
+    static let builtInGatewayURL = URL(string: "https://www.flyingrtx.com/api/v1/frame-mark/comfyui/")!
+
+    @Published var usesCustomServer: Bool { didSet { save() } }
+    @Published var customServerURL: String { didSet { save() } }
+
+    private let defaults: UserDefaults
+    private let deviceID: String
 
     private enum Key {
-        static let host = "com.flyingrtx.framemark.comfy.host"
-        static let port = "com.flyingrtx.framemark.comfy.port"
+        static let usesCustomServer = "com.flyingrtx.framemark.comfy.usesCustomServer"
+        static let customServerURL = "com.flyingrtx.framemark.comfy.customServerURL"
+        static let deviceID = "com.flyingrtx.framemark.comfy.deviceID"
+        static let legacyHost = "com.flyingrtx.framemark.comfy.host"
+        static let legacyPort = "com.flyingrtx.framemark.comfy.port"
     }
 
     init(defaults: UserDefaults = .standard) {
-        host = defaults.string(forKey: Key.host) ?? ""
-        port = defaults.string(forKey: Key.port) ?? "55578"
+        self.defaults = defaults
+        let storedDeviceID = defaults.string(forKey: Key.deviceID)
+        let resolvedDeviceID = storedDeviceID?.isEmpty == false ? storedDeviceID! : UUID().uuidString
+        deviceID = resolvedDeviceID
+        defaults.set(resolvedDeviceID, forKey: Key.deviceID)
+
+        usesCustomServer = defaults.bool(forKey: Key.usesCustomServer)
+        if let saved = defaults.string(forKey: Key.customServerURL), !saved.isEmpty {
+            customServerURL = saved
+        } else if let legacyHost = defaults.string(forKey: Key.legacyHost), !legacyHost.isEmpty {
+            let port = defaults.string(forKey: Key.legacyPort) ?? "55578"
+            customServerURL = "http://\(legacyHost):\(port)"
+        } else {
+            customServerURL = "http://encode-host:55578"
+        }
     }
 
     var configuration: ComfyUIConfiguration? {
-        let normalizedHost = host
-            .trimmingCharacters(in: .whitespacesAndNewlines)
-            .replacingOccurrences(of: "http://", with: "")
-            .replacingOccurrences(of: "https://", with: "")
-            .trimmingCharacters(in: CharacterSet(charactersIn: "/"))
-        guard !normalizedHost.isEmpty,
-              !normalizedHost.contains("/"),
-              let value = Int(port),
-              (1...65535).contains(value)
+        if !usesCustomServer {
+            return ComfyUIConfiguration(baseURL: Self.builtInGatewayURL, deviceID: deviceID, usesGateway: true)
+        }
+        let raw = customServerURL.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard var components = URLComponents(string: raw),
+              ["http", "https"].contains(components.scheme?.lowercased() ?? ""),
+              components.host?.isEmpty == false,
+              components.user == nil,
+              components.password == nil,
+              components.path.isEmpty || components.path == "/"
         else { return nil }
-        return ComfyUIConfiguration(host: normalizedHost, port: value)
+        components.path = ""
+        guard let url = components.url else { return nil }
+        return ComfyUIConfiguration(baseURL: url, deviceID: deviceID, usesGateway: false)
     }
 
     var endpointLabel: String {
-        guard let configuration else { return "未配置" }
-        return configuration.baseURL.absoluteString
+        usesCustomServer ? (configuration?.baseURL.absoluteString ?? "自定义地址无效") : "FrameMark 内置服务"
     }
 
     private func save() {
-        UserDefaults.standard.set(host, forKey: Key.host)
-        UserDefaults.standard.set(port, forKey: Key.port)
+        defaults.set(usesCustomServer, forKey: Key.usesCustomServer)
+        defaults.set(customServerURL, forKey: Key.customServerURL)
     }
 }
 
 struct ComfyUIConfiguration: Sendable, Equatable {
-    let host: String
-    let port: Int
-
-    var baseURL: URL {
-        URL(string: "http://\(host):\(port)")!
-    }
+    let baseURL: URL
+    let deviceID: String
+    let usesGateway: Bool
 }

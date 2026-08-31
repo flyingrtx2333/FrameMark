@@ -14,6 +14,7 @@ struct H3ReferenceCreateView: View {
     @FocusState private var focusedField: FocusedField?
     @EnvironmentObject private var promptOptimizerSettings: PromptOptimizerSettings
     @EnvironmentObject private var generationHistory: GenerationHistoryStore
+    @EnvironmentObject private var projectStore: ProjectStore
     @State private var idea = ""
     @State private var optimizedPrompt = ""
     @State private var referencePickerItems: [PhotosPickerItem] = []
@@ -26,7 +27,7 @@ struct H3ReferenceCreateView: View {
     @State private var referenceMode = "match"
     @State private var useLightningLoRA = false
     @State private var submitting = false
-    @State private var checkingConnection = false
+
     @State private var taskID: String?
     @State private var stateMessage: String?
     @State private var errorMessage: String?
@@ -119,7 +120,7 @@ struct H3ReferenceCreateView: View {
             .scrollIndicators(.hidden)
 
             optimizedPromptEditor
-            generationDock
+            generationButton
         }
         .contentShape(Rectangle())
         .onTapGesture { focusedField = nil }
@@ -172,10 +173,13 @@ struct H3ReferenceCreateView: View {
     }
 
     private var referencePicker: some View {
-        PhotosPicker(selection: $referencePickerItems, maxSelectionCount: max(1, 9 - referenceImages.count), matching: .images) {
+        let selectedCount = referenceImages.count
+        let latestImage = referenceImages.last?.image
+
+        return PhotosPicker(selection: $referencePickerItems, maxSelectionCount: max(1, 9 - selectedCount), matching: .images) {
             Group {
-                if let referenceImage = referenceImages.last?.image {
-                    referenceImage.resizable().scaledToFill()
+                if let latestImage {
+                    latestImage.resizable().scaledToFill()
                 } else {
                     Image(systemName: "photo.badge.plus")
                         .font(.title3.weight(.medium))
@@ -186,7 +190,7 @@ struct H3ReferenceCreateView: View {
             .background(FrameMarkTheme.cinematicRaised)
             .clipShape(RoundedRectangle(cornerRadius: 15, style: .continuous))
             .overlay(alignment: .topTrailing) {
-                Text("\(referenceImages.count)/9")
+                Text("\(selectedCount)/9")
                     .font(.system(size: 9, weight: .bold, design: .monospaced))
                     .foregroundStyle(FrameMarkTheme.primaryButtonText)
                     .padding(.horizontal, 5).padding(.vertical, 3)
@@ -196,7 +200,7 @@ struct H3ReferenceCreateView: View {
             }
         }
         .buttonStyle(.plain)
-        .disabled(referenceImages.count >= 9)
+        .disabled(selectedCount >= 9)
         .accessibilityLabel("添加参考图，最多 9 张")
     }
 
@@ -304,47 +308,33 @@ struct H3ReferenceCreateView: View {
         }
     }
 
-    private var generationDock: some View {
-        VStack(spacing: 12) {
-            HStack {
-                Label("MiniMax H3 · 参考生视频", systemImage: "wand.and.stars")
-                    .font(.caption.weight(.medium)).foregroundStyle(FrameMarkTheme.cinematicMuted)
+    private var generationButton: some View {
+        Button {
+            focusedField = nil
+            Task { await submit() }
+        } label: {
+            HStack(spacing: 8) {
+                if submitting { ProgressView().tint(FrameMarkTheme.primaryButtonText) }
+                Image(systemName: "sparkles")
+                Text(submitting ? "正在提交并等待生成" : "生成视频")
+                    .fontWeight(.bold)
                 Spacer()
-                Button {
-                    focusedField = nil
-                    Task { await testConnection() }
-                } label: {
-                    if checkingConnection { ProgressView().tint(FrameMarkTheme.gold) }
-                    else { Image(systemName: "dot.radiowaves.left.and.right") }
-                }
-                .foregroundStyle(FrameMarkTheme.gold)
-                .disabled(checkingConnection || submitting)
-                .accessibilityLabel("测试 H3 服务连接")
+                Image(systemName: "arrow.right.circle.fill")
             }
-            Button {
-                focusedField = nil
-                Task { await submit() }
-            } label: {
-                HStack(spacing: 8) {
-                    if submitting { ProgressView().tint(FrameMarkTheme.primaryButtonText) }
-                    Image(systemName: "sparkles")
-                    Text(submitting ? "正在提交并等待生成" : "生成视频").fontWeight(.bold)
-                    Spacer()
-                    Image(systemName: "arrow.right.circle.fill")
-                }
-                .frame(maxWidth: .infinity).padding(.horizontal, 18).padding(.vertical, 16)
-            }
-            .buttonStyle(.plain)
             .foregroundStyle(canSubmit ? FrameMarkTheme.primaryButtonText : FrameMarkTheme.cinematicMuted)
+            .padding(.horizontal, 18)
+            .frame(maxWidth: .infinity, minHeight: 56)
+            .contentShape(Rectangle())
             .background(canSubmit ? FrameMarkTheme.gold : FrameMarkTheme.cinematicRaised)
             .clipShape(RoundedRectangle(cornerRadius: 19, style: .continuous))
-            .overlay { RoundedRectangle(cornerRadius: 19).stroke(canSubmit ? .clear : FrameMarkTheme.cinematicLine, lineWidth: 1) }
-            .disabled(!canSubmit || submitting)
+            .overlay {
+                RoundedRectangle(cornerRadius: 19)
+                    .stroke(canSubmit ? .clear : FrameMarkTheme.cinematicLine, lineWidth: 1)
+            }
         }
-        .padding(14)
-        .background(FrameMarkTheme.cinematicSurface)
-        .clipShape(RoundedRectangle(cornerRadius: 24, style: .continuous))
-        .overlay { RoundedRectangle(cornerRadius: 24).stroke(FrameMarkTheme.cinematicLine, lineWidth: 1) }
+        .buttonStyle(.plain)
+        .frame(maxWidth: .infinity)
+        .disabled(!canSubmit || submitting)
     }
 
     private func outputPanel(url: URL) -> some View {
@@ -379,7 +369,7 @@ struct H3ReferenceCreateView: View {
         do {
             optimizedPrompt = try await PromptOptimizerClient(configuration: configuration).optimize(
                 idea: trimmedIdea,
-                imageCount: referenceImages.count,
+                imageData: referenceImages.map(\.data),
                 audioCount: referenceAudios.count
             )
             showingPromptDetails = true
@@ -438,17 +428,6 @@ struct H3ReferenceCreateView: View {
         }
     }
 
-    private func testConnection() async {
-        guard let configuration = comfySettings.configuration else { return }
-        checkingConnection = true; errorMessage = nil; stateMessage = nil
-        defer { checkingConnection = false }
-        do {
-            try await ComfyUIClient(configuration: configuration).healthCheck()
-            stateMessage = "已连接到 ComfyUI 服务"
-        } catch {
-            errorMessage = error.localizedDescription
-        }
-    }
 
     private func submit() async {
         guard let configuration = comfySettings.configuration else { return }
@@ -496,8 +475,10 @@ struct H3ReferenceCreateView: View {
         for attempt in 1...180 {
             try await Task.sleep(for: .seconds(3))
             if let file = try await client.outputFile(for: promptID) {
-                outputURL = client.outputURL(for: file)
-                generationHistory.addGeneration(
+                stateMessage = "视频已生成，正在安全下载"
+                let remoteURL = client.outputURL(for: file)
+                let downloadedURL = try await client.downloadOutput(for: file)
+                outputURL = try generationHistory.addGeneration(
                     prompt: optimizedPrompt.trimmingCharacters(in: .whitespacesAndNewlines),
                     durationSeconds: durationSeconds,
                     aspectRatio: aspectRatio,
@@ -505,9 +486,11 @@ struct H3ReferenceCreateView: View {
                     referenceMode: referenceMode,
                     useLightningLoRA: useLightningLoRA,
                     taskID: promptID,
-                    remoteVideoURL: outputURL!
+                    projectID: projectStore.selectedProjectID,
+                    remoteVideoURL: remoteURL,
+                    downloadedVideoURL: downloadedURL
                 )
-                stateMessage = "任务 \(promptID.prefix(8)) 已完成"
+                stateMessage = "任务 \(promptID.prefix(8)) 已完成并保存到本机"
                 return
             }
             stateMessage = "正在生成视频（第 \(attempt) 次检查）"

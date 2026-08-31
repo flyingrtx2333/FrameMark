@@ -5,11 +5,16 @@ import UIKit
 struct GenerationHistoryView: View {
     @Environment(\.dismiss) private var dismiss
     @EnvironmentObject private var history: GenerationHistoryStore
+    @EnvironmentObject private var projectStore: ProjectStore
+
+    private var visibleRecords: [GenerationHistoryRecord] {
+        history.records(for: projectStore.selectedProjectID)
+    }
 
     var body: some View {
         NavigationStack {
             Group {
-                if history.records.isEmpty {
+                if visibleRecords.isEmpty {
                     ContentUnavailableView(
                         "还没有生成记录",
                         systemImage: "clock.arrow.circlepath",
@@ -17,7 +22,7 @@ struct GenerationHistoryView: View {
                     )
                 } else {
                     List {
-                        ForEach(history.records) { record in
+                        ForEach(visibleRecords) { record in
                             NavigationLink {
                                 GenerationHistoryDetailView(record: record)
                             } label: {
@@ -25,13 +30,16 @@ struct GenerationHistoryView: View {
                             }
                             .listRowBackground(FrameMarkTheme.cinematicRaised)
                         }
-                        .onDelete(perform: history.delete)
+                        .onDelete { offsets in
+                            let recordsToDelete = offsets.map { visibleRecords[$0].id }
+                            history.delete(recordsWithIDs: recordsToDelete)
+                        }
                     }
                     .scrollContentBackground(.hidden)
                 }
             }
             .background(FrameMarkTheme.cinematicBackground)
-            .navigationTitle("生成历史")
+            .navigationTitle("\(projectStore.selectedProject?.name ?? "全部项目") · 历史")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .confirmationAction) {

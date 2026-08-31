@@ -5,129 +5,123 @@ struct ComfySettingsView: View {
     @EnvironmentObject private var comfySettings: ComfyUISettings
     @EnvironmentObject private var appearance: AppearanceSettings
     @EnvironmentObject private var promptOptimizerSettings: PromptOptimizerSettings
-    @State private var testing = false
-    @State private var testingOptimizer = false
-    @State private var result: String?
-    @State private var errorMessage: String?
-    @State private var optimizerResult: String?
-    @State private var optimizerErrorMessage: String?
+
+    @State private var testingServices = false
+    @State private var serviceResult: String?
+    @State private var serviceError: String?
 
     var body: some View {
         NavigationStack {
             ZStack {
-                LinearGradient(colors: [FrameMarkTheme.gradientTop, FrameMarkTheme.cinematicBackground, FrameMarkTheme.gradientBottom], startPoint: .topLeading, endPoint: .bottomTrailing)
-                    .ignoresSafeArea()
+                LinearGradient(
+                    colors: [FrameMarkTheme.gradientTop, FrameMarkTheme.cinematicBackground, FrameMarkTheme.gradientBottom],
+                    startPoint: .topLeading,
+                    endPoint: .bottomTrailing
+                )
+                .ignoresSafeArea()
+
                 Form {
-                    Section {
+                    Section("外观") {
                         Picker("配色", selection: $appearance.preference) {
                             ForEach(AppearancePreference.allCases) { preference in
                                 Text(preference.title).tag(preference)
                             }
                         }
                         .pickerStyle(.segmented)
-                    } header: {
-                        Text("外观")
-                    } footer: {
-                        Text("默认跟随 iPhone 系统外观。日间为白金配色，夜间为黑金配色。")
                     }
                     .listRowBackground(FrameMarkTheme.cinematicRaised)
 
-                    Section("AI 提示词优化服务") {
-                        TextField("统一网关地址", text: $promptOptimizerSettings.gatewayURL)
-                            .textInputAutocapitalization(.never)
-                            .autocorrectionDisabled()
-                            .keyboardType(.URL)
+                    Section("服务") {
+                        serviceRow("提示词优化", systemImage: "sparkles", value: "内置")
+                        serviceRow(
+                            "视频生成",
+                            systemImage: "video.fill",
+                            value: comfySettings.usesCustomServer ? "自定义" : "内置"
+                        )
 
-                    }
-                    .listRowBackground(FrameMarkTheme.cinematicRaised)
-
-                    Section {
-                        Button { Task { await testOptimizerConnection() } } label: {
+                        Button {
+                            Task { await testServices() }
+                        } label: {
                             HStack {
-                                Text("测试 AI 优化服务")
+                                Text("检查服务")
                                 Spacer()
-                                if testingOptimizer { ProgressView() }
+                                if testingServices {
+                                    ProgressView()
+                                }
                             }
                         }
-                        .disabled(testingOptimizer || promptOptimizerSettings.configuration == nil)
-                        if let optimizerResult {
-                            Label(optimizerResult, systemImage: "checkmark.circle.fill").foregroundStyle(.green)
+                        .disabled(
+                            testingServices
+                                || promptOptimizerSettings.configuration == nil
+                                || comfySettings.configuration == nil
+                        )
+
+                        if let serviceResult {
+                            Label(serviceResult, systemImage: "checkmark.circle.fill")
+                                .foregroundStyle(.green)
                         }
-                        if let optimizerErrorMessage {
-                            Text(optimizerErrorMessage).foregroundStyle(.red).font(.footnote)
+                        if let serviceError {
+                            Text(serviceError)
+                                .foregroundStyle(.red)
+                                .font(.footnote)
                         }
-                    } footer: {
-                        Text("帧章直接连接 AI 优化服务，无需账号或密钥；模型由服务端统一配置。")
                     }
                     .listRowBackground(FrameMarkTheme.cinematicRaised)
 
-                    Section("连接自己的 ComfyUI") {
-                        TextField("IP 或主机名", text: $comfySettings.host)
-                            .textInputAutocapitalization(.never)
-                            .autocorrectionDisabled()
-                            .keyboardType(.URL)
-                        TextField("端口", text: $comfySettings.port)
-                            .keyboardType(.numberPad)
-                    }
-                    .listRowBackground(FrameMarkTheme.cinematicRaised)
-
-                    Section {
-                        Button { Task { await testConnection() } } label: {
-                            HStack {
-                                Text("测试连接")
-                                Spacer()
-                                if testing { ProgressView() }
-                            }
+                    Section("高级设置") {
+                        Toggle("自定义 ComfyUI", isOn: $comfySettings.usesCustomServer)
+                        if comfySettings.usesCustomServer {
+                            TextField("http://主机名:55578", text: $comfySettings.customServerURL)
+                                .textInputAutocapitalization(.never)
+                                .autocorrectionDisabled()
+                                .keyboardType(.URL)
                         }
-                        .disabled(testing || comfySettings.configuration == nil)
-                        if let result {
-                            Label(result, systemImage: "checkmark.circle.fill").foregroundStyle(.green)
-                        }
-                        if let errorMessage {
-                            Text(errorMessage).foregroundStyle(.red).font(.footnote)
-                        }
-                    } footer: {
-                        Text("例如：100.96.156.58 和 55578。帧章不会连接任何云端账户或创作服务；手机需能直接访问这台 ComfyUI。")
                     }
                     .listRowBackground(FrameMarkTheme.cinematicRaised)
                 }
                 .scrollContentBackground(.hidden)
             }
-            .navigationTitle("ComfyUI 设置")
+            .navigationTitle("设置")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .confirmationAction) {
-                    Button("完成") { dismiss() }.foregroundStyle(FrameMarkTheme.gold)
+                    Button("完成") { dismiss() }
+                        .foregroundStyle(FrameMarkTheme.gold)
                 }
             }
         }
     }
 
-    private func testConnection() async {
-        guard let configuration = comfySettings.configuration else { return }
-        testing = true
-        result = nil
-        errorMessage = nil
-        defer { testing = false }
-        do {
-            try await ComfyUIClient(configuration: configuration).healthCheck()
-            result = "已连接到 ComfyUI"
-        } catch {
-            errorMessage = error.localizedDescription
+    private func serviceRow(_ title: String, systemImage: String, value: String) -> some View {
+        HStack {
+            Label(title, systemImage: systemImage)
+            Spacer()
+            Text(value)
+                .foregroundStyle(.secondary)
         }
     }
 
-    private func testOptimizerConnection() async {
-        guard let configuration = promptOptimizerSettings.configuration else { return }
-        testingOptimizer = true
-        optimizerResult = nil
-        optimizerErrorMessage = nil
-        defer { testingOptimizer = false }
+    private func testServices() async {
+        guard let optimizerConfiguration = promptOptimizerSettings.configuration else { return }
+        guard let comfyConfiguration = comfySettings.configuration else { return }
+
+        testingServices = true
+        serviceResult = nil
+        serviceError = nil
+        defer { testingServices = false }
+
         do {
-            try await PromptOptimizerClient(configuration: configuration).healthCheck()
-            optimizerResult = "已连接到 AI 优化服务"
+            try await PromptOptimizerClient(configuration: optimizerConfiguration).healthCheck()
         } catch {
-            optimizerErrorMessage = error.localizedDescription
+            serviceError = "提示词优化：\(error.localizedDescription)"
+            return
+        }
+
+        do {
+            try await ComfyUIClient(configuration: comfyConfiguration).healthCheck()
+            serviceResult = "服务正常"
+        } catch {
+            serviceError = "视频生成：\(error.localizedDescription)"
         }
     }
 }

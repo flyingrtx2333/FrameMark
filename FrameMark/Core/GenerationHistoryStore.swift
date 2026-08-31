@@ -10,6 +10,7 @@ struct GenerationHistoryRecord: Identifiable, Codable, Hashable {
     let referenceMode: String
     let useLightningLoRA: Bool
     let taskID: String
+    var projectID: UUID?
     let remoteVideoURL: URL
     var cachedVideoFileName: String?
 
@@ -44,6 +45,7 @@ final class GenerationHistoryStore: ObservableObject {
         load()
     }
 
+    @discardableResult
     func addGeneration(
         prompt: String,
         durationSeconds: Int,
@@ -52,9 +54,11 @@ final class GenerationHistoryStore: ObservableObject {
         referenceMode: String,
         useLightningLoRA: Bool,
         taskID: String,
-        remoteVideoURL: URL
-    ) {
-        let record = GenerationHistoryRecord(
+        projectID: UUID?,
+        remoteVideoURL: URL,
+        downloadedVideoURL: URL
+    ) throws -> URL {
+        var record = GenerationHistoryRecord(
             id: UUID(),
             createdAt: .now,
             prompt: prompt,
@@ -64,14 +68,17 @@ final class GenerationHistoryStore: ObservableObject {
             referenceMode: referenceMode,
             useLightningLoRA: useLightningLoRA,
             taskID: taskID,
+            projectID: projectID,
             remoteVideoURL: remoteVideoURL
+        )
+        record.cachedVideoFileName = try persistDownloadedVideo(
+            from: downloadedVideoURL,
+            recordID: record.id,
+            remoteURL: remoteVideoURL
         )
         records.insert(record, at: 0)
         save()
-
-        Task { [weak self] in
-            await self?.cacheVideo(for: record.id, from: remoteVideoURL)
-        }
+        return record.playbackURL
     }
 
     func delete(at offsets: IndexSet) {
@@ -79,6 +86,28 @@ final class GenerationHistoryStore: ObservableObject {
         records.remove(atOffsets: offsets)
         for record in deletedRecords {
             removeCachedVideo(for: record)
+        }
+        save()
+    }
+
+    func delete(recordsWithIDs ids: [UUID]) {
+        let idSet = Set(ids)
+        let deletedRecords = records.filter { idSet.contains($0.id) }
+        records.removeAll { idSet.contains($0.id) }
+        for record in deletedRecords {
+            removeCachedVideo(for: record)
+        }
+        save()
+    }
+
+    func records(for projectID: UUID?) -> [GenerationHistoryRecord] {
+        guard let projectID else { return records }
+        return records.filter { $0.projectID == projectID }
+    }
+
+    func reassignRecords(from sourceProjectID: UUID, to destinationProjectID: UUID) {
+        for index in records.indices where records[index].projectID == sourceProjectID {
+            records[index].projectID = destinationProjectID
         }
         save()
     }
@@ -100,26 +129,16 @@ final class GenerationHistoryStore: ObservableObject {
         }
     }
 
-    private func cacheVideo(for id: UUID, from remoteURL: URL) async {
-        do {
-            let (temporaryURL, response) = try await URLSession.shared.download(from: remoteURL)
-            guard let httpResponse = response as? HTTPURLResponse, (200..<300).contains(httpResponse.statusCode) else { return }
-
-            try FileManager.default.createDirectory(at: GenerationHistoryStorage.videosDirectory, withIntermediateDirectories: true)
-            let fileExtension = remoteURL.pathExtension.isEmpty ? "mp4" : remoteURL.pathExtension
-            let fileName = "\(id.uuidString).\(fileExtension)"
-            let destinationURL = GenerationHistoryStorage.videoURL(fileName: fileName)
-            try FileManager.default.copyItem(at: temporaryURL, to: destinationURL)
-
-            guard let index = records.firstIndex(where: { $0.id == id }) else {
-                try? FileManager.default.removeItem(at: destinationURL)
-                return
-            }
-            records[index].cachedVideoFileName = fileName
-            save()
-        } catch {
-            // 联网缓存失败不影响记录本身；下次仍可通过原 ComfyUI 地址播放。
+    private func persistDownloadedVideo(from sourceURL: URL, recordID: UUID, remoteURL: URL) throws -> String {
+        try FileManager.default.createDirectory(at: GenerationHistoryStorage.videosDirectory, withIntermediateDirectories: true)
+        let fileExtension = remoteURL.pathExtension.isEmpty ? "mp4" : remoteURL.pathExtension
+        let fileName = "\(recordID.uuidString).\(fileExtension)"
+        let destinationURL = GenerationHistoryStorage.videoURL(fileName: fileName)
+        try FileManager.default.copyItem(at: sourceURL, to: destinationURL)
+        if sourceURL.path.hasPrefix(FileManager.default.temporaryDirectory.path) {
+            try? FileManager.default.removeItem(at: sourceURL)
         }
+        return fileName
     }
 
     private func removeCachedVideo(for record: GenerationHistoryRecord) {

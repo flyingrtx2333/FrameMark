@@ -1,4 +1,5 @@
 import Foundation
+import UIKit
 
 struct PromptOptimizerClient: Sendable {
     let configuration: PromptOptimizerConfiguration
@@ -10,17 +11,19 @@ struct PromptOptimizerClient: Sendable {
         try validate(response, data: data)
     }
 
-    func optimize(idea: String, imageCount: Int, audioCount: Int) async throws -> String {
-        let payload = PromptOptimizeRequest(
-            idea: idea,
-            imageCount: imageCount,
-            audioCount: audioCount
-        )
-        var request = request(path: "prompt-optimize")
+    func optimize(idea: String, imageData: [Data], audioCount: Int) async throws -> String {
+        let boundary = "FrameMark-\(UUID().uuidString)"
+        let images = imageData.compactMap(Self.prepareHistoryImage)
+        var request = request(path: "prompt-optimize-with-images")
         request.httpMethod = "POST"
-        request.timeoutInterval = 90
-        request.setValue("application/json", forHTTPHeaderField: "Content-Type")
-        request.httpBody = try JSONEncoder().encode(payload)
+        request.timeoutInterval = 120
+        request.setValue("multipart/form-data; boundary=\(boundary)", forHTTPHeaderField: "Content-Type")
+        request.httpBody = Self.multipartBody(
+            idea: idea,
+            audioCount: audioCount,
+            images: images,
+            boundary: boundary
+        )
         let (data, response) = try await URLSession.shared.data(for: request)
         try validate(response, data: data)
         let completion = try JSONDecoder().decode(PromptOptimizeResponse.self, from: data)
@@ -46,6 +49,56 @@ struct PromptOptimizerClient: Sendable {
             throw PromptOptimizerError.server(status: http.statusCode, detail: detail)
         }
     }
+
+    private static func prepareHistoryImage(_ data: Data) -> Data? {
+        guard let image = UIImage(data: data) else { return nil }
+        let maximumDimension: CGFloat = 1_600
+        let largest = max(image.size.width, image.size.height)
+        guard largest > 0 else { return nil }
+        let scale = min(1, maximumDimension / largest)
+        let size = CGSize(
+            width: max(1, floor(image.size.width * scale)),
+            height: max(1, floor(image.size.height * scale))
+        )
+        let renderer = UIGraphicsImageRenderer(size: size)
+        let rendered = renderer.image { _ in
+            image.draw(in: CGRect(origin: .zero, size: size))
+        }
+        return rendered.jpegData(compressionQuality: 0.78)
+    }
+
+    private static func multipartBody(
+        idea: String,
+        audioCount: Int,
+        images: [Data],
+        boundary: String
+    ) -> Data {
+        var body = Data()
+        appendField(name: "idea", value: idea, boundary: boundary, to: &body)
+        appendField(name: "audio_count", value: String(audioCount), boundary: boundary, to: &body)
+        for (index, image) in images.enumerated() {
+            append("--\(boundary)\r\n", to: &body)
+            append(
+                "Content-Disposition: form-data; name=\"images\"; filename=\"reference-\(index + 1).jpg\"\r\n",
+                to: &body
+            )
+            append("Content-Type: image/jpeg\r\n\r\n", to: &body)
+            body.append(image)
+            append("\r\n", to: &body)
+        }
+        append("--\(boundary)--\r\n", to: &body)
+        return body
+    }
+
+    private static func appendField(name: String, value: String, boundary: String, to body: inout Data) {
+        append("--\(boundary)\r\n", to: &body)
+        append("Content-Disposition: form-data; name=\"\(name)\"\r\n\r\n", to: &body)
+        append("\(value)\r\n", to: &body)
+    }
+
+    private static func append(_ text: String, to data: inout Data) {
+        data.append(Data(text.utf8))
+    }
 }
 
 enum PromptOptimizerError: LocalizedError {
@@ -57,18 +110,6 @@ enum PromptOptimizerError: LocalizedError {
         case let .invalidResponse(message): message
         case let .server(status, detail): "统一 AI 网关请求失败（\(status)）：\(detail.prefix(180))"
         }
-    }
-}
-
-private struct PromptOptimizeRequest: Encodable {
-    let idea: String
-    let imageCount: Int
-    let audioCount: Int
-
-    enum CodingKeys: String, CodingKey {
-        case idea
-        case imageCount = "image_count"
-        case audioCount = "audio_count"
     }
 }
 

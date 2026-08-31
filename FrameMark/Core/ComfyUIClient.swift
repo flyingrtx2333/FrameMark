@@ -16,7 +16,7 @@ struct ComfyUIClient: Sendable {
         body.append(data)
         body.append("\r\n--\(boundary)--\r\n".data(using: .utf8)!)
 
-        var request = URLRequest(url: url(path: "/upload/image"))
+        var request = makeRequest(path: "/upload/image")
         request.httpMethod = "POST"
         request.timeoutInterval = 120
         request.setValue("multipart/form-data; boundary=\(boundary)", forHTTPHeaderField: "Content-Type")
@@ -36,7 +36,7 @@ struct ComfyUIClient: Sendable {
             "prompt": workflow,
         ]
         let data = try JSONSerialization.data(withJSONObject: payload)
-        var urlRequest = URLRequest(url: url(path: "/prompt"))
+        var urlRequest = makeRequest(path: "/prompt")
         urlRequest.httpMethod = "POST"
         urlRequest.timeoutInterval = 60
         urlRequest.setValue("application/json", forHTTPHeaderField: "Content-Type")
@@ -49,7 +49,7 @@ struct ComfyUIClient: Sendable {
     }
 
     func outputFile(for promptID: String) async throws -> ComfyOutputFile? {
-        var request = URLRequest(url: url(path: "/history/\(promptID)"))
+        var request = makeRequest(path: "/history/\(promptID)")
         request.timeoutInterval = 30
         let (data, response) = try await URLSession.shared.data(for: request)
         guard let http = response as? HTTPURLResponse else { throw ComfyUIError.invalidResponse("服务未返回 HTTP 响应") }
@@ -87,14 +87,53 @@ struct ComfyUIClient: Sendable {
         return components.url!
     }
 
+    func downloadOutput(for file: ComfyOutputFile) async throws -> URL {
+        var request = URLRequest(url: outputURL(for: file))
+        request.timeoutInterval = 180
+        if configuration.usesGateway {
+            request.setValue(configuration.deviceID, forHTTPHeaderField: "X-FrameMark-Device-ID")
+        }
+
+        let (temporaryURL, response) = try await URLSession.shared.download(for: request)
+        guard let http = response as? HTTPURLResponse else {
+            throw ComfyUIError.invalidResponse("视频下载未返回 HTTP 响应")
+        }
+        guard (200..<300).contains(http.statusCode) else {
+            throw ComfyUIError.server(status: http.statusCode, detail: "视频下载失败")
+        }
+        let values = try temporaryURL.resourceValues(forKeys: [.fileSizeKey])
+        guard let fileSize = values.fileSize, fileSize > 16 else {
+            throw ComfyUIError.invalidResponse("生成视频为空或已损坏")
+        }
+        let header = try Data(contentsOf: temporaryURL, options: .mappedIfSafe).prefix(12)
+        guard header.count >= 12,
+              String(data: header.dropFirst(4).prefix(4), encoding: .ascii) == "ftyp"
+        else {
+            throw ComfyUIError.invalidResponse("生成结果不是有效的 MP4 视频")
+        }
+
+        let stagedURL = FileManager.default.temporaryDirectory
+            .appendingPathComponent("framemark-output-\(UUID().uuidString).mp4")
+        try FileManager.default.copyItem(at: temporaryURL, to: stagedURL)
+        return stagedURL
+    }
+
     private func request<Response: Decodable>(path: String) async throws -> Response {
-        let (data, response) = try await URLSession.shared.data(from: url(path: path))
+        let (data, response) = try await URLSession.shared.data(for: makeRequest(path: path))
         try validate(response, data: data)
         return try JSONDecoder().decode(Response.self, from: data)
     }
 
     private func url(path: String) -> URL {
-        URL(string: path, relativeTo: configuration.baseURL)!
+        configuration.baseURL.appendingPathComponent(path.trimmingCharacters(in: CharacterSet(charactersIn: "/")))
+    }
+
+    private func makeRequest(path: String) -> URLRequest {
+        var request = URLRequest(url: url(path: path))
+        if configuration.usesGateway {
+            request.setValue(configuration.deviceID, forHTTPHeaderField: "X-FrameMark-Device-ID")
+        }
+        return request
     }
 
     private func validate(_ response: URLResponse, data: Data) throws {
