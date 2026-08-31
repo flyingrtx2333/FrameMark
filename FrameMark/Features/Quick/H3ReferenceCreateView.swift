@@ -258,10 +258,10 @@ struct H3ReferenceCreateView: View {
                 HStack(spacing: 11) {
                     Image(systemName: "sparkles").foregroundStyle(FrameMarkTheme.gold)
                     VStack(alignment: .leading, spacing: 2) {
-                        Text(optimizingPrompt ? "AI 正在优化提示词" : (optimizedPrompt.isEmpty ? "AI 优化提示词" : "实际提示词已就绪"))
+                        Text(optimizingPrompt ? "AI 正在优化提示词" : (optimizedPrompt.isEmpty ? "AI 优化提示词（可选）" : "实际提示词已就绪"))
                             .font(.subheadline.weight(.bold)).foregroundStyle(FrameMarkTheme.cinematicText)
                         if optimizingPrompt || optimizedPrompt.isEmpty {
-                            Text(optimizingPrompt ? "正在调用你的本地文本模型" : "将自然语言整理为 H3 实际提示词")
+                            Text(optimizingPrompt ? "正在调用 AI 优化服务" : "不优化也可直接使用原始描述生成")
                                 .font(.caption2).foregroundStyle(FrameMarkTheme.cinematicMuted)
                         }
                     }
@@ -354,7 +354,13 @@ struct H3ReferenceCreateView: View {
     private var canSubmit: Bool {
         comfySettings.configuration != nil
             && (!referenceImages.isEmpty || !referenceAudios.isEmpty)
-            && !optimizedPrompt.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+            && !generationPrompt.isEmpty
+    }
+
+    private var generationPrompt: String {
+        let optimized = optimizedPrompt.trimmingCharacters(in: .whitespacesAndNewlines)
+        if !optimized.isEmpty { return optimized }
+        return idea.trimmingCharacters(in: .whitespacesAndNewlines)
     }
 
     private func optimizePrompt() async {
@@ -431,6 +437,8 @@ struct H3ReferenceCreateView: View {
 
     private func submit() async {
         guard let configuration = comfySettings.configuration else { return }
+        let prompt = generationPrompt
+        guard !prompt.isEmpty else { return }
         submitting = true; errorMessage = nil; outputURL = nil; taskID = nil
         defer { submitting = false }
         let client = ComfyUIClient(configuration: configuration)
@@ -454,7 +462,7 @@ struct H3ReferenceCreateView: View {
                 ))
             }
             let request = ComfyH3Request(
-                prompt: optimizedPrompt.trimmingCharacters(in: .whitespacesAndNewlines),
+                prompt: prompt,
                 durationSeconds: durationSeconds,
                 aspectRatio: aspectRatio,
                 megapixels: megapixels,
@@ -465,13 +473,13 @@ struct H3ReferenceCreateView: View {
             let id = try await client.queueH3Video(request, imageReferences: imageReferenceNames, audioReferences: audioReferenceNames)
             taskID = id
             stateMessage = "任务已进入 ComfyUI 队列"
-            try await waitForOutput(client: client, promptID: id)
+            try await waitForOutput(client: client, promptID: id, prompt: prompt)
         } catch {
             errorMessage = error.localizedDescription
         }
     }
 
-    private func waitForOutput(client: ComfyUIClient, promptID: String) async throws {
+    private func waitForOutput(client: ComfyUIClient, promptID: String, prompt: String) async throws {
         for attempt in 1...180 {
             try await Task.sleep(for: .seconds(3))
             if let file = try await client.outputFile(for: promptID) {
@@ -479,7 +487,7 @@ struct H3ReferenceCreateView: View {
                 let remoteURL = client.outputURL(for: file)
                 let downloadedURL = try await client.downloadOutput(for: file)
                 outputURL = try generationHistory.addGeneration(
-                    prompt: optimizedPrompt.trimmingCharacters(in: .whitespacesAndNewlines),
+                    prompt: prompt,
                     durationSeconds: durationSeconds,
                     aspectRatio: aspectRatio,
                     megapixels: megapixels,
