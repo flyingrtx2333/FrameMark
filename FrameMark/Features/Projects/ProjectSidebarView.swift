@@ -95,22 +95,20 @@ struct ProjectSidebarView: View {
     private var drawerContent: some View {
         VStack(spacing: 0) {
             HStack(spacing: 12) {
-                ZStack {
-                    RoundedRectangle(cornerRadius: 13, style: .continuous)
-                        .fill(FrameMarkTheme.gold)
-                    Image(systemName: "film.stack.fill")
-                        .font(.system(size: 18, weight: .bold))
-                        .foregroundStyle(FrameMarkTheme.primaryButtonText)
-                }
+                Image("AppLogo")
+                    .resizable()
+                    .scaledToFill()
                 .frame(width: 44, height: 44)
+                    .clipShape(RoundedRectangle(cornerRadius: 13, style: .continuous))
+                    .overlay {
+                        RoundedRectangle(cornerRadius: 13, style: .continuous)
+                            .stroke(FrameMarkTheme.cinematicLine, lineWidth: 1)
+                    }
 
-                VStack(alignment: .leading, spacing: 2) {
+                VStack(alignment: .leading) {
                     Text("帧章")
                         .font(.system(size: 22, weight: .bold, design: .serif))
                         .foregroundStyle(FrameMarkTheme.cinematicText)
-                    Text("项目与生成记录")
-                        .font(.caption)
-                        .foregroundStyle(FrameMarkTheme.cinematicMuted)
                 }
                 Spacer()
                 Button(action: onClose) {

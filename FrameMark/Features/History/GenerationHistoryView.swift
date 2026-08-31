@@ -1,3 +1,4 @@
+import AVFoundation
 import AVKit
 import SwiftUI
 import UIKit
@@ -21,21 +22,7 @@ struct GenerationHistoryView: View {
                         description: Text("成功生成的视频会自动保存在这里。")
                     )
                 } else {
-                    List {
-                        ForEach(visibleRecords) { record in
-                            NavigationLink {
-                                GenerationHistoryDetailView(record: record)
-                            } label: {
-                                GenerationHistoryRow(record: record)
-                            }
-                            .listRowBackground(FrameMarkTheme.cinematicRaised)
-                        }
-                        .onDelete { offsets in
-                            let recordsToDelete = offsets.map { visibleRecords[$0].id }
-                            history.delete(recordsWithIDs: recordsToDelete)
-                        }
-                    }
-                    .scrollContentBackground(.hidden)
+                    GenerationHistoryMasonryGrid(records: visibleRecords)
                 }
             }
             .background(FrameMarkTheme.cinematicBackground)
@@ -48,6 +35,171 @@ struct GenerationHistoryView: View {
                 }
             }
         }
+    }
+}
+
+private struct GenerationHistoryMasonryGrid: View {
+    let records: [GenerationHistoryRecord]
+
+    var body: some View {
+        GeometryReader { proxy in
+            let itemWidth = (proxy.size.width - 44) / 2
+            let columns = distributedColumns(for: records, itemWidth: itemWidth)
+
+            ScrollView {
+                HStack(alignment: .top, spacing: 12) {
+                    LazyVStack(spacing: 12) {
+                        ForEach(columns.left) { record in
+                            GenerationHistoryTile(record: record)
+                        }
+                    }
+                    .frame(width: itemWidth)
+
+                    LazyVStack(spacing: 12) {
+                        ForEach(columns.right) { record in
+                            GenerationHistoryTile(record: record)
+                        }
+                    }
+                    .frame(width: itemWidth)
+                }
+                .padding(.horizontal, 16)
+                .padding(.vertical, 16)
+            }
+            .scrollIndicators(.hidden)
+        }
+    }
+
+    private func distributedColumns(
+        for records: [GenerationHistoryRecord],
+        itemWidth: CGFloat
+    ) -> (left: [GenerationHistoryRecord], right: [GenerationHistoryRecord]) {
+        var left: [GenerationHistoryRecord] = []
+        var right: [GenerationHistoryRecord] = []
+        var leftHeight: CGFloat = 0
+        var rightHeight: CGFloat = 0
+
+        for record in records {
+            let estimatedHeight = itemWidth / record.previewAspectRatio + 82
+            if leftHeight <= rightHeight {
+                left.append(record)
+                leftHeight += estimatedHeight
+            } else {
+                right.append(record)
+                rightHeight += estimatedHeight
+            }
+        }
+        return (left, right)
+    }
+}
+
+private struct GenerationHistoryTile: View {
+    let record: GenerationHistoryRecord
+    @EnvironmentObject private var history: GenerationHistoryStore
+
+    var body: some View {
+        NavigationLink {
+            GenerationHistoryDetailView(record: record)
+        } label: {
+            VStack(alignment: .leading, spacing: 9) {
+                ZStack(alignment: .bottomLeading) {
+                    VideoPreviewImage(url: record.playbackURL)
+                        .aspectRatio(record.previewAspectRatio, contentMode: .fit)
+                        .frame(maxWidth: .infinity)
+
+                    LinearGradient(
+                        colors: [.clear, .black.opacity(0.62)],
+                        startPoint: .center,
+                        endPoint: .bottom
+                    )
+
+                    HStack {
+                        Text("\(record.durationSeconds) 秒")
+                            .font(.caption2.weight(.bold))
+                        Spacer()
+                        Image(systemName: "play.fill")
+                            .font(.caption.weight(.bold))
+                    }
+                    .foregroundStyle(.white)
+                    .padding(9)
+                }
+                .clipShape(RoundedRectangle(cornerRadius: 15, style: .continuous))
+
+                Text(record.prompt)
+                    .font(.caption.weight(.medium))
+                    .foregroundStyle(FrameMarkTheme.cinematicText)
+                    .lineLimit(2)
+                    .multilineTextAlignment(.leading)
+                    .padding(.horizontal, 10)
+
+                HStack(spacing: 5) {
+                    Text(record.createdAt.formatted(date: .abbreviated, time: .omitted))
+                    Text("·")
+                    Text(record.aspectRatio)
+                    Spacer(minLength: 0)
+                    Image(systemName: record.hasCachedVideo ? "internaldrive.fill" : "network")
+                }
+                .font(.caption2.weight(.medium))
+                .foregroundStyle(FrameMarkTheme.cinematicMuted)
+                .padding(.horizontal, 10)
+                .padding(.bottom, 10)
+            }
+            .background(FrameMarkTheme.cinematicRaised)
+            .clipShape(RoundedRectangle(cornerRadius: 18, style: .continuous))
+            .overlay {
+                RoundedRectangle(cornerRadius: 18, style: .continuous)
+                    .stroke(FrameMarkTheme.cinematicLine, lineWidth: 1)
+            }
+        }
+        .buttonStyle(.plain)
+        .contextMenu {
+            Button("删除生成记录", systemImage: "trash", role: .destructive) {
+                history.delete(recordsWithIDs: [record.id])
+            }
+        }
+    }
+}
+
+private struct VideoPreviewImage: View {
+    let url: URL
+    @State private var thumbnail: UIImage?
+
+    var body: some View {
+        ZStack {
+            if let thumbnail {
+                Image(uiImage: thumbnail)
+                    .resizable()
+                    .scaledToFill()
+            } else {
+                LinearGradient(
+                    colors: [FrameMarkTheme.cinematicRaised, FrameMarkTheme.cinematicSurface],
+                    startPoint: .topLeading,
+                    endPoint: .bottomTrailing
+                )
+                Image(systemName: "video.fill")
+                    .font(.title2)
+                    .foregroundStyle(FrameMarkTheme.gold.opacity(0.75))
+            }
+        }
+        .clipped()
+        .task(id: url) {
+            let asset = AVURLAsset(url: url)
+            let generator = AVAssetImageGenerator(asset: asset)
+            generator.appliesPreferredTrackTransform = true
+            generator.maximumSize = CGSize(width: 720, height: 720)
+            let time = CMTime(seconds: 0.2, preferredTimescale: 600)
+            guard let result = try? await generator.image(at: time) else { return }
+            thumbnail = UIImage(cgImage: result.image)
+        }
+    }
+}
+
+private extension GenerationHistoryRecord {
+    var previewAspectRatio: CGFloat {
+        let values = aspectRatio
+            .split(separator: ":")
+            .compactMap { Double($0) }
+        guard values.count == 2, values[1] > 0 else { return 16 / 9 }
+        return values[0] / values[1]
     }
 }
 

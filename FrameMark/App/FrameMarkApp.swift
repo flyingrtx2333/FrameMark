@@ -7,6 +7,7 @@ struct FrameMarkApp: App {
     @StateObject private var promptOptimizerSettings = PromptOptimizerSettings()
     @StateObject private var generationHistory = GenerationHistoryStore()
     @StateObject private var projectStore = ProjectStore()
+    @StateObject private var workspaceDrafts = CreationWorkspaceStore()
 
     var body: some Scene {
         WindowGroup {
@@ -16,6 +17,7 @@ struct FrameMarkApp: App {
                 .environmentObject(promptOptimizerSettings)
                 .environmentObject(generationHistory)
                 .environmentObject(projectStore)
+                .environmentObject(workspaceDrafts)
                 .preferredColorScheme(appearance.preferredColorScheme)
         }
     }

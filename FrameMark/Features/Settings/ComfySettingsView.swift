@@ -29,7 +29,6 @@ struct ComfySettingsView: View {
                         }
                         .pickerStyle(.segmented)
                     }
-                    .listRowBackground(FrameMarkTheme.cinematicRaised)
 
                     Section("服务") {
                         serviceRow("提示词优化", systemImage: "sparkles", value: "内置")
@@ -66,7 +65,6 @@ struct ComfySettingsView: View {
                                 .font(.footnote)
                         }
                     }
-                    .listRowBackground(FrameMarkTheme.cinematicRaised)
 
                     Section("高级设置") {
                         Toggle("自定义 ComfyUI", isOn: $comfySettings.usesCustomServer)
@@ -77,9 +75,10 @@ struct ComfySettingsView: View {
                                 .keyboardType(.URL)
                         }
                     }
-                    .listRowBackground(FrameMarkTheme.cinematicRaised)
                 }
                 .scrollContentBackground(.hidden)
+                .listStyle(.plain)
+                .listRowBackground(Color.clear)
             }
             .navigationTitle("设置")
             .navigationBarTitleDisplayMode(.inline)
@@ -90,6 +89,9 @@ struct ComfySettingsView: View {
                 }
             }
         }
+        // A sheet has its own presentation environment, so it must observe the
+        // preference directly instead of relying on the presenting view.
+        .preferredColorScheme(appearance.preferredColorScheme)
     }
 
     private func serviceRow(_ title: String, systemImage: String, value: String) -> some View {

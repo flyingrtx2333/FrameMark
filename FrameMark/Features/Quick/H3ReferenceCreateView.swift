@@ -15,6 +15,7 @@ struct H3ReferenceCreateView: View {
     @EnvironmentObject private var promptOptimizerSettings: PromptOptimizerSettings
     @EnvironmentObject private var generationHistory: GenerationHistoryStore
     @EnvironmentObject private var projectStore: ProjectStore
+    @EnvironmentObject private var workspaceDrafts: CreationWorkspaceStore
     @State private var idea = ""
     @State private var optimizedPrompt = ""
     @State private var referencePickerItems: [PhotosPickerItem] = []
@@ -34,6 +35,7 @@ struct H3ReferenceCreateView: View {
     @State private var outputURL: URL?
     @State private var showingPromptDetails = false
     @State private var optimizingPrompt = false
+    @State private var isRestoringWorkspace = false
 
     var body: some View {
         VStack(spacing: 16) {
@@ -50,6 +52,18 @@ struct H3ReferenceCreateView: View {
             guard !items.isEmpty else { return }
             Task { await appendReferenceImages(from: items) }
         }
+        .onAppear { restoreWorkspaceDraft() }
+        .onChange(of: projectStore.selectedProjectID) { _, _ in restoreWorkspaceDraft() }
+        .onChange(of: idea) { _, _ in saveWorkspaceDraft() }
+        .onChange(of: optimizedPrompt) { _, _ in saveWorkspaceDraft() }
+        .onChange(of: referenceImages.map(\.id)) { _, _ in saveWorkspaceDraft() }
+        .onChange(of: referenceAudios.map(\.id)) { _, _ in saveWorkspaceDraft() }
+        .onChange(of: durationSeconds) { _, _ in saveWorkspaceDraft() }
+        .onChange(of: aspectRatio) { _, _ in saveWorkspaceDraft() }
+        .onChange(of: megapixels) { _, _ in saveWorkspaceDraft() }
+        .onChange(of: referenceMode) { _, _ in saveWorkspaceDraft() }
+        .onChange(of: useLightningLoRA) { _, _ in saveWorkspaceDraft() }
+        .onChange(of: showingPromptDetails) { _, _ in saveWorkspaceDraft() }
         .fileImporter(isPresented: $showingAudioImporter, allowedContentTypes: [.audio], allowsMultipleSelection: true) { result in
             Task { await importReferenceAudio(result) }
         }
@@ -260,8 +274,8 @@ struct H3ReferenceCreateView: View {
                     VStack(alignment: .leading, spacing: 2) {
                         Text(optimizingPrompt ? "AI 正在优化提示词" : (optimizedPrompt.isEmpty ? "AI 优化提示词（可选）" : "实际提示词已就绪"))
                             .font(.subheadline.weight(.bold)).foregroundStyle(FrameMarkTheme.cinematicText)
-                        if optimizingPrompt || optimizedPrompt.isEmpty {
-                            Text(optimizingPrompt ? "正在调用 AI 优化服务" : "不优化也可直接使用原始描述生成")
+                        if optimizingPrompt {
+                            Text("正在调用 AI 优化服务")
                                 .font(.caption2).foregroundStyle(FrameMarkTheme.cinematicMuted)
                         }
                     }
@@ -432,6 +446,61 @@ struct H3ReferenceCreateView: View {
         case "ogg": "audio/ogg"
         default: "audio/mp4"
         }
+    }
+
+    private func restoreWorkspaceDraft() {
+        isRestoringWorkspace = true
+        defer { isRestoringWorkspace = false }
+
+        guard let draft = workspaceDrafts.load(projectID: projectStore.selectedProjectID) else {
+            idea = ""
+            optimizedPrompt = ""
+            referenceImages = []
+            referenceAudios = []
+            durationSeconds = 5
+            aspectRatio = "9:16 (Portrait Widescreen)"
+            megapixels = 0.3
+            referenceMode = "match"
+            useLightningLoRA = false
+            showingPromptDetails = false
+            return
+        }
+
+        idea = draft.idea
+        optimizedPrompt = draft.optimizedPrompt
+        referenceImages = draft.images.compactMap { SelectedReferenceImage(id: $0.id, data: $0.data) }
+        referenceAudios = draft.audios.map {
+            SelectedReferenceAudio(
+                id: $0.id,
+                data: $0.data,
+                fileName: $0.fileName,
+                fileExtension: $0.fileExtension,
+                contentType: $0.contentType
+            )
+        }
+        durationSeconds = draft.durationSeconds
+        aspectRatio = draft.aspectRatio
+        megapixels = draft.megapixels
+        referenceMode = draft.referenceMode
+        useLightningLoRA = draft.useLightningLoRA
+        showingPromptDetails = draft.showingPromptDetails && !draft.optimizedPrompt.isEmpty
+    }
+
+    private func saveWorkspaceDraft() {
+        guard !isRestoringWorkspace else { return }
+        workspaceDrafts.save(
+            projectID: projectStore.selectedProjectID,
+            idea: idea,
+            optimizedPrompt: optimizedPrompt,
+            images: referenceImages,
+            audios: referenceAudios,
+            durationSeconds: durationSeconds,
+            aspectRatio: aspectRatio,
+            megapixels: megapixels,
+            referenceMode: referenceMode,
+            useLightningLoRA: useLightningLoRA,
+            showingPromptDetails: showingPromptDetails
+        )
     }
 
 
