@@ -132,7 +132,7 @@ enum GenerationBackgroundMonitor {
         } catch {
             await GenerationLiveActivityManager.update(
                 taskID: pending.taskID,
-                progress: 0,
+                progress: nil,
                 status: "等待生成服务响应"
             )
             return false

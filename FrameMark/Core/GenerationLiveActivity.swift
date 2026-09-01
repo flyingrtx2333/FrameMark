@@ -31,17 +31,18 @@ enum GenerationLiveActivityManager {
         }
     }
 
-    static func update(taskID: String, progress: Double, status: String, phase: GenerationActivityAttributes.ContentState.Phase = .generating) async {
-        let content = ActivityContent(
-            state: GenerationActivityAttributes.ContentState(
-                phase: phase,
-                progress: min(1, max(0, progress)),
-                status: status,
-                updatedAt: Date()
-            ),
-            staleDate: nil
-        )
+    static func update(taskID: String, progress: Double?, status: String, phase: GenerationActivityAttributes.ContentState.Phase = .generating) async {
         for activity in GenerationActivity.activities where activity.attributes.taskID == taskID {
+            let resolvedProgress = progress.map { min(1, max(0, $0)) } ?? activity.content.state.progress
+            let content = ActivityContent(
+                state: GenerationActivityAttributes.ContentState(
+                    phase: phase,
+                    progress: resolvedProgress,
+                    status: status,
+                    updatedAt: Date()
+                ),
+                staleDate: nil
+            )
             await activity.update(content)
         }
     }
