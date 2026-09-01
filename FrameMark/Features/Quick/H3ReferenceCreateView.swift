@@ -21,6 +21,10 @@ struct H3ReferenceCreateView: View {
     @State private var optimizedPrompt = ""
     @State private var referencePickerItems: [PhotosPickerItem] = []
     @State private var referenceImages: [SelectedReferenceImage] = []
+    @State private var showingReferenceSourceOptions = false
+    @State private var showingPhotoLibrary = false
+    @State private var showingCamera = false
+    @State private var showingHistoryFramePicker = false
     @State private var durationSeconds = 5
     @State private var aspectRatio = "9:16 (Portrait Widescreen)"
     @State private var megapixels = 0.3
@@ -40,10 +44,10 @@ struct H3ReferenceCreateView: View {
 
     var body: some View {
         VStack(spacing: 16) {
+            outputPanel(url: outputURL)
             if comfySettings.configuration == nil {
                 unconfiguredCard
             } else {
-                if let outputURL { outputPanel(url: outputURL) }
                 workflowPanel
                 if let errorMessage { statusCard(icon: "exclamationmark.triangle.fill", title: "生成失败", detail: errorMessage, color: .red) }
                 if let stateMessage, outputURL != nil {
@@ -54,6 +58,41 @@ struct H3ReferenceCreateView: View {
         .onChange(of: referencePickerItems) { _, items in
             guard !items.isEmpty else { return }
             Task { await appendReferenceImages(from: items) }
+        }
+        .photosPicker(
+            isPresented: $showingPhotoLibrary,
+            selection: $referencePickerItems,
+            maxSelectionCount: max(1, 9 - referenceImages.count),
+            matching: .images
+        )
+        .confirmationDialog("添加参考图", isPresented: $showingReferenceSourceOptions, titleVisibility: .visible) {
+            Button("相机", systemImage: "camera") {
+                if UIImagePickerController.isSourceTypeAvailable(.camera) {
+                    showingCamera = true
+                } else {
+                    errorMessage = "此设备无法使用相机"
+                }
+            }
+            Button("相册", systemImage: "photo.on.rectangle") {
+                showingPhotoLibrary = true
+            }
+            Button("从历史记录中选择", systemImage: "clock.arrow.circlepath") {
+                showingHistoryFramePicker = true
+            }
+            Button("取消", role: .cancel) {}
+        }
+        .sheet(isPresented: $showingCamera) {
+            CameraImagePicker { image in
+                appendReferenceImage(image)
+            }
+            .ignoresSafeArea()
+        }
+        .sheet(isPresented: $showingHistoryFramePicker) {
+            HistoryFramePickerView(
+                records: generationHistory.records(for: projectStore.selectedProjectID)
+            ) { image in
+                appendReferenceImage(image)
+            }
         }
         .onAppear { restoreWorkspaceDraft() }
         .task { await resumePendingGenerationIfNeeded() }
@@ -196,7 +235,10 @@ struct H3ReferenceCreateView: View {
 
     private var referencePicker: some View {
         let selectedCount = referenceImages.count
-        return PhotosPicker(selection: $referencePickerItems, maxSelectionCount: max(1, 9 - selectedCount), matching: .images) {
+        return Button {
+            focusedField = nil
+            showingReferenceSourceOptions = true
+        } label: {
             Image(systemName: "plus")
                 .font(.title3.weight(.semibold))
                 .foregroundStyle(FrameMarkTheme.gold)
@@ -367,18 +409,59 @@ struct H3ReferenceCreateView: View {
         .frame(maxWidth: .infinity)
     }
 
-    private func outputPanel(url: URL) -> some View {
+    private func outputPanel(url: URL?) -> some View {
         VStack(alignment: .leading, spacing: 10) {
             Text("生成结果").font(.system(size: 20, weight: .bold, design: .serif)).foregroundStyle(FrameMarkTheme.cinematicText)
-            VideoPlayer(player: AVPlayer(url: url))
+            if let url {
+                ZStack(alignment: .topTrailing) {
+                    VideoPlayer(player: AVPlayer(url: url))
+
+                    ShareLink(item: url) {
+                        Label("分享", systemImage: "square.and.arrow.up")
+                            .font(.caption.weight(.bold))
+                            .foregroundStyle(.white)
+                            .padding(.horizontal, 11)
+                            .frame(minHeight: 36)
+                            .background(.black.opacity(0.58))
+                            .clipShape(Capsule())
+                    }
+                    .padding(10)
+                }
                 .frame(height: 260)
+                .clipShape(RoundedRectangle(cornerRadius: 18, style: .continuous))
+            } else {
+                ZStack {
+                    LinearGradient(
+                        colors: [FrameMarkTheme.cinematicRaised, FrameMarkTheme.cinematicSurface],
+                        startPoint: .topLeading,
+                        endPoint: .bottomTrailing
+                    )
+
+                    VStack(spacing: 12) {
+                        if submitting {
+                            ProgressView()
+                                .controlSize(.large)
+                                .tint(FrameMarkTheme.gold)
+                        } else {
+                            Image(systemName: "film.stack")
+                                .font(.system(size: 34, weight: .medium))
+                                .foregroundStyle(FrameMarkTheme.gold.opacity(0.78))
+                        }
+                        Text(submitting ? (stateMessage ?? "正在生成视频") : "生成的视频会显示在这里")
+                            .font(.subheadline.weight(.medium))
+                            .foregroundStyle(FrameMarkTheme.cinematicMuted)
+                            .multilineTextAlignment(.center)
+                            .padding(.horizontal, 24)
+                    }
+                }
+                .frame(maxWidth: .infinity, minHeight: 260, maxHeight: 260)
                 .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
-            ShareLink(item: url) {
-                Label("分享或保存视频", systemImage: "square.and.arrow.up")
-                    .font(.caption.weight(.bold)).foregroundStyle(FrameMarkTheme.gold)
+                .overlay {
+                    RoundedRectangle(cornerRadius: 14, style: .continuous)
+                        .stroke(FrameMarkTheme.cinematicLine, style: StrokeStyle(lineWidth: 1, dash: [7, 6]))
+                }
             }
         }
-        .cinematicPanel()
     }
 
     private var canSubmit: Bool {
@@ -429,6 +512,14 @@ struct H3ReferenceCreateView: View {
                 errorMessage = error.localizedDescription
             }
         }
+    }
+
+    private func appendReferenceImage(_ image: UIImage) {
+        guard referenceImages.count < 9,
+              let jpegData = image.jpegData(compressionQuality: 0.94)
+        else { return }
+        referenceImages.append(SelectedReferenceImage(data: jpegData, image: Image(uiImage: image)))
+        errorMessage = nil
     }
 
 

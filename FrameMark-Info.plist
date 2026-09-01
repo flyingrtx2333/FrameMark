@@ -41,6 +41,8 @@
 	</dict>
 	<key>NSLocalNetworkUsageDescription</key>
 	<string>用于连接您配置的 ComfyUI 工作流服务。</string>
+	<key>NSCameraUsageDescription</key>
+	<string>用于拍摄视频生成所需的参考图片。</string>
 	<key>NSSupportsLiveActivities</key>
 	<true/>
 	<key>NSSupportsLiveActivitiesFrequentUpdates</key>

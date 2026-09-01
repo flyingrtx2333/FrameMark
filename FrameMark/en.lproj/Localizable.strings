@@ -67,6 +67,18 @@
 "创作描述" = "Creation prompt";
 "描述你想生成的画面。\n\n角色、动作、镜头、光线、氛围……" = "Describe the video you want to create.\n\nCharacter, action, camera, lighting, mood…";
 "添加参考图，最多 9 张" = "Add up to 9 reference images";
+"添加参考图" = "Add reference image";
+"相机" = "Camera";
+"相册" = "Photo Library";
+"从历史记录中选择" = "Choose from history";
+"此设备无法使用相机" = "The camera is not available on this device";
+"生成视频后，可以在这里选择其中一帧。" = "After generating a video, you can choose one of its frames here.";
+"选择视频帧" = "Choose video frame";
+"正在读取视频" = "Loading video";
+"无法读取视频画面" = "Unable to load video frame";
+"请稍后重试" = "Please try again later";
+"拖动时间轴，选择要用作参考图的视频帧" = "Drag the timeline to choose a video frame to use as a reference image";
+"添加这一帧" = "Add this frame";
 "AI 正在优化提示词" = "AI is enhancing the prompt";
 "AI 优化提示词（可选）" = "Enhance prompt with AI (optional)";
 "实际提示词已就绪" = "Final prompt is ready";
@@ -76,6 +88,8 @@
 "正在下载视频" = "Downloading video";
 "正在提交任务" = "Submitting task";
 "生成结果" = "Generated video";
+"生成的视频会显示在这里" = "Your generated video will appear here";
+"正在生成视频" = "Generating video";
 "分享或保存视频" = "Share or save video";
 "打开项目与历史" = "Open projects and history";
 "关闭侧边栏" = "Close sidebar";
