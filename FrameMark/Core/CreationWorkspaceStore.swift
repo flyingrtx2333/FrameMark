@@ -16,6 +16,7 @@ struct RestoredWorkspaceAudio {
 struct RestoredCreationWorkspace {
     let idea: String
     let optimizedPrompt: String
+    let promptWorkflowVersion: Int
     let images: [RestoredWorkspaceImage]
     let audios: [RestoredWorkspaceAudio]
     let durationSeconds: Int
@@ -55,6 +56,7 @@ final class CreationWorkspaceStore: ObservableObject {
         return RestoredCreationWorkspace(
             idea: manifest.idea,
             optimizedPrompt: manifest.optimizedPrompt,
+            promptWorkflowVersion: manifest.promptWorkflowVersion ?? 1,
             images: images,
             audios: audios,
             durationSeconds: manifest.durationSeconds,
@@ -161,6 +163,7 @@ private actor WorkspacePersistence {
             let manifest = WorkspaceManifest(
                 idea: snapshot.idea,
                 optimizedPrompt: snapshot.optimizedPrompt,
+                promptWorkflowVersion: 2,
                 images: imageFiles,
                 audios: audioFiles,
                 durationSeconds: snapshot.durationSeconds,
@@ -227,6 +230,7 @@ private struct WorkspaceSnapshotAudio: Sendable {
 private struct WorkspaceManifest: Codable {
     let idea: String
     let optimizedPrompt: String
+    let promptWorkflowVersion: Int?
     let images: [WorkspaceImageFile]
     let audios: [WorkspaceAudioFile]
     let durationSeconds: Int

@@ -6,7 +6,6 @@ import UIKit
 struct H3ReferenceCreateView: View {
     private enum FocusedField: Hashable {
         case idea
-        case optimizedPrompt
     }
 
     @EnvironmentObject private var comfySettings: ComfyUISettings
@@ -18,13 +17,15 @@ struct H3ReferenceCreateView: View {
     @EnvironmentObject private var authSession: FrameMarkAuthSession
     @Environment(\.scenePhase) private var scenePhase
     @State private var idea = ""
-    @State private var optimizedPrompt = ""
+    @State private var ideaBeforeOptimization: String?
     @State private var referencePickerItems: [PhotosPickerItem] = []
     @State private var referenceImages: [SelectedReferenceImage] = []
     @State private var showingReferenceSourceOptions = false
     @State private var showingPhotoLibrary = false
     @State private var showingCamera = false
     @State private var showingHistoryFramePicker = false
+    @State private var selectedHistoryRecordID: UUID?
+    @State private var pageMovementDirection = 1
     @State private var durationSeconds = 5
     @State private var aspectRatio = "9:16 (Portrait Widescreen)"
     @State private var megapixels = 0.3
@@ -37,95 +38,114 @@ struct H3ReferenceCreateView: View {
     @State private var generationProgress: Double?
     @State private var errorMessage: String?
     @State private var outputURL: URL?
-    @State private var showingPromptDetails = false
     @State private var optimizingPrompt = false
     @State private var isRestoringWorkspace = false
     @State private var workspaceSaveTask: Task<Void, Never>?
 
     var body: some View {
-        VStack(spacing: 16) {
-            outputPanel(url: outputURL)
+        homeContent
+            .onChange(of: referencePickerItems) { _, items in
+                guard !items.isEmpty else { return }
+                Task { await appendReferenceImages(from: items) }
+            }
+            .photosPicker(
+                isPresented: $showingPhotoLibrary,
+                selection: $referencePickerItems,
+                maxSelectionCount: max(1, 9 - referenceImages.count),
+                matching: .images
+            )
+            .confirmationDialog("添加参考图", isPresented: $showingReferenceSourceOptions, titleVisibility: .visible) {
+                referenceSourceButtons
+            }
+            .sheet(isPresented: $showingCamera) {
+                CameraImagePicker { image in
+                    appendReferenceImage(image)
+                }
+                .ignoresSafeArea()
+            }
+            .sheet(isPresented: $showingHistoryFramePicker) {
+                HistoryFramePickerView(
+                    records: generationHistory.records(for: projectStore.selectedProjectID)
+                ) { image in
+                    appendReferenceImage(image)
+                }
+            }
+            .onAppear {
+                restoreWorkspaceDraft()
+                normalizeSelectedHistoryPage()
+            }
+            .task { await resumePendingGenerationIfNeeded() }
+            .onChange(of: scenePhase, handleScenePhaseChange)
+            .onChange(of: projectStore.selectedProjectID) { _, _ in
+                selectedHistoryRecordID = nil
+                outputURL = nil
+                restoreWorkspaceDraft()
+            }
+            .onChange(of: visibleHistoryRecords.map(\.id)) { _, _ in
+                normalizeSelectedHistoryPage()
+            }
+            .onChange(of: idea) { _, _ in scheduleWorkspaceDraftSave() }
+            .onChange(of: ideaBeforeOptimization) { _, _ in scheduleWorkspaceDraftSave() }
+            .onChange(of: referenceImages.map(\.id)) { _, _ in saveWorkspaceDraftImmediately() }
+            .onChange(of: durationSeconds) { _, _ in scheduleWorkspaceDraftSave() }
+            .onChange(of: aspectRatio) { _, _ in scheduleWorkspaceDraftSave() }
+            .onChange(of: megapixels) { _, _ in scheduleWorkspaceDraftSave() }
+            .onChange(of: referenceMode) { _, _ in scheduleWorkspaceDraftSave() }
+            .onChange(of: useLightningLoRA) { _, _ in scheduleWorkspaceDraftSave() }
+            .toolbar {
+                ToolbarItemGroup(placement: .keyboard) {
+                    Spacer()
+                    Button("收起键盘") { focusedField = nil }
+                }
+            }
+    }
+
+    private var homeContent: some View {
+        VStack(spacing: 18) {
+            outputPanel(record: selectedHistoryRecord)
             if comfySettings.configuration == nil {
                 unconfiguredCard
             } else {
                 workflowPanel
                 if let errorMessage { statusCard(icon: "exclamationmark.triangle.fill", title: "生成失败", detail: errorMessage, color: .red) }
-                if let stateMessage, outputURL != nil {
+                if let stateMessage,
+                   outputURL != nil,
+                   selectedHistoryRecord?.taskID == taskID {
                     statusCard(icon: "checkmark.circle.fill", title: "生成完成", detail: stateMessage, color: .green)
                 }
             }
         }
-        .onChange(of: referencePickerItems) { _, items in
-            guard !items.isEmpty else { return }
-            Task { await appendReferenceImages(from: items) }
-        }
-        .photosPicker(
-            isPresented: $showingPhotoLibrary,
-            selection: $referencePickerItems,
-            maxSelectionCount: max(1, 9 - referenceImages.count),
-            matching: .images
-        )
-        .confirmationDialog("添加参考图", isPresented: $showingReferenceSourceOptions, titleVisibility: .visible) {
-            Button("相机", systemImage: "camera") {
-                if UIImagePickerController.isSourceTypeAvailable(.camera) {
-                    showingCamera = true
-                } else {
-                    errorMessage = "此设备无法使用相机"
-                }
-            }
-            Button("相册", systemImage: "photo.on.rectangle") {
-                showingPhotoLibrary = true
-            }
-            Button("从历史记录中选择", systemImage: "clock.arrow.circlepath") {
-                showingHistoryFramePicker = true
-            }
-            Button("取消", role: .cancel) {}
-        }
-        .sheet(isPresented: $showingCamera) {
-            CameraImagePicker { image in
-                appendReferenceImage(image)
-            }
-            .ignoresSafeArea()
-        }
-        .sheet(isPresented: $showingHistoryFramePicker) {
-            HistoryFramePickerView(
-                records: generationHistory.records(for: projectStore.selectedProjectID)
-            ) { image in
-                appendReferenceImage(image)
-            }
-        }
-        .onAppear { restoreWorkspaceDraft() }
-        .task { await resumePendingGenerationIfNeeded() }
-        .onChange(of: scenePhase) { _, phase in
-            if phase == .active {
-                generationHistory.reload()
-                Task {
-                    await authSession.refreshQuota()
-                    await resumePendingGenerationIfNeeded()
-                }
-            } else if phase == .background {
-                saveWorkspaceDraftImmediately()
-                if PendingGenerationStore.load() != nil {
-                    GenerationBackgroundMonitor.schedule()
-                }
-            }
-        }
-        .onChange(of: projectStore.selectedProjectID) { _, _ in restoreWorkspaceDraft() }
-        .onChange(of: idea) { _, _ in scheduleWorkspaceDraftSave() }
-        .onChange(of: optimizedPrompt) { _, _ in scheduleWorkspaceDraftSave() }
-        .onChange(of: referenceImages.map(\.id)) { _, _ in saveWorkspaceDraftImmediately() }
+    }
 
-        .onChange(of: durationSeconds) { _, _ in scheduleWorkspaceDraftSave() }
-        .onChange(of: aspectRatio) { _, _ in scheduleWorkspaceDraftSave() }
-        .onChange(of: megapixels) { _, _ in scheduleWorkspaceDraftSave() }
-        .onChange(of: referenceMode) { _, _ in scheduleWorkspaceDraftSave() }
-        .onChange(of: useLightningLoRA) { _, _ in scheduleWorkspaceDraftSave() }
-        .onChange(of: showingPromptDetails) { _, _ in scheduleWorkspaceDraftSave() }
+    @ViewBuilder
+    private var referenceSourceButtons: some View {
+        Button("相机", systemImage: "camera") {
+            if UIImagePickerController.isSourceTypeAvailable(.camera) {
+                showingCamera = true
+            } else {
+                errorMessage = "此设备无法使用相机"
+            }
+        }
+        Button("相册", systemImage: "photo.on.rectangle") {
+            showingPhotoLibrary = true
+        }
+        Button("从历史记录中选择", systemImage: "clock.arrow.circlepath") {
+            showingHistoryFramePicker = true
+        }
+        Button("取消", role: .cancel) {}
+    }
 
-        .toolbar {
-            ToolbarItemGroup(placement: .keyboard) {
-                Spacer()
-                Button("收起键盘") { focusedField = nil }
+    private func handleScenePhaseChange(_: ScenePhase, _ phase: ScenePhase) {
+        if phase == .active {
+            generationHistory.reload()
+            Task {
+                await authSession.refreshQuota()
+                await resumePendingGenerationIfNeeded()
+            }
+        } else if phase == .background {
+            saveWorkspaceDraftImmediately()
+            if PendingGenerationStore.load() != nil {
+                GenerationBackgroundMonitor.schedule()
             }
         }
     }
@@ -145,13 +165,14 @@ struct H3ReferenceCreateView: View {
         }
         .frame(maxWidth: .infinity, minHeight: 240, alignment: .bottomLeading)
         .padding(24)
-        .background(FrameMarkTheme.cinematicSurface)
+        .background(vipSurfaceGradient)
         .clipShape(RoundedRectangle(cornerRadius: 28, style: .continuous))
-        .overlay { RoundedRectangle(cornerRadius: 28, style: .continuous).stroke(FrameMarkTheme.cinematicLine, lineWidth: 1) }
+        .overlay { RoundedRectangle(cornerRadius: 28, style: .continuous).stroke(FrameMarkTheme.cinematicLine.opacity(0.9), lineWidth: 1) }
+        .shadow(color: FrameMarkTheme.goldDeep.opacity(0.09), radius: 18, y: 9)
     }
 
     private var workflowPanel: some View {
-        VStack(alignment: .leading, spacing: 18) {
+        VStack(alignment: .leading, spacing: 11) {
             promptCanvas
 
             ScrollView(.horizontal) {
@@ -179,16 +200,16 @@ struct H3ReferenceCreateView: View {
                             .foregroundStyle(useLightningLoRA ? FrameMarkTheme.primaryButtonText : FrameMarkTheme.cinematicText)
                             .padding(.horizontal, 14)
                             .frame(minHeight: 45)
-                            .background(useLightningLoRA ? FrameMarkTheme.gold : FrameMarkTheme.cinematicRaised)
+                            .background(useLightningLoRA ? AnyShapeStyle(vipGoldGradient) : AnyShapeStyle(vipSurfaceGradient))
                             .clipShape(Capsule())
                             .overlay { Capsule().stroke(FrameMarkTheme.cinematicLine, lineWidth: useLightningLoRA ? 0 : 1) }
+                            .shadow(color: FrameMarkTheme.goldDeep.opacity(0.07), radius: 8, y: 4)
                     }
                     .buttonStyle(.plain)
                 }
             }
             .scrollIndicators(.hidden)
 
-            optimizedPromptEditor
             generationButton
         }
         .contentShape(Rectangle())
@@ -204,7 +225,7 @@ struct H3ReferenceCreateView: View {
             }
             ZStack(alignment: .topLeading) {
                 TextEditor(text: $idea)
-                    .frame(height: 174).scrollContentBackground(.hidden)
+                    .frame(height: 136).scrollContentBackground(.hidden)
                     .font(.title3)
                     .foregroundStyle(FrameMarkTheme.cinematicText).tint(FrameMarkTheme.gold)
                     .focused($focusedField, equals: .idea)
@@ -214,23 +235,24 @@ struct H3ReferenceCreateView: View {
                         .lineSpacing(5)
                         .padding(.horizontal, 5).padding(.vertical, 8).allowsHitTesting(false)
                 }
+
             }
             .padding(4)
             .onChange(of: idea) { _, value in
                 if value.count > 1000 { idea = String(value.prefix(1000)) }
-                if !optimizedPrompt.isEmpty { optimizedPrompt = "" }
             }
             HStack {
                 referencePicker
                 Spacer()
+                promptOptimizationButton
             }
             referenceTray
         }
         .padding(20)
-        .background(FrameMarkTheme.cinematicSurface)
+        .background(vipSurfaceGradient)
         .clipShape(RoundedRectangle(cornerRadius: 26, style: .continuous))
-        .overlay { RoundedRectangle(cornerRadius: 26, style: .continuous).stroke(FrameMarkTheme.cinematicLine, lineWidth: 1) }
-        .shadow(color: FrameMarkTheme.ink.opacity(0.06), radius: 18, y: 8)
+        .overlay { RoundedRectangle(cornerRadius: 26, style: .continuous).stroke(FrameMarkTheme.cinematicLine.opacity(0.92), lineWidth: 1) }
+        .shadow(color: FrameMarkTheme.goldDeep.opacity(0.1), radius: 20, y: 10)
     }
 
     private var referencePicker: some View {
@@ -243,9 +265,10 @@ struct H3ReferenceCreateView: View {
                 .font(.title3.weight(.semibold))
                 .foregroundStyle(FrameMarkTheme.gold)
                 .frame(width: 44, height: 44)
-            .background(FrameMarkTheme.cinematicRaised)
+            .background(vipSurfaceGradient)
             .clipShape(Circle())
             .overlay { Circle().stroke(FrameMarkTheme.cinematicLine, lineWidth: 1) }
+            .shadow(color: FrameMarkTheme.goldDeep.opacity(0.1), radius: 8, y: 4)
             .overlay(alignment: .topTrailing) {
                 if selectedCount > 0 {
                     Text("\(selectedCount)")
@@ -293,67 +316,38 @@ struct H3ReferenceCreateView: View {
         .padding(3)
     }
 
-    private var optimizedPromptEditor: some View {
-        VStack(alignment: .leading, spacing: 10) {
-            Button {
-                focusedField = nil
-                if optimizedPrompt.isEmpty {
-                    Task { await optimizePrompt() }
-                } else {
-                    showingPromptDetails.toggle()
-                }
-            } label: {
-                HStack(spacing: 11) {
-                    Image(systemName: "sparkles").foregroundStyle(FrameMarkTheme.gold)
-                    VStack(alignment: .leading, spacing: 2) {
-                        Text(optimizingPrompt ? "AI 正在优化提示词" : (optimizedPrompt.isEmpty ? "AI 优化提示词（可选）" : "实际提示词已就绪"))
-                            .font(.subheadline.weight(.bold)).foregroundStyle(FrameMarkTheme.cinematicText)
-                        if optimizingPrompt {
-                            Text("正在调用 AI 优化服务")
-                                .font(.caption2).foregroundStyle(FrameMarkTheme.cinematicMuted)
-                        }
-                    }
-                    Spacer()
-                    Image(systemName: optimizedPrompt.isEmpty || !showingPromptDetails ? "chevron.down" : "chevron.up")
-                        .font(.caption.weight(.bold)).foregroundStyle(FrameMarkTheme.cinematicMuted)
-                }
-                .padding(.horizontal, 16).padding(.vertical, 14)
-                .background(FrameMarkTheme.cinematicSurface)
-                .clipShape(RoundedRectangle(cornerRadius: 18, style: .continuous))
-                .overlay { RoundedRectangle(cornerRadius: 18).stroke(FrameMarkTheme.cinematicLine, lineWidth: 1) }
+    private var promptOptimizationButton: some View {
+        Button {
+            focusedField = nil
+            if let originalIdea = ideaBeforeOptimization {
+                idea = originalIdea
+                ideaBeforeOptimization = nil
+                errorMessage = nil
+            } else {
+                Task { await optimizePrompt() }
             }
-            .buttonStyle(.plain)
-            .disabled(idea.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || optimizingPrompt)
+        } label: {
+            ZStack {
+                Circle()
+                    .fill(vipSurfaceGradient)
+                    .overlay { Circle().stroke(FrameMarkTheme.cinematicLine, lineWidth: 1) }
+                    .shadow(color: FrameMarkTheme.goldDeep.opacity(0.1), radius: 8, y: 4)
 
-            if !optimizedPrompt.isEmpty && showingPromptDetails {
-                VStack(alignment: .leading, spacing: 8) {
-                    TextEditor(text: $optimizedPrompt)
-                        .frame(height: 132)
-                        .scrollContentBackground(.hidden)
-                        .font(.caption.monospaced())
-                        .foregroundStyle(FrameMarkTheme.cinematicText)
+                if optimizingPrompt {
+                    ProgressView()
+                        .controlSize(.small)
                         .tint(FrameMarkTheme.gold)
-                        .focused($focusedField, equals: .optimizedPrompt)
-                        .padding(8)
-                        .background(FrameMarkTheme.cinematicRaised)
-                        .clipShape(RoundedRectangle(cornerRadius: 13, style: .continuous))
-                        .overlay { RoundedRectangle(cornerRadius: 13).stroke(FrameMarkTheme.cinematicLine, lineWidth: 1) }
-                    HStack {
-                        Button("重新优化") {
-                            focusedField = nil
-                            Task { await optimizePrompt() }
-                        }
-                        Spacer()
-                        Button {
-                            UIPasteboard.general.string = optimizedPrompt
-                        } label: {
-                            Label("复制", systemImage: "doc.on.doc")
-                        }
-                    }
-                    .font(.caption.weight(.bold)).foregroundStyle(FrameMarkTheme.gold)
+                } else {
+                    Image(systemName: ideaBeforeOptimization == nil ? "sparkles" : "arrow.uturn.backward")
+                        .font(.title3.weight(.semibold))
+                        .foregroundStyle(FrameMarkTheme.gold)
                 }
             }
+            .frame(width: 44, height: 44)
         }
+        .buttonStyle(.plain)
+        .disabled((idea.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && ideaBeforeOptimization == nil) || optimizingPrompt)
+        .accessibilityLabel(ideaBeforeOptimization == nil ? "AI 优化提示词" : "撤销 AI 优化")
     }
 
     private var generationButtonTitle: String {
@@ -382,20 +376,18 @@ struct H3ReferenceCreateView: View {
                     Text(generationButtonTitle)
                         .fontWeight(.bold)
                     Spacer()
-                    if !submitting {
-                        Image(systemName: "arrow.right.circle.fill")
-                    }
                 }
-                .foregroundStyle(canSubmit || submitting ? FrameMarkTheme.primaryButtonText : FrameMarkTheme.cinematicMuted)
+                .foregroundStyle(canSubmit || submitting ? FrameMarkTheme.primaryButtonText : FrameMarkTheme.goldDeep.opacity(0.62))
                 .padding(.horizontal, 18)
                 .frame(maxWidth: .infinity, minHeight: 56)
                 .contentShape(Rectangle())
-                .background(canSubmit || submitting ? FrameMarkTheme.gold : FrameMarkTheme.cinematicRaised)
+                .background(generationButtonGradient)
                 .clipShape(RoundedRectangle(cornerRadius: 19, style: .continuous))
                 .overlay {
                     RoundedRectangle(cornerRadius: 19)
-                        .stroke(canSubmit || submitting ? .clear : FrameMarkTheme.cinematicLine, lineWidth: 1)
+                        .stroke(FrameMarkTheme.cinematicLine.opacity(0.95), lineWidth: 1)
                 }
+                .shadow(color: FrameMarkTheme.goldDeep.opacity(canSubmit || submitting ? 0.18 : 0.08), radius: 14, y: 7)
             }
             .frame(maxWidth: .infinity, minHeight: 56)
             .buttonStyle(.plain)
@@ -409,58 +401,187 @@ struct H3ReferenceCreateView: View {
         .frame(maxWidth: .infinity)
     }
 
-    private func outputPanel(url: URL?) -> some View {
+    private var visibleHistoryRecords: [GenerationHistoryRecord] {
+        generationHistory.records(for: projectStore.selectedProjectID)
+            .sorted { $0.createdAt < $1.createdAt }
+    }
+
+    private var selectedHistoryRecord: GenerationHistoryRecord? {
+        guard let selectedHistoryRecordID else { return nil }
+        return visibleHistoryRecords.first { $0.id == selectedHistoryRecordID }
+    }
+
+    private var selectedPageIndex: Int {
+        guard let selectedHistoryRecordID,
+              let index = visibleHistoryRecords.firstIndex(where: { $0.id == selectedHistoryRecordID })
+        else { return visibleHistoryRecords.count }
+        return index
+    }
+
+    private var canMoveToPreviousPage: Bool {
+        selectedPageIndex > 0
+    }
+
+    private var canMoveToNextPage: Bool {
+        selectedPageIndex < visibleHistoryRecords.count
+    }
+
+    private var selectedPageIdentity: String {
+        selectedHistoryRecordID?.uuidString ?? "new-blank"
+    }
+
+    private func outputPanel(record: GenerationHistoryRecord?) -> some View {
         VStack(alignment: .leading, spacing: 10) {
-            Text("生成结果").font(.system(size: 20, weight: .bold, design: .serif)).foregroundStyle(FrameMarkTheme.cinematicText)
-            if let url {
-                ZStack(alignment: .topTrailing) {
-                    VideoPlayer(player: AVPlayer(url: url))
-
-                    ShareLink(item: url) {
-                        Label("分享", systemImage: "square.and.arrow.up")
-                            .font(.caption.weight(.bold))
-                            .foregroundStyle(.white)
-                            .padding(.horizontal, 11)
-                            .frame(minHeight: 36)
-                            .background(.black.opacity(0.58))
-                            .clipShape(Capsule())
-                    }
-                    .padding(10)
-                }
-                .frame(height: 260)
-                .clipShape(RoundedRectangle(cornerRadius: 18, style: .continuous))
-            } else {
-                ZStack {
-                    LinearGradient(
-                        colors: [FrameMarkTheme.cinematicRaised, FrameMarkTheme.cinematicSurface],
-                        startPoint: .topLeading,
-                        endPoint: .bottomTrailing
-                    )
-
-                    VStack(spacing: 12) {
-                        if submitting {
-                            ProgressView()
-                                .controlSize(.large)
-                                .tint(FrameMarkTheme.gold)
-                        } else {
-                            Image(systemName: "film.stack")
-                                .font(.system(size: 34, weight: .medium))
-                                .foregroundStyle(FrameMarkTheme.gold.opacity(0.78))
-                        }
-                        Text(submitting ? (stateMessage ?? "正在生成视频") : "生成的视频会显示在这里")
-                            .font(.subheadline.weight(.medium))
-                            .foregroundStyle(FrameMarkTheme.cinematicMuted)
-                            .multilineTextAlignment(.center)
-                            .padding(.horizontal, 24)
-                    }
-                }
-                .frame(maxWidth: .infinity, minHeight: 260, maxHeight: 260)
-                .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
-                .overlay {
-                    RoundedRectangle(cornerRadius: 14, style: .continuous)
-                        .stroke(FrameMarkTheme.cinematicLine, style: StrokeStyle(lineWidth: 1, dash: [7, 6]))
-                }
+            HStack(alignment: .firstTextBaseline, spacing: 10) {
+                Spacer()
+                Text(pageTitle(for: record))
+                    .font(.caption.weight(.semibold))
+                    .foregroundStyle(FrameMarkTheme.cinematicMuted)
+                Text("\(selectedPageIndex + 1) / \(visibleHistoryRecords.count + 1)")
+                    .font(.caption2.monospacedDigit().weight(.bold))
+                    .foregroundStyle(FrameMarkTheme.gold)
             }
+
+            ZStack {
+                Group {
+                    if let record {
+                        ZStack(alignment: .topTrailing) {
+                            VideoPlayer(player: AVPlayer(url: record.playbackURL))
+
+                            ShareLink(item: record.playbackURL) {
+                                Image(systemName: "square.and.arrow.up")
+                                    .font(.system(size: 15, weight: .semibold))
+                                    .foregroundStyle(FrameMarkTheme.goldDeep)
+                                    .frame(width: 40, height: 40)
+                                    .background(.white.opacity(0.94))
+                                    .clipShape(Circle())
+                                    .overlay { Circle().stroke(FrameMarkTheme.cinematicLine, lineWidth: 1) }
+                                    .shadow(color: FrameMarkTheme.goldDeep.opacity(0.16), radius: 8, y: 4)
+                            }
+                            .padding(10)
+                        }
+                    } else {
+                        videoPlaceholder
+                    }
+                }
+                .id(selectedPageIdentity)
+                .transition(pageTransition)
+
+                HStack {
+                    if canMoveToPreviousPage {
+                        pageArrow(systemName: "chevron.left", label: "上一条生成记录") {
+                            moveToPreviousPage()
+                        }
+                    }
+                    Spacer()
+                    if canMoveToNextPage {
+                        pageArrow(systemName: "chevron.right", label: "下一条生成记录或新建空白") {
+                            moveToNextPage()
+                        }
+                    }
+                }
+                .padding(.horizontal, 10)
+            }
+            .frame(maxWidth: .infinity, minHeight: 290, maxHeight: 290)
+            .clipShape(RoundedRectangle(cornerRadius: 18, style: .continuous))
+            .overlay {
+                RoundedRectangle(cornerRadius: 18, style: .continuous)
+                    .stroke(FrameMarkTheme.cinematicLine.opacity(0.95), lineWidth: 1)
+            }
+            .shadow(color: FrameMarkTheme.goldDeep.opacity(0.1), radius: 16, y: 8)
+            .contentShape(Rectangle())
+            .simultaneousGesture(
+                DragGesture(minimumDistance: 24)
+                    .onEnded(handlePageSwipe)
+            )
+        }
+    }
+
+    private var videoPlaceholder: some View {
+        ZStack {
+            VIPCrystalStageBackdrop()
+
+            VStack(spacing: 12) {
+                if submitting {
+                    ProgressView()
+                        .controlSize(.large)
+                        .tint(FrameMarkTheme.gold)
+                } else {
+                    Image(systemName: "film.stack")
+                        .font(.system(size: 34, weight: .medium))
+                        .foregroundStyle(FrameMarkTheme.goldDeep.opacity(0.82))
+                }
+                Text(submitting ? (stateMessage ?? "正在生成视频") : "生成的视频会显示在这里")
+                    .font(.subheadline.weight(.medium))
+                    .foregroundStyle(FrameMarkTheme.cinematicText.opacity(0.76))
+                    .multilineTextAlignment(.center)
+                    .padding(.horizontal, 48)
+            }
+        }
+    }
+
+    private var pageTransition: AnyTransition {
+        if pageMovementDirection < 0 {
+            return .asymmetric(insertion: .move(edge: .leading), removal: .move(edge: .trailing))
+        }
+        return .asymmetric(insertion: .move(edge: .trailing), removal: .move(edge: .leading))
+    }
+
+    private func pageTitle(for record: GenerationHistoryRecord?) -> String {
+        guard let record else { return "新建空白" }
+        return record.createdAt.formatted(date: .numeric, time: .shortened)
+    }
+
+    private func pageArrow(systemName: String, label: String, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            Image(systemName: systemName)
+                .font(.system(size: 16, weight: .bold))
+                .foregroundStyle(.white)
+                .frame(width: 42, height: 42)
+                .background(vipGoldGradient)
+                .clipShape(Circle())
+                .overlay { Circle().stroke(.white.opacity(0.72), lineWidth: 1) }
+                .shadow(color: FrameMarkTheme.goldDeep.opacity(0.24), radius: 9, y: 5)
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel(label)
+    }
+
+    private func handlePageSwipe(_ value: DragGesture.Value) {
+        guard abs(value.translation.width) > 54,
+              abs(value.translation.width) > abs(value.translation.height) * 1.25
+        else { return }
+        if value.translation.width > 0 {
+            moveToPreviousPage()
+        } else {
+            moveToNextPage()
+        }
+    }
+
+    private func moveToPreviousPage() {
+        guard canMoveToPreviousPage else { return }
+        pageMovementDirection = -1
+        let previousRecord = visibleHistoryRecords[selectedPageIndex - 1]
+        withAnimation(.snappy(duration: 0.34)) {
+            selectedHistoryRecordID = previousRecord.id
+        }
+    }
+
+    private func moveToNextPage() {
+        guard canMoveToNextPage else { return }
+        pageMovementDirection = 1
+        let nextIndex = selectedPageIndex + 1
+        withAnimation(.snappy(duration: 0.34)) {
+            selectedHistoryRecordID = nextIndex == visibleHistoryRecords.count
+                ? nil
+                : visibleHistoryRecords[nextIndex].id
+        }
+    }
+
+    private func normalizeSelectedHistoryPage() {
+        guard let selectedHistoryRecordID else { return }
+        if !visibleHistoryRecords.contains(where: { $0.id == selectedHistoryRecordID }) {
+            self.selectedHistoryRecordID = nil
         }
     }
 
@@ -471,12 +592,11 @@ struct H3ReferenceCreateView: View {
     }
 
     private var generationPrompt: String {
-        let optimized = optimizedPrompt.trimmingCharacters(in: .whitespacesAndNewlines)
-        if !optimized.isEmpty { return optimized }
         return idea.trimmingCharacters(in: .whitespacesAndNewlines)
     }
 
     private func optimizePrompt() async {
+        let originalIdea = idea
         let trimmedIdea = idea.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmedIdea.isEmpty else { return }
         guard let configuration = promptOptimizerSettings.configuration else {
@@ -486,12 +606,17 @@ struct H3ReferenceCreateView: View {
         optimizingPrompt = true
         defer { optimizingPrompt = false }
         do {
-            optimizedPrompt = try await PromptOptimizerClient(configuration: configuration).optimize(
+            let optimizedIdea = try await PromptOptimizerClient(configuration: configuration).optimize(
                 idea: trimmedIdea,
                 imageData: referenceImages.map(\.data),
-                audioCount: 0
+                audioCount: 0,
+                durationSeconds: durationSeconds
             )
-            showingPromptDetails = true
+            guard !optimizedIdea.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
+                throw ComfyUIError.invalidResponse("AI 未返回优化结果")
+            }
+            ideaBeforeOptimization = originalIdea
+            idea = optimizedIdea
             errorMessage = nil
         } catch {
             errorMessage = error.localizedDescription
@@ -529,26 +654,32 @@ struct H3ReferenceCreateView: View {
 
         guard let draft = workspaceDrafts.load(projectID: projectStore.selectedProjectID) else {
             idea = ""
-            optimizedPrompt = ""
+            ideaBeforeOptimization = nil
             referenceImages = []
             durationSeconds = 5
             aspectRatio = "9:16 (Portrait Widescreen)"
             megapixels = 0.3
             referenceMode = "match"
             useLightningLoRA = false
-            showingPromptDetails = false
             return
         }
 
-        idea = draft.idea
-        optimizedPrompt = draft.optimizedPrompt
+        if draft.promptWorkflowVersion >= 2 {
+            idea = draft.idea
+            ideaBeforeOptimization = draft.optimizedPrompt.isEmpty ? nil : draft.optimizedPrompt
+        } else if !draft.optimizedPrompt.isEmpty {
+            idea = draft.optimizedPrompt
+            ideaBeforeOptimization = draft.idea
+        } else {
+            idea = draft.idea
+            ideaBeforeOptimization = nil
+        }
         referenceImages = draft.images.compactMap { SelectedReferenceImage(id: $0.id, data: $0.data) }
         durationSeconds = draft.durationSeconds
         aspectRatio = draft.aspectRatio
         megapixels = draft.megapixels
         referenceMode = draft.referenceMode
         useLightningLoRA = draft.useLightningLoRA
-        showingPromptDetails = draft.showingPromptDetails && !draft.optimizedPrompt.isEmpty
     }
 
     private func scheduleWorkspaceDraftSave() {
@@ -572,7 +703,7 @@ struct H3ReferenceCreateView: View {
         workspaceDrafts.save(
             projectID: projectStore.selectedProjectID,
             idea: idea,
-            optimizedPrompt: optimizedPrompt,
+            optimizedPrompt: ideaBeforeOptimization ?? "",
             images: referenceImages,
             audios: [],
             durationSeconds: durationSeconds,
@@ -580,7 +711,7 @@ struct H3ReferenceCreateView: View {
             megapixels: megapixels,
             referenceMode: referenceMode,
             useLightningLoRA: useLightningLoRA,
-            showingPromptDetails: showingPromptDetails
+            showingPromptDetails: ideaBeforeOptimization != nil
         )
     }
 
@@ -590,6 +721,7 @@ struct H3ReferenceCreateView: View {
         let prompt = generationPrompt
         guard !prompt.isEmpty else { return }
         submitting = true; errorMessage = nil; outputURL = nil; taskID = nil; generationProgress = nil
+        selectedHistoryRecordID = nil
         defer { submitting = false }
         let client = ComfyUIClient(configuration: configuration)
         do {
@@ -649,6 +781,7 @@ struct H3ReferenceCreateView: View {
         errorMessage = nil
         outputURL = nil
         taskID = pending.taskID
+        selectedHistoryRecordID = nil
         await GenerationLiveActivityManager.start(for: pending)
         let elapsed = Date().timeIntervalSince(pending.createdAt)
         generationProgress = estimatedGenerationProgress(elapsed: elapsed, pending: pending)
@@ -694,6 +827,12 @@ struct H3ReferenceCreateView: View {
                     remoteVideoURL: remoteURL,
                     downloadedVideoURL: downloadedURL
                 )
+                if let generatedRecord = generationHistory.records.first(where: { $0.taskID == pending.taskID }) {
+                    pageMovementDirection = -1
+                    withAnimation(.snappy(duration: 0.34)) {
+                        selectedHistoryRecordID = generatedRecord.id
+                    }
+                }
                 let shouldNotify = PendingGenerationStore.load()?.taskID == pending.taskID
                 PendingGenerationStore.clear(taskID: pending.taskID)
                 generationProgress = 1
@@ -744,7 +883,33 @@ struct H3ReferenceCreateView: View {
             .background(FrameMarkTheme.cinematicRaised)
             .clipShape(Capsule())
             .overlay { Capsule().stroke(FrameMarkTheme.cinematicLine, lineWidth: 1) }
+            .shadow(color: FrameMarkTheme.goldDeep.opacity(0.07), radius: 8, y: 4)
         }
+    }
+
+    private var vipSurfaceGradient: LinearGradient {
+        LinearGradient(
+            colors: [.white, FrameMarkTheme.porcelain],
+            startPoint: .topLeading,
+            endPoint: .bottomTrailing
+        )
+    }
+
+    private var vipGoldGradient: LinearGradient {
+        LinearGradient(
+            colors: [FrameMarkTheme.champagneLight, FrameMarkTheme.gold, FrameMarkTheme.goldDeep],
+            startPoint: .leading,
+            endPoint: .trailing
+        )
+    }
+
+    private var generationButtonGradient: LinearGradient {
+        if canSubmit || submitting { return vipGoldGradient }
+        return LinearGradient(
+            colors: [FrameMarkTheme.champagneLight, FrameMarkTheme.gold.opacity(0.8), FrameMarkTheme.champagneLight.opacity(0.92)],
+            startPoint: .leading,
+            endPoint: .trailing
+        )
     }
 
     private func statusCard(icon: String, title: String, detail: String, color: Color) -> some View {
@@ -761,5 +926,94 @@ struct H3ReferenceCreateView: View {
             Spacer()
         }
         .cinematicPanel()
+    }
+}
+
+private struct VIPCrystalStageBackdrop: View {
+    var body: some View {
+        GeometryReader { proxy in
+            ZStack {
+                LinearGradient(
+                    colors: [.white, FrameMarkTheme.porcelain, FrameMarkTheme.cinematicRaised],
+                    startPoint: .top,
+                    endPoint: .bottom
+                )
+
+                crystalCluster(alignment: .leading, size: proxy.size)
+                crystalCluster(alignment: .trailing, size: proxy.size)
+
+                Ellipse()
+                    .fill(.white.opacity(0.82))
+                    .overlay {
+                        Ellipse().stroke(
+                            LinearGradient(
+                                colors: [FrameMarkTheme.champagneLight.opacity(0.45), FrameMarkTheme.goldDeep.opacity(0.72), .white],
+                                startPoint: .leading,
+                                endPoint: .trailing
+                            ),
+                            lineWidth: 2
+                        )
+                    }
+                    .frame(width: proxy.size.width * 0.62, height: 38)
+                    .offset(y: proxy.size.height * 0.34)
+                    .shadow(color: FrameMarkTheme.goldDeep.opacity(0.12), radius: 12, y: 7)
+
+                LinearGradient(
+                    colors: [.clear, FrameMarkTheme.champagneLight.opacity(0.2), .clear],
+                    startPoint: .leading,
+                    endPoint: .trailing
+                )
+                .frame(height: 1)
+                .offset(y: proxy.size.height * 0.26)
+            }
+        }
+    }
+
+    @ViewBuilder
+    private func crystalCluster(alignment: Alignment, size: CGSize) -> some View {
+        let isLeading = alignment == .leading
+        ZStack(alignment: .bottom) {
+            VIPCrystalFacet()
+                .fill(crystalGradient)
+                .frame(width: size.width * 0.18, height: size.height * 0.7)
+                .overlay {
+                    VIPCrystalFacet()
+                        .stroke(FrameMarkTheme.cinematicLine.opacity(0.34), lineWidth: 1)
+                }
+                .rotationEffect(.degrees(isLeading ? -5 : 5))
+                .offset(x: isLeading ? -size.width * 0.06 : size.width * 0.06)
+            VIPCrystalFacet()
+                .fill(crystalGradient)
+                .frame(width: size.width * 0.12, height: size.height * 0.48)
+                .overlay {
+                    VIPCrystalFacet()
+                        .stroke(FrameMarkTheme.gold.opacity(0.26), lineWidth: 1)
+                }
+                .rotationEffect(.degrees(isLeading ? 7 : -7))
+                .offset(x: isLeading ? size.width * 0.08 : -size.width * 0.08)
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: alignment)
+        .opacity(0.84)
+    }
+
+    private var crystalGradient: LinearGradient {
+        LinearGradient(
+            colors: [.white.opacity(0.12), .white.opacity(0.9), FrameMarkTheme.champagneLight.opacity(0.32)],
+            startPoint: .topLeading,
+            endPoint: .bottomTrailing
+        )
+    }
+}
+
+private struct VIPCrystalFacet: Shape {
+    func path(in rect: CGRect) -> Path {
+        var path = Path()
+        path.move(to: CGPoint(x: rect.midX, y: rect.minY))
+        path.addLine(to: CGPoint(x: rect.maxX, y: rect.height * 0.25))
+        path.addLine(to: CGPoint(x: rect.maxX * 0.88, y: rect.maxY))
+        path.addLine(to: CGPoint(x: rect.minX, y: rect.maxY))
+        path.addLine(to: CGPoint(x: rect.minX + rect.width * 0.12, y: rect.height * 0.34))
+        path.closeSubpath()
+        return path
     }
 }

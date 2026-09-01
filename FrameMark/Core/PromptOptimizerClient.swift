@@ -11,7 +11,12 @@ struct PromptOptimizerClient: Sendable {
         try validate(response, data: data)
     }
 
-    func optimize(idea: String, imageData: [Data], audioCount: Int) async throws -> String {
+    func optimize(
+        idea: String,
+        imageData: [Data],
+        audioCount: Int,
+        durationSeconds: Int
+    ) async throws -> String {
         let boundary = "FrameMark-\(UUID().uuidString)"
         let images = imageData.compactMap(Self.prepareHistoryImage)
         var request = request(path: "prompt-optimize-with-images")
@@ -21,6 +26,7 @@ struct PromptOptimizerClient: Sendable {
         request.httpBody = Self.multipartBody(
             idea: idea,
             audioCount: audioCount,
+            durationSeconds: durationSeconds,
             images: images,
             boundary: boundary
         )
@@ -70,12 +76,14 @@ struct PromptOptimizerClient: Sendable {
     private static func multipartBody(
         idea: String,
         audioCount: Int,
+        durationSeconds: Int,
         images: [Data],
         boundary: String
     ) -> Data {
         var body = Data()
         appendField(name: "idea", value: idea, boundary: boundary, to: &body)
         appendField(name: "audio_count", value: String(audioCount), boundary: boundary, to: &body)
+        appendField(name: "duration_seconds", value: String(durationSeconds), boundary: boundary, to: &body)
         for (index, image) in images.enumerated() {
             append("--\(boundary)\r\n", to: &body)
             append(

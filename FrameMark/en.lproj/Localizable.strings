@@ -81,6 +81,8 @@
 "添加这一帧" = "Add this frame";
 "AI 正在优化提示词" = "AI is enhancing the prompt";
 "AI 优化提示词（可选）" = "Enhance prompt with AI (optional)";
+"AI 优化提示词" = "Enhance prompt with AI";
+"撤销 AI 优化" = "Undo AI enhancement";
 "实际提示词已就绪" = "Final prompt is ready";
 "正在调用 AI 优化服务" = "Contacting AI enhancement service";
 "重新优化" = "Enhance again";
@@ -90,6 +92,9 @@
 "生成结果" = "Generated video";
 "生成的视频会显示在这里" = "Your generated video will appear here";
 "正在生成视频" = "Generating video";
+"新建空白" = "New blank";
+"上一条生成记录" = "Previous generation";
+"下一条生成记录或新建空白" = "Next generation or new blank";
 "分享或保存视频" = "Share or save video";
 "打开项目与历史" = "Open projects and history";
 "关闭侧边栏" = "Close sidebar";

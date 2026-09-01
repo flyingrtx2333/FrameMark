@@ -52,12 +52,7 @@ struct RootView: View {
 
     private var creationWorkspace: some View {
         ZStack {
-            LinearGradient(
-                colors: [FrameMarkTheme.gradientTop, FrameMarkTheme.cinematicBackground, FrameMarkTheme.gradientBottom],
-                startPoint: .topLeading,
-                endPoint: .bottomTrailing
-            )
-            .ignoresSafeArea()
+            VIPCrystalBackground()
 
             ScrollView {
                 VStack(alignment: .leading, spacing: 16) {
@@ -65,7 +60,7 @@ struct RootView: View {
                     H3ReferenceCreateView()
                 }
                 .padding(.horizontal, 16)
-                .padding(.vertical, 12)
+                .padding(.vertical, 10)
                 .padding(.bottom, 28)
             }
             .scrollIndicators(.hidden)
@@ -148,9 +143,16 @@ struct RootView: View {
                         .font(.system(size: 16, weight: .medium))
                         .foregroundStyle(FrameMarkTheme.gold)
                         .frame(width: 42, height: 42)
-                        .background(FrameMarkTheme.cinematicSurface)
+                        .background(
+                            LinearGradient(
+                                colors: [.white, FrameMarkTheme.porcelain],
+                                startPoint: .topLeading,
+                                endPoint: .bottomTrailing
+                            )
+                        )
                         .clipShape(Circle())
                         .overlay { Circle().stroke(FrameMarkTheme.cinematicLine, lineWidth: 1) }
+                        .shadow(color: FrameMarkTheme.goldDeep.opacity(0.11), radius: 10, y: 5)
                 }
                 .buttonStyle(.plain)
                 .accessibilityLabel("打开项目与历史")
@@ -164,9 +166,16 @@ struct RootView: View {
                     .font(.system(size: 16, weight: .medium))
                     .foregroundStyle(FrameMarkTheme.gold)
                     .frame(width: 42, height: 42)
-                    .background(FrameMarkTheme.cinematicSurface)
+                    .background(
+                        LinearGradient(
+                            colors: [.white, FrameMarkTheme.porcelain],
+                            startPoint: .topLeading,
+                            endPoint: .bottomTrailing
+                        )
+                    )
                     .clipShape(Circle())
                     .overlay { Circle().stroke(FrameMarkTheme.cinematicLine, lineWidth: 1) }
+                    .shadow(color: FrameMarkTheme.goldDeep.opacity(0.11), radius: 10, y: 5)
             }
             .buttonStyle(.plain)
             .accessibilityLabel("ComfyUI 连接设置")

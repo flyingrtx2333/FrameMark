@@ -35,6 +35,6 @@ final class AppearanceSettings: ObservableObject {
     private static let preferenceKey = "com.flyingrtx.framemark.appearance"
 
     init(defaults: UserDefaults = .standard) {
-        preference = AppearancePreference(rawValue: defaults.string(forKey: Self.preferenceKey) ?? "") ?? .system
+        preference = AppearancePreference(rawValue: defaults.string(forKey: Self.preferenceKey) ?? "") ?? .light
     }
 }
