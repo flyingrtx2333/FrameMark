@@ -1,3 +1,4 @@
+import AuthenticationServices
 import SwiftUI
 
 struct ComfySettingsView: View {
@@ -5,6 +6,7 @@ struct ComfySettingsView: View {
     @EnvironmentObject private var comfySettings: ComfyUISettings
     @EnvironmentObject private var appearance: AppearanceSettings
     @EnvironmentObject private var promptOptimizerSettings: PromptOptimizerSettings
+    @EnvironmentObject private var authSession: FrameMarkAuthSession
 
     @State private var testingServices = false
     @State private var serviceResult: String?
@@ -21,6 +23,47 @@ struct ComfySettingsView: View {
                 .ignoresSafeArea()
 
                 Form {
+                    Section("账号") {
+                        if let user = authSession.currentUser {
+                            HStack {
+                                VStack(alignment: .leading, spacing: 3) {
+                                    Text(user.displayName)
+                                        .font(.headline)
+                                    Text(authSession.quotaLabel)
+                                        .font(.footnote)
+                                        .foregroundStyle(.secondary)
+                                }
+                                Spacer()
+                                Button("退出") { authSession.signOut() }
+                                    .foregroundStyle(.red)
+                            }
+                        } else {
+                            Text(authSession.quotaLabel)
+                                .font(.footnote)
+                                .foregroundStyle(.secondary)
+                            SignInWithAppleButton(.signIn) { request in
+                                request.requestedScopes = [.fullName, .email]
+                            } onCompletion: { result in
+                                Task { await authSession.handleAppleSignIn(result) }
+                            }
+                            .signInWithAppleButtonStyle(.whiteOutline)
+                            .frame(height: 46)
+                        }
+
+                        if authSession.isWorking {
+                            HStack {
+                                ProgressView()
+                                Text("正在检查账号")
+                                    .foregroundStyle(.secondary)
+                            }
+                        }
+                        if let message = authSession.errorMessage {
+                            Text(message)
+                                .font(.footnote)
+                                .foregroundStyle(.red)
+                        }
+                    }
+
                     Section("外观") {
                         Picker("配色", selection: $appearance.preference) {
                             ForEach(AppearancePreference.allCases) { preference in

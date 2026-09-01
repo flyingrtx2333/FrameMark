@@ -1,7 +1,6 @@
 import SwiftUI
 
 struct RootView: View {
-    @EnvironmentObject private var comfySettings: ComfyUISettings
     @Environment(\.horizontalSizeClass) private var horizontalSizeClass
     @State private var showingSettings = false
     @State private var showingHistory = false
@@ -160,19 +159,6 @@ struct RootView: View {
                 BrandMark(inverted: true)
             }
             Spacer(minLength: 4)
-            HStack(spacing: 6) {
-                Circle()
-                    .fill(comfySettings.configuration == nil ? FrameMarkTheme.cinematicMuted : Color.green)
-                    .frame(width: 7, height: 7)
-                Text(comfySettings.configuration == nil ? "未连接" : "ComfyUI")
-                    .font(.caption.weight(.semibold))
-            }
-            .foregroundStyle(FrameMarkTheme.cinematicMuted)
-            .padding(.horizontal, 11)
-            .padding(.vertical, 9)
-            .background(FrameMarkTheme.cinematicSurface)
-            .clipShape(Capsule())
-            .overlay { Capsule().stroke(FrameMarkTheme.cinematicLine, lineWidth: 1) }
             Button { showingSettings = true } label: {
                 Image(systemName: "gearshape")
                     .font(.system(size: 16, weight: .medium))

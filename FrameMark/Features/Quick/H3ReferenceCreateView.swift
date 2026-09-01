@@ -15,6 +15,7 @@ struct H3ReferenceCreateView: View {
     @EnvironmentObject private var generationHistory: GenerationHistoryStore
     @EnvironmentObject private var projectStore: ProjectStore
     @EnvironmentObject private var workspaceDrafts: CreationWorkspaceStore
+    @EnvironmentObject private var authSession: FrameMarkAuthSession
     @Environment(\.scenePhase) private var scenePhase
     @State private var idea = ""
     @State private var optimizedPrompt = ""
@@ -56,7 +57,10 @@ struct H3ReferenceCreateView: View {
         .onChange(of: scenePhase) { _, phase in
             if phase == .active {
                 generationHistory.reload()
-                Task { await resumePendingGenerationIfNeeded() }
+                Task {
+                    await authSession.refreshQuota()
+                    await resumePendingGenerationIfNeeded()
+                }
             } else if phase == .background, PendingGenerationStore.load() != nil {
                 GenerationBackgroundMonitor.schedule()
             }
@@ -305,32 +309,40 @@ struct H3ReferenceCreateView: View {
     }
 
     private var generationButton: some View {
-        Button {
-            focusedField = nil
-            Task { await submit() }
-        } label: {
-            HStack(spacing: 8) {
-                if submitting { ProgressView().tint(FrameMarkTheme.primaryButtonText) }
-                Image(systemName: "sparkles")
-                Text(submitting ? "正在提交并等待生成" : "生成视频")
-                    .fontWeight(.bold)
-                Spacer()
-                Image(systemName: "arrow.right.circle.fill")
+        VStack(alignment: .leading, spacing: 8) {
+            Button {
+                focusedField = nil
+                Task { await submit() }
+            } label: {
+                HStack(spacing: 8) {
+                    if submitting { ProgressView().tint(FrameMarkTheme.primaryButtonText) }
+                    Image(systemName: "sparkles")
+                    Text(submitting ? "正在提交并等待生成" : "生成视频")
+                        .fontWeight(.bold)
+                    Spacer()
+                    Image(systemName: "arrow.right.circle.fill")
+                }
+                .foregroundStyle(canSubmit ? FrameMarkTheme.primaryButtonText : FrameMarkTheme.cinematicMuted)
+                .padding(.horizontal, 18)
+                .frame(maxWidth: .infinity, minHeight: 56)
+                .contentShape(Rectangle())
+                .background(canSubmit ? FrameMarkTheme.gold : FrameMarkTheme.cinematicRaised)
+                .clipShape(RoundedRectangle(cornerRadius: 19, style: .continuous))
+                .overlay {
+                    RoundedRectangle(cornerRadius: 19)
+                        .stroke(canSubmit ? .clear : FrameMarkTheme.cinematicLine, lineWidth: 1)
+                }
             }
-            .foregroundStyle(canSubmit ? FrameMarkTheme.primaryButtonText : FrameMarkTheme.cinematicMuted)
-            .padding(.horizontal, 18)
             .frame(maxWidth: .infinity, minHeight: 56)
-            .contentShape(Rectangle())
-            .background(canSubmit ? FrameMarkTheme.gold : FrameMarkTheme.cinematicRaised)
-            .clipShape(RoundedRectangle(cornerRadius: 19, style: .continuous))
-            .overlay {
-                RoundedRectangle(cornerRadius: 19)
-                    .stroke(canSubmit ? .clear : FrameMarkTheme.cinematicLine, lineWidth: 1)
-            }
+            .buttonStyle(.plain)
+            .disabled(!canSubmit || submitting)
+
+            Text(comfySettings.usesCustomServer ? "自定义服务不计入免费额度" : authSession.quotaLabel)
+                .font(.caption)
+                .foregroundStyle(FrameMarkTheme.cinematicMuted)
+                .padding(.horizontal, 4)
         }
-        .buttonStyle(.plain)
         .frame(maxWidth: .infinity)
-        .disabled(!canSubmit || submitting)
     }
 
     private func outputPanel(url: URL) -> some View {
@@ -351,6 +363,7 @@ struct H3ReferenceCreateView: View {
         comfySettings.configuration != nil
             && !referenceImages.isEmpty
             && !generationPrompt.isEmpty
+            && (comfySettings.usesCustomServer || (authSession.quota?.remaining ?? 0) > 0)
     }
 
     private var generationPrompt: String {
@@ -471,6 +484,7 @@ struct H3ReferenceCreateView: View {
                 seed: Int64.random(in: 0...Int64.max)
             )
             let id = try await client.queueH3Video(request, imageReferences: imageReferenceNames, audioReferences: [])
+            if configuration.usesGateway { await authSession.refreshQuota() }
             taskID = id
             let pending = PendingGeneration(
                 taskID: id,

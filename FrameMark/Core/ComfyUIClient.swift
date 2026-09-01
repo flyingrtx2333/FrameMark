@@ -92,6 +92,9 @@ struct ComfyUIClient: Sendable {
         request.timeoutInterval = 180
         if configuration.usesGateway {
             request.setValue(configuration.deviceID, forHTTPHeaderField: "X-FrameMark-Device-ID")
+            if let token = FrameMarkAuthTokenVault.accessToken {
+                request.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
+            }
         }
 
         let (temporaryURL, response) = try await URLSession.shared.download(for: request)
@@ -132,6 +135,9 @@ struct ComfyUIClient: Sendable {
         var request = URLRequest(url: url(path: path))
         if configuration.usesGateway {
             request.setValue(configuration.deviceID, forHTTPHeaderField: "X-FrameMark-Device-ID")
+            if let token = FrameMarkAuthTokenVault.accessToken {
+                request.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
+            }
         }
         return request
     }

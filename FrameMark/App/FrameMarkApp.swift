@@ -9,6 +9,7 @@ struct FrameMarkApp: App {
     @StateObject private var generationHistory = GenerationHistoryStore()
     @StateObject private var projectStore = ProjectStore()
     @StateObject private var workspaceDrafts = CreationWorkspaceStore()
+    @StateObject private var authSession = FrameMarkAuthSession()
 
     var body: some Scene {
         WindowGroup {
@@ -19,7 +20,9 @@ struct FrameMarkApp: App {
                 .environmentObject(generationHistory)
                 .environmentObject(projectStore)
                 .environmentObject(workspaceDrafts)
+                .environmentObject(authSession)
                 .preferredColorScheme(appearance.preferredColorScheme)
+                .task { await authSession.restore() }
         }
     }
 }
