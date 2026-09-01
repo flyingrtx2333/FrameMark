@@ -43,8 +43,10 @@ struct H3ReferenceCreateView: View {
                 unconfiguredCard
             } else {
                 workflowPanel
-                if let errorMessage { statusCard(icon: "exclamationmark.triangle.fill", title: "H3 工作流失败", detail: errorMessage, color: .red) }
-                if let stateMessage { statusCard(icon: outputURL == nil ? "arrow.triangle.2.circlepath" : "checkmark.circle.fill", title: outputURL == nil ? "H3 工作流" : "生成完成", detail: stateMessage, color: outputURL == nil ? FrameMarkTheme.gold : .green) }
+                if let errorMessage { statusCard(icon: "exclamationmark.triangle.fill", title: "生成失败", detail: errorMessage, color: .red) }
+                if let stateMessage, outputURL != nil {
+                    statusCard(icon: "checkmark.circle.fill", title: "生成完成", detail: stateMessage, color: .green)
+                }
                 if let outputURL { outputPanel(url: outputURL) }
             }
         }
@@ -93,7 +95,7 @@ struct H3ReferenceCreateView: View {
             Text("先连接你的 ComfyUI")
                 .font(.system(size: 28, weight: .bold, design: .serif))
                 .foregroundStyle(FrameMarkTheme.cinematicText)
-            Text("帧章只会向你填写的地址提交 MiniMax H3 工作流。点右上角齿轮，填写 IP 和端口后即可开始。")
+            Text("帧章会连接你填写的视频生成服务。点右上角齿轮，填写 IP 和端口后即可开始。")
                 .font(.subheadline)
                 .lineSpacing(4)
                 .foregroundStyle(FrameMarkTheme.cinematicMuted)
@@ -308,6 +310,20 @@ struct H3ReferenceCreateView: View {
         }
     }
 
+    private var generationButtonTitle: String {
+        guard submitting else { return "生成视频" }
+        if let progress = generationProgress {
+            if progress >= 1 { return "生成完成" }
+            if progress >= 0.95 { return "正在下载视频" }
+            let percentage = Int((min(0.95, max(0, progress)) * 100).rounded())
+            return "生成中 \(percentage)%"
+        }
+        if let stateMessage, stateMessage.hasPrefix("正在上传参考图") {
+            return stateMessage
+        }
+        return "正在提交任务"
+    }
+
     private var generationButton: some View {
         VStack(alignment: .leading, spacing: 8) {
             Button {
@@ -317,20 +333,22 @@ struct H3ReferenceCreateView: View {
                 HStack(spacing: 8) {
                     if submitting { ProgressView().tint(FrameMarkTheme.primaryButtonText) }
                     Image(systemName: "sparkles")
-                    Text(submitting ? "正在提交并等待生成" : "生成视频")
+                    Text(generationButtonTitle)
                         .fontWeight(.bold)
                     Spacer()
-                    Image(systemName: "arrow.right.circle.fill")
+                    if !submitting {
+                        Image(systemName: "arrow.right.circle.fill")
+                    }
                 }
-                .foregroundStyle(canSubmit ? FrameMarkTheme.primaryButtonText : FrameMarkTheme.cinematicMuted)
+                .foregroundStyle(canSubmit || submitting ? FrameMarkTheme.primaryButtonText : FrameMarkTheme.cinematicMuted)
                 .padding(.horizontal, 18)
                 .frame(maxWidth: .infinity, minHeight: 56)
                 .contentShape(Rectangle())
-                .background(canSubmit ? FrameMarkTheme.gold : FrameMarkTheme.cinematicRaised)
+                .background(canSubmit || submitting ? FrameMarkTheme.gold : FrameMarkTheme.cinematicRaised)
                 .clipShape(RoundedRectangle(cornerRadius: 19, style: .continuous))
                 .overlay {
                     RoundedRectangle(cornerRadius: 19)
-                        .stroke(canSubmit ? .clear : FrameMarkTheme.cinematicLine, lineWidth: 1)
+                        .stroke(canSubmit || submitting ? .clear : FrameMarkTheme.cinematicLine, lineWidth: 1)
                 }
             }
             .frame(maxWidth: .infinity, minHeight: 56)
