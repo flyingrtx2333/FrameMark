@@ -79,7 +79,7 @@ private struct GenerationHistoryMasonryGrid: View {
         var rightHeight: CGFloat = 0
 
         for record in records {
-            let estimatedHeight = itemWidth / record.previewAspectRatio + 82
+            let estimatedHeight = itemWidth / record.previewAspectRatio
             if leftHeight <= rightHeight {
                 left.append(record)
                 leftHeight += estimatedHeight
@@ -100,50 +100,36 @@ private struct GenerationHistoryTile: View {
         NavigationLink {
             GenerationHistoryDetailView(record: record)
         } label: {
-            VStack(alignment: .leading, spacing: 9) {
-                ZStack(alignment: .bottomLeading) {
-                    VideoPreviewImage(url: record.playbackURL)
-                        .aspectRatio(record.previewAspectRatio, contentMode: .fit)
-                        .frame(maxWidth: .infinity)
+            ZStack {
+                VideoPreviewImage(url: record.playbackURL)
+                    .aspectRatio(record.previewAspectRatio, contentMode: .fit)
+                    .frame(maxWidth: .infinity)
 
-                    LinearGradient(
-                        colors: [.clear, .black.opacity(0.62)],
-                        startPoint: .center,
-                        endPoint: .bottom
-                    )
+                LinearGradient(
+                    colors: [.clear, .black.opacity(0.64)],
+                    startPoint: .center,
+                    endPoint: .bottom
+                )
 
-                    HStack {
-                        Text("\(record.durationSeconds) 秒")
-                            .font(.caption2.weight(.bold))
-                        Spacer()
-                        Image(systemName: "play.fill")
-                            .font(.caption.weight(.bold))
-                    }
+                Image(systemName: "play.fill")
+                    .font(.system(size: 16, weight: .bold))
                     .foregroundStyle(.white)
-                    .padding(9)
-                }
-                .clipShape(RoundedRectangle(cornerRadius: 15, style: .continuous))
+                    .frame(width: 44, height: 44)
+                    .background(.black.opacity(0.48))
+                    .clipShape(Circle())
 
-                Text(record.prompt)
-                    .font(.caption.weight(.medium))
-                    .foregroundStyle(FrameMarkTheme.cinematicText)
-                    .lineLimit(2)
-                    .multilineTextAlignment(.leading)
-                    .padding(.horizontal, 10)
-
-                HStack(spacing: 5) {
-                    Text(record.createdAt.formatted(date: .abbreviated, time: .omitted))
-                    Text("·")
-                    Text(record.aspectRatio)
-                    Spacer(minLength: 0)
-                    Image(systemName: record.hasCachedVideo ? "internaldrive.fill" : "network")
+                VStack {
+                    Spacer()
+                    HStack(alignment: .bottom) {
+                        Text("\(record.durationSeconds) 秒")
+                        Spacer(minLength: 6)
+                        Text(record.createdAt.formatted(date: .numeric, time: .omitted))
+                    }
+                    .font(.caption2.weight(.bold))
+                    .foregroundStyle(.white)
+                    .padding(10)
                 }
-                .font(.caption2.weight(.medium))
-                .foregroundStyle(FrameMarkTheme.cinematicMuted)
-                .padding(.horizontal, 10)
-                .padding(.bottom, 10)
             }
-            .background(FrameMarkTheme.cinematicRaised)
             .clipShape(RoundedRectangle(cornerRadius: 18, style: .continuous))
             .overlay {
                 RoundedRectangle(cornerRadius: 18, style: .continuous)
