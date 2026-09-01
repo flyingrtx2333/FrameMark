@@ -7,6 +7,7 @@ struct ComfySettingsView: View {
     @EnvironmentObject private var appearance: AppearanceSettings
     @EnvironmentObject private var promptOptimizerSettings: PromptOptimizerSettings
     @EnvironmentObject private var authSession: FrameMarkAuthSession
+    @EnvironmentObject private var languageSettings: LanguageSettings
 
     @State private var testingServices = false
     @State private var serviceResult: String?
@@ -22,8 +23,9 @@ struct ComfySettingsView: View {
                 )
                 .ignoresSafeArea()
 
-                Form {
-                    Section("账号") {
+                ScrollView {
+                    VStack(alignment: .leading, spacing: 28) {
+                        settingsSection("账号") {
                         if let user = authSession.currentUser {
                             HStack {
                                 VStack(alignment: .leading, spacing: 3) {
@@ -62,24 +64,35 @@ struct ComfySettingsView: View {
                                 .font(.footnote)
                                 .foregroundStyle(.red)
                         }
-                    }
+                        }
 
-                    Section("外观") {
+                        settingsSection("外观") {
                         Picker("配色", selection: $appearance.preference) {
                             ForEach(AppearancePreference.allCases) { preference in
                                 Text(preference.title).tag(preference)
                             }
                         }
                         .pickerStyle(.segmented)
-                    }
+                        }
 
-                    Section("服务") {
+                        settingsSection("语言") {
+                        Picker("语言", selection: $languageSettings.language) {
+                            ForEach(AppLanguage.allCases) { language in
+                                Text(language.title).tag(language)
+                            }
+                        }
+                        .pickerStyle(.menu)
+                        }
+
+                        settingsSection("服务") {
                         serviceRow("提示词优化", systemImage: "sparkles", value: "内置")
+                        Divider().overlay(FrameMarkTheme.cinematicLine)
                         serviceRow(
                             "视频生成",
                             systemImage: "video.fill",
                             value: comfySettings.usesCustomServer ? "自定义" : "内置"
                         )
+                        Divider().overlay(FrameMarkTheme.cinematicLine)
 
                         Button {
                             Task { await testServices() }
@@ -107,21 +120,22 @@ struct ComfySettingsView: View {
                                 .foregroundStyle(.red)
                                 .font(.footnote)
                         }
-                    }
+                        }
 
-                    Section("高级设置") {
+                        settingsSection("高级设置") {
                         Toggle("自定义 ComfyUI", isOn: $comfySettings.usesCustomServer)
                         if comfySettings.usesCustomServer {
+                            Divider().overlay(FrameMarkTheme.cinematicLine)
                             TextField("http://主机名:55578", text: $comfySettings.customServerURL)
                                 .textInputAutocapitalization(.never)
                                 .autocorrectionDisabled()
                                 .keyboardType(.URL)
                         }
+                        }
                     }
+                    .padding(.horizontal, 20)
+                    .padding(.vertical, 22)
                 }
-                .scrollContentBackground(.hidden)
-                .listStyle(.plain)
-                .listRowBackground(Color.clear)
             }
             .navigationTitle("设置")
             .navigationBarTitleDisplayMode(.inline)
@@ -135,6 +149,19 @@ struct ComfySettingsView: View {
         // A sheet has its own presentation environment, so it must observe the
         // preference directly instead of relying on the presenting view.
         .preferredColorScheme(appearance.preferredColorScheme)
+    }
+
+    private func settingsSection<Content: View>(
+        _ title: LocalizedStringKey,
+        @ViewBuilder content: () -> Content
+    ) -> some View {
+        VStack(alignment: .leading, spacing: 13) {
+            Text(title)
+                .font(.caption.weight(.bold))
+                .foregroundStyle(FrameMarkTheme.cinematicMuted)
+                .textCase(.uppercase)
+            content()
+        }
     }
 
     private func serviceRow(_ title: String, systemImage: String, value: String) -> some View {

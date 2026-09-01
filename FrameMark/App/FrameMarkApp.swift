@@ -10,6 +10,7 @@ struct FrameMarkApp: App {
     @StateObject private var projectStore = ProjectStore()
     @StateObject private var workspaceDrafts = CreationWorkspaceStore()
     @StateObject private var authSession = FrameMarkAuthSession()
+    @StateObject private var languageSettings = LanguageSettings()
 
     var body: some Scene {
         WindowGroup {
@@ -21,6 +22,8 @@ struct FrameMarkApp: App {
                 .environmentObject(projectStore)
                 .environmentObject(workspaceDrafts)
                 .environmentObject(authSession)
+                .environmentObject(languageSettings)
+                .environment(\.locale, languageSettings.language.locale)
                 .preferredColorScheme(appearance.preferredColorScheme)
                 .task { await authSession.restore() }
         }

@@ -28,6 +28,8 @@ struct RestoredCreationWorkspace {
 
 @MainActor
 final class CreationWorkspaceStore: ObservableObject {
+    private var nextSaveRevision = 0
+
     func load(projectID: UUID?) -> RestoredCreationWorkspace? {
         let directory = workspaceDirectory(for: projectID)
         let manifestURL = directory.appendingPathComponent("workspace.json")
@@ -77,11 +79,62 @@ final class CreationWorkspaceStore: ObservableObject {
         useLightningLoRA: Bool,
         showingPromptDetails: Bool
     ) {
-        let directory = workspaceDirectory(for: projectID)
+        nextSaveRevision &+= 1
+        let snapshot = WorkspaceSnapshot(
+            projectID: projectID,
+            projectIdentifier: projectID?.uuidString ?? "default",
+            revision: nextSaveRevision,
+            idea: idea,
+            optimizedPrompt: optimizedPrompt,
+            images: images.map { WorkspaceSnapshotImage(id: $0.id, data: $0.data) },
+            audios: audios.map {
+                WorkspaceSnapshotAudio(
+                    id: $0.id,
+                    data: $0.data,
+                    fileName: $0.fileName,
+                    fileExtension: $0.fileExtension,
+                    contentType: $0.contentType
+                )
+            },
+            durationSeconds: durationSeconds,
+            aspectRatio: aspectRatio,
+            megapixels: megapixels,
+            referenceMode: referenceMode,
+            useLightningLoRA: useLightningLoRA,
+            showingPromptDetails: showingPromptDetails
+        )
+
+        Task.detached(priority: .utility) {
+            await WorkspacePersistence.shared.save(snapshot)
+        }
+    }
+
+    nonisolated fileprivate static func workspaceDirectory(for projectID: UUID?) -> URL {
+        let applicationSupport = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
+        let identifier = projectID?.uuidString ?? "default"
+        return applicationSupport
+            .appendingPathComponent("FrameMark", isDirectory: true)
+            .appendingPathComponent("Workspace Drafts", isDirectory: true)
+            .appendingPathComponent(identifier, isDirectory: true)
+    }
+
+    private func workspaceDirectory(for projectID: UUID?) -> URL {
+        Self.workspaceDirectory(for: projectID)
+    }
+
+    private let decoder = JSONDecoder()
+}
+
+private actor WorkspacePersistence {
+    static let shared = WorkspacePersistence()
+
+    func save(_ snapshot: WorkspaceSnapshot) {
+        guard snapshot.revision > savedRevisions[snapshot.projectIdentifier, default: -1] else { return }
+        let directory = CreationWorkspaceStore.workspaceDirectory(for: snapshot.projectID)
         do {
             try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
 
-            let imageFiles = try images.map { image -> WorkspaceImageFile in
+            let imageFiles = try snapshot.images.map { image -> WorkspaceImageFile in
                 let fileName = "image-\(image.id.uuidString).jpg"
                 let url = directory.appendingPathComponent(fileName)
                 if !FileManager.default.fileExists(atPath: url.path) {
@@ -89,7 +142,7 @@ final class CreationWorkspaceStore: ObservableObject {
                 }
                 return WorkspaceImageFile(id: image.id, fileName: fileName)
             }
-            let audioFiles = try audios.map { audio -> WorkspaceAudioFile in
+            let audioFiles = try snapshot.audios.map { audio -> WorkspaceAudioFile in
                 let safeExtension = audio.fileExtension.isEmpty ? "m4a" : audio.fileExtension
                 let fileName = "audio-\(audio.id.uuidString).\(safeExtension)"
                 let url = directory.appendingPathComponent(fileName)
@@ -106,32 +159,24 @@ final class CreationWorkspaceStore: ObservableObject {
             }
 
             let manifest = WorkspaceManifest(
-                idea: idea,
-                optimizedPrompt: optimizedPrompt,
+                idea: snapshot.idea,
+                optimizedPrompt: snapshot.optimizedPrompt,
                 images: imageFiles,
                 audios: audioFiles,
-                durationSeconds: durationSeconds,
-                aspectRatio: aspectRatio,
-                megapixels: megapixels,
-                referenceMode: referenceMode,
-                useLightningLoRA: useLightningLoRA,
-                showingPromptDetails: showingPromptDetails
+                durationSeconds: snapshot.durationSeconds,
+                aspectRatio: snapshot.aspectRatio,
+                megapixels: snapshot.megapixels,
+                referenceMode: snapshot.referenceMode,
+                useLightningLoRA: snapshot.useLightningLoRA,
+                showingPromptDetails: snapshot.showingPromptDetails
             )
             let manifestData = try encoder.encode(manifest)
             try manifestData.write(to: directory.appendingPathComponent("workspace.json"), options: .atomic)
             removeOrphanedAssets(in: directory, keeping: Set(imageFiles.map(\.fileName) + audioFiles.map(\.fileName) + ["workspace.json"]))
+            savedRevisions[snapshot.projectIdentifier] = snapshot.revision
         } catch {
-            assertionFailure("无法保存创作草稿：\(error.localizedDescription)")
+            NSLog("无法保存创作草稿：\(error.localizedDescription)")
         }
-    }
-
-    private func workspaceDirectory(for projectID: UUID?) -> URL {
-        let applicationSupport = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
-        let identifier = projectID?.uuidString ?? "default"
-        return applicationSupport
-            .appendingPathComponent("FrameMark", isDirectory: true)
-            .appendingPathComponent("Workspace Drafts", isDirectory: true)
-            .appendingPathComponent(identifier, isDirectory: true)
     }
 
     private func removeOrphanedAssets(in directory: URL, keeping fileNames: Set<String>) {
@@ -146,8 +191,37 @@ final class CreationWorkspaceStore: ObservableObject {
         encoder.outputFormatting = [.sortedKeys]
         return encoder
     }()
+    private var savedRevisions: [String: Int] = [:]
 
-    private let decoder = JSONDecoder()
+}
+
+private struct WorkspaceSnapshot: Sendable {
+    let projectID: UUID?
+    let projectIdentifier: String
+    let revision: Int
+    let idea: String
+    let optimizedPrompt: String
+    let images: [WorkspaceSnapshotImage]
+    let audios: [WorkspaceSnapshotAudio]
+    let durationSeconds: Int
+    let aspectRatio: String
+    let megapixels: Double
+    let referenceMode: String
+    let useLightningLoRA: Bool
+    let showingPromptDetails: Bool
+}
+
+private struct WorkspaceSnapshotImage: Sendable {
+    let id: UUID
+    let data: Data
+}
+
+private struct WorkspaceSnapshotAudio: Sendable {
+    let id: UUID
+    let data: Data
+    let fileName: String
+    let fileExtension: String
+    let contentType: String
 }
 
 private struct WorkspaceManifest: Codable {

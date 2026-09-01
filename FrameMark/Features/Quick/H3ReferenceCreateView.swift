@@ -36,6 +36,7 @@ struct H3ReferenceCreateView: View {
     @State private var showingPromptDetails = false
     @State private var optimizingPrompt = false
     @State private var isRestoringWorkspace = false
+    @State private var workspaceSaveTask: Task<Void, Never>?
 
     var body: some View {
         VStack(spacing: 16) {
@@ -63,21 +64,24 @@ struct H3ReferenceCreateView: View {
                     await authSession.refreshQuota()
                     await resumePendingGenerationIfNeeded()
                 }
-            } else if phase == .background, PendingGenerationStore.load() != nil {
-                GenerationBackgroundMonitor.schedule()
+            } else if phase == .background {
+                saveWorkspaceDraftImmediately()
+                if PendingGenerationStore.load() != nil {
+                    GenerationBackgroundMonitor.schedule()
+                }
             }
         }
         .onChange(of: projectStore.selectedProjectID) { _, _ in restoreWorkspaceDraft() }
-        .onChange(of: idea) { _, _ in saveWorkspaceDraft() }
-        .onChange(of: optimizedPrompt) { _, _ in saveWorkspaceDraft() }
-        .onChange(of: referenceImages.map(\.id)) { _, _ in saveWorkspaceDraft() }
+        .onChange(of: idea) { _, _ in scheduleWorkspaceDraftSave() }
+        .onChange(of: optimizedPrompt) { _, _ in scheduleWorkspaceDraftSave() }
+        .onChange(of: referenceImages.map(\.id)) { _, _ in saveWorkspaceDraftImmediately() }
 
-        .onChange(of: durationSeconds) { _, _ in saveWorkspaceDraft() }
-        .onChange(of: aspectRatio) { _, _ in saveWorkspaceDraft() }
-        .onChange(of: megapixels) { _, _ in saveWorkspaceDraft() }
-        .onChange(of: referenceMode) { _, _ in saveWorkspaceDraft() }
-        .onChange(of: useLightningLoRA) { _, _ in saveWorkspaceDraft() }
-        .onChange(of: showingPromptDetails) { _, _ in saveWorkspaceDraft() }
+        .onChange(of: durationSeconds) { _, _ in scheduleWorkspaceDraftSave() }
+        .onChange(of: aspectRatio) { _, _ in scheduleWorkspaceDraftSave() }
+        .onChange(of: megapixels) { _, _ in scheduleWorkspaceDraftSave() }
+        .onChange(of: referenceMode) { _, _ in scheduleWorkspaceDraftSave() }
+        .onChange(of: useLightningLoRA) { _, _ in scheduleWorkspaceDraftSave() }
+        .onChange(of: showingPromptDetails) { _, _ in scheduleWorkspaceDraftSave() }
 
         .toolbar {
             ToolbarItemGroup(placement: .keyboard) {
@@ -454,6 +458,22 @@ struct H3ReferenceCreateView: View {
         referenceMode = draft.referenceMode
         useLightningLoRA = draft.useLightningLoRA
         showingPromptDetails = draft.showingPromptDetails && !draft.optimizedPrompt.isEmpty
+    }
+
+    private func scheduleWorkspaceDraftSave() {
+        guard !isRestoringWorkspace else { return }
+        workspaceSaveTask?.cancel()
+        workspaceSaveTask = Task {
+            try? await Task.sleep(for: .milliseconds(650))
+            guard !Task.isCancelled else { return }
+            saveWorkspaceDraft()
+        }
+    }
+
+    private func saveWorkspaceDraftImmediately() {
+        workspaceSaveTask?.cancel()
+        workspaceSaveTask = nil
+        saveWorkspaceDraft()
     }
 
     private func saveWorkspaceDraft() {
