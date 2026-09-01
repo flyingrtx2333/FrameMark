@@ -81,7 +81,7 @@ enum GenerationLiveActivityManager {
     }
 
     static func complete(taskID: String) async {
-        await end(taskID: taskID, phase: .completed, status: "视频已保存到生成历史", dismissImmediately: false)
+        await end(taskID: taskID, phase: .completed, status: "视频已保存到资产库", dismissImmediately: false)
     }
 
     static func fail(taskID: String, message: String) async {

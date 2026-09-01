@@ -3,7 +3,8 @@ import SwiftUI
 struct RootView: View {
     @Environment(\.horizontalSizeClass) private var horizontalSizeClass
     @State private var showingSettings = false
-    @State private var showingHistory = false
+    @State private var showingLibrary = false
+    @State private var initialLibrarySection: GenerationLibrarySection = .records
     @State private var columnVisibility: NavigationSplitViewVisibility = .all
     @State private var showingProjectDrawer = false
 
@@ -19,14 +20,15 @@ struct RootView: View {
         .sheet(isPresented: $showingSettings) {
             ComfySettingsView()
         }
-        .sheet(isPresented: $showingHistory) {
-            GenerationHistoryView()
+        .sheet(isPresented: $showingLibrary) {
+            GenerationLibraryView(initialSection: initialLibrarySection)
+                .id(initialLibrarySection)
         }
     }
 
     private var regularLayout: some View {
         NavigationSplitView(columnVisibility: $columnVisibility) {
-            ProjectSidebarView(onShowHistory: { showingHistory = true })
+            ProjectSidebarView(onShowLibrary: openLibrary)
         } detail: {
             NavigationStack {
                 creationWorkspace
@@ -78,7 +80,7 @@ struct RootView: View {
 
                 ProjectSidebarView(
                     onProjectSelected: closeProjectDrawer,
-                    onShowHistory: openHistoryFromDrawer,
+                    onShowLibrary: openLibraryFromDrawer,
                     onClose: closeProjectDrawer,
                     showsNavigationToolbar: false
                 )
@@ -126,9 +128,14 @@ struct RootView: View {
         }
     }
 
-    private func openHistoryFromDrawer() {
+    private func openLibrary(_ section: GenerationLibrarySection) {
+        initialLibrarySection = section
+        showingLibrary = true
+    }
+
+    private func openLibraryFromDrawer(_ section: GenerationLibrarySection) {
         closeProjectDrawer()
-        showingHistory = true
+        openLibrary(section)
     }
 
     private var header: some View {
@@ -155,7 +162,7 @@ struct RootView: View {
                         .shadow(color: FrameMarkTheme.goldDeep.opacity(0.11), radius: 10, y: 5)
                 }
                 .buttonStyle(.plain)
-                .accessibilityLabel("打开项目与历史")
+                .accessibilityLabel("打开项目与资料")
             }
             if horizontalSizeClass != .compact {
                 BrandMark(inverted: true)

@@ -3,15 +3,11 @@ import SwiftUI
 
 struct ComfySettingsView: View {
     @Environment(\.dismiss) private var dismiss
-    @EnvironmentObject private var comfySettings: ComfyUISettings
     @EnvironmentObject private var appearance: AppearanceSettings
-    @EnvironmentObject private var promptOptimizerSettings: PromptOptimizerSettings
     @EnvironmentObject private var authSession: FrameMarkAuthSession
     @EnvironmentObject private var languageSettings: LanguageSettings
 
-    @State private var testingServices = false
-    @State private var serviceResult: String?
-    @State private var serviceError: String?
+    @State private var refreshingQuota = false
 
     var body: some View {
         NavigationStack {
@@ -31,18 +27,12 @@ struct ComfySettingsView: View {
                                 VStack(alignment: .leading, spacing: 3) {
                                     Text(user.displayName)
                                         .font(.headline)
-                                    Text(authSession.quotaLabel)
-                                        .font(.footnote)
-                                        .foregroundStyle(.secondary)
                                 }
                                 Spacer()
                                 Button("退出") { authSession.signOut() }
                                     .foregroundStyle(.red)
                             }
                         } else {
-                            Text(authSession.quotaLabel)
-                                .font(.footnote)
-                                .foregroundStyle(.secondary)
                             SignInWithAppleButton(.signIn) { request in
                                 request.requestedScopes = [.fullName, .email]
                             } onCompletion: { result in
@@ -66,6 +56,10 @@ struct ComfySettingsView: View {
                         }
                         }
 
+                        settingsSection("生成额度") {
+                            quotaCard
+                        }
+
                         settingsSection("外观") {
                         Picker("配色", selection: $appearance.preference) {
                             ForEach(AppearancePreference.allCases) { preference in
@@ -84,54 +78,6 @@ struct ComfySettingsView: View {
                         .pickerStyle(.menu)
                         }
 
-                        settingsSection("服务") {
-                        serviceRow("提示词优化", systemImage: "sparkles", value: "内置")
-                        Divider().overlay(FrameMarkTheme.cinematicLine)
-                        serviceRow(
-                            "视频生成",
-                            systemImage: "video.fill",
-                            value: comfySettings.usesCustomServer ? "自定义" : "内置"
-                        )
-                        Divider().overlay(FrameMarkTheme.cinematicLine)
-
-                        Button {
-                            Task { await testServices() }
-                        } label: {
-                            HStack {
-                                Text("检查服务")
-                                Spacer()
-                                if testingServices {
-                                    ProgressView()
-                                }
-                            }
-                        }
-                        .disabled(
-                            testingServices
-                                || promptOptimizerSettings.configuration == nil
-                                || comfySettings.configuration == nil
-                        )
-
-                        if let serviceResult {
-                            Label(serviceResult, systemImage: "checkmark.circle.fill")
-                                .foregroundStyle(.green)
-                        }
-                        if let serviceError {
-                            Text(serviceError)
-                                .foregroundStyle(.red)
-                                .font(.footnote)
-                        }
-                        }
-
-                        settingsSection("高级设置") {
-                        Toggle("自定义 ComfyUI", isOn: $comfySettings.usesCustomServer)
-                        if comfySettings.usesCustomServer {
-                            Divider().overlay(FrameMarkTheme.cinematicLine)
-                            TextField("http://主机名:55578", text: $comfySettings.customServerURL)
-                                .textInputAutocapitalization(.never)
-                                .autocorrectionDisabled()
-                                .keyboardType(.URL)
-                        }
-                        }
                     }
                     .padding(.horizontal, 20)
                     .padding(.vertical, 22)
@@ -151,6 +97,60 @@ struct ComfySettingsView: View {
         .preferredColorScheme(appearance.preferredColorScheme)
     }
 
+    private var quotaCard: some View {
+        HStack(spacing: 13) {
+            Image(systemName: quotaSystemImage)
+                .font(.system(size: 18, weight: .semibold))
+                .foregroundStyle(FrameMarkTheme.gold)
+                .frame(width: 42, height: 42)
+                .background(FrameMarkTheme.gold.opacity(0.12))
+                .clipShape(RoundedRectangle(cornerRadius: 13, style: .continuous))
+
+            VStack(alignment: .leading, spacing: 3) {
+                Text("视频生成")
+                    .font(.subheadline.weight(.semibold))
+                    .foregroundStyle(FrameMarkTheme.cinematicText)
+                Text(authSession.quotaLabel)
+                    .font(.footnote)
+                    .foregroundStyle(FrameMarkTheme.cinematicMuted)
+            }
+
+            Spacer(minLength: 8)
+
+            Button {
+                Task { await refreshQuota() }
+            } label: {
+                if refreshingQuota {
+                    ProgressView()
+                        .controlSize(.small)
+                        .tint(FrameMarkTheme.gold)
+                        .frame(width: 34, height: 34)
+                } else {
+                    Image(systemName: "arrow.clockwise")
+                        .font(.system(size: 14, weight: .semibold))
+                        .foregroundStyle(FrameMarkTheme.gold)
+                        .frame(width: 34, height: 34)
+                }
+            }
+            .buttonStyle(.plain)
+            .disabled(refreshingQuota)
+            .accessibilityLabel("刷新生成额度")
+        }
+        .cinematicPanel()
+    }
+
+    private var quotaSystemImage: String {
+        guard let quota = authSession.quota else { return "hourglass" }
+        return quota.unlimited || quota.remaining > 0 ? "sparkles" : "nosign"
+    }
+
+    private func refreshQuota() async {
+        guard !refreshingQuota else { return }
+        refreshingQuota = true
+        await authSession.refreshQuota()
+        refreshingQuota = false
+    }
+
     private func settingsSection<Content: View>(
         _ title: LocalizedStringKey,
         @ViewBuilder content: () -> Content
@@ -164,36 +164,4 @@ struct ComfySettingsView: View {
         }
     }
 
-    private func serviceRow(_ title: String, systemImage: String, value: String) -> some View {
-        HStack {
-            Label(title, systemImage: systemImage)
-            Spacer()
-            Text(value)
-                .foregroundStyle(.secondary)
-        }
-    }
-
-    private func testServices() async {
-        guard let optimizerConfiguration = promptOptimizerSettings.configuration else { return }
-        guard let comfyConfiguration = comfySettings.configuration else { return }
-
-        testingServices = true
-        serviceResult = nil
-        serviceError = nil
-        defer { testingServices = false }
-
-        do {
-            try await PromptOptimizerClient(configuration: optimizerConfiguration).healthCheck()
-        } catch {
-            serviceError = "提示词优化：\(error.localizedDescription)"
-            return
-        }
-
-        do {
-            try await ComfyUIClient(configuration: comfyConfiguration).healthCheck()
-            serviceResult = "服务正常"
-        } catch {
-            serviceError = "视频生成：\(error.localizedDescription)"
-        }
-    }
 }

@@ -130,12 +130,8 @@ struct H3ReferenceCreateView: View {
                 onSelectionChange: { selectedHistoryRecordID = $0 }
             )
             .equatable()
-            if comfySettings.configuration == nil {
-                unconfiguredCard
-            } else {
-                workflowPanel
-                if let errorMessage { statusCard(icon: "exclamationmark.triangle.fill", title: errorTitle, detail: errorMessage, color: .red) }
-            }
+            workflowPanel
+            if let errorMessage { statusCard(icon: "exclamationmark.triangle.fill", title: errorTitle, detail: errorMessage, color: .red) }
         }
     }
 
@@ -152,7 +148,7 @@ struct H3ReferenceCreateView: View {
         Button("相册", systemImage: "photo.on.rectangle") {
             showingPhotoLibrary = true
         }
-        Button("从历史记录中选择", systemImage: "clock.arrow.circlepath") {
+        Button("从资产库中选择", systemImage: "square.grid.2x2") {
             showingHistoryFramePicker = true
         }
         Button("取消", role: .cancel) {}
@@ -176,27 +172,6 @@ struct H3ReferenceCreateView: View {
                 GenerationBackgroundMonitor.schedule()
             }
         }
-    }
-
-    private var unconfiguredCard: some View {
-        VStack(alignment: .leading, spacing: 18) {
-            Image(systemName: "link.badge.plus")
-                .font(.system(size: 28, weight: .medium))
-                .foregroundStyle(FrameMarkTheme.gold)
-            Text("先连接你的 ComfyUI")
-                .font(.system(size: 28, weight: .bold, design: .serif))
-                .foregroundStyle(FrameMarkTheme.cinematicText)
-            Text("帧章会连接你填写的视频生成服务。点右上角齿轮，填写 IP 和端口后即可开始。")
-                .font(.subheadline)
-                .lineSpacing(4)
-                .foregroundStyle(FrameMarkTheme.cinematicMuted)
-        }
-        .frame(maxWidth: .infinity, minHeight: 240, alignment: .bottomLeading)
-        .padding(24)
-        .background(vipSurfaceGradient)
-        .clipShape(RoundedRectangle(cornerRadius: 28, style: .continuous))
-        .overlay { RoundedRectangle(cornerRadius: 28, style: .continuous).stroke(FrameMarkTheme.cinematicLine.opacity(0.9), lineWidth: 1) }
-        .shadow(color: FrameMarkTheme.goldDeep.opacity(0.09), radius: 18, y: 9)
     }
 
     private var workflowPanel: some View {
@@ -271,7 +246,7 @@ struct H3ReferenceCreateView: View {
             }
             ZStack(alignment: .topLeading) {
                 TextEditor(text: $idea)
-                    .frame(height: 156).scrollContentBackground(.hidden)
+                    .frame(height: 210).scrollContentBackground(.hidden)
                     .font(.body)
                     .foregroundStyle(FrameMarkTheme.cinematicText).tint(FrameMarkTheme.gold)
                     .focused($focusedField, equals: .idea)
@@ -420,7 +395,7 @@ struct H3ReferenceCreateView: View {
     }
 
     private var generationButton: some View {
-        VStack(alignment: .leading, spacing: 8) {
+        VStack(alignment: .leading, spacing: 0) {
             Button {
                 focusedField = nil
                 Task { await submit() }
@@ -435,7 +410,7 @@ struct H3ReferenceCreateView: View {
                         Spacer()
                     }
                 }
-                .foregroundStyle(canSubmit || submitting ? FrameMarkTheme.primaryButtonText : FrameMarkTheme.goldDeep.opacity(0.62))
+                .foregroundStyle(canSubmit || submitting ? FrameMarkTheme.primaryButtonText : FrameMarkTheme.cinematicMuted.opacity(0.72))
                 .padding(.horizontal, 18)
                 .frame(maxWidth: .infinity, minHeight: 56)
                 .contentShape(Rectangle())
@@ -457,10 +432,6 @@ struct H3ReferenceCreateView: View {
             .buttonStyle(.plain)
             .disabled(!canSubmit || submitting)
 
-            Text(comfySettings.usesCustomServer ? "自定义服务不计入免费额度" : authSession.quotaLabel)
-                .font(.caption)
-                .foregroundStyle(FrameMarkTheme.cinematicMuted)
-                .padding(.horizontal, 4)
         }
         .frame(maxWidth: .infinity)
     }
@@ -495,9 +466,8 @@ struct H3ReferenceCreateView: View {
     }
 
     private var canSubmit: Bool {
-        comfySettings.configuration != nil
-            && !generationPrompt.isEmpty
-            && (comfySettings.usesCustomServer || authSession.quota?.unlimited == true || (authSession.quota?.remaining ?? 0) > 0)
+        !generationPrompt.isEmpty
+            && (authSession.quota?.unlimited == true || (authSession.quota?.remaining ?? 0) > 0)
     }
 
     private var generationPrompt: String {
@@ -508,11 +478,7 @@ struct H3ReferenceCreateView: View {
         let originalIdea = idea
         let trimmedIdea = idea.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmedIdea.isEmpty else { return }
-        guard let configuration = promptOptimizerSettings.configuration else {
-            errorTitle = "AI 优化不可用"
-            errorMessage = "请先在设置中填写 AI 优化服务地址"
-            return
-        }
+        let configuration = promptOptimizerSettings.configuration
         optimizingPrompt = true
         defer { optimizingPrompt = false }
         do {
@@ -666,7 +632,7 @@ struct H3ReferenceCreateView: View {
 
 
     private func submit() async {
-        guard let configuration = comfySettings.configuration else { return }
+        let configuration = comfySettings.configuration
         let prompt = generationPrompt
         guard !prompt.isEmpty else { return }
         submitting = true; errorMessage = nil; outputURL = nil; taskID = nil; generationProgress = nil
@@ -862,7 +828,7 @@ struct H3ReferenceCreateView: View {
     private var generationButtonGradient: LinearGradient {
         if canSubmit || submitting { return vipGoldGradient }
         return LinearGradient(
-            colors: [FrameMarkTheme.champagneLight, FrameMarkTheme.gold.opacity(0.8), FrameMarkTheme.champagneLight.opacity(0.92)],
+            colors: [FrameMarkTheme.cinematicRaised, FrameMarkTheme.cinematicMuted.opacity(0.28)],
             startPoint: .leading,
             endPoint: .trailing
         )

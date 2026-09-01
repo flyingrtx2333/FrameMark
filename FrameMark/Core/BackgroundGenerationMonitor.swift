@@ -76,7 +76,7 @@ enum GenerationNotifications {
     static func notifyCompleted() async {
         let content = UNMutableNotificationContent()
         content.title = "视频生成完成"
-        content.body = "视频已保存到帧章生成历史。"
+        content.body = "视频已保存到帧章资产库。"
         content.sound = .default
         let request = UNNotificationRequest(
             identifier: "framemark-generation-completed-\(UUID().uuidString)",

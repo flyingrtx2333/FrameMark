@@ -28,6 +28,9 @@ struct GenerationHistoryRecord: Identifiable, Codable, Hashable, Sendable {
 @MainActor
 final class GenerationHistoryStore: ObservableObject {
     @Published private(set) var records: [GenerationHistoryRecord] = []
+    @Published private(set) var favoriteRecordIDs: Set<UUID> = []
+
+    private let favoriteRecordIDsKey = "framemark.favoriteGenerationRecordIDs"
 
     private static let decoder: JSONDecoder = {
         let decoder = JSONDecoder()
@@ -36,6 +39,7 @@ final class GenerationHistoryStore: ObservableObject {
     }()
 
     init() {
+        loadFavorites()
         reload()
     }
 
@@ -88,6 +92,7 @@ final class GenerationHistoryStore: ObservableObject {
     func delete(at offsets: IndexSet) {
         let deletedRecords = offsets.map { records[$0] }
         records.remove(atOffsets: offsets)
+        removeFavorites(for: deletedRecords)
         let remainingRecords = records
         Task {
             await GenerationHistoryPersistence.shared.deleteVideos(for: deletedRecords)
@@ -99,6 +104,7 @@ final class GenerationHistoryStore: ObservableObject {
         let idSet = Set(ids)
         let deletedRecords = records.filter { idSet.contains($0.id) }
         records.removeAll { idSet.contains($0.id) }
+        removeFavorites(for: deletedRecords)
         let remainingRecords = records
         Task {
             await GenerationHistoryPersistence.shared.deleteVideos(for: deletedRecords)
@@ -109,6 +115,19 @@ final class GenerationHistoryStore: ObservableObject {
     func records(for projectID: UUID?) -> [GenerationHistoryRecord] {
         guard let projectID else { return records }
         return records.filter { $0.projectID == projectID }
+    }
+
+    func isFavorite(_ recordID: UUID) -> Bool {
+        favoriteRecordIDs.contains(recordID)
+    }
+
+    func toggleFavorite(recordID: UUID) {
+        if favoriteRecordIDs.contains(recordID) {
+            favoriteRecordIDs.remove(recordID)
+        } else {
+            favoriteRecordIDs.insert(recordID)
+        }
+        saveFavorites()
     }
 
     func reassignRecords(from sourceProjectID: UUID, to destinationProjectID: UUID) {
@@ -127,6 +146,25 @@ final class GenerationHistoryStore: ObservableObject {
             return
         }
         records = savedRecords.sorted { $0.createdAt > $1.createdAt }
+    }
+
+    private func loadFavorites() {
+        let storedIDs = UserDefaults.standard.stringArray(forKey: favoriteRecordIDsKey) ?? []
+        favoriteRecordIDs = Set(storedIDs.compactMap(UUID.init(uuidString:)))
+    }
+
+    private func saveFavorites() {
+        UserDefaults.standard.set(
+            favoriteRecordIDs.map(\.uuidString).sorted(),
+            forKey: favoriteRecordIDsKey
+        )
+    }
+
+    private func removeFavorites(for records: [GenerationHistoryRecord]) {
+        let deletedIDs = Set(records.map(\.id))
+        guard !favoriteRecordIDs.isDisjoint(with: deletedIDs) else { return }
+        favoriteRecordIDs.subtract(deletedIDs)
+        saveFavorites()
     }
 
 }

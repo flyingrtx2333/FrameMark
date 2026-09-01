@@ -83,7 +83,7 @@ struct HistoryFramePickerView: View {
                 }
             }
             .background(FrameMarkTheme.cinematicBackground)
-            .navigationTitle("从历史记录中选择")
+            .navigationTitle("从资产库中选择")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {

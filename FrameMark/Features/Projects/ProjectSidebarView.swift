@@ -2,7 +2,7 @@ import SwiftUI
 
 struct ProjectSidebarView: View {
     var onProjectSelected: () -> Void = {}
-    var onShowHistory: () -> Void = {}
+    var onShowLibrary: (GenerationLibrarySection) -> Void = { _ in }
     var onClose: () -> Void = {}
     var showsNavigationToolbar = true
 
@@ -62,8 +62,12 @@ struct ProjectSidebarView: View {
     private var projectList: some View {
         List(selection: $projectStore.selectedProjectID) {
             Section("创作") {
-                Button(action: onShowHistory) {
-                    Label("生成历史（\(currentHistoryCount)）", systemImage: "clock.arrow.circlepath")
+                Button { onShowLibrary(.records) } label: {
+                    Label("生成记录（\(currentHistoryCount)）", systemImage: "list.bullet.rectangle")
+                }
+                .foregroundStyle(FrameMarkTheme.cinematicText)
+                Button { onShowLibrary(.assets) } label: {
+                    Label("资产库（\(currentHistoryCount)）", systemImage: "square.grid.2x2")
                 }
                 .foregroundStyle(FrameMarkTheme.cinematicText)
             }
@@ -126,36 +130,16 @@ struct ProjectSidebarView: View {
             .padding(.top, 18)
             .padding(.bottom, 20)
 
-            Button(action: onShowHistory) {
-                HStack(spacing: 13) {
-                    Image(systemName: "clock.arrow.circlepath")
-                        .font(.system(size: 18, weight: .semibold))
-                        .foregroundStyle(FrameMarkTheme.primaryButtonText)
-                        .frame(width: 42, height: 42)
-                        .background(FrameMarkTheme.gold)
-                        .clipShape(RoundedRectangle(cornerRadius: 13, style: .continuous))
-                    VStack(alignment: .leading, spacing: 3) {
-                        Text("生成历史")
-                            .font(.body.weight(.semibold))
-                            .foregroundStyle(FrameMarkTheme.cinematicText)
-                        Text("当前项目 · \(currentHistoryCount) 条记录")
-                            .font(.caption)
-                            .foregroundStyle(FrameMarkTheme.cinematicMuted)
-                    }
-                    Spacer()
-                    Image(systemName: "chevron.right")
-                        .font(.caption.weight(.bold))
-                        .foregroundStyle(FrameMarkTheme.cinematicMuted)
-                }
-                .padding(12)
-                .background(FrameMarkTheme.cinematicRaised)
-                .clipShape(RoundedRectangle(cornerRadius: 18, style: .continuous))
-                .overlay {
-                    RoundedRectangle(cornerRadius: 18, style: .continuous)
-                        .stroke(FrameMarkTheme.cinematicLine, lineWidth: 1)
-                }
+            VStack(spacing: 8) {
+                libraryButton(
+                    section: .records,
+                    subtitle: "当前项目 · \(currentHistoryCount) 条记录"
+                )
+                libraryButton(
+                    section: .assets,
+                    subtitle: "浏览、收藏与复用视频资产"
+                )
             }
-            .buttonStyle(.plain)
             .padding(.horizontal, 14)
             .padding(.bottom, 22)
 
@@ -189,6 +173,40 @@ struct ProjectSidebarView: View {
             }
             .scrollIndicators(.hidden)
         }
+    }
+
+    private func libraryButton(section: GenerationLibrarySection, subtitle: String) -> some View {
+        Button { onShowLibrary(section) } label: {
+            HStack(spacing: 13) {
+                Image(systemName: section.systemImage)
+                    .font(.system(size: 17, weight: .semibold))
+                    .foregroundStyle(FrameMarkTheme.primaryButtonText)
+                    .frame(width: 40, height: 40)
+                    .background(FrameMarkTheme.gold)
+                    .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(section.title)
+                        .font(.subheadline.weight(.semibold))
+                        .foregroundStyle(FrameMarkTheme.cinematicText)
+                    Text(subtitle)
+                        .font(.caption2)
+                        .foregroundStyle(FrameMarkTheme.cinematicMuted)
+                        .lineLimit(1)
+                }
+                Spacer()
+                Image(systemName: "chevron.right")
+                    .font(.caption2.weight(.bold))
+                    .foregroundStyle(FrameMarkTheme.cinematicMuted)
+            }
+            .padding(10)
+            .background(FrameMarkTheme.cinematicRaised)
+            .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
+            .overlay {
+                RoundedRectangle(cornerRadius: 16, style: .continuous)
+                    .stroke(FrameMarkTheme.cinematicLine, lineWidth: 1)
+            }
+        }
+        .buttonStyle(.plain)
     }
 
     private func projectButton(_ project: FrameMarkProject) -> some View {
