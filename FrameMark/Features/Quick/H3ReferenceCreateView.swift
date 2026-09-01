@@ -217,22 +217,25 @@ struct H3ReferenceCreateView: View {
     }
 
     private var promptCanvas: some View {
-        VStack(alignment: .leading, spacing: 14) {
+        VStack(alignment: .leading, spacing: 10) {
             HStack {
-                Label("创作描述", systemImage: "text.bubble").font(.headline.weight(.semibold)).foregroundStyle(FrameMarkTheme.cinematicText)
+                Label("创作描述", systemImage: "text.bubble")
+                    .font(.subheadline.weight(.semibold))
+                    .foregroundStyle(FrameMarkTheme.cinematicText)
                 Spacer()
                 Text("\(idea.count) / 1000").font(.caption2.monospacedDigit()).foregroundStyle(FrameMarkTheme.cinematicMuted)
             }
             ZStack(alignment: .topLeading) {
                 TextEditor(text: $idea)
-                    .frame(height: 136).scrollContentBackground(.hidden)
-                    .font(.title3)
+                    .frame(height: 96).scrollContentBackground(.hidden)
+                    .font(.body)
                     .foregroundStyle(FrameMarkTheme.cinematicText).tint(FrameMarkTheme.gold)
                     .focused($focusedField, equals: .idea)
                 if idea.isEmpty {
-                    Text("描述你想生成的画面。\n\n角色、动作、镜头、光线、氛围……")
-                        .font(.title3).foregroundStyle(FrameMarkTheme.cinematicMuted.opacity(0.78))
-                        .lineSpacing(5)
+                    Text("描述你想生成的画面。\n角色、动作、镜头、光线、氛围……")
+                        .font(.callout)
+                        .foregroundStyle(FrameMarkTheme.cinematicMuted.opacity(0.78))
+                        .lineSpacing(3)
                         .padding(.horizontal, 5).padding(.vertical, 8).allowsHitTesting(false)
                 }
 
@@ -248,7 +251,7 @@ struct H3ReferenceCreateView: View {
             }
             referenceTray
         }
-        .padding(20)
+        .padding(16)
         .background(vipSurfaceGradient)
         .clipShape(RoundedRectangle(cornerRadius: 26, style: .continuous))
         .overlay { RoundedRectangle(cornerRadius: 26, style: .continuous).stroke(FrameMarkTheme.cinematicLine.opacity(0.92), lineWidth: 1) }
@@ -370,12 +373,15 @@ struct H3ReferenceCreateView: View {
                 focusedField = nil
                 Task { await submit() }
             } label: {
-                HStack(spacing: 8) {
-                    if submitting { ProgressView().tint(FrameMarkTheme.primaryButtonText) }
-                    Image(systemName: "sparkles")
+                ZStack {
                     Text(generationButtonTitle)
                         .fontWeight(.bold)
-                    Spacer()
+
+                    HStack(spacing: 8) {
+                        if submitting { ProgressView().tint(FrameMarkTheme.primaryButtonText) }
+                        Image(systemName: "sparkles")
+                        Spacer()
+                    }
                 }
                 .foregroundStyle(canSubmit || submitting ? FrameMarkTheme.primaryButtonText : FrameMarkTheme.goldDeep.opacity(0.62))
                 .padding(.horizontal, 18)
@@ -453,7 +459,7 @@ struct H3ReferenceCreateView: View {
                                     .font(.system(size: 15, weight: .semibold))
                                     .foregroundStyle(FrameMarkTheme.goldDeep)
                                     .frame(width: 40, height: 40)
-                                    .background(.white.opacity(0.94))
+                                    .background(FrameMarkTheme.crystalHighlight.opacity(0.94))
                                     .clipShape(Circle())
                                     .overlay { Circle().stroke(FrameMarkTheme.cinematicLine, lineWidth: 1) }
                                     .shadow(color: FrameMarkTheme.goldDeep.opacity(0.16), radius: 8, y: 4)
@@ -499,7 +505,9 @@ struct H3ReferenceCreateView: View {
 
     private var videoPlaceholder: some View {
         ZStack {
-            VIPCrystalStageBackdrop()
+            Image("VideoSilkPlaceholder")
+                .resizable()
+                .scaledToFill()
 
             VStack(spacing: 12) {
                 if submitting {
@@ -536,11 +544,11 @@ struct H3ReferenceCreateView: View {
         Button(action: action) {
             Image(systemName: systemName)
                 .font(.system(size: 16, weight: .bold))
-                .foregroundStyle(.white)
+                .foregroundStyle(FrameMarkTheme.primaryButtonText)
                 .frame(width: 42, height: 42)
                 .background(vipGoldGradient)
                 .clipShape(Circle())
-                .overlay { Circle().stroke(.white.opacity(0.72), lineWidth: 1) }
+                .overlay { Circle().stroke(FrameMarkTheme.champagneLight.opacity(0.72), lineWidth: 1) }
                 .shadow(color: FrameMarkTheme.goldDeep.opacity(0.24), radius: 9, y: 5)
         }
         .buttonStyle(.plain)
@@ -889,7 +897,7 @@ struct H3ReferenceCreateView: View {
 
     private var vipSurfaceGradient: LinearGradient {
         LinearGradient(
-            colors: [.white, FrameMarkTheme.porcelain],
+            colors: [FrameMarkTheme.crystalHighlight, FrameMarkTheme.porcelain],
             startPoint: .topLeading,
             endPoint: .bottomTrailing
         )
@@ -926,94 +934,5 @@ struct H3ReferenceCreateView: View {
             Spacer()
         }
         .cinematicPanel()
-    }
-}
-
-private struct VIPCrystalStageBackdrop: View {
-    var body: some View {
-        GeometryReader { proxy in
-            ZStack {
-                LinearGradient(
-                    colors: [.white, FrameMarkTheme.porcelain, FrameMarkTheme.cinematicRaised],
-                    startPoint: .top,
-                    endPoint: .bottom
-                )
-
-                crystalCluster(alignment: .leading, size: proxy.size)
-                crystalCluster(alignment: .trailing, size: proxy.size)
-
-                Ellipse()
-                    .fill(.white.opacity(0.82))
-                    .overlay {
-                        Ellipse().stroke(
-                            LinearGradient(
-                                colors: [FrameMarkTheme.champagneLight.opacity(0.45), FrameMarkTheme.goldDeep.opacity(0.72), .white],
-                                startPoint: .leading,
-                                endPoint: .trailing
-                            ),
-                            lineWidth: 2
-                        )
-                    }
-                    .frame(width: proxy.size.width * 0.62, height: 38)
-                    .offset(y: proxy.size.height * 0.34)
-                    .shadow(color: FrameMarkTheme.goldDeep.opacity(0.12), radius: 12, y: 7)
-
-                LinearGradient(
-                    colors: [.clear, FrameMarkTheme.champagneLight.opacity(0.2), .clear],
-                    startPoint: .leading,
-                    endPoint: .trailing
-                )
-                .frame(height: 1)
-                .offset(y: proxy.size.height * 0.26)
-            }
-        }
-    }
-
-    @ViewBuilder
-    private func crystalCluster(alignment: Alignment, size: CGSize) -> some View {
-        let isLeading = alignment == .leading
-        ZStack(alignment: .bottom) {
-            VIPCrystalFacet()
-                .fill(crystalGradient)
-                .frame(width: size.width * 0.18, height: size.height * 0.7)
-                .overlay {
-                    VIPCrystalFacet()
-                        .stroke(FrameMarkTheme.cinematicLine.opacity(0.34), lineWidth: 1)
-                }
-                .rotationEffect(.degrees(isLeading ? -5 : 5))
-                .offset(x: isLeading ? -size.width * 0.06 : size.width * 0.06)
-            VIPCrystalFacet()
-                .fill(crystalGradient)
-                .frame(width: size.width * 0.12, height: size.height * 0.48)
-                .overlay {
-                    VIPCrystalFacet()
-                        .stroke(FrameMarkTheme.gold.opacity(0.26), lineWidth: 1)
-                }
-                .rotationEffect(.degrees(isLeading ? 7 : -7))
-                .offset(x: isLeading ? size.width * 0.08 : -size.width * 0.08)
-        }
-        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: alignment)
-        .opacity(0.84)
-    }
-
-    private var crystalGradient: LinearGradient {
-        LinearGradient(
-            colors: [.white.opacity(0.12), .white.opacity(0.9), FrameMarkTheme.champagneLight.opacity(0.32)],
-            startPoint: .topLeading,
-            endPoint: .bottomTrailing
-        )
-    }
-}
-
-private struct VIPCrystalFacet: Shape {
-    func path(in rect: CGRect) -> Path {
-        var path = Path()
-        path.move(to: CGPoint(x: rect.midX, y: rect.minY))
-        path.addLine(to: CGPoint(x: rect.maxX, y: rect.height * 0.25))
-        path.addLine(to: CGPoint(x: rect.maxX * 0.88, y: rect.maxY))
-        path.addLine(to: CGPoint(x: rect.minX, y: rect.maxY))
-        path.addLine(to: CGPoint(x: rect.minX + rect.width * 0.12, y: rect.height * 0.34))
-        path.closeSubpath()
-        return path
     }
 }

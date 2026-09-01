@@ -145,7 +145,7 @@ struct RootView: View {
                         .frame(width: 42, height: 42)
                         .background(
                             LinearGradient(
-                                colors: [.white, FrameMarkTheme.porcelain],
+                                colors: [FrameMarkTheme.crystalHighlight, FrameMarkTheme.porcelain],
                                 startPoint: .topLeading,
                                 endPoint: .bottomTrailing
                             )
@@ -168,7 +168,7 @@ struct RootView: View {
                     .frame(width: 42, height: 42)
                     .background(
                         LinearGradient(
-                            colors: [.white, FrameMarkTheme.porcelain],
+                            colors: [FrameMarkTheme.crystalHighlight, FrameMarkTheme.porcelain],
                             startPoint: .topLeading,
                             endPoint: .bottomTrailing
                         )

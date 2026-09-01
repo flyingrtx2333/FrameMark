@@ -7,13 +7,13 @@ enum FrameMarkTheme {
     static let ink = adaptive(light: 0x1C1B19, dark: 0xF4EEDF)
     static let muted = adaptive(light: 0x77716A, dark: 0xA59E92)
     static let gold = adaptive(light: 0xBE8C36, dark: 0xD6AA59)
-    static let goldDeep = adaptive(light: 0x8C621F, dark: 0x9A6B16)
+    static let goldDeep = adaptive(light: 0x8C621F, dark: 0xC79238)
     static let oxblood = adaptive(light: 0x6A2028, dark: 0xC9797E)
-    static let line = adaptive(light: 0xE8D7B7, dark: 0x343236)
+    static let line = adaptive(light: 0xE8D7B7, dark: 0x3B352C)
     static let cinematicBackground = adaptive(light: 0xFAFAF8, dark: 0x090A0C)
     static let cinematicSurface = adaptive(light: 0xFFFFFF, dark: 0x141518)
     static let cinematicRaised = adaptive(light: 0xF7F4EE, dark: 0x1B1C20)
-    static let cinematicLine = adaptive(light: 0xE5C88F, dark: 0x343236)
+    static let cinematicLine = adaptive(light: 0xE5C88F, dark: 0x5A472B)
     static let cinematicText = adaptive(light: 0x1C1B19, dark: 0xF4EEDF)
     static let cinematicMuted = adaptive(light: 0x817A71, dark: 0xA59E92)
     static let gradientTop = adaptive(light: 0xFFFFFF, dark: 0x111014)
@@ -21,6 +21,7 @@ enum FrameMarkTheme {
     static let primaryButtonText = adaptive(light: 0x3B2A10, dark: 0x15110A)
     static let champagneLight = adaptive(light: 0xF5DDAA, dark: 0xE7C784)
     static let porcelain = adaptive(light: 0xFEFDFC, dark: 0x171719)
+    static let crystalHighlight = adaptive(light: 0xFFFFFF, dark: 0x2A2825)
 
     private static func adaptive(light: UInt, dark: UInt) -> Color {
         Color(uiColor: UIColor { traitCollection in
@@ -31,62 +32,11 @@ enum FrameMarkTheme {
 
 struct VIPCrystalBackground: View {
     var body: some View {
-        GeometryReader { proxy in
-            ZStack {
-                LinearGradient(
-                    colors: [FrameMarkTheme.gradientTop, FrameMarkTheme.cinematicBackground, FrameMarkTheme.gradientBottom],
-                    startPoint: .topLeading,
-                    endPoint: .bottomTrailing
-                )
-
-                VIPCrystalRay()
-                    .fill(
-                        LinearGradient(
-                            colors: [.white.opacity(0), FrameMarkTheme.champagneLight.opacity(0.18), .white.opacity(0.72)],
-                            startPoint: .topLeading,
-                            endPoint: .bottomTrailing
-                        )
-                    )
-                    .frame(width: proxy.size.width * 1.2, height: proxy.size.height * 0.34)
-                    .rotationEffect(.degrees(-18))
-                    .offset(x: -proxy.size.width * 0.24, y: -proxy.size.height * 0.27)
-
-                VIPCrystalRay()
-                    .fill(
-                        LinearGradient(
-                            colors: [.white.opacity(0.05), FrameMarkTheme.gold.opacity(0.07), .white.opacity(0.6)],
-                            startPoint: .topTrailing,
-                            endPoint: .bottomLeading
-                        )
-                    )
-                    .frame(width: proxy.size.width * 1.35, height: proxy.size.height * 0.28)
-                    .rotationEffect(.degrees(20))
-                    .offset(x: proxy.size.width * 0.32, y: proxy.size.height * 0.12)
-
-                RadialGradient(
-                    colors: [FrameMarkTheme.champagneLight.opacity(0.16), .clear],
-                    center: .center,
-                    startRadius: 0,
-                    endRadius: proxy.size.width * 0.62
-                )
-                .frame(width: proxy.size.width * 1.3, height: proxy.size.width * 0.7)
-                .offset(y: proxy.size.height * 0.42)
-            }
-        }
+        Image("HomeSilkBackground")
+            .resizable()
+            .scaledToFill()
         .ignoresSafeArea()
         .allowsHitTesting(false)
-    }
-}
-
-private struct VIPCrystalRay: Shape {
-    func path(in rect: CGRect) -> Path {
-        var path = Path()
-        path.move(to: CGPoint(x: rect.minX, y: rect.minY + rect.height * 0.14))
-        path.addLine(to: CGPoint(x: rect.maxX, y: rect.minY))
-        path.addLine(to: CGPoint(x: rect.maxX - rect.width * 0.12, y: rect.maxY))
-        path.addLine(to: CGPoint(x: rect.minX + rect.width * 0.08, y: rect.maxY - rect.height * 0.18))
-        path.closeSubpath()
-        return path
     }
 }
 
