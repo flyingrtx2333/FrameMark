@@ -8,6 +8,12 @@ struct H3ReferenceCreateView: View {
         case idea
     }
 
+    private enum FailureOperation {
+        case promptOptimization
+        case videoGeneration
+        case referenceImage
+    }
+
     @EnvironmentObject private var comfySettings: ComfyUISettings
     @FocusState private var focusedField: FocusedField?
     @EnvironmentObject private var promptOptimizerSettings: PromptOptimizerSettings
@@ -18,6 +24,7 @@ struct H3ReferenceCreateView: View {
     @Environment(\.scenePhase) private var scenePhase
     @State private var idea = ""
     @State private var ideaBeforeOptimization: String?
+    @State private var optimizedIdea: String?
     @State private var referencePickerItems: [PhotosPickerItem] = []
     @State private var referenceImages: [SelectedReferenceImage] = []
     @State private var showingReferenceSourceOptions = false
@@ -25,7 +32,6 @@ struct H3ReferenceCreateView: View {
     @State private var showingCamera = false
     @State private var showingHistoryFramePicker = false
     @State private var selectedHistoryRecordID: UUID?
-    @State private var pageMovementDirection = 1
     @State private var durationSeconds = 5
     @State private var aspectRatio = "9:16 (Portrait Widescreen)"
     @State private var megapixels = 0.3
@@ -36,6 +42,7 @@ struct H3ReferenceCreateView: View {
     @State private var taskID: String?
     @State private var stateMessage: String?
     @State private var generationProgress: Double?
+    @State private var errorTitle = "生成失败"
     @State private var errorMessage: String?
     @State private var outputURL: URL?
     @State private var optimizingPrompt = false
@@ -84,7 +91,16 @@ struct H3ReferenceCreateView: View {
             .onChange(of: visibleHistoryRecords.map(\.id)) { _, _ in
                 normalizeSelectedHistoryPage()
             }
-            .onChange(of: idea) { _, _ in scheduleWorkspaceDraftSave() }
+            .onChange(of: idea) { _, value in
+                if ideaBeforeOptimization != nil,
+                   let optimizedIdea,
+                   value != optimizedIdea,
+                   !optimizingPrompt {
+                    ideaBeforeOptimization = nil
+                    self.optimizedIdea = nil
+                }
+                scheduleWorkspaceDraftSave()
+            }
             .onChange(of: ideaBeforeOptimization) { _, _ in scheduleWorkspaceDraftSave() }
             .onChange(of: referenceImages.map(\.id)) { _, _ in saveWorkspaceDraftImmediately() }
             .onChange(of: durationSeconds) { _, _ in scheduleWorkspaceDraftSave() }
@@ -107,7 +123,7 @@ struct H3ReferenceCreateView: View {
                 unconfiguredCard
             } else {
                 workflowPanel
-                if let errorMessage { statusCard(icon: "exclamationmark.triangle.fill", title: "生成失败", detail: errorMessage, color: .red) }
+                if let errorMessage { statusCard(icon: "exclamationmark.triangle.fill", title: errorTitle, detail: errorMessage, color: .red) }
                 if let stateMessage,
                    outputURL != nil,
                    selectedHistoryRecord?.taskID == taskID {
@@ -123,6 +139,7 @@ struct H3ReferenceCreateView: View {
             if UIImagePickerController.isSourceTypeAvailable(.camera) {
                 showingCamera = true
             } else {
+                errorTitle = "无法添加参考图"
                 errorMessage = "此设备无法使用相机"
             }
         }
@@ -325,6 +342,7 @@ struct H3ReferenceCreateView: View {
             if let originalIdea = ideaBeforeOptimization {
                 idea = originalIdea
                 ideaBeforeOptimization = nil
+                optimizedIdea = nil
                 errorMessage = nil
             } else {
                 Task { await optimizePrompt() }
@@ -432,8 +450,11 @@ struct H3ReferenceCreateView: View {
         selectedPageIndex < visibleHistoryRecords.count
     }
 
-    private var selectedPageIdentity: String {
-        selectedHistoryRecordID?.uuidString ?? "new-blank"
+    private var selectedPageBinding: Binding<Int> {
+        Binding(
+            get: { selectedPageIndex },
+            set: { selectPage(at: $0) }
+        )
     }
 
     private func outputPanel(record: GenerationHistoryRecord?) -> some View {
@@ -449,29 +470,16 @@ struct H3ReferenceCreateView: View {
             }
 
             ZStack {
-                Group {
-                    if let record {
-                        ZStack(alignment: .topTrailing) {
-                            VideoPlayer(player: AVPlayer(url: record.playbackURL))
-
-                            ShareLink(item: record.playbackURL) {
-                                Image(systemName: "square.and.arrow.up")
-                                    .font(.system(size: 15, weight: .semibold))
-                                    .foregroundStyle(FrameMarkTheme.goldDeep)
-                                    .frame(width: 40, height: 40)
-                                    .background(FrameMarkTheme.crystalHighlight.opacity(0.94))
-                                    .clipShape(Circle())
-                                    .overlay { Circle().stroke(FrameMarkTheme.cinematicLine, lineWidth: 1) }
-                                    .shadow(color: FrameMarkTheme.goldDeep.opacity(0.16), radius: 8, y: 4)
-                            }
-                            .padding(10)
-                        }
-                    } else {
-                        videoPlaceholder
+                TabView(selection: selectedPageBinding) {
+                    ForEach(Array(visibleHistoryRecords.enumerated()), id: \.element.id) { index, historyRecord in
+                        historyVideoPage(historyRecord)
+                            .tag(index)
                     }
+
+                    videoPlaceholder
+                        .tag(visibleHistoryRecords.count)
                 }
-                .id(selectedPageIdentity)
-                .transition(pageTransition)
+                .tabViewStyle(.page(indexDisplayMode: .never))
 
                 HStack {
                     if canMoveToPreviousPage {
@@ -495,11 +503,24 @@ struct H3ReferenceCreateView: View {
                     .stroke(FrameMarkTheme.cinematicLine.opacity(0.95), lineWidth: 1)
             }
             .shadow(color: FrameMarkTheme.goldDeep.opacity(0.1), radius: 16, y: 8)
-            .contentShape(Rectangle())
-            .simultaneousGesture(
-                DragGesture(minimumDistance: 24)
-                    .onEnded(handlePageSwipe)
-            )
+        }
+    }
+
+    private func historyVideoPage(_ record: GenerationHistoryRecord) -> some View {
+        ZStack(alignment: .topTrailing) {
+            VideoPlayer(player: AVPlayer(url: record.playbackURL))
+
+            ShareLink(item: record.playbackURL) {
+                Image(systemName: "square.and.arrow.up")
+                    .font(.system(size: 15, weight: .semibold))
+                    .foregroundStyle(FrameMarkTheme.goldDeep)
+                    .frame(width: 40, height: 40)
+                    .background(FrameMarkTheme.crystalHighlight.opacity(0.94))
+                    .clipShape(Circle())
+                    .overlay { Circle().stroke(FrameMarkTheme.cinematicLine, lineWidth: 1) }
+                    .shadow(color: FrameMarkTheme.goldDeep.opacity(0.16), radius: 8, y: 4)
+            }
+            .padding(10)
         }
     }
 
@@ -528,13 +549,6 @@ struct H3ReferenceCreateView: View {
         }
     }
 
-    private var pageTransition: AnyTransition {
-        if pageMovementDirection < 0 {
-            return .asymmetric(insertion: .move(edge: .leading), removal: .move(edge: .trailing))
-        }
-        return .asymmetric(insertion: .move(edge: .trailing), removal: .move(edge: .leading))
-    }
-
     private func pageTitle(for record: GenerationHistoryRecord?) -> String {
         guard let record else { return "新建空白" }
         return record.createdAt.formatted(date: .numeric, time: .shortened)
@@ -555,34 +569,24 @@ struct H3ReferenceCreateView: View {
         .accessibilityLabel(label)
     }
 
-    private func handlePageSwipe(_ value: DragGesture.Value) {
-        guard abs(value.translation.width) > 54,
-              abs(value.translation.width) > abs(value.translation.height) * 1.25
-        else { return }
-        if value.translation.width > 0 {
-            moveToPreviousPage()
-        } else {
-            moveToNextPage()
-        }
+    private func selectPage(at index: Int) {
+        guard (0...visibleHistoryRecords.count).contains(index) else { return }
+        selectedHistoryRecordID = index == visibleHistoryRecords.count
+            ? nil
+            : visibleHistoryRecords[index].id
     }
 
     private func moveToPreviousPage() {
         guard canMoveToPreviousPage else { return }
-        pageMovementDirection = -1
-        let previousRecord = visibleHistoryRecords[selectedPageIndex - 1]
         withAnimation(.snappy(duration: 0.34)) {
-            selectedHistoryRecordID = previousRecord.id
+            selectPage(at: selectedPageIndex - 1)
         }
     }
 
     private func moveToNextPage() {
         guard canMoveToNextPage else { return }
-        pageMovementDirection = 1
-        let nextIndex = selectedPageIndex + 1
         withAnimation(.snappy(duration: 0.34)) {
-            selectedHistoryRecordID = nextIndex == visibleHistoryRecords.count
-                ? nil
-                : visibleHistoryRecords[nextIndex].id
+            selectPage(at: selectedPageIndex + 1)
         }
     }
 
@@ -608,6 +612,7 @@ struct H3ReferenceCreateView: View {
         let trimmedIdea = idea.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmedIdea.isEmpty else { return }
         guard let configuration = promptOptimizerSettings.configuration else {
+            errorTitle = "AI 优化不可用"
             errorMessage = "请先在设置中填写 AI 优化服务地址"
             return
         }
@@ -624,10 +629,13 @@ struct H3ReferenceCreateView: View {
                 throw ComfyUIError.invalidResponse("AI 未返回优化结果")
             }
             ideaBeforeOptimization = originalIdea
+            self.optimizedIdea = optimizedIdea
             idea = optimizedIdea
             errorMessage = nil
         } catch {
-            errorMessage = error.localizedDescription
+            NSLog("AI 提示词优化失败：%@", String(describing: error))
+            errorTitle = "AI 优化失败"
+            errorMessage = userFacingErrorMessage(for: error, operation: .promptOptimization)
         }
     }
 
@@ -642,7 +650,9 @@ struct H3ReferenceCreateView: View {
                 referenceImages.append(SelectedReferenceImage(data: jpegData, image: Image(uiImage: uiImage)))
                 errorMessage = nil
             } catch {
-                errorMessage = error.localizedDescription
+                NSLog("读取参考图失败：%@", String(describing: error))
+                errorTitle = "无法添加参考图"
+                errorMessage = userFacingErrorMessage(for: error, operation: .referenceImage)
             }
         }
     }
@@ -663,6 +673,7 @@ struct H3ReferenceCreateView: View {
         guard let draft = workspaceDrafts.load(projectID: projectStore.selectedProjectID) else {
             idea = ""
             ideaBeforeOptimization = nil
+            optimizedIdea = nil
             referenceImages = []
             durationSeconds = 5
             aspectRatio = "9:16 (Portrait Widescreen)"
@@ -675,12 +686,15 @@ struct H3ReferenceCreateView: View {
         if draft.promptWorkflowVersion >= 2 {
             idea = draft.idea
             ideaBeforeOptimization = draft.optimizedPrompt.isEmpty ? nil : draft.optimizedPrompt
+            optimizedIdea = ideaBeforeOptimization == nil ? nil : draft.idea
         } else if !draft.optimizedPrompt.isEmpty {
             idea = draft.optimizedPrompt
             ideaBeforeOptimization = draft.idea
+            optimizedIdea = draft.optimizedPrompt
         } else {
             idea = draft.idea
             ideaBeforeOptimization = nil
+            optimizedIdea = nil
         }
         referenceImages = draft.images.compactMap { SelectedReferenceImage(id: $0.id, data: $0.data) }
         durationSeconds = draft.durationSeconds
@@ -779,7 +793,9 @@ struct H3ReferenceCreateView: View {
             if let taskID { await GenerationLiveActivityManager.fail(taskID: taskID, message: "生成未能完成") }
             generationProgress = nil
             stateMessage = nil
-            errorMessage = error.localizedDescription
+            NSLog("视频生成失败：%@", String(describing: error))
+            errorTitle = "生成失败"
+            errorMessage = userFacingErrorMessage(for: error, operation: .videoGeneration)
         }
     }
 
@@ -803,7 +819,9 @@ struct H3ReferenceCreateView: View {
         } catch {
             generationProgress = nil
             stateMessage = nil
-            errorMessage = error.localizedDescription
+            NSLog("恢复视频生成失败：%@", String(describing: error))
+            errorTitle = "生成失败"
+            errorMessage = userFacingErrorMessage(for: error, operation: .videoGeneration)
         }
     }
 
@@ -836,7 +854,6 @@ struct H3ReferenceCreateView: View {
                     downloadedVideoURL: downloadedURL
                 )
                 if let generatedRecord = generationHistory.records.first(where: { $0.taskID == pending.taskID }) {
-                    pageMovementDirection = -1
                     withAnimation(.snappy(duration: 0.34)) {
                         selectedHistoryRecordID = generatedRecord.id
                     }
@@ -918,6 +935,53 @@ struct H3ReferenceCreateView: View {
             startPoint: .leading,
             endPoint: .trailing
         )
+    }
+
+    private func userFacingErrorMessage(for error: Error, operation: FailureOperation) -> String {
+        if let urlError = error as? URLError {
+            switch urlError.code {
+            case .notConnectedToInternet, .networkConnectionLost, .cannotConnectToHost, .cannotFindHost, .dnsLookupFailed:
+                return "网络连接失败，请检查网络后重试"
+            case .timedOut:
+                return "请求超时，请稍后重试"
+            default:
+                break
+            }
+        }
+
+        let status: Int?
+        if let comfyError = error as? ComfyUIError,
+           case let .server(code, _) = comfyError {
+            status = code
+        } else if let optimizerError = error as? PromptOptimizerError,
+                  case let .server(code, _) = optimizerError {
+            status = code
+        } else {
+            status = nil
+        }
+        if let status {
+            switch status {
+            case 401, 403:
+                return "登录状态已失效，请重新登录后重试"
+            case 413:
+                return "参考图文件过大，请压缩后重试"
+            case 429:
+                return "请求过于频繁，请稍后再试"
+            case 500...599:
+                return "服务暂时繁忙，请稍后重试"
+            default:
+                break
+            }
+        }
+
+        switch operation {
+        case .promptOptimization:
+            return "AI 优化暂时未能完成，请稍后重试"
+        case .videoGeneration:
+            return "视频生成暂时未能完成，请稍后重试"
+        case .referenceImage:
+            return "参考图读取失败，请重新选择"
+        }
     }
 
     private func statusCard(icon: String, title: String, detail: String, color: Color) -> some View {
