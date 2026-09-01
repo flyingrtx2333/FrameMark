@@ -126,9 +126,15 @@ enum GenerationBackgroundMonitor {
                 )
             }
             PendingGenerationStore.clear(taskID: pending.taskID)
+            await GenerationLiveActivityManager.complete(taskID: pending.taskID)
             await GenerationNotifications.notifyCompleted()
             return true
         } catch {
+            await GenerationLiveActivityManager.update(
+                taskID: pending.taskID,
+                progress: 0,
+                status: "等待生成服务响应"
+            )
             return false
         }
     }
@@ -142,11 +148,12 @@ private final class BackgroundTaskBox: @unchecked Sendable {
     }
 }
 
-final class FrameMarkAppDelegate: NSObject, UIApplicationDelegate {
+final class FrameMarkAppDelegate: NSObject, UIApplicationDelegate, UNUserNotificationCenterDelegate {
     func application(
         _ application: UIApplication,
         didFinishLaunchingWithOptions launchOptions: [UIApplication.LaunchOptionsKey: Any]? = nil
     ) -> Bool {
+        UNUserNotificationCenter.current().delegate = self
         GenerationBackgroundMonitor.register()
         return true
     }
@@ -155,5 +162,13 @@ final class FrameMarkAppDelegate: NSObject, UIApplicationDelegate {
         if PendingGenerationStore.load() != nil {
             GenerationBackgroundMonitor.schedule()
         }
+    }
+
+    nonisolated func userNotificationCenter(
+        _ center: UNUserNotificationCenter,
+        willPresent notification: UNNotification,
+        withCompletionHandler completionHandler: @escaping (UNNotificationPresentationOptions) -> Void
+    ) {
+        completionHandler([.banner, .sound, .badge])
     }
 }

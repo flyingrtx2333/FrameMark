@@ -43,12 +43,12 @@ struct H3ReferenceCreateView: View {
             if comfySettings.configuration == nil {
                 unconfiguredCard
             } else {
+                if let outputURL { outputPanel(url: outputURL) }
                 workflowPanel
                 if let errorMessage { statusCard(icon: "exclamationmark.triangle.fill", title: "生成失败", detail: errorMessage, color: .red) }
                 if let stateMessage, outputURL != nil {
                     statusCard(icon: "checkmark.circle.fill", title: "生成完成", detail: stateMessage, color: .green)
                 }
-                if let outputURL { outputPanel(url: outputURL) }
             }
         }
         .onChange(of: referencePickerItems) { _, items in
@@ -165,7 +165,7 @@ struct H3ReferenceCreateView: View {
             }
             ZStack(alignment: .topLeading) {
                 TextEditor(text: $idea)
-                    .frame(minHeight: 235).scrollContentBackground(.hidden)
+                    .frame(height: 174).scrollContentBackground(.hidden)
                     .font(.title3)
                     .foregroundStyle(FrameMarkTheme.cinematicText).tint(FrameMarkTheme.gold)
                     .focused($focusedField, equals: .idea)
@@ -286,7 +286,7 @@ struct H3ReferenceCreateView: View {
             if !optimizedPrompt.isEmpty && showingPromptDetails {
                 VStack(alignment: .leading, spacing: 8) {
                     TextEditor(text: $optimizedPrompt)
-                        .frame(minHeight: 170)
+                        .frame(height: 132)
                         .scrollContentBackground(.hidden)
                         .font(.caption.monospaced())
                         .foregroundStyle(FrameMarkTheme.cinematicText)
@@ -540,10 +540,12 @@ struct H3ReferenceCreateView: View {
             PendingGenerationStore.save(pending)
             GenerationBackgroundMonitor.schedule()
             await GenerationNotifications.requestAuthorization()
+            await GenerationLiveActivityManager.start(for: pending)
             generationProgress = 0.02
             stateMessage = "任务已进入 ComfyUI 队列"
             try await waitForOutput(client: client, pending: pending)
         } catch {
+            if let taskID { await GenerationLiveActivityManager.fail(taskID: taskID, message: "生成未能完成") }
             generationProgress = nil
             stateMessage = nil
             errorMessage = error.localizedDescription
@@ -556,6 +558,7 @@ struct H3ReferenceCreateView: View {
         errorMessage = nil
         outputURL = nil
         taskID = pending.taskID
+        await GenerationLiveActivityManager.start(for: pending)
         let elapsed = Date().timeIntervalSince(pending.createdAt)
         generationProgress = estimatedGenerationProgress(elapsed: elapsed, pending: pending)
         stateMessage = "已耗时 \(formattedElapsedTime(elapsed)) · 正在恢复生成进度"
@@ -580,6 +583,12 @@ struct H3ReferenceCreateView: View {
                 let elapsed = Date().timeIntervalSince(startedAt)
                 generationProgress = 0.96
                 stateMessage = "已耗时 \(formattedElapsedTime(elapsed)) · 视频已生成，正在下载"
+                await GenerationLiveActivityManager.update(
+                    taskID: pending.taskID,
+                    progress: 0.96,
+                    status: "视频已生成，正在下载",
+                    phase: .downloading
+                )
                 let remoteURL = client.outputURL(for: file)
                 let downloadedURL = try await client.downloadOutput(for: file)
                 outputURL = try generationHistory.addGeneration(
@@ -598,6 +607,7 @@ struct H3ReferenceCreateView: View {
                 PendingGenerationStore.clear(taskID: pending.taskID)
                 generationProgress = 1
                 stateMessage = "生成完成 · 耗时 \(formattedElapsedTime(Date().timeIntervalSince(startedAt)))，已保存到本机"
+                await GenerationLiveActivityManager.complete(taskID: pending.taskID)
                 if shouldNotify { await GenerationNotifications.notifyCompleted() }
                 return
             }
@@ -605,6 +615,11 @@ struct H3ReferenceCreateView: View {
             let progress = estimatedGenerationProgress(elapsed: elapsed, pending: pending)
             generationProgress = progress
             stateMessage = "已耗时 \(formattedElapsedTime(elapsed)) · 预计进度 \(Int((progress * 100).rounded()))%"
+            await GenerationLiveActivityManager.update(
+                taskID: pending.taskID,
+                progress: progress,
+                status: "正在生成视频"
+            )
         }
         throw ComfyUIError.invalidResponse("任务仍在处理中，请稍后重新查看")
     }
