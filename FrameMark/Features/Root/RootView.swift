@@ -16,6 +16,7 @@ struct RootView: View {
                 regularLayout
             }
         }
+        .statusBarHidden(horizontalSizeClass == .compact)
         .sheet(isPresented: $showingSettings) {
             ComfySettingsView()
         }

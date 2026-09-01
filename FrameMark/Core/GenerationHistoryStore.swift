@@ -42,7 +42,7 @@ final class GenerationHistoryStore: ObservableObject {
     }()
 
     init() {
-        load()
+        reload()
     }
 
     @discardableResult
@@ -58,6 +58,12 @@ final class GenerationHistoryStore: ObservableObject {
         remoteVideoURL: URL,
         downloadedVideoURL: URL
     ) throws -> URL {
+        if let existing = records.first(where: { $0.taskID == taskID }) {
+            if downloadedVideoURL.path.hasPrefix(FileManager.default.temporaryDirectory.path) {
+                try? FileManager.default.removeItem(at: downloadedVideoURL)
+            }
+            return existing.playbackURL
+        }
         var record = GenerationHistoryRecord(
             id: UUID(),
             createdAt: .now,
@@ -112,10 +118,13 @@ final class GenerationHistoryStore: ObservableObject {
         save()
     }
 
-    private func load() {
+    func reload() {
         guard let data = try? Data(contentsOf: GenerationHistoryStorage.recordsURL),
               let savedRecords = try? Self.decoder.decode([GenerationHistoryRecord].self, from: data)
-        else { return }
+        else {
+            records = []
+            return
+        }
         records = savedRecords.sorted { $0.createdAt > $1.createdAt }
     }
 

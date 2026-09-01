@@ -2,6 +2,7 @@ import SwiftUI
 
 @main
 struct FrameMarkApp: App {
+    @UIApplicationDelegateAdaptor(FrameMarkAppDelegate.self) private var appDelegate
     @StateObject private var comfySettings = ComfyUISettings()
     @StateObject private var appearance = AppearanceSettings()
     @StateObject private var promptOptimizerSettings = PromptOptimizerSettings()

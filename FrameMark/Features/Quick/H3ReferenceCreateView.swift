@@ -2,7 +2,6 @@ import AVKit
 import PhotosUI
 import SwiftUI
 import UIKit
-import UniformTypeIdentifiers
 
 struct H3ReferenceCreateView: View {
     private enum FocusedField: Hashable {
@@ -16,12 +15,11 @@ struct H3ReferenceCreateView: View {
     @EnvironmentObject private var generationHistory: GenerationHistoryStore
     @EnvironmentObject private var projectStore: ProjectStore
     @EnvironmentObject private var workspaceDrafts: CreationWorkspaceStore
+    @Environment(\.scenePhase) private var scenePhase
     @State private var idea = ""
     @State private var optimizedPrompt = ""
     @State private var referencePickerItems: [PhotosPickerItem] = []
     @State private var referenceImages: [SelectedReferenceImage] = []
-    @State private var referenceAudios: [SelectedReferenceAudio] = []
-    @State private var showingAudioImporter = false
     @State private var durationSeconds = 5
     @State private var aspectRatio = "9:16 (Portrait Widescreen)"
     @State private var megapixels = 0.3
@@ -31,6 +29,7 @@ struct H3ReferenceCreateView: View {
 
     @State private var taskID: String?
     @State private var stateMessage: String?
+    @State private var generationProgress: Double?
     @State private var errorMessage: String?
     @State private var outputURL: URL?
     @State private var showingPromptDetails = false
@@ -53,20 +52,27 @@ struct H3ReferenceCreateView: View {
             Task { await appendReferenceImages(from: items) }
         }
         .onAppear { restoreWorkspaceDraft() }
+        .task { await resumePendingGenerationIfNeeded() }
+        .onChange(of: scenePhase) { _, phase in
+            if phase == .active {
+                generationHistory.reload()
+                Task { await resumePendingGenerationIfNeeded() }
+            } else if phase == .background, PendingGenerationStore.load() != nil {
+                GenerationBackgroundMonitor.schedule()
+            }
+        }
         .onChange(of: projectStore.selectedProjectID) { _, _ in restoreWorkspaceDraft() }
         .onChange(of: idea) { _, _ in saveWorkspaceDraft() }
         .onChange(of: optimizedPrompt) { _, _ in saveWorkspaceDraft() }
         .onChange(of: referenceImages.map(\.id)) { _, _ in saveWorkspaceDraft() }
-        .onChange(of: referenceAudios.map(\.id)) { _, _ in saveWorkspaceDraft() }
+
         .onChange(of: durationSeconds) { _, _ in saveWorkspaceDraft() }
         .onChange(of: aspectRatio) { _, _ in saveWorkspaceDraft() }
         .onChange(of: megapixels) { _, _ in saveWorkspaceDraft() }
         .onChange(of: referenceMode) { _, _ in saveWorkspaceDraft() }
         .onChange(of: useLightningLoRA) { _, _ in saveWorkspaceDraft() }
         .onChange(of: showingPromptDetails) { _, _ in saveWorkspaceDraft() }
-        .fileImporter(isPresented: $showingAudioImporter, allowedContentTypes: [.audio], allowsMultipleSelection: true) { result in
-            Task { await importReferenceAudio(result) }
-        }
+
         .toolbar {
             ToolbarItemGroup(placement: .keyboard) {
                 Spacer()
@@ -146,18 +152,6 @@ struct H3ReferenceCreateView: View {
                 Label("创作描述", systemImage: "text.bubble").font(.headline.weight(.semibold)).foregroundStyle(FrameMarkTheme.cinematicText)
                 Spacer()
                 Text("\(idea.count) / 1000").font(.caption2.monospacedDigit()).foregroundStyle(FrameMarkTheme.cinematicMuted)
-                referencePicker
-                Button { showingAudioImporter = true } label: {
-                    Image(systemName: "waveform.badge.plus")
-                        .font(.title3.weight(.medium))
-                        .foregroundStyle(FrameMarkTheme.gold)
-                        .frame(width: 52, height: 52)
-                        .background(FrameMarkTheme.cinematicRaised)
-                        .clipShape(RoundedRectangle(cornerRadius: 15, style: .continuous))
-                }
-                .buttonStyle(.plain)
-                .disabled(referenceAudios.count >= 3)
-                .accessibilityLabel("添加参考音频")
             }
             ZStack(alignment: .topLeading) {
                 TextEditor(text: $idea)
@@ -177,6 +171,10 @@ struct H3ReferenceCreateView: View {
                 if value.count > 1000 { idea = String(value.prefix(1000)) }
                 if !optimizedPrompt.isEmpty { optimizedPrompt = "" }
             }
+            HStack {
+                referencePicker
+                Spacer()
+            }
             referenceTray
         }
         .padding(20)
@@ -188,29 +186,24 @@ struct H3ReferenceCreateView: View {
 
     private var referencePicker: some View {
         let selectedCount = referenceImages.count
-        let latestImage = referenceImages.last?.image
-
         return PhotosPicker(selection: $referencePickerItems, maxSelectionCount: max(1, 9 - selectedCount), matching: .images) {
-            Group {
-                if let latestImage {
-                    latestImage.resizable().scaledToFill()
-                } else {
-                    Image(systemName: "photo.badge.plus")
-                        .font(.title3.weight(.medium))
-                        .foregroundStyle(FrameMarkTheme.gold)
-                }
-            }
-            .frame(width: 52, height: 52)
+            Image(systemName: "plus")
+                .font(.title3.weight(.semibold))
+                .foregroundStyle(FrameMarkTheme.gold)
+                .frame(width: 44, height: 44)
             .background(FrameMarkTheme.cinematicRaised)
-            .clipShape(RoundedRectangle(cornerRadius: 15, style: .continuous))
+            .clipShape(Circle())
+            .overlay { Circle().stroke(FrameMarkTheme.cinematicLine, lineWidth: 1) }
             .overlay(alignment: .topTrailing) {
-                Text("\(selectedCount)/9")
-                    .font(.system(size: 9, weight: .bold, design: .monospaced))
-                    .foregroundStyle(FrameMarkTheme.primaryButtonText)
-                    .padding(.horizontal, 5).padding(.vertical, 3)
-                    .background(FrameMarkTheme.gold)
-                    .clipShape(Capsule())
-                    .offset(x: 5, y: -5)
+                if selectedCount > 0 {
+                    Text("\(selectedCount)")
+                        .font(.system(size: 9, weight: .bold, design: .monospaced))
+                        .foregroundStyle(FrameMarkTheme.primaryButtonText)
+                        .frame(minWidth: 18, minHeight: 18)
+                        .background(FrameMarkTheme.gold)
+                        .clipShape(Circle())
+                        .offset(x: 4, y: -4)
+                }
             }
         }
         .buttonStyle(.plain)
@@ -220,7 +213,7 @@ struct H3ReferenceCreateView: View {
 
     @ViewBuilder
     private var referenceTray: some View {
-        if !referenceImages.isEmpty || !referenceAudios.isEmpty {
+        if !referenceImages.isEmpty {
             ScrollView(.horizontal) {
                 HStack(spacing: 9) {
                     ForEach(referenceImages) { reference in
@@ -231,18 +224,7 @@ struct H3ReferenceCreateView: View {
                             removeButton { referenceImages.removeAll { $0.id == reference.id } }
                         }
                     }
-                    ForEach(referenceAudios) { reference in
-                        HStack(spacing: 8) {
-                            Image(systemName: "waveform").foregroundStyle(FrameMarkTheme.gold)
-                            Text(reference.fileName).lineLimit(1)
-                            removeButton { referenceAudios.removeAll { $0.id == reference.id } }
-                        }
-                        .font(.caption.weight(.medium)).foregroundStyle(FrameMarkTheme.cinematicText)
-                        .padding(.leading, 11).padding(.trailing, 5)
-                        .frame(height: 50)
-                        .background(FrameMarkTheme.cinematicRaised)
-                        .clipShape(Capsule())
-                    }
+
                 }
             }
             .scrollIndicators(.hidden)
@@ -367,7 +349,7 @@ struct H3ReferenceCreateView: View {
 
     private var canSubmit: Bool {
         comfySettings.configuration != nil
-            && (!referenceImages.isEmpty || !referenceAudios.isEmpty)
+            && !referenceImages.isEmpty
             && !generationPrompt.isEmpty
     }
 
@@ -390,7 +372,7 @@ struct H3ReferenceCreateView: View {
             optimizedPrompt = try await PromptOptimizerClient(configuration: configuration).optimize(
                 idea: trimmedIdea,
                 imageData: referenceImages.map(\.data),
-                audioCount: referenceAudios.count
+                audioCount: 0
             )
             showingPromptDetails = true
             errorMessage = nil
@@ -415,38 +397,6 @@ struct H3ReferenceCreateView: View {
         }
     }
 
-    private func importReferenceAudio(_ result: Result<[URL], Error>) async {
-        do {
-            let urls = try result.get()
-            for url in urls.prefix(max(0, 3 - referenceAudios.count)) {
-                let isAccessible = url.startAccessingSecurityScopedResource()
-                defer { if isAccessible { url.stopAccessingSecurityScopedResource() } }
-                let data = try Data(contentsOf: url)
-                guard !data.isEmpty else { throw ComfyUIError.invalidResponse("参考音频为空") }
-                let ext = url.pathExtension.lowercased()
-                referenceAudios.append(SelectedReferenceAudio(
-                    data: data,
-                    fileName: url.deletingPathExtension().lastPathComponent,
-                    fileExtension: ext.isEmpty ? "m4a" : ext,
-                    contentType: audioContentType(for: ext)
-                ))
-            }
-            errorMessage = nil
-        } catch {
-            errorMessage = error.localizedDescription
-        }
-    }
-
-    private func audioContentType(for fileExtension: String) -> String {
-        switch fileExtension {
-        case "mp3": "audio/mpeg"
-        case "wav": "audio/wav"
-        case "aac": "audio/aac"
-        case "flac": "audio/flac"
-        case "ogg": "audio/ogg"
-        default: "audio/mp4"
-        }
-    }
 
     private func restoreWorkspaceDraft() {
         isRestoringWorkspace = true
@@ -456,7 +406,6 @@ struct H3ReferenceCreateView: View {
             idea = ""
             optimizedPrompt = ""
             referenceImages = []
-            referenceAudios = []
             durationSeconds = 5
             aspectRatio = "9:16 (Portrait Widescreen)"
             megapixels = 0.3
@@ -469,15 +418,6 @@ struct H3ReferenceCreateView: View {
         idea = draft.idea
         optimizedPrompt = draft.optimizedPrompt
         referenceImages = draft.images.compactMap { SelectedReferenceImage(id: $0.id, data: $0.data) }
-        referenceAudios = draft.audios.map {
-            SelectedReferenceAudio(
-                id: $0.id,
-                data: $0.data,
-                fileName: $0.fileName,
-                fileExtension: $0.fileExtension,
-                contentType: $0.contentType
-            )
-        }
         durationSeconds = draft.durationSeconds
         aspectRatio = draft.aspectRatio
         megapixels = draft.megapixels
@@ -493,7 +433,7 @@ struct H3ReferenceCreateView: View {
             idea: idea,
             optimizedPrompt: optimizedPrompt,
             images: referenceImages,
-            audios: referenceAudios,
+            audios: [],
             durationSeconds: durationSeconds,
             aspectRatio: aspectRatio,
             megapixels: megapixels,
@@ -508,7 +448,7 @@ struct H3ReferenceCreateView: View {
         guard let configuration = comfySettings.configuration else { return }
         let prompt = generationPrompt
         guard !prompt.isEmpty else { return }
-        submitting = true; errorMessage = nil; outputURL = nil; taskID = nil
+        submitting = true; errorMessage = nil; outputURL = nil; taskID = nil; generationProgress = nil
         defer { submitting = false }
         let client = ComfyUIClient(configuration: configuration)
         do {
@@ -521,15 +461,6 @@ struct H3ReferenceCreateView: View {
                     contentType: "image/jpeg"
                 ))
             }
-            var audioReferenceNames: [String] = []
-            for (index, reference) in referenceAudios.enumerated() {
-                stateMessage = "正在上传参考音频 \(index + 1) / \(referenceAudios.count)"
-                audioReferenceNames.append(try await client.uploadReference(
-                    data: reference.data,
-                    fileName: "framemark-audio-\(UUID().uuidString).\(reference.fileExtension)",
-                    contentType: reference.contentType
-                ))
-            }
             let request = ComfyH3Request(
                 prompt: prompt,
                 durationSeconds: durationSeconds,
@@ -539,40 +470,108 @@ struct H3ReferenceCreateView: View {
                 useLightningLoRA: useLightningLoRA,
                 seed: Int64.random(in: 0...Int64.max)
             )
-            let id = try await client.queueH3Video(request, imageReferences: imageReferenceNames, audioReferences: audioReferenceNames)
+            let id = try await client.queueH3Video(request, imageReferences: imageReferenceNames, audioReferences: [])
             taskID = id
+            let pending = PendingGeneration(
+                taskID: id,
+                prompt: prompt,
+                durationSeconds: durationSeconds,
+                aspectRatio: aspectRatio,
+                megapixels: megapixels,
+                referenceMode: referenceMode,
+                useLightningLoRA: useLightningLoRA,
+                projectID: projectStore.selectedProjectID,
+                createdAt: .now,
+                baseURL: configuration.baseURL,
+                deviceID: configuration.deviceID,
+                usesGateway: configuration.usesGateway
+            )
+            PendingGenerationStore.save(pending)
+            GenerationBackgroundMonitor.schedule()
+            await GenerationNotifications.requestAuthorization()
+            generationProgress = 0.02
             stateMessage = "任务已进入 ComfyUI 队列"
-            try await waitForOutput(client: client, promptID: id, prompt: prompt)
+            try await waitForOutput(client: client, pending: pending)
         } catch {
+            generationProgress = nil
+            stateMessage = nil
             errorMessage = error.localizedDescription
         }
     }
 
-    private func waitForOutput(client: ComfyUIClient, promptID: String, prompt: String) async throws {
-        for attempt in 1...180 {
+    private func resumePendingGenerationIfNeeded() async {
+        guard !submitting, let pending = PendingGenerationStore.load() else { return }
+        submitting = true
+        errorMessage = nil
+        outputURL = nil
+        taskID = pending.taskID
+        let elapsed = Date().timeIntervalSince(pending.createdAt)
+        generationProgress = estimatedGenerationProgress(elapsed: elapsed, pending: pending)
+        stateMessage = "已耗时 \(formattedElapsedTime(elapsed)) · 正在恢复生成进度"
+        defer { submitting = false }
+        do {
+            try await waitForOutput(
+                client: ComfyUIClient(configuration: pending.configuration),
+                pending: pending
+            )
+        } catch {
+            generationProgress = nil
+            stateMessage = nil
+            errorMessage = error.localizedDescription
+        }
+    }
+
+    private func waitForOutput(client: ComfyUIClient, pending: PendingGeneration) async throws {
+        let startedAt = pending.createdAt
+        for _ in 1...180 {
             try await Task.sleep(for: .seconds(3))
-            if let file = try await client.outputFile(for: promptID) {
-                stateMessage = "视频已生成，正在安全下载"
+            if let file = try await client.outputFile(for: pending.taskID) {
+                let elapsed = Date().timeIntervalSince(startedAt)
+                generationProgress = 0.96
+                stateMessage = "已耗时 \(formattedElapsedTime(elapsed)) · 视频已生成，正在下载"
                 let remoteURL = client.outputURL(for: file)
                 let downloadedURL = try await client.downloadOutput(for: file)
                 outputURL = try generationHistory.addGeneration(
-                    prompt: prompt,
-                    durationSeconds: durationSeconds,
-                    aspectRatio: aspectRatio,
-                    megapixels: megapixels,
-                    referenceMode: referenceMode,
-                    useLightningLoRA: useLightningLoRA,
-                    taskID: promptID,
-                    projectID: projectStore.selectedProjectID,
+                    prompt: pending.prompt,
+                    durationSeconds: pending.durationSeconds,
+                    aspectRatio: pending.aspectRatio,
+                    megapixels: pending.megapixels,
+                    referenceMode: pending.referenceMode,
+                    useLightningLoRA: pending.useLightningLoRA,
+                    taskID: pending.taskID,
+                    projectID: pending.projectID,
                     remoteVideoURL: remoteURL,
                     downloadedVideoURL: downloadedURL
                 )
-                stateMessage = "任务 \(promptID.prefix(8)) 已完成并保存到本机"
+                let shouldNotify = PendingGenerationStore.load()?.taskID == pending.taskID
+                PendingGenerationStore.clear(taskID: pending.taskID)
+                generationProgress = 1
+                stateMessage = "生成完成 · 耗时 \(formattedElapsedTime(Date().timeIntervalSince(startedAt)))，已保存到本机"
+                if shouldNotify { await GenerationNotifications.notifyCompleted() }
                 return
             }
-            stateMessage = "正在生成视频（第 \(attempt) 次检查）"
+            let elapsed = Date().timeIntervalSince(startedAt)
+            let progress = estimatedGenerationProgress(elapsed: elapsed, pending: pending)
+            generationProgress = progress
+            stateMessage = "已耗时 \(formattedElapsedTime(elapsed)) · 预计进度 \(Int((progress * 100).rounded()))%"
         }
         throw ComfyUIError.invalidResponse("任务仍在处理中，请稍后重新查看")
+    }
+
+    private func estimatedGenerationProgress(elapsed: TimeInterval, pending: PendingGeneration) -> Double {
+        let secondsPerVideoSecond = pending.useLightningLoRA ? 14.0 : 35.0
+        let resolutionMultiplier = pending.megapixels > 0.3 ? 1.7 : 1.0
+        let minimumEstimate = pending.useLightningLoRA ? 90.0 : 180.0
+        let estimatedDuration = max(
+            minimumEstimate,
+            Double(pending.durationSeconds) * secondsPerVideoSecond * resolutionMultiplier
+        )
+        return min(0.95, max(0.03, elapsed / estimatedDuration * 0.9))
+    }
+
+    private func formattedElapsedTime(_ interval: TimeInterval) -> String {
+        let totalSeconds = max(0, Int(interval.rounded(.down)))
+        return String(format: "%02d:%02d", totalSeconds / 60, totalSeconds % 60)
     }
 
     private func controlMenu<Content: View>(title: String, icon: String, @ViewBuilder content: () -> Content) -> some View {
@@ -597,6 +596,10 @@ struct H3ReferenceCreateView: View {
             VStack(alignment: .leading, spacing: 3) {
                 Text(title).font(.subheadline.weight(.semibold)).foregroundStyle(FrameMarkTheme.cinematicText)
                 Text(detail).font(.caption).foregroundStyle(FrameMarkTheme.cinematicMuted)
+                if let generationProgress, outputURL == nil {
+                    ProgressView(value: generationProgress)
+                        .tint(color)
+                }
             }
             Spacer()
         }
