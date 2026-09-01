@@ -164,7 +164,7 @@ struct H3ReferenceCreateView: View {
                     .foregroundStyle(FrameMarkTheme.cinematicText).tint(FrameMarkTheme.gold)
                     .focused($focusedField, equals: .idea)
                 if idea.isEmpty {
-                    Text("描述你想让参考图如何动起来。\n\n角色、动作、镜头、光线、氛围……")
+                    Text("描述你想生成的画面。\n\n角色、动作、镜头、光线、氛围……")
                         .font(.title3).foregroundStyle(FrameMarkTheme.cinematicMuted.opacity(0.78))
                         .lineSpacing(5)
                         .padding(.horizontal, 5).padding(.vertical, 8).allowsHitTesting(false)
@@ -361,9 +361,8 @@ struct H3ReferenceCreateView: View {
 
     private var canSubmit: Bool {
         comfySettings.configuration != nil
-            && !referenceImages.isEmpty
             && !generationPrompt.isEmpty
-            && (comfySettings.usesCustomServer || (authSession.quota?.remaining ?? 0) > 0)
+            && (comfySettings.usesCustomServer || authSession.quota?.unlimited == true || (authSession.quota?.remaining ?? 0) > 0)
     }
 
     private var generationPrompt: String {

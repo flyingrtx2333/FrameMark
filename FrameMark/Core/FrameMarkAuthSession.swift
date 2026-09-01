@@ -27,6 +27,7 @@ nonisolated struct FrameMarkQuota: Codable, Sendable {
     let lifetimeLimit: Int?
     let used: Int
     let remaining: Int
+    let unlimited: Bool
     let resetAt: Date?
     let status: String
 
@@ -36,6 +37,7 @@ nonisolated struct FrameMarkQuota: Codable, Sendable {
         case lifetimeLimit = "lifetime_limit"
         case used
         case remaining
+        case unlimited
         case resetAt = "reset_at"
         case status
     }
@@ -209,8 +211,9 @@ final class FrameMarkAuthSession: ObservableObject {
 
     var quotaLabel: String {
         guard let quota else { return "正在获取免费额度" }
+        if quota.unlimited { return "不限生成次数" }
         if quota.remaining > 0 {
-            return quota.authenticated ? "今日可免费生成 1 次" : "可免费生成 1 次"
+            return quota.authenticated ? "今日可生成 \(quota.remaining) 次" : "可免费生成 1 次"
         }
         return quota.authenticated ? "今日免费次数已用完" : "免费次数已用完，登录后每天可生成 1 次"
     }
