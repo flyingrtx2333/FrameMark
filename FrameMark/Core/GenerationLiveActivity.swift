@@ -6,24 +6,55 @@ enum GenerationLiveActivityManager {
 
     static func start(for pending: PendingGeneration) async {
         guard ActivityAuthorizationInfo().areActivitiesEnabled else { return }
-        if GenerationActivity.activities.contains(where: { $0.attributes.taskID == pending.taskID }) { return }
+        let activities = GenerationActivity.activities
+        let matchingActivities = activities.filter { $0.attributes.taskID == pending.taskID }
+        for activity in activities where activity.attributes.taskID != pending.taskID {
+            await end(
+                activity: activity,
+                phase: .failed,
+                status: "已被新的生成任务替换",
+                dismissImmediately: true
+            )
+        }
 
-        await end(taskID: pending.taskID, phase: .failed, status: "已被新的生成任务替换", dismissImmediately: true)
         let attributes = GenerationActivityAttributes(
             taskID: pending.taskID,
             startedAt: pending.createdAt,
             estimatedDuration: estimatedDuration(for: pending)
         )
+        if !matchingActivities.isEmpty {
+            for activity in matchingActivities {
+                let state = GenerationActivityAttributes.ContentState(
+                    phase: .generating,
+                    progress: max(
+                        activity.content.state.progress,
+                        estimatedProgress(for: activity.attributes, at: .now)
+                    ),
+                    status: "正在生成视频",
+                    updatedAt: .now
+                )
+                await activity.update(
+                    ActivityContent(
+                        state: state,
+                        staleDate: estimatedEndDate(for: activity.attributes)
+                    )
+                )
+            }
+            return
+        }
+
         let state = GenerationActivityAttributes.ContentState(
-            phase: .queued,
-            progress: 0.02,
-            status: "任务已进入队列",
+            phase: .generating,
+            progress: estimatedProgress(for: attributes, at: .now),
+            status: "正在生成视频",
             updatedAt: .now
         )
+        let content = ActivityContent(state: state, staleDate: estimatedEndDate(for: attributes))
+
         do {
             _ = try GenerationActivity.request(
                 attributes: attributes,
-                content: ActivityContent(state: state, staleDate: nil),
+                content: content,
                 pushType: nil
             )
         } catch {
@@ -33,7 +64,9 @@ enum GenerationLiveActivityManager {
 
     static func update(taskID: String, progress: Double?, status: String, phase: GenerationActivityAttributes.ContentState.Phase = .generating) async {
         for activity in GenerationActivity.activities where activity.attributes.taskID == taskID {
-            let resolvedProgress = progress.map { min(1, max(0, $0)) } ?? activity.content.state.progress
+            let requestedProgress = progress.map { min(1, max(0, $0)) }
+                ?? estimatedProgress(for: activity.attributes, at: .now)
+            let resolvedProgress = max(activity.content.state.progress, requestedProgress)
             let content = ActivityContent(
                 state: GenerationActivityAttributes.ContentState(
                     phase: phase,
@@ -41,7 +74,7 @@ enum GenerationLiveActivityManager {
                     status: status,
                     updatedAt: Date()
                 ),
-                staleDate: nil
+                staleDate: estimatedEndDate(for: activity.attributes)
             )
             await activity.update(content)
         }
@@ -61,18 +94,47 @@ enum GenerationLiveActivityManager {
         status: String,
         dismissImmediately: Bool
     ) async {
+        for activity in GenerationActivity.activities where activity.attributes.taskID == taskID {
+            await end(
+                activity: activity,
+                phase: phase,
+                status: status,
+                dismissImmediately: dismissImmediately
+            )
+        }
+    }
+
+    private static func end(
+        activity: GenerationActivity,
+        phase: GenerationActivityAttributes.ContentState.Phase,
+        status: String,
+        dismissImmediately: Bool
+    ) async {
         let content = ActivityContent(
             state: GenerationActivityAttributes.ContentState(
                 phase: phase,
-                progress: phase == .completed ? 1 : 0,
+                progress: phase == .completed ? 1 : activity.content.state.progress,
                 status: status,
-                updatedAt: Date()
+                updatedAt: .now
             ),
             staleDate: nil
         )
-        for activity in GenerationActivity.activities where activity.attributes.taskID == taskID {
-            await activity.end(content, dismissalPolicy: dismissImmediately ? .immediate : .default)
-        }
+        await activity.end(content, dismissalPolicy: dismissImmediately ? .immediate : .default)
+    }
+
+    private static func estimatedProgress(
+        for attributes: GenerationActivityAttributes,
+        at date: Date
+    ) -> Double {
+        let elapsed = max(0, date.timeIntervalSince(attributes.startedAt))
+        return min(0.95, max(0.02, elapsed / max(1, attributes.estimatedDuration) * 0.9))
+    }
+
+    private static func estimatedEndDate(for attributes: GenerationActivityAttributes) -> Date {
+        max(
+            attributes.startedAt.addingTimeInterval(attributes.estimatedDuration * (0.95 / 0.9)),
+            Date.now.addingTimeInterval(60)
+        )
     }
 
     private static func estimatedDuration(for pending: PendingGeneration) -> TimeInterval {

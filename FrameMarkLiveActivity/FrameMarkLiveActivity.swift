@@ -13,7 +13,8 @@ struct GenerationLiveActivityWidget: Widget {
     var body: some WidgetConfiguration {
         ActivityConfiguration(for: GenerationActivityAttributes.self) { context in
             lockScreenView(context)
-                .padding(.vertical, 5)
+                .padding(.horizontal, 14)
+                .padding(.vertical, 10)
                 .activityBackgroundTint(FrameMarkActivityStyle.background)
                 .activitySystemActionForegroundColor(.white)
                 .widgetURL(generationURL(for: context.attributes.taskID))
@@ -26,36 +27,27 @@ struct GenerationLiveActivityWidget: Widget {
                             .font(.system(size: 13, weight: .semibold, design: .rounded))
                             .foregroundStyle(.white)
                     }
+                    .padding(.leading, 9)
+                    .padding(.top, 4)
                 }
 
                 DynamicIslandExpandedRegion(.trailing) {
-                    Text(progressText(context.state.progress))
-                        .font(.system(size: 17, weight: .bold, design: .rounded).monospacedDigit())
-                        .foregroundStyle(tint(for: context.state.phase))
-                        .contentTransition(.numericText())
+                    activityProgressText(context, fontSize: 17)
+                        .padding(.trailing, 10)
+                        .padding(.top, 4)
                 }
 
                 DynamicIslandExpandedRegion(.bottom) {
                     expandedContent(context)
+                        .padding(.horizontal, 11)
+                        .padding(.bottom, 8)
                 }
             } compactLeading: {
-                CompactProgressRing(
-                    progress: normalizedProgress(context.state.progress),
-                    symbol: symbol(for: context.state.phase),
-                    tint: tint(for: context.state.phase)
-                )
+                activityProgressRing(context)
             } compactTrailing: {
-                CompactProgressValue(
-                    progress: normalizedProgress(context.state.progress),
-                    tint: tint(for: context.state.phase)
-                )
+                activityProgressValue(context)
             } minimal: {
-                CompactProgressRing(
-                    progress: normalizedProgress(context.state.progress),
-                    symbol: symbol(for: context.state.phase),
-                    tint: tint(for: context.state.phase),
-                    compact: true
-                )
+                activityProgressRing(context, compact: true)
             }
             .widgetURL(generationURL(for: context.attributes.taskID))
             .keylineTint(tint(for: context.state.phase))
@@ -63,10 +55,7 @@ struct GenerationLiveActivityWidget: Widget {
     }
 
     private func lockScreenView(_ context: ActivityViewContext<GenerationActivityAttributes>) -> some View {
-        let progress = normalizedProgress(context.state.progress)
-        let accent = tint(for: context.state.phase)
-
-        return VStack(alignment: .leading, spacing: 11) {
+        VStack(alignment: .leading, spacing: 11) {
             HStack(spacing: 11) {
                 FrameMarkActivityLogo(size: 34)
 
@@ -82,13 +71,10 @@ struct GenerationLiveActivityWidget: Widget {
 
                 Spacer(minLength: 10)
 
-                Text(progressText(progress))
-                    .font(.system(size: 23, weight: .bold, design: .rounded).monospacedDigit())
-                    .foregroundStyle(accent)
-                    .contentTransition(.numericText())
+                activityProgressText(context, fontSize: 23)
             }
 
-            GenerationProgressBar(progress: progress, tint: accent, height: 6)
+            activityProgressBar(context, height: 6)
 
             HStack(spacing: 8) {
                 Text(context.state.status)
@@ -108,14 +94,10 @@ struct GenerationLiveActivityWidget: Widget {
                 .foregroundStyle(.white.opacity(0.52))
             }
         }
-        .padding(.horizontal, 4)
     }
 
     private func expandedContent(_ context: ActivityViewContext<GenerationActivityAttributes>) -> some View {
-        let progress = normalizedProgress(context.state.progress)
-        let accent = tint(for: context.state.phase)
-
-        return VStack(alignment: .leading, spacing: 9) {
+        VStack(alignment: .leading, spacing: 9) {
             HStack(alignment: .firstTextBaseline, spacing: 10) {
                 Text(title(for: context.state.phase))
                     .font(.system(size: 15, weight: .semibold, design: .rounded))
@@ -134,7 +116,7 @@ struct GenerationLiveActivityWidget: Widget {
                 .foregroundStyle(.white.opacity(0.5))
             }
 
-            GenerationProgressBar(progress: progress, tint: accent, height: 6)
+            activityProgressBar(context, height: 6)
 
             Text(context.state.status)
                 .font(.system(size: 11, weight: .medium, design: .rounded))
@@ -142,6 +124,107 @@ struct GenerationLiveActivityWidget: Widget {
                 .lineLimit(1)
         }
         .padding(.top, 2)
+    }
+
+    @ViewBuilder
+    private func activityProgressText(
+        _ context: ActivityViewContext<GenerationActivityAttributes>,
+        fontSize: CGFloat
+    ) -> some View {
+        let accent = tint(for: context.state.phase)
+        if usesEstimatedProgress(context.state.phase) {
+            ProgressView(timerInterval: estimatedProgressInterval(context), countsDown: false)
+                .progressViewStyle(
+                    TimedProgressTextStyle(
+                        tint: accent,
+                        fontSize: fontSize,
+                        minimumProgress: normalizedProgress(context.state.progress)
+                    )
+                )
+        } else {
+            Text(progressText(context.state.progress))
+                .font(.system(size: fontSize, weight: .bold, design: .rounded).monospacedDigit())
+                .foregroundStyle(accent)
+                .contentTransition(.numericText())
+        }
+    }
+
+    @ViewBuilder
+    private func activityProgressBar(
+        _ context: ActivityViewContext<GenerationActivityAttributes>,
+        height: CGFloat
+    ) -> some View {
+        let accent = tint(for: context.state.phase)
+        if usesEstimatedProgress(context.state.phase) {
+            ProgressView(timerInterval: estimatedProgressInterval(context), countsDown: false)
+                .progressViewStyle(
+                    TimedProgressBarStyle(
+                        tint: accent,
+                        height: height,
+                        minimumProgress: normalizedProgress(context.state.progress)
+                    )
+                )
+        } else {
+            GenerationProgressBar(progress: normalizedProgress(context.state.progress), tint: accent, height: height)
+        }
+    }
+
+    @ViewBuilder
+    private func activityProgressValue(
+        _ context: ActivityViewContext<GenerationActivityAttributes>
+    ) -> some View {
+        let accent = tint(for: context.state.phase)
+        if usesEstimatedProgress(context.state.phase) {
+            ProgressView(timerInterval: estimatedProgressInterval(context), countsDown: false)
+                .progressViewStyle(
+                    TimedCompactProgressValueStyle(
+                        tint: accent,
+                        minimumProgress: normalizedProgress(context.state.progress)
+                    )
+                )
+        } else {
+            CompactProgressValue(progress: normalizedProgress(context.state.progress), tint: accent)
+        }
+    }
+
+    @ViewBuilder
+    private func activityProgressRing(
+        _ context: ActivityViewContext<GenerationActivityAttributes>,
+        compact: Bool = false
+    ) -> some View {
+        let accent = tint(for: context.state.phase)
+        let phaseSymbol = symbol(for: context.state.phase)
+        if usesEstimatedProgress(context.state.phase) {
+            ProgressView(timerInterval: estimatedProgressInterval(context), countsDown: false)
+                .progressViewStyle(
+                    TimedProgressRingStyle(
+                        symbol: phaseSymbol,
+                        tint: accent,
+                        compact: compact,
+                        minimumProgress: normalizedProgress(context.state.progress)
+                    )
+                )
+        } else {
+            CompactProgressRing(
+                progress: normalizedProgress(context.state.progress),
+                symbol: phaseSymbol,
+                tint: accent,
+                compact: compact
+            )
+        }
+    }
+
+    private func usesEstimatedProgress(_ phase: GenerationActivityAttributes.ContentState.Phase) -> Bool {
+        phase == .queued || phase == .generating
+    }
+
+    private func estimatedProgressInterval(
+        _ context: ActivityViewContext<GenerationActivityAttributes>
+    ) -> ClosedRange<Date> {
+        let endDate = context.attributes.startedAt.addingTimeInterval(
+            max(1, context.attributes.estimatedDuration) * (0.95 / 0.9)
+        )
+        return context.attributes.startedAt...endDate
     }
 
     private func normalizedProgress(_ progress: Double) -> Double {
@@ -191,6 +274,83 @@ private enum FrameMarkActivityStyle {
     static let success = Color(red: 0.35, green: 0.82, blue: 0.66)
     static let failure = Color(red: 0.92, green: 0.43, blue: 0.46)
     static let track = Color.white.opacity(0.14)
+}
+
+private func estimatedActivityProgress(
+    _ fractionCompleted: Double?,
+    minimumProgress: Double
+) -> Double {
+    let normalized = min(1, max(0, fractionCompleted ?? 0))
+    let estimated = min(0.95, max(0.02, 0.02 + normalized * 0.93))
+    return max(min(1, max(0, minimumProgress)), estimated)
+}
+
+private struct TimedProgressTextStyle: ProgressViewStyle {
+    let tint: Color
+    let fontSize: CGFloat
+    let minimumProgress: Double
+
+    func makeBody(configuration: Configuration) -> some View {
+        let progress = estimatedActivityProgress(
+            configuration.fractionCompleted,
+            minimumProgress: minimumProgress
+        )
+        Text("\(Int((progress * 100).rounded()))%")
+            .font(.system(size: fontSize, weight: .bold, design: .rounded).monospacedDigit())
+            .foregroundStyle(tint)
+            .contentTransition(.numericText())
+    }
+}
+
+private struct TimedProgressBarStyle: ProgressViewStyle {
+    let tint: Color
+    let height: CGFloat
+    let minimumProgress: Double
+
+    func makeBody(configuration: Configuration) -> some View {
+        GenerationProgressBar(
+            progress: estimatedActivityProgress(
+                configuration.fractionCompleted,
+                minimumProgress: minimumProgress
+            ),
+            tint: tint,
+            height: height
+        )
+    }
+}
+
+private struct TimedCompactProgressValueStyle: ProgressViewStyle {
+    let tint: Color
+    let minimumProgress: Double
+
+    func makeBody(configuration: Configuration) -> some View {
+        CompactProgressValue(
+            progress: estimatedActivityProgress(
+                configuration.fractionCompleted,
+                minimumProgress: minimumProgress
+            ),
+            tint: tint
+        )
+    }
+}
+
+private struct TimedProgressRingStyle: ProgressViewStyle {
+    let symbol: String
+    let tint: Color
+    let compact: Bool
+    let minimumProgress: Double
+
+    func makeBody(configuration: Configuration) -> some View {
+        CompactProgressRing(
+            progress: estimatedActivityProgress(
+                configuration.fractionCompleted,
+                minimumProgress: minimumProgress
+            ),
+            symbol: symbol,
+            tint: tint,
+            compact: compact
+        )
+    }
 }
 
 private struct FrameMarkActivityLogo: View {

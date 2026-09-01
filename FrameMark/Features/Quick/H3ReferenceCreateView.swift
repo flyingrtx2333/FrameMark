@@ -80,6 +80,7 @@ struct H3ReferenceCreateView: View {
             .onAppear {
                 refreshVisibleHistoryRecords()
                 normalizeSelectedHistoryPage()
+                revealCompletedGenerationIfAvailable()
             }
             .task { await resumePendingGenerationIfNeeded() }
             .task(id: projectStore.selectedProjectID) { await restoreWorkspaceDraft() }
@@ -88,6 +89,7 @@ struct H3ReferenceCreateView: View {
                 selectedHistoryRecordID = nil
                 outputURL = nil
                 refreshVisibleHistoryRecords()
+                revealCompletedGenerationIfAvailable()
             }
             .onReceive(generationHistory.$records) { _ in
                 refreshVisibleHistoryRecords()
@@ -159,9 +161,14 @@ struct H3ReferenceCreateView: View {
     private func handleScenePhaseChange(_: ScenePhase, _ phase: ScenePhase) {
         if phase == .active {
             generationHistory.reload()
+            refreshVisibleHistoryRecords()
+            revealCompletedGenerationIfAvailable()
             Task {
                 await authSession.refreshQuota()
                 await resumePendingGenerationIfNeeded()
+                generationHistory.reload()
+                refreshVisibleHistoryRecords()
+                revealCompletedGenerationIfAvailable()
             }
         } else if phase == .background {
             saveWorkspaceDraftImmediately()
@@ -435,6 +442,12 @@ struct H3ReferenceCreateView: View {
                 .background(generationButtonGradient)
                 .clipShape(RoundedRectangle(cornerRadius: 19, style: .continuous))
                 .overlay {
+                    if submitting {
+                        GenerationButtonShimmer()
+                            .clipShape(RoundedRectangle(cornerRadius: 19, style: .continuous))
+                    }
+                }
+                .overlay {
                     RoundedRectangle(cornerRadius: 19)
                         .stroke(FrameMarkTheme.cinematicLine.opacity(0.95), lineWidth: 1)
                 }
@@ -467,6 +480,18 @@ struct H3ReferenceCreateView: View {
             visibleHistoryRevision &+= 1
         }
         normalizeSelectedHistoryPage()
+    }
+
+    private func revealCompletedGenerationIfAvailable() {
+        guard let receipt = CompletedGenerationStore.load(),
+              let record = visibleHistoryRecords.first(where: { $0.taskID == receipt.taskID })
+        else { return }
+
+        outputURL = record.playbackURL
+        withAnimation(.snappy(duration: 0.34)) {
+            selectedHistoryRecordID = record.id
+        }
+        CompletedGenerationStore.clear(taskID: receipt.taskID)
     }
 
     private var canSubmit: Bool {
@@ -762,6 +787,9 @@ struct H3ReferenceCreateView: View {
                 }
                 let shouldNotify = scenePhase != .active
                     && PendingGenerationStore.load()?.taskID == pending.taskID
+                if shouldNotify {
+                    CompletedGenerationStore.save(taskID: pending.taskID, projectID: pending.projectID)
+                }
                 PendingGenerationStore.clear(taskID: pending.taskID)
                 generationProgress = 1
                 stateMessage = "生成完成 · 耗时 \(formattedElapsedTime(Date().timeIntervalSince(startedAt)))，已保存到本机"
@@ -901,6 +929,45 @@ struct H3ReferenceCreateView: View {
             Spacer()
         }
         .cinematicPanel()
+    }
+}
+
+private struct GenerationButtonShimmer: View {
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @State private var progress: CGFloat = 0
+
+    var body: some View {
+        GeometryReader { proxy in
+            let stripeWidth = max(88, proxy.size.width * 0.28)
+
+            LinearGradient(
+                colors: [
+                    .clear,
+                    FrameMarkTheme.champagneLight.opacity(0.2),
+                    .white.opacity(0.88),
+                    FrameMarkTheme.champagneLight.opacity(0.7),
+                    .clear,
+                ],
+                startPoint: .leading,
+                endPoint: .trailing
+            )
+            .frame(width: stripeWidth, height: proxy.size.height * 1.8)
+            .rotationEffect(.degrees(-13))
+            .offset(
+                x: -stripeWidth + progress * (proxy.size.width + stripeWidth * 1.5),
+                y: -proxy.size.height * 0.4
+            )
+            .blendMode(.screen)
+            .opacity(reduceMotion ? 0 : 1)
+        }
+        .allowsHitTesting(false)
+        .accessibilityHidden(true)
+        .onAppear {
+            guard !reduceMotion else { return }
+            withAnimation(.linear(duration: 1.65).repeatForever(autoreverses: false)) {
+                progress = 1
+            }
+        }
     }
 }
 

@@ -41,6 +41,33 @@ enum PendingGenerationStore {
     }
 }
 
+private struct CompletedGenerationReceipt: Codable {
+    let taskID: String
+    let projectID: UUID?
+}
+
+enum CompletedGenerationStore {
+    private static let key = "com.flyingrtx.framemark.completedGeneration"
+
+    static func save(taskID: String, projectID: UUID?) {
+        let receipt = CompletedGenerationReceipt(taskID: taskID, projectID: projectID)
+        guard let data = try? JSONEncoder().encode(receipt) else { return }
+        UserDefaults.standard.set(data, forKey: key)
+    }
+
+    static func load() -> (taskID: String, projectID: UUID?)? {
+        guard let data = UserDefaults.standard.data(forKey: key),
+              let receipt = try? JSONDecoder().decode(CompletedGenerationReceipt.self, from: data)
+        else { return nil }
+        return (receipt.taskID, receipt.projectID)
+    }
+
+    static func clear(taskID: String) {
+        guard load()?.taskID == taskID else { return }
+        UserDefaults.standard.removeObject(forKey: key)
+    }
+}
+
 enum GenerationNotifications {
     static func requestAuthorization() async {
         _ = try? await UNUserNotificationCenter.current().requestAuthorization(options: [.alert, .sound, .badge])
@@ -123,6 +150,7 @@ enum GenerationBackgroundMonitor {
                 remoteVideoURL: remoteURL,
                 downloadedVideoURL: downloadedURL
             )
+            CompletedGenerationStore.save(taskID: pending.taskID, projectID: pending.projectID)
             PendingGenerationStore.clear(taskID: pending.taskID)
             await GenerationLiveActivityManager.complete(taskID: pending.taskID)
             await GenerationNotifications.notifyCompleted()
