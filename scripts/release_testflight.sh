@@ -14,6 +14,7 @@ POLL_ATTEMPTS="${POLL_ATTEMPTS:-40}"
 POLL_SLEEP_SECONDS="${POLL_SLEEP_SECONDS:-30}"
 COMMIT_MESSAGE="${COMMIT_MESSAGE:-feat: add live generation activity}"
 SKIP_SIMULATOR_BUILD=0
+RELEASE_CURRENT=0
 
 usage() {
     cat <<'USAGE'
@@ -25,6 +26,9 @@ The next build number is selected from App Store Connect, not guessed locally.
 Options:
   --commit-message "message"  Release commit message.
   --skip-simulator-build      Skip the Release simulator preflight.
+  --release-current           Release the current clean commit without creating
+                              another build-bump commit. Its build number must
+                              already equal the next build number from ASC.
   -h, --help                  Show this help.
 
 Environment:
@@ -48,6 +52,10 @@ while [[ $# -gt 0 ]]; do
             ;;
         --skip-simulator-build)
             SKIP_SIMULATOR_BUILD=1
+            shift
+            ;;
+        --release-current)
+            RELEASE_CURRENT=1
             shift
             ;;
         -h|--help)
@@ -133,7 +141,7 @@ NEXT_BUILD="$(sed -n '3p' <<<"$ASC_RESULT")"
 [[ "$NEXT_BUILD" =~ ^[0-9]+$ ]] || fail "Invalid next build returned by ASC: $NEXT_BUILD"
 log "ASC app $ASC_APP_ID; current max build $ASC_MAX_BUILD; releasing build $NEXT_BUILD"
 
-VERSION_RESULT="$(python3 - "$NEXT_BUILD" <<'PY'
+VERSION_RESULT="$(python3 - "$NEXT_BUILD" "$RELEASE_CURRENT" <<'PY'
 from pathlib import Path
 import re
 import sys
@@ -142,17 +150,29 @@ text = path.read_text()
 versions = sorted(set(re.findall(r"MARKETING_VERSION = ([^;]+);", text)))
 if len(versions) != 1:
     raise SystemExit(f"Unexpected marketing versions: {versions}")
-text, count = re.subn(r"CURRENT_PROJECT_VERSION = [^;]+;", f"CURRENT_PROJECT_VERSION = {sys.argv[1]};", text)
-if count < 2:
-    raise SystemExit(f"Expected app and extension build settings, updated only {count}")
-path.write_text(text)
+current_builds = sorted(set(re.findall(r"CURRENT_PROJECT_VERSION = ([^;]+);", text)))
+if sys.argv[2] == "1":
+    if current_builds != [sys.argv[1]]:
+        raise SystemExit(
+            f"--release-current requires build {sys.argv[1]}, found {current_builds}"
+        )
+    count = 0
+else:
+    text, count = re.subn(r"CURRENT_PROJECT_VERSION = [^;]+;", f"CURRENT_PROJECT_VERSION = {sys.argv[1]};", text)
+    if count < 2:
+        raise SystemExit(f"Expected app and extension build settings, updated only {count}")
+    path.write_text(text)
 print(versions[0])
 print(count)
 PY
 )"
 MARKETING_VERSION="$(sed -n '1p' <<<"$VERSION_RESULT")"
 UPDATED_BUILD_SETTINGS="$(sed -n '2p' <<<"$VERSION_RESULT")"
-log "Set version $MARKETING_VERSION ($NEXT_BUILD) in $UPDATED_BUILD_SETTINGS build settings"
+if [[ "$RELEASE_CURRENT" -eq 1 ]]; then
+    log "Verified current version $MARKETING_VERSION ($NEXT_BUILD)"
+else
+    log "Set version $MARKETING_VERSION ($NEXT_BUILD) in $UPDATED_BUILD_SETTINGS build settings"
+fi
 
 RELEASE_ROOT="$PWD/build/TestFlight-$MARKETING_VERSION-$NEXT_BUILD"
 ARCHIVE_DATE="$(date '+%Y-%m-%d')"
@@ -179,15 +199,22 @@ if [[ "$SKIP_SIMULATOR_BUILD" -eq 0 ]]; then
     tail -n 20 "$SIMULATOR_LOG"
 fi
 
-log "Staging shipping source and release script"
-git add FrameMark-Info.plist FrameMark.xcodeproj FrameMark FrameMarkLiveActivity scripts/release_testflight.sh
-git diff --cached --check
-git diff --cached --stat
-if git diff --cached --quiet; then
-    fail "Nothing is staged; refusing to archive an uncommitted build bump"
+if [[ "$RELEASE_CURRENT" -eq 1 ]]; then
+    git diff --quiet || fail "--release-current requires a clean tracked working tree"
+    git diff --cached --quiet || fail "--release-current requires an empty index"
+    RELEASE_COMMIT="$(git rev-parse --short HEAD)"
+    log "Releasing existing clean commit $RELEASE_COMMIT"
+else
+    log "Staging shipping source and release script"
+    git add FrameMark-Info.plist FrameMark.xcodeproj FrameMark FrameMarkLiveActivity scripts/release_testflight.sh
+    git diff --cached --check
+    git diff --cached --stat
+    if git diff --cached --quiet; then
+        fail "Nothing is staged; refusing to archive an uncommitted build bump"
+    fi
+    git commit -m "$COMMIT_MESSAGE"
+    RELEASE_COMMIT="$(git rev-parse --short HEAD)"
 fi
-git commit -m "$COMMIT_MESSAGE"
-RELEASE_COMMIT="$(git rev-parse --short HEAD)"
 
 if ! git diff --quiet -- FrameMark-Info.plist FrameMark.xcodeproj FrameMark FrameMarkLiveActivity scripts/release_testflight.sh; then
     fail "Shipping paths changed after commit"
