@@ -32,6 +32,8 @@ struct H3ReferenceCreateView: View {
     @State private var showingCamera = false
     @State private var showingHistoryFramePicker = false
     @State private var selectedHistoryRecordID: UUID?
+    @State private var visibleHistoryRecords: [GenerationHistoryRecord] = []
+    @State private var visibleHistoryRevision = 0
     @State private var durationSeconds = 5
     @State private var aspectRatio = "9:16 (Portrait Widescreen)"
     @State private var megapixels = 0.3
@@ -47,6 +49,7 @@ struct H3ReferenceCreateView: View {
     @State private var outputURL: URL?
     @State private var optimizingPrompt = false
     @State private var isRestoringWorkspace = false
+    @State private var workspaceRestoreToken = UUID()
     @State private var workspaceSaveTask: Task<Void, Never>?
 
     var body: some View {
@@ -75,18 +78,19 @@ struct H3ReferenceCreateView: View {
                 }
             }
             .onAppear {
-                restoreWorkspaceDraft()
+                refreshVisibleHistoryRecords()
                 normalizeSelectedHistoryPage()
             }
             .task { await resumePendingGenerationIfNeeded() }
+            .task(id: projectStore.selectedProjectID) { await restoreWorkspaceDraft() }
             .onChange(of: scenePhase, handleScenePhaseChange)
             .onChange(of: projectStore.selectedProjectID) { _, _ in
                 selectedHistoryRecordID = nil
                 outputURL = nil
-                restoreWorkspaceDraft()
+                refreshVisibleHistoryRecords()
             }
-            .onChange(of: visibleHistoryRecords.map(\.id)) { _, _ in
-                normalizeSelectedHistoryPage()
+            .onReceive(generationHistory.$records) { _ in
+                refreshVisibleHistoryRecords()
             }
             .onChange(of: idea) { _, value in
                 if ideaBeforeOptimization != nil,
@@ -115,17 +119,20 @@ struct H3ReferenceCreateView: View {
 
     private var homeContent: some View {
         VStack(spacing: 18) {
-            outputPanel(record: selectedHistoryRecord)
+            CreationOutputCarousel(
+                records: visibleHistoryRecords,
+                recordsRevision: visibleHistoryRevision,
+                selectedHistoryRecordID: selectedHistoryRecordID,
+                submitting: submitting,
+                stateMessage: stateMessage,
+                onSelectionChange: { selectedHistoryRecordID = $0 }
+            )
+            .equatable()
             if comfySettings.configuration == nil {
                 unconfiguredCard
             } else {
                 workflowPanel
                 if let errorMessage { statusCard(icon: "exclamationmark.triangle.fill", title: errorTitle, detail: errorMessage, color: .red) }
-                if let stateMessage,
-                   outputURL != nil,
-                   selectedHistoryRecord?.taskID == taskID {
-                    statusCard(icon: "checkmark.circle.fill", title: "生成完成", detail: stateMessage, color: .green)
-                }
             }
         }
     }
@@ -236,12 +243,28 @@ struct H3ReferenceCreateView: View {
                 Label("创作描述", systemImage: "text.bubble")
                     .font(.subheadline.weight(.semibold))
                     .foregroundStyle(FrameMarkTheme.cinematicText)
+                Button {
+                    focusedField = nil
+                    idea = ""
+                    ideaBeforeOptimization = nil
+                    optimizedIdea = nil
+                    errorMessage = nil
+                } label: {
+                    Image(systemName: "xmark.circle.fill")
+                        .font(.callout)
+                        .foregroundStyle(FrameMarkTheme.cinematicMuted)
+                        .frame(width: 28, height: 28)
+                }
+                .buttonStyle(.plain)
+                .disabled(idea.isEmpty || optimizingPrompt)
+                .opacity(idea.isEmpty ? 0.35 : 1)
+                .accessibilityLabel("清空创作描述")
                 Spacer()
                 Text("\(idea.count) / 3000").font(.caption2.monospacedDigit()).foregroundStyle(FrameMarkTheme.cinematicMuted)
             }
             ZStack(alignment: .topLeading) {
                 TextEditor(text: $idea)
-                    .frame(height: 96).scrollContentBackground(.hidden)
+                    .frame(height: 156).scrollContentBackground(.hidden)
                     .font(.body)
                     .foregroundStyle(FrameMarkTheme.cinematicText).tint(FrameMarkTheme.gold)
                     .focused($focusedField, equals: .idea)
@@ -429,176 +452,21 @@ struct H3ReferenceCreateView: View {
         .frame(maxWidth: .infinity)
     }
 
-    private var visibleHistoryRecords: [GenerationHistoryRecord] {
-        generationHistory.records(for: projectStore.selectedProjectID)
-            .sorted { $0.createdAt < $1.createdAt }
-    }
-
-    private var selectedHistoryRecord: GenerationHistoryRecord? {
-        guard let selectedHistoryRecordID else { return nil }
-        return visibleHistoryRecords.first { $0.id == selectedHistoryRecordID }
-    }
-
-    private var selectedPageIndex: Int {
-        guard let selectedHistoryRecordID,
-              let index = visibleHistoryRecords.firstIndex(where: { $0.id == selectedHistoryRecordID })
-        else { return visibleHistoryRecords.count }
-        return index
-    }
-
-    private var canMoveToPreviousPage: Bool {
-        selectedPageIndex > 0
-    }
-
-    private var canMoveToNextPage: Bool {
-        selectedPageIndex < visibleHistoryRecords.count
-    }
-
-    private var selectedPageBinding: Binding<Int> {
-        Binding(
-            get: { selectedPageIndex },
-            set: { selectPage(at: $0) }
-        )
-    }
-
-    private func outputPanel(record: GenerationHistoryRecord?) -> some View {
-        VStack(alignment: .leading, spacing: 10) {
-            HStack(alignment: .firstTextBaseline, spacing: 10) {
-                Spacer()
-                Text(pageTitle(for: record))
-                    .font(.caption.weight(.semibold))
-                    .foregroundStyle(FrameMarkTheme.cinematicMuted)
-                Text("\(selectedPageIndex + 1) / \(visibleHistoryRecords.count + 1)")
-                    .font(.caption2.monospacedDigit().weight(.bold))
-                    .foregroundStyle(FrameMarkTheme.gold)
-            }
-
-            ZStack {
-                TabView(selection: selectedPageBinding) {
-                    ForEach(Array(visibleHistoryRecords.enumerated()), id: \.element.id) { index, historyRecord in
-                        historyVideoPage(historyRecord)
-                            .tag(index)
-                    }
-
-                    videoPlaceholder
-                        .tag(visibleHistoryRecords.count)
-                }
-                .tabViewStyle(.page(indexDisplayMode: .never))
-
-                HStack {
-                    if canMoveToPreviousPage {
-                        pageArrow(systemName: "chevron.left", label: "上一条生成记录") {
-                            moveToPreviousPage()
-                        }
-                    }
-                    Spacer()
-                    if canMoveToNextPage {
-                        pageArrow(systemName: "chevron.right", label: "下一条生成记录或新建空白") {
-                            moveToNextPage()
-                        }
-                    }
-                }
-                .padding(.horizontal, 10)
-            }
-            .frame(maxWidth: .infinity, minHeight: 290, maxHeight: 290)
-            .clipShape(RoundedRectangle(cornerRadius: 18, style: .continuous))
-            .overlay {
-                RoundedRectangle(cornerRadius: 18, style: .continuous)
-                    .stroke(FrameMarkTheme.cinematicLine.opacity(0.95), lineWidth: 1)
-            }
-            .shadow(color: FrameMarkTheme.goldDeep.opacity(0.1), radius: 16, y: 8)
-        }
-    }
-
-    private func historyVideoPage(_ record: GenerationHistoryRecord) -> some View {
-        ZStack(alignment: .topTrailing) {
-            VideoPlayer(player: AVPlayer(url: record.playbackURL))
-
-            ShareLink(item: record.playbackURL) {
-                Image(systemName: "square.and.arrow.up")
-                    .font(.system(size: 15, weight: .semibold))
-                    .foregroundStyle(FrameMarkTheme.goldDeep)
-                    .frame(width: 40, height: 40)
-                    .background(FrameMarkTheme.crystalHighlight.opacity(0.94))
-                    .clipShape(Circle())
-                    .overlay { Circle().stroke(FrameMarkTheme.cinematicLine, lineWidth: 1) }
-                    .shadow(color: FrameMarkTheme.goldDeep.opacity(0.16), radius: 8, y: 4)
-            }
-            .padding(10)
-        }
-    }
-
-    private var videoPlaceholder: some View {
-        ZStack {
-            Image("VideoSilkPlaceholder")
-                .resizable()
-                .scaledToFill()
-
-            VStack(spacing: 12) {
-                if submitting {
-                    ProgressView()
-                        .controlSize(.large)
-                        .tint(FrameMarkTheme.gold)
-                } else {
-                    Image(systemName: "film.stack")
-                        .font(.system(size: 34, weight: .medium))
-                        .foregroundStyle(FrameMarkTheme.goldDeep.opacity(0.82))
-                }
-                Text(submitting ? (stateMessage ?? "正在生成视频") : "生成的视频会显示在这里")
-                    .font(.subheadline.weight(.medium))
-                    .foregroundStyle(FrameMarkTheme.cinematicText.opacity(0.76))
-                    .multilineTextAlignment(.center)
-                    .padding(.horizontal, 48)
-            }
-        }
-    }
-
-    private func pageTitle(for record: GenerationHistoryRecord?) -> String {
-        guard let record else { return "新建空白" }
-        return record.createdAt.formatted(date: .numeric, time: .shortened)
-    }
-
-    private func pageArrow(systemName: String, label: String, action: @escaping () -> Void) -> some View {
-        Button(action: action) {
-            Image(systemName: systemName)
-                .font(.system(size: 16, weight: .bold))
-                .foregroundStyle(FrameMarkTheme.primaryButtonText)
-                .frame(width: 42, height: 42)
-                .background(vipGoldGradient)
-                .clipShape(Circle())
-                .overlay { Circle().stroke(FrameMarkTheme.champagneLight.opacity(0.72), lineWidth: 1) }
-                .shadow(color: FrameMarkTheme.goldDeep.opacity(0.24), radius: 9, y: 5)
-        }
-        .buttonStyle(.plain)
-        .accessibilityLabel(label)
-    }
-
-    private func selectPage(at index: Int) {
-        guard (0...visibleHistoryRecords.count).contains(index) else { return }
-        selectedHistoryRecordID = index == visibleHistoryRecords.count
-            ? nil
-            : visibleHistoryRecords[index].id
-    }
-
-    private func moveToPreviousPage() {
-        guard canMoveToPreviousPage else { return }
-        withAnimation(.snappy(duration: 0.34)) {
-            selectPage(at: selectedPageIndex - 1)
-        }
-    }
-
-    private func moveToNextPage() {
-        guard canMoveToNextPage else { return }
-        withAnimation(.snappy(duration: 0.34)) {
-            selectPage(at: selectedPageIndex + 1)
-        }
-    }
-
     private func normalizeSelectedHistoryPage() {
         guard let selectedHistoryRecordID else { return }
         if !visibleHistoryRecords.contains(where: { $0.id == selectedHistoryRecordID }) {
             self.selectedHistoryRecordID = nil
         }
+    }
+
+    private func refreshVisibleHistoryRecords() {
+        let updatedRecords = generationHistory.records(for: projectStore.selectedProjectID)
+            .sorted { $0.createdAt < $1.createdAt }
+        if updatedRecords != visibleHistoryRecords {
+            visibleHistoryRecords = updatedRecords
+            visibleHistoryRevision &+= 1
+        }
+        normalizeSelectedHistoryPage()
     }
 
     private var canSubmit: Bool {
@@ -645,13 +513,19 @@ struct H3ReferenceCreateView: View {
 
     private func appendReferenceImages(from items: [PhotosPickerItem]) async {
         defer { referencePickerItems = [] }
+        let targetProjectID = projectStore.selectedProjectID
         for item in items.prefix(max(0, 9 - referenceImages.count)) {
             do {
                 guard let data = try await item.loadTransferable(type: Data.self),
-                      let uiImage = UIImage(data: data),
-                      let jpegData = uiImage.jpegData(compressionQuality: 0.94)
+                      let processed = await Task.detached(priority: .userInitiated, operation: {
+                          ReferenceImageProcessor.process(data: data)
+                      }).value,
+                      let thumbnail = UIImage(data: processed.thumbnailData)
                 else { throw ComfyUIError.invalidResponse("无法读取所选图片") }
-                referenceImages.append(SelectedReferenceImage(data: jpegData, image: Image(uiImage: uiImage)))
+                guard projectStore.selectedProjectID == targetProjectID else { return }
+                referenceImages.append(
+                    SelectedReferenceImage(data: processed.jpegData, image: Image(uiImage: thumbnail))
+                )
                 errorMessage = nil
             } catch {
                 NSLog("读取参考图失败：%@", String(describing: error))
@@ -662,19 +536,43 @@ struct H3ReferenceCreateView: View {
     }
 
     private func appendReferenceImage(_ image: UIImage) {
-        guard referenceImages.count < 9,
-              let jpegData = image.jpegData(compressionQuality: 0.94)
-        else { return }
-        referenceImages.append(SelectedReferenceImage(data: jpegData, image: Image(uiImage: image)))
-        errorMessage = nil
+        guard referenceImages.count < 9 else { return }
+        let targetProjectID = projectStore.selectedProjectID
+        let imageBox = SendableImageBox(image)
+        Task {
+            guard let processed = await Task.detached(priority: .userInitiated, operation: {
+                ReferenceImageProcessor.process(image: imageBox.image)
+            }).value,
+                  let thumbnail = UIImage(data: processed.thumbnailData),
+                  projectStore.selectedProjectID == targetProjectID,
+                  referenceImages.count < 9
+            else { return }
+            referenceImages.append(
+                SelectedReferenceImage(data: processed.jpegData, image: Image(uiImage: thumbnail))
+            )
+            errorMessage = nil
+        }
     }
 
 
-    private func restoreWorkspaceDraft() {
+    private func restoreWorkspaceDraft() async {
+        let projectID = projectStore.selectedProjectID
+        let restoreToken = UUID()
+        workspaceRestoreToken = restoreToken
         isRestoringWorkspace = true
-        defer { isRestoringWorkspace = false }
+        defer {
+            if workspaceRestoreToken == restoreToken {
+                isRestoringWorkspace = false
+            }
+        }
 
-        guard let draft = workspaceDrafts.load(projectID: projectStore.selectedProjectID) else {
+        let draft = await workspaceDrafts.load(projectID: projectID)
+        guard !Task.isCancelled,
+              workspaceRestoreToken == restoreToken,
+              projectStore.selectedProjectID == projectID
+        else { return }
+
+        guard let draft else {
             idea = ""
             ideaBeforeOptimization = nil
             optimizedIdea = nil
@@ -845,7 +743,7 @@ struct H3ReferenceCreateView: View {
                 )
                 let remoteURL = client.outputURL(for: file)
                 let downloadedURL = try await client.downloadOutput(for: file)
-                outputURL = try generationHistory.addGeneration(
+                outputURL = try await generationHistory.addGeneration(
                     prompt: pending.prompt,
                     durationSeconds: pending.durationSeconds,
                     aspectRatio: pending.aspectRatio,
@@ -862,7 +760,8 @@ struct H3ReferenceCreateView: View {
                         selectedHistoryRecordID = generatedRecord.id
                     }
                 }
-                let shouldNotify = PendingGenerationStore.load()?.taskID == pending.taskID
+                let shouldNotify = scenePhase != .active
+                    && PendingGenerationStore.load()?.taskID == pending.taskID
                 PendingGenerationStore.clear(taskID: pending.taskID)
                 generationProgress = 1
                 stateMessage = "生成完成 · 耗时 \(formattedElapsedTime(Date().timeIntervalSince(startedAt)))，已保存到本机"
@@ -1002,5 +901,223 @@ struct H3ReferenceCreateView: View {
             Spacer()
         }
         .cinematicPanel()
+    }
+}
+
+private struct CreationOutputCarousel: View, Equatable {
+    let records: [GenerationHistoryRecord]
+    let recordsRevision: Int
+    let selectedHistoryRecordID: UUID?
+    let submitting: Bool
+    let stateMessage: String?
+    let onSelectionChange: @MainActor (UUID?) -> Void
+
+    nonisolated static func == (lhs: Self, rhs: Self) -> Bool {
+        lhs.recordsRevision == rhs.recordsRevision
+            && lhs.selectedHistoryRecordID == rhs.selectedHistoryRecordID
+            && lhs.submitting == rhs.submitting
+            && lhs.stateMessage == rhs.stateMessage
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            HStack(alignment: .firstTextBaseline, spacing: 10) {
+                Spacer()
+                Text(pageTitle)
+                    .font(.caption.weight(.semibold))
+                    .foregroundStyle(FrameMarkTheme.cinematicMuted)
+                Text("\(selectedPageIndex + 1) / \(records.count + 1)")
+                    .font(.caption2.monospacedDigit().weight(.bold))
+                    .foregroundStyle(FrameMarkTheme.gold)
+            }
+
+            ZStack {
+                TabView(selection: selectedPageBinding) {
+                    ForEach(Array(records.enumerated()), id: \.element.id) { index, record in
+                        historyVideoPage(record)
+                            .tag(index)
+                    }
+
+                    videoPlaceholder
+                        .tag(records.count)
+                }
+                .tabViewStyle(.page(indexDisplayMode: .never))
+
+                HStack {
+                    if canMoveToPreviousPage {
+                        pageArrow(systemName: "chevron.left", label: "上一条生成记录") {
+                            moveToPage(selectedPageIndex - 1)
+                        }
+                    }
+                    Spacer()
+                    if canMoveToNextPage {
+                        pageArrow(systemName: "chevron.right", label: "下一条生成记录或新建空白") {
+                            moveToPage(selectedPageIndex + 1)
+                        }
+                    }
+                }
+                .padding(.horizontal, 10)
+            }
+            .frame(maxWidth: .infinity, minHeight: 290, maxHeight: 290)
+            .clipShape(RoundedRectangle(cornerRadius: 18, style: .continuous))
+            .overlay {
+                RoundedRectangle(cornerRadius: 18, style: .continuous)
+                    .stroke(FrameMarkTheme.cinematicLine.opacity(0.95), lineWidth: 1)
+            }
+            .shadow(color: FrameMarkTheme.goldDeep.opacity(0.1), radius: 16, y: 8)
+        }
+    }
+
+    private var selectedPageIndex: Int {
+        guard let selectedHistoryRecordID,
+              let index = records.firstIndex(where: { $0.id == selectedHistoryRecordID })
+        else { return records.count }
+        return index
+    }
+
+    private var selectedPageBinding: Binding<Int> {
+        Binding(
+            get: { selectedPageIndex },
+            set: { selectPage(at: $0) }
+        )
+    }
+
+    private var canMoveToPreviousPage: Bool { selectedPageIndex > 0 }
+    private var canMoveToNextPage: Bool { selectedPageIndex < records.count }
+
+    private var pageTitle: String {
+        guard let selectedHistoryRecordID,
+              let record = records.first(where: { $0.id == selectedHistoryRecordID })
+        else { return "新建空白" }
+        return record.createdAt.formatted(date: .numeric, time: .shortened)
+    }
+
+    private func historyVideoPage(_ record: GenerationHistoryRecord) -> some View {
+        let playbackURL = record.playbackURL
+        return ZStack(alignment: .topTrailing) {
+            StableVideoPlayer(
+                url: playbackURL,
+                isActive: selectedHistoryRecordID == record.id
+            )
+
+            ShareLink(item: playbackURL) {
+                Image(systemName: "square.and.arrow.up")
+                    .font(.system(size: 15, weight: .semibold))
+                    .foregroundStyle(FrameMarkTheme.goldDeep)
+                    .frame(width: 40, height: 40)
+                    .background(FrameMarkTheme.crystalHighlight.opacity(0.94))
+                    .clipShape(Circle())
+                    .overlay { Circle().stroke(FrameMarkTheme.cinematicLine, lineWidth: 1) }
+                    .shadow(color: FrameMarkTheme.goldDeep.opacity(0.16), radius: 8, y: 4)
+            }
+            .padding(10)
+        }
+    }
+
+    private var videoPlaceholder: some View {
+        ZStack {
+            Image("VideoSilkPlaceholder")
+                .resizable()
+                .scaledToFill()
+
+            VStack(spacing: 12) {
+                if submitting {
+                    ProgressView()
+                        .controlSize(.large)
+                        .tint(FrameMarkTheme.gold)
+                } else {
+                    Image(systemName: "film.stack")
+                        .font(.system(size: 34, weight: .medium))
+                        .foregroundStyle(FrameMarkTheme.goldDeep.opacity(0.82))
+                }
+                Text(submitting ? (stateMessage ?? "正在生成视频") : "生成的视频会显示在这里")
+                    .font(.subheadline.weight(.medium))
+                    .foregroundStyle(FrameMarkTheme.cinematicText.opacity(0.76))
+                    .multilineTextAlignment(.center)
+                    .padding(.horizontal, 48)
+            }
+        }
+    }
+
+    private func selectPage(at index: Int) {
+        guard (0...records.count).contains(index) else { return }
+        onSelectionChange(index == records.count ? nil : records[index].id)
+    }
+
+    private func moveToPage(_ index: Int) {
+        withAnimation(.snappy(duration: 0.34)) {
+            selectPage(at: index)
+        }
+    }
+
+    private func pageArrow(systemName: String, label: String, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            Image(systemName: systemName)
+                .font(.system(size: 16, weight: .bold))
+                .foregroundStyle(FrameMarkTheme.primaryButtonText)
+                .frame(width: 42, height: 42)
+                .background(
+                    LinearGradient(
+                        colors: [FrameMarkTheme.champagneLight, FrameMarkTheme.gold, FrameMarkTheme.goldDeep],
+                        startPoint: .leading,
+                        endPoint: .trailing
+                    )
+                )
+                .clipShape(Circle())
+                .overlay { Circle().stroke(FrameMarkTheme.champagneLight.opacity(0.72), lineWidth: 1) }
+                .shadow(color: FrameMarkTheme.goldDeep.opacity(0.24), radius: 9, y: 5)
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel(label)
+    }
+}
+
+private struct StableVideoPlayer: UIViewControllerRepresentable {
+    let url: URL
+    let isActive: Bool
+
+    func makeCoordinator() -> Coordinator {
+        Coordinator(url: url)
+    }
+
+    func makeUIViewController(context: Context) -> AVPlayerViewController {
+        let controller = AVPlayerViewController()
+        controller.player = context.coordinator.player
+        return controller
+    }
+
+    func updateUIViewController(_ controller: AVPlayerViewController, context: Context) {
+        if context.coordinator.url != url {
+            context.coordinator.url = url
+            context.coordinator.player.replaceCurrentItem(with: AVPlayerItem(url: url))
+            controller.player = context.coordinator.player
+        }
+        if !isActive {
+            context.coordinator.player.pause()
+        }
+    }
+
+    static func dismantleUIViewController(_ controller: AVPlayerViewController, coordinator: Coordinator) {
+        coordinator.player.pause()
+        coordinator.player.replaceCurrentItem(with: nil)
+        controller.player = nil
+    }
+
+    final class Coordinator {
+        var url: URL
+        let player: AVPlayer
+
+        init(url: URL) {
+            self.url = url
+            player = AVPlayer(url: url)
+        }
+    }
+}
+
+private final class SendableImageBox: @unchecked Sendable {
+    let image: UIImage
+
+    init(_ image: UIImage) {
+        self.image = image
     }
 }

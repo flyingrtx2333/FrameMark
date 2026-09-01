@@ -1,11 +1,11 @@
 import Foundation
 
-struct RestoredWorkspaceImage {
+struct RestoredWorkspaceImage: Sendable {
     let id: UUID
     let data: Data
 }
 
-struct RestoredWorkspaceAudio {
+struct RestoredWorkspaceAudio: Sendable {
     let id: UUID
     let data: Data
     let fileName: String
@@ -13,7 +13,7 @@ struct RestoredWorkspaceAudio {
     let contentType: String
 }
 
-struct RestoredCreationWorkspace {
+struct RestoredCreationWorkspace: Sendable {
     let idea: String
     let optimizedPrompt: String
     let promptWorkflowVersion: Int
@@ -31,11 +31,17 @@ struct RestoredCreationWorkspace {
 final class CreationWorkspaceStore: ObservableObject {
     private var nextSaveRevision = 0
 
-    func load(projectID: UUID?) -> RestoredCreationWorkspace? {
+    func load(projectID: UUID?) async -> RestoredCreationWorkspace? {
+        await Task.detached(priority: .userInitiated) {
+            Self.loadFromDisk(projectID: projectID)
+        }.value
+    }
+
+    nonisolated private static func loadFromDisk(projectID: UUID?) -> RestoredCreationWorkspace? {
         let directory = workspaceDirectory(for: projectID)
         let manifestURL = directory.appendingPathComponent("workspace.json")
         guard let data = try? Data(contentsOf: manifestURL),
-              let manifest = try? decoder.decode(WorkspaceManifest.self, from: data)
+              let manifest = try? JSONDecoder().decode(WorkspaceManifest.self, from: data)
         else { return nil }
 
         let images: [RestoredWorkspaceImage] = manifest.images.compactMap { file -> RestoredWorkspaceImage? in
@@ -120,11 +126,6 @@ final class CreationWorkspaceStore: ObservableObject {
             .appendingPathComponent(identifier, isDirectory: true)
     }
 
-    private func workspaceDirectory(for projectID: UUID?) -> URL {
-        Self.workspaceDirectory(for: projectID)
-    }
-
-    private let decoder = JSONDecoder()
 }
 
 private actor WorkspacePersistence {

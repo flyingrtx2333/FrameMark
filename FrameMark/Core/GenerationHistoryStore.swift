@@ -1,6 +1,6 @@
 import Foundation
 
-struct GenerationHistoryRecord: Identifiable, Codable, Hashable {
+struct GenerationHistoryRecord: Identifiable, Codable, Hashable, Sendable {
     let id: UUID
     let createdAt: Date
     let prompt: String
@@ -29,12 +29,6 @@ struct GenerationHistoryRecord: Identifiable, Codable, Hashable {
 final class GenerationHistoryStore: ObservableObject {
     @Published private(set) var records: [GenerationHistoryRecord] = []
 
-    private static let encoder: JSONEncoder = {
-        let encoder = JSONEncoder()
-        encoder.dateEncodingStrategy = .iso8601
-        return encoder
-    }()
-
     private static let decoder: JSONDecoder = {
         let decoder = JSONDecoder()
         decoder.dateDecodingStrategy = .iso8601
@@ -57,10 +51,10 @@ final class GenerationHistoryStore: ObservableObject {
         projectID: UUID?,
         remoteVideoURL: URL,
         downloadedVideoURL: URL
-    ) throws -> URL {
+    ) async throws -> URL {
         if let existing = records.first(where: { $0.taskID == taskID }) {
             if downloadedVideoURL.path.hasPrefix(FileManager.default.temporaryDirectory.path) {
-                try? FileManager.default.removeItem(at: downloadedVideoURL)
+                await GenerationHistoryPersistence.shared.removeFile(at: downloadedVideoURL)
             }
             return existing.playbackURL
         }
@@ -77,33 +71,39 @@ final class GenerationHistoryStore: ObservableObject {
             projectID: projectID,
             remoteVideoURL: remoteVideoURL
         )
-        record.cachedVideoFileName = try persistDownloadedVideo(
+        record.cachedVideoFileName = try await GenerationHistoryPersistence.shared.persistDownloadedVideo(
             from: downloadedVideoURL,
             recordID: record.id,
             remoteURL: remoteVideoURL
         )
         records.insert(record, at: 0)
-        save()
+        do {
+            try await GenerationHistoryPersistence.shared.save(records)
+        } catch {
+            NSLog("无法保存生成历史：\(error.localizedDescription)")
+        }
         return record.playbackURL
     }
 
     func delete(at offsets: IndexSet) {
         let deletedRecords = offsets.map { records[$0] }
         records.remove(atOffsets: offsets)
-        for record in deletedRecords {
-            removeCachedVideo(for: record)
+        let remainingRecords = records
+        Task {
+            await GenerationHistoryPersistence.shared.deleteVideos(for: deletedRecords)
+            try? await GenerationHistoryPersistence.shared.save(remainingRecords)
         }
-        save()
     }
 
     func delete(recordsWithIDs ids: [UUID]) {
         let idSet = Set(ids)
         let deletedRecords = records.filter { idSet.contains($0.id) }
         records.removeAll { idSet.contains($0.id) }
-        for record in deletedRecords {
-            removeCachedVideo(for: record)
+        let remainingRecords = records
+        Task {
+            await GenerationHistoryPersistence.shared.deleteVideos(for: deletedRecords)
+            try? await GenerationHistoryPersistence.shared.save(remainingRecords)
         }
-        save()
     }
 
     func records(for projectID: UUID?) -> [GenerationHistoryRecord] {
@@ -115,7 +115,8 @@ final class GenerationHistoryStore: ObservableObject {
         for index in records.indices where records[index].projectID == sourceProjectID {
             records[index].projectID = destinationProjectID
         }
-        save()
+        let updatedRecords = records
+        Task { try? await GenerationHistoryPersistence.shared.save(updatedRecords) }
     }
 
     func reload() {
@@ -128,17 +129,18 @@ final class GenerationHistoryStore: ObservableObject {
         records = savedRecords.sorted { $0.createdAt > $1.createdAt }
     }
 
-    private func save() {
-        do {
-            try FileManager.default.createDirectory(at: GenerationHistoryStorage.baseDirectory, withIntermediateDirectories: true)
-            let data = try Self.encoder.encode(records)
-            try data.write(to: GenerationHistoryStorage.recordsURL, options: .atomic)
-        } catch {
-            assertionFailure("无法保存生成历史：\(error.localizedDescription)")
-        }
+}
+
+private actor GenerationHistoryPersistence {
+    static let shared = GenerationHistoryPersistence()
+
+    func save(_ records: [GenerationHistoryRecord]) throws {
+        try FileManager.default.createDirectory(at: GenerationHistoryStorage.baseDirectory, withIntermediateDirectories: true)
+        let data = try encoder.encode(records)
+        try data.write(to: GenerationHistoryStorage.recordsURL, options: .atomic)
     }
 
-    private func persistDownloadedVideo(from sourceURL: URL, recordID: UUID, remoteURL: URL) throws -> String {
+    func persistDownloadedVideo(from sourceURL: URL, recordID: UUID, remoteURL: URL) throws -> String {
         try FileManager.default.createDirectory(at: GenerationHistoryStorage.videosDirectory, withIntermediateDirectories: true)
         let fileExtension = remoteURL.pathExtension.isEmpty ? "mp4" : remoteURL.pathExtension
         let fileName = "\(recordID.uuidString).\(fileExtension)"
@@ -150,10 +152,22 @@ final class GenerationHistoryStore: ObservableObject {
         return fileName
     }
 
-    private func removeCachedVideo(for record: GenerationHistoryRecord) {
-        guard let fileName = record.cachedVideoFileName else { return }
-        try? FileManager.default.removeItem(at: GenerationHistoryStorage.videoURL(fileName: fileName))
+    func deleteVideos(for records: [GenerationHistoryRecord]) {
+        for record in records {
+            guard let fileName = record.cachedVideoFileName else { continue }
+            try? FileManager.default.removeItem(at: GenerationHistoryStorage.videoURL(fileName: fileName))
+        }
     }
+
+    func removeFile(at url: URL) {
+        try? FileManager.default.removeItem(at: url)
+    }
+
+    private let encoder: JSONEncoder = {
+        let encoder = JSONEncoder()
+        encoder.dateEncodingStrategy = .iso8601
+        return encoder
+    }()
 }
 
 private enum GenerationHistoryStorage {

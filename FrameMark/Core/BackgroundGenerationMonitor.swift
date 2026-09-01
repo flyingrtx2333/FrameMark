@@ -110,21 +110,19 @@ enum GenerationBackgroundMonitor {
             guard let file = try await client.outputFile(for: pending.taskID) else { return false }
             let remoteURL = client.outputURL(for: file)
             let downloadedURL = try await client.downloadOutput(for: file)
-            _ = try await MainActor.run {
-                let history = GenerationHistoryStore()
-                return try history.addGeneration(
-                    prompt: pending.prompt,
-                    durationSeconds: pending.durationSeconds,
-                    aspectRatio: pending.aspectRatio,
-                    megapixels: pending.megapixels,
-                    referenceMode: pending.referenceMode,
-                    useLightningLoRA: pending.useLightningLoRA,
-                    taskID: pending.taskID,
-                    projectID: pending.projectID,
-                    remoteVideoURL: remoteURL,
-                    downloadedVideoURL: downloadedURL
-                )
-            }
+            let history = await MainActor.run { GenerationHistoryStore() }
+            _ = try await history.addGeneration(
+                prompt: pending.prompt,
+                durationSeconds: pending.durationSeconds,
+                aspectRatio: pending.aspectRatio,
+                megapixels: pending.megapixels,
+                referenceMode: pending.referenceMode,
+                useLightningLoRA: pending.useLightningLoRA,
+                taskID: pending.taskID,
+                projectID: pending.projectID,
+                remoteVideoURL: remoteURL,
+                downloadedVideoURL: downloadedURL
+            )
             PendingGenerationStore.clear(taskID: pending.taskID)
             await GenerationLiveActivityManager.complete(taskID: pending.taskID)
             await GenerationNotifications.notifyCompleted()
