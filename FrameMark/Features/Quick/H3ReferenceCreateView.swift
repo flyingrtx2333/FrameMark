@@ -61,9 +61,6 @@ struct H3ReferenceCreateView: View {
                 maxSelectionCount: max(1, 9 - referenceImages.count),
                 matching: .images
             )
-            .confirmationDialog("添加参考图", isPresented: $showingReferenceSourceOptions, titleVisibility: .visible) {
-                referenceSourceButtons
-            }
             .sheet(isPresented: $showingCamera) {
                 CameraImagePicker { image in
                     appendReferenceImage(image)
@@ -240,7 +237,7 @@ struct H3ReferenceCreateView: View {
                     .font(.subheadline.weight(.semibold))
                     .foregroundStyle(FrameMarkTheme.cinematicText)
                 Spacer()
-                Text("\(idea.count) / 1000").font(.caption2.monospacedDigit()).foregroundStyle(FrameMarkTheme.cinematicMuted)
+                Text("\(idea.count) / 3000").font(.caption2.monospacedDigit()).foregroundStyle(FrameMarkTheme.cinematicMuted)
             }
             ZStack(alignment: .topLeading) {
                 TextEditor(text: $idea)
@@ -259,14 +256,17 @@ struct H3ReferenceCreateView: View {
             }
             .padding(4)
             .onChange(of: idea) { _, value in
-                if value.count > 1000 { idea = String(value.prefix(1000)) }
+                if value.count > 3000 { idea = String(value.prefix(3000)) }
             }
-            HStack {
+            HStack(spacing: 10) {
                 referencePicker
-                Spacer()
+                    .fixedSize()
+                referenceTray
+                    .frame(minWidth: 0, maxWidth: .infinity, alignment: .leading)
+                    .clipped()
                 promptOptimizationButton
+                    .fixedSize()
             }
-            referenceTray
         }
         .padding(16)
         .background(vipSurfaceGradient)
@@ -302,6 +302,9 @@ struct H3ReferenceCreateView: View {
             }
         }
         .buttonStyle(.plain)
+        .confirmationDialog("添加参考图", isPresented: $showingReferenceSourceOptions, titleVisibility: .visible) {
+            referenceSourceButtons
+        }
         .disabled(selectedCount >= 9)
         .accessibilityLabel("添加参考图，最多 9 张")
     }
@@ -314,13 +317,14 @@ struct H3ReferenceCreateView: View {
                     ForEach(referenceImages) { reference in
                         ZStack(alignment: .topTrailing) {
                             reference.image.resizable().scaledToFill()
-                                .frame(width: 64, height: 64)
-                                .clipShape(RoundedRectangle(cornerRadius: 13, style: .continuous))
+                                .frame(width: 52, height: 52)
+                                .clipShape(RoundedRectangle(cornerRadius: 11, style: .continuous))
                             removeButton { referenceImages.removeAll { $0.id == reference.id } }
                         }
                     }
 
                 }
+                .padding(.horizontal, 2)
             }
             .scrollIndicators(.hidden)
         }
