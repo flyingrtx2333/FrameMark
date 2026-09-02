@@ -62,10 +62,11 @@ struct RootView: View {
                     H3ReferenceCreateView()
                 }
                 .padding(.horizontal, 16)
-                .padding(.vertical, 10)
-                .padding(.bottom, 28)
+                .padding(.top, 10)
+                .padding(.bottom, 4)
             }
             .scrollIndicators(.hidden)
+            .scrollBounceBehavior(.basedOnSize)
         }
     }
 

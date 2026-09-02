@@ -3,6 +3,15 @@ import PhotosUI
 import SwiftUI
 import UIKit
 
+private enum CreationLayout {
+    static let videoHeight: CGFloat = 290
+    static let promptEditorHeight: CGFloat = 210
+    static let promptCanvasHeight: CGFloat = 350
+    static let controlHeight: CGFloat = 45
+    static let controlStripHeight: CGFloat = 53
+    static let generationButtonHeight: CGFloat = 56
+}
+
 struct H3ReferenceCreateView: View {
     private enum FocusedField: Hashable {
         case idea
@@ -93,6 +102,7 @@ struct H3ReferenceCreateView: View {
             }
             .onReceive(generationHistory.$records) { _ in
                 refreshVisibleHistoryRecords()
+                revealCompletedGenerationIfAvailable()
             }
             .onChange(of: idea) { _, value in
                 if ideaBeforeOptimization != nil,
@@ -202,7 +212,7 @@ struct H3ReferenceCreateView: View {
                             .font(.subheadline.weight(.medium))
                             .foregroundStyle(useLightningLoRA ? FrameMarkTheme.primaryButtonText : FrameMarkTheme.cinematicText)
                             .padding(.horizontal, 14)
-                            .frame(minHeight: 45)
+                            .frame(height: CreationLayout.controlHeight)
                             .background(useLightningLoRA ? AnyShapeStyle(vipGoldGradient) : AnyShapeStyle(vipSurfaceGradient))
                             .clipShape(Capsule())
                             .overlay { Capsule().stroke(FrameMarkTheme.cinematicLine, lineWidth: useLightningLoRA ? 0 : 1) }
@@ -212,6 +222,7 @@ struct H3ReferenceCreateView: View {
                 }
             }
             .scrollIndicators(.hidden)
+            .frame(height: CreationLayout.controlStripHeight)
 
             generationButton
         }
@@ -246,7 +257,7 @@ struct H3ReferenceCreateView: View {
             }
             ZStack(alignment: .topLeading) {
                 TextEditor(text: $idea)
-                    .frame(height: 210).scrollContentBackground(.hidden)
+                    .frame(height: CreationLayout.promptEditorHeight).scrollContentBackground(.hidden)
                     .font(.body)
                     .foregroundStyle(FrameMarkTheme.cinematicText).tint(FrameMarkTheme.gold)
                     .focused($focusedField, equals: .idea)
@@ -274,6 +285,7 @@ struct H3ReferenceCreateView: View {
             }
         }
         .padding(16)
+        .frame(height: CreationLayout.promptCanvasHeight)
         .background(vipSurfaceGradient)
         .clipShape(RoundedRectangle(cornerRadius: 26, style: .continuous))
         .overlay { RoundedRectangle(cornerRadius: 26, style: .continuous).stroke(FrameMarkTheme.cinematicLine.opacity(0.92), lineWidth: 1) }
@@ -412,7 +424,7 @@ struct H3ReferenceCreateView: View {
                 }
                 .foregroundStyle(canSubmit || submitting ? FrameMarkTheme.primaryButtonText : FrameMarkTheme.cinematicMuted.opacity(0.72))
                 .padding(.horizontal, 18)
-                .frame(maxWidth: .infinity, minHeight: 56)
+                .frame(maxWidth: .infinity, minHeight: CreationLayout.generationButtonHeight, maxHeight: CreationLayout.generationButtonHeight)
                 .contentShape(Rectangle())
                 .background(generationButtonGradient)
                 .clipShape(RoundedRectangle(cornerRadius: 19, style: .continuous))
@@ -428,7 +440,7 @@ struct H3ReferenceCreateView: View {
                 }
                 .shadow(color: FrameMarkTheme.goldDeep.opacity(canSubmit || submitting ? 0.18 : 0.08), radius: 14, y: 7)
             }
-            .frame(maxWidth: .infinity, minHeight: 56)
+            .frame(maxWidth: .infinity, minHeight: CreationLayout.generationButtonHeight, maxHeight: CreationLayout.generationButtonHeight)
             .buttonStyle(.plain)
             .disabled(!canSubmit || submitting)
 
@@ -455,9 +467,18 @@ struct H3ReferenceCreateView: View {
 
     private func revealCompletedGenerationIfAvailable() {
         guard let receipt = CompletedGenerationStore.load(),
-              let record = visibleHistoryRecords.first(where: { $0.taskID == receipt.taskID })
+              let record = generationHistory.records.first(where: { $0.taskID == receipt.taskID })
         else { return }
 
+        if let recordProjectID = record.projectID,
+           projectStore.selectedProjectID != recordProjectID,
+           projectStore.projects.contains(where: { $0.id == recordProjectID }) {
+            projectStore.selectedProjectID = recordProjectID
+            return
+        }
+
+        refreshVisibleHistoryRecords()
+        guard visibleHistoryRecords.contains(where: { $0.id == record.id }) else { return }
         outputURL = record.playbackURL
         withAnimation(.snappy(duration: 0.34)) {
             selectedHistoryRecordID = record.id
@@ -676,6 +697,7 @@ struct H3ReferenceCreateView: View {
                 usesGateway: configuration.usesGateway
             )
             PendingGenerationStore.save(pending)
+            CompletedGenerationStore.save(taskID: pending.taskID, projectID: pending.projectID)
             GenerationBackgroundMonitor.schedule()
             await GenerationNotifications.requestAuthorization()
             await GenerationLiveActivityManager.start(for: pending)
@@ -746,16 +768,10 @@ struct H3ReferenceCreateView: View {
                     remoteVideoURL: remoteURL,
                     downloadedVideoURL: downloadedURL
                 )
-                if let generatedRecord = generationHistory.records.first(where: { $0.taskID == pending.taskID }) {
-                    withAnimation(.snappy(duration: 0.34)) {
-                        selectedHistoryRecordID = generatedRecord.id
-                    }
-                }
+                refreshVisibleHistoryRecords()
+                revealCompletedGenerationIfAvailable()
                 let shouldNotify = scenePhase != .active
                     && PendingGenerationStore.load()?.taskID == pending.taskID
-                if shouldNotify {
-                    CompletedGenerationStore.save(taskID: pending.taskID, projectID: pending.projectID)
-                }
                 PendingGenerationStore.clear(taskID: pending.taskID)
                 generationProgress = 1
                 stateMessage = "生成完成 · 耗时 \(formattedElapsedTime(Date().timeIntervalSince(startedAt)))，已保存到本机"
@@ -801,7 +817,8 @@ struct H3ReferenceCreateView: View {
                 Image(systemName: "chevron.down").font(.caption2)
             }
             .font(.caption.weight(.medium)).foregroundStyle(FrameMarkTheme.cinematicText)
-            .padding(.horizontal, 13).frame(minWidth: 118, minHeight: 45)
+            .padding(.horizontal, 13)
+            .frame(minWidth: 118, minHeight: CreationLayout.controlHeight, maxHeight: CreationLayout.controlHeight)
             .background(FrameMarkTheme.cinematicRaised)
             .clipShape(Capsule())
             .overlay { Capsule().stroke(FrameMarkTheme.cinematicLine, lineWidth: 1) }
@@ -991,7 +1008,7 @@ private struct CreationOutputCarousel: View, Equatable {
                 }
                 .padding(.horizontal, 10)
             }
-            .frame(maxWidth: .infinity, minHeight: 290, maxHeight: 290)
+            .frame(maxWidth: .infinity, minHeight: CreationLayout.videoHeight, maxHeight: CreationLayout.videoHeight)
             .clipShape(RoundedRectangle(cornerRadius: 18, style: .continuous))
             .overlay {
                 RoundedRectangle(cornerRadius: 18, style: .continuous)
