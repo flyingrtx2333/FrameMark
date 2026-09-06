@@ -1,377 +1,56 @@
-# 帧章 TestFlight 上传说明
+# 帧章 TestFlight 发布
 
-本文档用于在本机手工构建并上传 **帧章（FrameMark）** 到 TestFlight，不依赖 GitHub Actions。
+本文以仓库中的 `scripts/release_testflight.sh` 为发布入口，不再复制另一套容易失效的签名、构建号和导出步骤。**运行该脚本会修改构建号、Git 提交、归档、验证并上传；普通代码检查、清理和构建不得执行它。**
 
-## 项目信息
+## 工程与版本
 
-| 项目 | 当前值 |
+| 项目 | 值 |
 | --- | --- |
-| Xcode 工程 | `FrameMark.xcodeproj` |
-| Scheme | `FrameMark` |
-| Bundle ID | `com.flyingrtx.framemark` |
-| Team ID | `8BPSC5L74V` |
-| App Store Connect App ID | `6806787673` |
-| 当前已上传版本 | `0.1.0 (4)` |
+| 工程 / Scheme | `FrameMark.xcodeproj` / `FrameMark` |
+| 主应用 Bundle ID | `com.flyingrtx.framemark` |
+| 扩展 Bundle ID | `com.flyingrtx.framemark.liveactivity` |
+| 当前工作目录 | `FrameMark`；脚本本身可从任意位置调用 |
+| 本次整理时的本地版本 | `0.1.0 (24)`，此次未递增 |
+| 线上最新构建 | 本次未查询，不能由本地构建号推断 |
 
-> 再次上传时，必须使用高于 App Store Connect 中现有最大值的构建号。例如当前最新为 Build 4，下一次至少使用 Build 5。
+旧文档中的“当前已上传 Build 4”和固定 `BUILD=5` 示例已移除。真正发布前必须查询 App Store Connect；App 和扩展的版本及构建号须一致。
 
-## 1. 准备 App Store Connect 凭据
-
-本机凭据统一放在：
+## 发布前验证
 
 ```bash
-~/.appstoreconnect/assettimemachine.env
+rtk proxy python3 -B scripts/verify.py --configuration Release
 ```
 
-文件只需提供以下变量，**不要把真实值提交到仓库或粘贴到日志中**：
+该命令只运行离线测试、语法/plist 检查与不签名的模拟器构建，不会运行发布脚本。详细日志位于 `build/verification/`。模拟器构建通过不代表分发签名、生产网关或 TestFlight 上传已验证。
+
+## 凭据与依赖
+
+发布脚本沿用机器已有的 `ASC_ENV` 配置；默认配置文件为 `~/.appstoreconnect/assettimemachine.env`。它需要 `ASC_KEY_ID`、`ASC_ISSUER_ID`、`ASC_KEY_PATH`，不要把真实值放入仓库或日志。本次整理不读取、不修改这些凭据。
+
+发布环境还需要 Xcode 命令行工具、有效分发证书/Provisioning Profiles，以及能提供 `jwt` 模块和 ES256 支持的 Python 环境。App/扩展的 Profile 名称以脚本及工程配置为准，不要靠关闭签名、删除 entitlement 或修改 Bundle ID 绕过问题。
+
+## 显式发布入口
+
+仅在已经明确要求发布，并审查过待提交代码后执行：
 
 ```bash
-ASC_KEY_ID="..."
-ASC_ISSUER_ID="..."
-ASC_KEY_PATH="/absolute/path/AuthKey_XXXXXXXXXX.p8"
+rtk proxy bash scripts/release_testflight.sh --commit-message "chore: release FrameMark"
 ```
 
-加载并检查变量；这里只检查是否存在，不打印密钥内容：
+`--release-current` 用于发布已有的干净提交，仍需满足脚本的线上构建号检查。不要把 `--skip-simulator-build` 当作日常默认设置。
 
-```bash
-set -a
-source ~/.appstoreconnect/assettimemachine.env
-set +a
+## 防误操作保护
 
-test -n "$ASC_KEY_ID"
-test -n "$ASC_ISSUER_ID"
-test -f "$ASC_KEY_PATH"
-```
+脚本现在会在读取发布配置前检查暂存区，并在构建后、添加待发布文件前再次检查；已有暂存内容时停止，避免将无关修改一起提交。它仍会自动暂存指定的 App、扩展和发布脚本路径，所以发布前必须审查这些路径中的全部改动。
 
-`altool`需要能按Key ID找到私钥。当前机器已经配置完成；如果换新机器，可建立标准路径链接：
+**构建分页已经补齐，并通过离线模拟响应测试。** `scripts/release_support.py` 遍历 `links.next`，只接受 App Store Connect 的 HTTPS 同源 `/v1/builds` 路径及相同的应用过滤条件。循环链接、超过 200 页、异常响应、非本项目整数构建号或任一页请求失败都会停止，不会返回局部最大值。该辅助模块不读取凭据、不执行 HTTP；网络仍由发布脚本原有的查询函数负责。本次没有访问线上 App Store Connect，因此不把离线测试当作线上发布验证。
 
-```bash
-mkdir -p ~/.private_keys
-ln -sf "$ASC_KEY_PATH" ~/.private_keys/AuthKey_${ASC_KEY_ID}.p8
-```
+`--release-current` 现在在预检前拒绝已跟踪修改和未跟踪的发布源码；分页辅助模块也包含在提交与发布路径复核中。已有 `.xcarchive` 或 export 目录时拒绝覆盖，原先的自动 `rm -rf` 已移除。脚本仍不是跨进程发布锁，不能同时启动两个发布进程。
 
-## 2. 确认签名和版本
+## 产物与完成标准
 
-进入项目目录：
+脚本把正式归档保存在 Xcode Archives 下，将导出 IPA 和执行日志放在 `build/TestFlight-<版本>-<构建号>/`。发布后应保留归档、符号文件、IPA、Delivery ID 和处理日志，不能混同于随时可删的缓存。
 
-```bash
-cd ~/Desktop/AllProjects/FrameMark
-```
+只有签名/归档校验通过、IPA 验证通过、上传返回 Delivery ID、App Store Connect 处理达到有效状态，且归档日志保留完整，才能记录一次发布成功。仅本地编译成功或上传命令退出码为零都不充分。
 
-读取Release的实际构建设置：
-
-```bash
-xcodebuild \
-  -project FrameMark.xcodeproj \
-  -scheme FrameMark \
-  -configuration Release \
-  -showBuildSettings \
-  | egrep 'PRODUCT_BUNDLE_IDENTIFIER|DEVELOPMENT_TEAM|MARKETING_VERSION|CURRENT_PROJECT_VERSION|CODE_SIGN_STYLE'
-
-security find-identity -v -p codesigning
-```
-
-上传前应确认：
-
-- Bundle ID为`com.flyingrtx.framemark`；
-- Team ID为`8BPSC5L74V`；
-- Apple Distribution签名证书有效；
-- `CURRENT_PROJECT_VERSION`大于App Store Connect里已经上传的所有Build；
-- `FrameMark-Info.plist`中的`CFBundleVersion`必须保持为`$(CURRENT_PROJECT_VERSION)`，不得写死旧Build；
-- 普通更新只递增Build，除非需要开新版本列车，否则不要随意修改`MARKETING_VERSION`。
-
-## 3. 递增构建号
-
-下面示例把Build改为5；以后上传时替换为新的未占用数字：
-
-```bash
-BUILD=5
-
-python3 - "$BUILD" <<'PY'
-from pathlib import Path
-import re
-import sys
-
-build = sys.argv[1]
-path = Path("FrameMark.xcodeproj/project.pbxproj")
-text = path.read_text()
-updated, count = re.subn(
-    r"CURRENT_PROJECT_VERSION = [^;]+;",
-    f"CURRENT_PROJECT_VERSION = {build};",
-    text,
-)
-if count == 0:
-    raise SystemExit("没有找到 CURRENT_PROJECT_VERSION")
-path.write_text(updated)
-print(f"已更新 {count} 处 CURRENT_PROJECT_VERSION 为 {build}")
-PY
-```
-
-复核所有配置已经统一：
-
-```bash
-grep -n 'CURRENT_PROJECT_VERSION\|MARKETING_VERSION' \
-  FrameMark.xcodeproj/project.pbxproj
-```
-
-## 4. 上传前构建检查
-
-先做Release模拟器构建，避免等到归档时才发现编译问题：
-
-```bash
-xcodebuild \
-  -project FrameMark.xcodeproj \
-  -scheme FrameMark \
-  -configuration Release \
-  -destination 'generic/platform=iOS Simulator' \
-  CODE_SIGNING_ALLOWED=NO \
-  build
-```
-
-必须看到：
-
-```text
-** BUILD SUCCEEDED **
-```
-
-## 5. 归档
-
-设置本次版本与构建号。这里仍以`0.1.0 (5)`为例：
-
-```bash
-VERSION=0.1.0
-BUILD=5
-ARCHIVE="/tmp/FrameMark-${VERSION}-${BUILD}.xcarchive"
-EXPORT_DIR="/tmp/FrameMark-${VERSION}-${BUILD}-export"
-
-rm -rf "$ARCHIVE" "$EXPORT_DIR"
-
-set -a
-source ~/.appstoreconnect/assettimemachine.env
-set +a
-
-xcodebuild \
-  -project FrameMark.xcodeproj \
-  -scheme FrameMark \
-  -configuration Release \
-  -destination 'generic/platform=iOS' \
-  -archivePath "$ARCHIVE" \
-  -allowProvisioningUpdates \
-  -authenticationKeyPath "$ASC_KEY_PATH" \
-  -authenticationKeyID "$ASC_KEY_ID" \
-  -authenticationKeyIssuerID "$ASC_ISSUER_ID" \
-  clean archive \
-  | tee "/tmp/FrameMark-${VERSION}-${BUILD}-archive.log"
-```
-
-必须看到：
-
-```text
-** ARCHIVE SUCCEEDED **
-```
-
-## 6. 核验归档内容
-
-不要只相信项目设置，要读取归档内真正生成的App：
-
-```bash
-APP="$ARCHIVE/Products/Applications/FrameMark.app"
-
-/usr/libexec/PlistBuddy -c 'Print :CFBundleIdentifier' "$APP/Info.plist"
-/usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' "$APP/Info.plist"
-/usr/libexec/PlistBuddy -c 'Print :CFBundleVersion' "$APP/Info.plist"
-codesign --verify --deep --strict --verbose=2 "$APP"
-codesign -d --entitlements :- "$APP" 2>/dev/null | plutil -p -
-```
-
-结果必须与计划上传的Bundle ID、版本号和构建号一致。
-
-## 7. 导出IPA
-
-生成临时导出配置：
-
-```bash
-EXPORT_OPTIONS="/tmp/FrameMark-ExportOptions.plist"
-
-cat > "$EXPORT_OPTIONS" <<'PLIST'
-<?xml version="1.0" encoding="UTF-8"?>
-<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
-<plist version="1.0">
-<dict>
-    <key>destination</key>
-    <string>export</string>
-    <key>manageAppVersionAndBuildNumber</key>
-    <false/>
-    <key>method</key>
-    <string>app-store-connect</string>
-    <key>signingStyle</key>
-    <string>automatic</string>
-    <key>stripSwiftSymbols</key>
-    <true/>
-    <key>teamID</key>
-    <string>8BPSC5L74V</string>
-    <key>uploadSymbols</key>
-    <true/>
-</dict>
-</plist>
-PLIST
-
-xcodebuild \
-  -exportArchive \
-  -archivePath "$ARCHIVE" \
-  -exportPath "$EXPORT_DIR" \
-  -exportOptionsPlist "$EXPORT_OPTIONS" \
-  -allowProvisioningUpdates \
-  -authenticationKeyPath "$ASC_KEY_PATH" \
-  -authenticationKeyID "$ASC_KEY_ID" \
-  -authenticationKeyIssuerID "$ASC_ISSUER_ID" \
-  | tee "/tmp/FrameMark-${VERSION}-${BUILD}-export.log"
-```
-
-必须看到：
-
-```text
-** EXPORT SUCCEEDED **
-```
-
-确认IPA存在：
-
-```bash
-IPA="$EXPORT_DIR/帧章.ipa"
-test -f "$IPA"
-ls -lh "$IPA"
-```
-
-## 8. Apple预验证
-
-先验证，成功后再上传：
-
-```bash
-set -o pipefail
-xcrun altool \
-  --validate-app \
-  -f "$IPA" \
-  --type ios \
-  --apiKey "$ASC_KEY_ID" \
-  --apiIssuer "$ASC_ISSUER_ID" \
-  2>&1 | tee "/tmp/FrameMark-${VERSION}-${BUILD}-validate.log"
-```
-
-除了检查退出码，还要检查日志中没有`ERROR:`、`Validation failed`、`STATE_ERROR`或`ENTITY_ERROR`。
-
-## 9. 上传TestFlight
-
-```bash
-set -o pipefail
-xcrun altool \
-  --upload-app \
-  -f "$IPA" \
-  --type ios \
-  --apiKey "$ASC_KEY_ID" \
-  --apiIssuer "$ASC_ISSUER_ID" \
-  2>&1 | tee "/tmp/FrameMark-${VERSION}-${BUILD}-upload.log"
-```
-
-成功时会返回Delivery UUID。记录它，但此时只能说明传输完成，**不能说明TestFlight已经可用**。
-
-## 10. 等待App Store Connect处理完成
-
-使用Hermes自带查询脚本等待指定Build到达`VALID`：
-
-```bash
-python3 \
-  ~/.hermes/skills/apple/ios-swiftui-app-development/scripts/asc_wait_for_build.py \
-  --app-id 6806787673 \
-  --build "$BUILD" \
-  --env-file ~/.appstoreconnect/assettimemachine.env \
-  --timeout 900 \
-  --interval 15
-```
-
-只有出现以下状态才算本次上传闭环：
-
-```text
-processingState=VALID
-```
-
-如果超时，应登录App Store Connect检查构建处理状态和Apple邮件，不要重复上传相同Build。
-
-## 11. 保存归档、IPA和日志
-
-处理成功后，把归档和导出文件保存到Xcode Archives，避免`/tmp`被系统清理：
-
-```bash
-DATE_DIR="$HOME/Library/Developer/Xcode/Archives/$(date +%F)"
-ARCHIVE_DEST="$DATE_DIR/FrameMark ${VERSION} (${BUILD}).xcarchive"
-EXPORT_DEST="$DATE_DIR/FrameMark ${VERSION} (${BUILD})-Export"
-
-mkdir -p "$DATE_DIR"
-rm -rf "$ARCHIVE_DEST" "$EXPORT_DEST"
-mv "$ARCHIVE" "$ARCHIVE_DEST"
-mkdir -p "$EXPORT_DEST"
-cp -R "$EXPORT_DIR"/. "$EXPORT_DEST"/
-cp \
-  "/tmp/FrameMark-${VERSION}-${BUILD}-archive.log" \
-  "/tmp/FrameMark-${VERSION}-${BUILD}-export.log" \
-  "/tmp/FrameMark-${VERSION}-${BUILD}-validate.log" \
-  "/tmp/FrameMark-${VERSION}-${BUILD}-upload.log" \
-  "$EXPORT_DEST"/
-```
-
-## 常见问题
-
-### Build已经存在
-
-错误通常包含：
-
-```text
-The bundle version must be higher than the previously uploaded version
-```
-
-处理方式：把`CURRENT_PROJECT_VERSION`改成比App Store Connect当前最大Build更大的数字，重新构建、归档、验证和上传。不能重复使用旧Build。
-
-### 版本列车关闭
-
-错误通常包含：
-
-```text
-Invalid Pre-Release Train
-CFBundleShortVersionString must contain a higher version
-```
-
-处理方式：提高`MARKETING_VERSION`，例如从`0.1.0`改为`0.1.1`，同时使用尚未上传过的Build，然后重新归档。
-
-### Provisioning Profile或签名错误
-
-先确认Xcode已登录正确的Apple Developer账号，再检查：
-
-```bash
-security find-identity -v -p codesigning
-xcodebuild -project FrameMark.xcodeproj -scheme FrameMark -configuration Release -showBuildSettings \
-  | egrep 'DEVELOPMENT_TEAM|CODE_SIGN_STYLE|PROVISIONING_PROFILE_SPECIFIER'
-```
-
-不要为了绕过错误关闭签名、删除Entitlement或更换Bundle ID。
-
-### 上传命令返回0但日志有ERROR
-
-`altool`偶尔会在输出错误时仍让外层命令表现为成功。因此必须同时检查日志内容：
-
-```bash
-grep -E 'ERROR:|Failed to upload|Validation failed|STATE_ERROR|ENTITY_ERROR' \
-  "/tmp/FrameMark-${VERSION}-${BUILD}-upload.log"
-```
-
-有匹配项时，不要继续等待`VALID`，应先解决错误并重新上传新的Build。
-
-## 完成标准
-
-一次完整的TestFlight发布必须同时满足：
-
-1. Release构建成功；
-2. Archive成功，归档内Bundle ID、版本和Build正确；
-3. IPA导出成功；
-4. Apple预验证成功；
-5. 上传返回Delivery UUID且日志无错误；
-6. App Store Connect中对应Build达到`VALID`；
-7. `.xcarchive`、IPA和四份日志已持久保存。
+2026-09-06 的审查、性能优化及后续本地 Git 整理均未执行发布脚本、递增版本或上传 TestFlight。本地提交与发布独立；提交记录以 Git 历史为准。

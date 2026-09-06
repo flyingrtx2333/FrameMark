@@ -82,8 +82,14 @@ require_file "$PROJECT/project.pbxproj"
 require_file "$ASC_ENV"
 
 [[ "$(git branch --show-current)" == "main" ]] || fail "Release must run from main"
+git diff --cached --quiet || fail "Release requires an empty index; commit or unstage existing changes first"
 
 git diff --check
+require_file scripts/release_support.py
+if [[ "$RELEASE_CURRENT" -eq 1 ]]; then
+    git diff --quiet || fail "--release-current requires a clean tracked working tree before preflight"
+    [[ -z "$(git ls-files --others --exclude-standard -- FrameMark FrameMarkLiveActivity FrameMark.xcodeproj FrameMark-Info.plist scripts/release_testflight.sh scripts/release_support.py)" ]] || fail "Untracked shipping files would not belong to the release commit"
+fi
 
 set -a
 # shellcheck disable=SC1090
@@ -128,8 +134,9 @@ def get(path):
 apps = get("/v1/apps?filter%5BbundleId%5D=" + urllib.parse.quote(bundle_id) + "&limit=10")["data"]
 if len(apps) != 1:
     raise SystemExit(f"Expected one ASC app for {bundle_id}, found {len(apps)}")
-builds = get("/v1/builds?filter%5Bapp%5D=" + apps[0]["id"] + "&limit=200")["data"]
-maximum = max((int(item["attributes"]["version"]) for item in builds), default=0)
+sys.path.insert(0, "scripts")
+from release_support import maximum_build
+maximum = maximum_build(get, apps[0]["id"])
 print(apps[0]["id"])
 print(maximum)
 print(maximum + 1)
@@ -206,7 +213,8 @@ if [[ "$RELEASE_CURRENT" -eq 1 ]]; then
     log "Releasing existing clean commit $RELEASE_COMMIT"
 else
     log "Staging shipping source and release script"
-    git add FrameMark-Info.plist FrameMark.xcodeproj FrameMark FrameMarkLiveActivity scripts/release_testflight.sh
+    git diff --cached --quiet || fail "Index changed during preflight; refusing to include unrelated staged files"
+    git add FrameMark-Info.plist FrameMark.xcodeproj FrameMark FrameMarkLiveActivity scripts/release_testflight.sh scripts/release_support.py
     git diff --cached --check
     git diff --cached --stat
     if git diff --cached --quiet; then
@@ -216,11 +224,11 @@ else
     RELEASE_COMMIT="$(git rev-parse --short HEAD)"
 fi
 
-if ! git diff --quiet -- FrameMark-Info.plist FrameMark.xcodeproj FrameMark FrameMarkLiveActivity scripts/release_testflight.sh; then
+if ! git diff --quiet -- FrameMark-Info.plist FrameMark.xcodeproj FrameMark FrameMarkLiveActivity scripts/release_testflight.sh scripts/release_support.py; then
     fail "Shipping paths changed after commit"
 fi
 
-rm -rf "$ARCHIVE" "$EXPORT"
+[[ ! -e "$ARCHIVE" && ! -e "$EXPORT" && ! -L "$ARCHIVE" && ! -L "$EXPORT" ]] || fail "Archive/export already exists; refusing to overwrite release evidence"
 mkdir -p "$EXPORT"
 log "Archiving committed Release build $RELEASE_COMMIT"
 xcodebuild archive \
