@@ -1,6 +1,6 @@
 import SwiftUI
 
-struct RootView: View {
+struct LegacyCreationRootView: View {
     @Environment(\.horizontalSizeClass) private var horizontalSizeClass
     @State private var showingSettings = false
     @State private var showingLibrary = false

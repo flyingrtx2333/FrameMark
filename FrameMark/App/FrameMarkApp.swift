@@ -25,7 +25,6 @@ struct FrameMarkApp: App {
                 .environmentObject(languageSettings)
                 .environment(\.locale, languageSettings.language.locale)
                 .preferredColorScheme(appearance.preferredColorScheme)
-                .task { await authSession.restore() }
         }
     }
 }
