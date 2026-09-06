@@ -8,6 +8,8 @@ struct ProjectSidebarView: View {
 
     @EnvironmentObject private var projectStore: ProjectStore
     @EnvironmentObject private var history: GenerationHistoryStore
+    @EnvironmentObject private var workspaceDrafts: CreationWorkspaceStore
+    @ObservedObject private var generationCoordinator = GenerationCoordinator.shared
     @State private var showingNewProject = false
     @State private var newProjectName = ""
     @State private var editingProject: FrameMarkProject?
@@ -50,12 +52,15 @@ struct ProjectSidebarView: View {
             titleVisibility: .visible
         ) {
             Button("删除项目", role: .destructive) {
-                guard let deletingProject, let fallbackID = projectStore.delete(deletingProject) else { return }
-                history.reassignRecords(from: deletingProject.id, to: fallbackID)
+                guard let deletingProject else { return }
                 self.deletingProject = nil
+                Task {
+                    do { try await projectStore.delete(deletingProject, history: history, drafts: workspaceDrafts) }
+                    catch { history.errorMessage = error.localizedDescription }
+                }
             }
         } message: {
-            Text("生成记录会保留，并转移到相邻项目。")
+            Text("生成记录会转移到相邻项目，草稿会归档保留。生成任务未结束时不能删除项目。")
         }
     }
 
@@ -248,6 +253,6 @@ struct ProjectSidebarView: View {
         Button("删除项目", systemImage: "trash", role: .destructive) {
             deletingProject = project
         }
-        .disabled(projectStore.projects.count == 1)
+        .disabled(projectStore.projects.count == 1 || generationCoordinator.isBusy)
     }
 }

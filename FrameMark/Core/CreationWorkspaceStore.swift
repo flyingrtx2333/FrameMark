@@ -3,6 +3,7 @@ import Foundation
 struct RestoredWorkspaceImage: Sendable {
     let id: UUID
     let data: Data
+    let thumbnailData: Data
 }
 
 struct RestoredWorkspaceAudio: Sendable {
@@ -30,14 +31,19 @@ struct RestoredCreationWorkspace: Sendable {
 @MainActor
 final class CreationWorkspaceStore: ObservableObject {
     private var nextSaveRevision = 0
+    private var latestSave: Task<Void, Never>?
 
     func load(projectID: UUID?) async -> RestoredCreationWorkspace? {
-        await Task.detached(priority: .userInitiated) {
-            Self.loadFromDisk(projectID: projectID)
-        }.value
+        await latestSave?.value
+        return await WorkspacePersistence.shared.load(projectID: projectID)
     }
 
-    nonisolated private static func loadFromDisk(projectID: UUID?) -> RestoredCreationWorkspace? {
+    func archive(projectID: UUID) async throws {
+        await latestSave?.value
+        try await WorkspacePersistence.shared.archive(projectID: projectID)
+    }
+
+    nonisolated fileprivate static func loadFromDisk(projectID: UUID?) -> RestoredCreationWorkspace? {
         let directory = workspaceDirectory(for: projectID)
         let manifestURL = directory.appendingPathComponent("workspace.json")
         guard let data = try? Data(contentsOf: manifestURL),
@@ -45,8 +51,9 @@ final class CreationWorkspaceStore: ObservableObject {
         else { return nil }
 
         let images: [RestoredWorkspaceImage] = manifest.images.compactMap { file -> RestoredWorkspaceImage? in
-            guard let data = try? Data(contentsOf: directory.appendingPathComponent(file.fileName)) else { return nil }
-            return RestoredWorkspaceImage(id: file.id, data: data)
+            guard let data = try? Data(contentsOf: directory.appendingPathComponent(file.fileName)),
+                  let thumbnail = ReferenceImageProcessor.thumbnailData(from: data) else { return nil }
+            return RestoredWorkspaceImage(id: file.id, data: data, thumbnailData: thumbnail)
         }
         let audios: [RestoredWorkspaceAudio] = manifest.audios.compactMap { file -> RestoredWorkspaceAudio? in
             guard let data = try? Data(contentsOf: directory.appendingPathComponent(file.fileName)) else { return nil }
@@ -112,7 +119,9 @@ final class CreationWorkspaceStore: ObservableObject {
             showingPromptDetails: showingPromptDetails
         )
 
-        Task.detached(priority: .utility) {
+        let previous = latestSave
+        latestSave = Task {
+            await previous?.value
             await WorkspacePersistence.shared.save(snapshot)
         }
     }
@@ -130,8 +139,26 @@ final class CreationWorkspaceStore: ObservableObject {
 
 private actor WorkspacePersistence {
     static let shared = WorkspacePersistence()
+    private var archivedProjects: Set<UUID> = []
+
+    func load(projectID: UUID?) -> RestoredCreationWorkspace? {
+        CreationWorkspaceStore.loadFromDisk(projectID: projectID)
+    }
+
+    func archive(projectID: UUID) throws {
+        let source = CreationWorkspaceStore.workspaceDirectory(for: projectID)
+        if FileManager.default.fileExists(atPath: source.path) {
+            let archiveRoot = source.deletingLastPathComponent().deletingLastPathComponent()
+                .appendingPathComponent("Archived Drafts", isDirectory: true)
+            try FileManager.default.createDirectory(at: archiveRoot, withIntermediateDirectories: true)
+            let destination = archiveRoot.appendingPathComponent("\(projectID.uuidString)-\(UUID().uuidString)", isDirectory: true)
+            try FileManager.default.moveItem(at: source, to: destination)
+        }
+        archivedProjects.insert(projectID)
+    }
 
     func save(_ snapshot: WorkspaceSnapshot) {
+        if let projectID = snapshot.projectID, archivedProjects.contains(projectID) { return }
         guard snapshot.revision > savedRevisions[snapshot.projectIdentifier, default: -1] else { return }
         let directory = CreationWorkspaceStore.workspaceDirectory(for: snapshot.projectID)
         do {
@@ -186,6 +213,7 @@ private actor WorkspacePersistence {
     private func removeOrphanedAssets(in directory: URL, keeping fileNames: Set<String>) {
         guard let files = try? FileManager.default.contentsOfDirectory(at: directory, includingPropertiesForKeys: nil) else { return }
         for file in files where !fileNames.contains(file.lastPathComponent) {
+            guard file.lastPathComponent.hasPrefix("image-") || file.lastPathComponent.hasPrefix("audio-") else { continue }
             try? FileManager.default.removeItem(at: file)
         }
     }

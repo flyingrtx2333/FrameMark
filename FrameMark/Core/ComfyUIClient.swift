@@ -29,10 +29,10 @@ struct ComfyUIClient: Sendable {
         return subfolder.isEmpty ? uploaded.name : "\(subfolder)/\(uploaded.name)"
     }
 
-    func queueH3Video(_ request: ComfyH3Request, imageReferences: [String], audioReferences: [String]) async throws -> String {
+    func queueH3Video(_ request: ComfyH3Request, imageReferences: [String], audioReferences: [String], submissionID: String = UUID().uuidString) async throws -> String {
         let workflow = ComfyH3Workflow.make(request: request, imageReferences: imageReferences, audioReferences: audioReferences)
         let payload: [String: Any] = [
-            "client_id": UUID().uuidString,
+            "client_id": submissionID,
             "prompt": workflow,
         ]
         let data = try JSONSerialization.data(withJSONObject: payload)
@@ -55,26 +55,7 @@ struct ComfyUIClient: Sendable {
         guard let http = response as? HTTPURLResponse else { throw ComfyUIError.invalidResponse("服务未返回 HTTP 响应") }
         if http.statusCode == 404 { return nil }
         try validate(http, data: data)
-        guard let root = try JSONSerialization.jsonObject(with: data) as? [String: Any],
-              let history = root[promptID] as? [String: Any],
-              let outputs = history["outputs"] as? [String: Any]
-        else { return nil }
-
-        let orderedOutputs = [outputs["92"]].compactMap { $0 as? [String: Any] } + outputs.values.compactMap { $0 as? [String: Any] }
-        for output in orderedOutputs {
-            for key in ["gifs", "videos", "images"] {
-                guard let files = output[key] as? [[String: Any]] else { continue }
-                for file in files {
-                    guard let filename = file["filename"] as? String, !filename.isEmpty else { continue }
-                    return ComfyOutputFile(
-                        filename: filename,
-                        subfolder: file["subfolder"] as? String ?? "",
-                        type: file["type"] as? String ?? "output"
-                    )
-                }
-            }
-        }
-        return nil
+        return try ComfyHistoryParser.output(data: data, promptID: promptID)
     }
 
     func outputURL(for file: ComfyOutputFile) -> URL {
@@ -98,6 +79,7 @@ struct ComfyUIClient: Sendable {
         }
 
         let (temporaryURL, response) = try await URLSession.shared.download(for: request)
+        defer { try? FileManager.default.removeItem(at: temporaryURL) }
         guard let http = response as? HTTPURLResponse else {
             throw ComfyUIError.invalidResponse("视频下载未返回 HTTP 响应")
         }
@@ -108,16 +90,19 @@ struct ComfyUIClient: Sendable {
         guard let fileSize = values.fileSize, fileSize > 16 else {
             throw ComfyUIError.invalidResponse("生成视频为空或已损坏")
         }
-        let header = try Data(contentsOf: temporaryURL, options: .mappedIfSafe).prefix(12)
+        let handle = try FileHandle(forReadingFrom: temporaryURL)
+        defer { try? handle.close() }
+        let header = try handle.read(upToCount: 12) ?? Data()
         guard header.count >= 12,
               String(data: header.dropFirst(4).prefix(4), encoding: .ascii) == "ftyp"
         else {
             throw ComfyUIError.invalidResponse("生成结果不是有效的 MP4 视频")
         }
-
+        try Task.checkCancellation()
         let stagedURL = FileManager.default.temporaryDirectory
             .appendingPathComponent("framemark-output-\(UUID().uuidString).mp4")
-        try FileManager.default.copyItem(at: temporaryURL, to: stagedURL)
+        // Rename instead of copying the entire video. Repository takes ownership of this file.
+        try FileManager.default.moveItem(at: temporaryURL, to: stagedURL)
         return stagedURL
     }
 
@@ -159,24 +144,6 @@ struct ComfyH3Request: Sendable {
     let referenceMode: String
     let useLightningLoRA: Bool
     let seed: Int64
-}
-
-struct ComfyOutputFile: Sendable {
-    let filename: String
-    let subfolder: String
-    let type: String
-}
-
-enum ComfyUIError: LocalizedError {
-    case invalidResponse(String)
-    case server(status: Int, detail: String)
-
-    var errorDescription: String? {
-        switch self {
-        case let .invalidResponse(message): return message
-        case let .server(status, detail): return "ComfyUI 请求失败（\(status)）：\(detail.prefix(180))"
-        }
-    }
 }
 
 private struct ComfySystemStats: Decodable { let system: ComfySystem? }

@@ -1,4 +1,3 @@
-import ImageIO
 import SwiftUI
 import UIKit
 
@@ -12,13 +11,6 @@ struct SelectedReferenceImage: Identifiable {
         self.data = data
         self.image = image
     }
-
-    init?(id: UUID = UUID(), data: Data) {
-        guard let thumbnailData = ReferenceImageProcessor.thumbnailData(from: data),
-              let uiImage = UIImage(data: thumbnailData)
-        else { return nil }
-        self.init(id: id, data: data, image: Image(uiImage: uiImage))
-    }
 }
 
 struct ProcessedReferenceImage: Sendable {
@@ -28,49 +20,34 @@ struct ProcessedReferenceImage: Sendable {
 
 enum ReferenceImageProcessor {
     static func process(data: Data) -> ProcessedReferenceImage? {
-        guard let source = CGImageSourceCreateWithData(data as CFData, nil),
-              let uploadImage = thumbnail(from: source, maximumPixelSize: 2_048),
-              let displayImage = thumbnail(from: source, maximumPixelSize: 192),
-              let jpegData = UIImage(cgImage: uploadImage).jpegData(compressionQuality: 0.9),
-              let thumbnailData = UIImage(cgImage: displayImage).jpegData(compressionQuality: 0.82)
-        else { return nil }
-        return ProcessedReferenceImage(jpegData: jpegData, thumbnailData: thumbnailData)
+        autoreleasepool {
+            guard let jpegData = ImageDownsampler.jpeg(from: data, maximumPixels: MediaImagePolicy.referencePixels, quality: 0.9),
+                  let thumbnail = thumbnailData(from: data) else { return nil }
+            return ProcessedReferenceImage(jpegData: jpegData, thumbnailData: thumbnail)
+        }
     }
 
     static func process(image: UIImage) -> ProcessedReferenceImage? {
-        guard let uploadImage = scaled(image, maximumPixelSize: 2_048),
-              let displayImage = scaled(image, maximumPixelSize: 192),
-              let jpegData = uploadImage.jpegData(compressionQuality: 0.9),
-              let thumbnailData = displayImage.jpegData(compressionQuality: 0.82)
-        else { return nil }
-        return ProcessedReferenceImage(jpegData: jpegData, thumbnailData: thumbnailData)
+        autoreleasepool {
+            guard let upload = scaled(image, maximumPixelSize: MediaImagePolicy.referencePixels),
+                  let display = scaled(image, maximumPixelSize: MediaImagePolicy.referencePreviewPixels),
+                  let jpegData = upload.jpegData(compressionQuality: 0.9),
+                  let thumbnailData = display.jpegData(compressionQuality: 0.82) else { return nil }
+            return ProcessedReferenceImage(jpegData: jpegData, thumbnailData: thumbnailData)
+        }
+    }
+
+    static func jpegData(from data: Data, maximumPixelSize: Int, quality: CGFloat) -> Data? {
+        ImageDownsampler.jpeg(from: data, maximumPixels: maximumPixelSize, quality: Double(quality))
     }
 
     static func thumbnailData(from data: Data) -> Data? {
-        guard let source = CGImageSourceCreateWithData(data as CFData, nil),
-              let image = thumbnail(from: source, maximumPixelSize: 192)
-        else { return nil }
-        return UIImage(cgImage: image).jpegData(compressionQuality: 0.82)
+        ImageDownsampler.jpeg(from: data, maximumPixels: MediaImagePolicy.referencePreviewPixels, quality: 0.82)
     }
 
-    private static func thumbnail(from source: CGImageSource, maximumPixelSize: Int) -> CGImage? {
-        let options: [CFString: Any] = [
-            kCGImageSourceCreateThumbnailFromImageAlways: true,
-            kCGImageSourceCreateThumbnailWithTransform: true,
-            kCGImageSourceThumbnailMaxPixelSize: maximumPixelSize,
-            kCGImageSourceShouldCacheImmediately: true,
-        ]
-        return CGImageSourceCreateThumbnailAtIndex(source, 0, options as CFDictionary)
-    }
-
-    private static func scaled(_ image: UIImage, maximumPixelSize: CGFloat) -> UIImage? {
-        let largestDimension = max(image.size.width, image.size.height)
-        guard largestDimension > 0 else { return nil }
-        let scale = min(1, maximumPixelSize / largestDimension)
-        let size = CGSize(
-            width: max(1, floor(image.size.width * scale)),
-            height: max(1, floor(image.size.height * scale))
-        )
+    private static func scaled(_ image: UIImage, maximumPixelSize: Int) -> UIImage? {
+        guard let size = MediaImagePolicy.fittedSize(width: image.size.width, height: image.size.height,
+                                                     scale: image.scale, maximumPixels: maximumPixelSize) else { return nil }
         let format = UIGraphicsImageRendererFormat()
         format.scale = 1
         return UIGraphicsImageRenderer(size: size, format: format).image { _ in
@@ -79,24 +56,11 @@ enum ReferenceImageProcessor {
     }
 }
 
+// Preserve the previous audio manifest contract; the current UI has no audio import entry.
 struct SelectedReferenceAudio: Identifiable {
     let id: UUID
     let data: Data
     let fileName: String
     let fileExtension: String
     let contentType: String
-
-    init(
-        id: UUID = UUID(),
-        data: Data,
-        fileName: String,
-        fileExtension: String,
-        contentType: String
-    ) {
-        self.id = id
-        self.data = data
-        self.fileName = fileName
-        self.fileExtension = fileExtension
-        self.contentType = contentType
-    }
 }

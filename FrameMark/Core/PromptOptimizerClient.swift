@@ -17,17 +17,16 @@ struct PromptOptimizerClient: Sendable {
         audioCount: Int,
         durationSeconds: Int
     ) async throws -> String {
-        let images = imageData.compactMap(Self.prepareHistoryImage)
-        let makeRequest = {
-            images.isEmpty
-                ? textOnlyRequest(idea: idea, audioCount: audioCount, durationSeconds: durationSeconds)
-                : imageRequest(idea: idea, audioCount: audioCount, durationSeconds: durationSeconds, images: images)
-        }
-        do {
-            return try await optimizedPrompt(for: makeRequest())
-        } catch let error as PromptOptimizerError where error.shouldRetryContractFailure {
-            return try await optimizedPrompt(for: makeRequest())
-        }
+        let images = await Task.detached(priority: .userInitiated) {
+            imageData.compactMap { data in autoreleasepool { Self.prepareHistoryImage(data) } }
+        }.value
+        try Task.checkCancellation()
+        guard images.count == imageData.count else { throw PromptOptimizerError.invalidResponse("参考图预处理失败，请重新选择") }
+        let request = images.isEmpty
+            ? textOnlyRequest(idea: idea, audioCount: audioCount, durationSeconds: durationSeconds)
+            : imageRequest(idea: idea, audioCount: audioCount, durationSeconds: durationSeconds, images: images)
+        // No blind retry of a potentially billable POST without server-side idempotency.
+        return try await optimizedPrompt(for: request)
     }
 
     private func optimizedPrompt(for request: URLRequest) async throws -> String {
@@ -90,20 +89,7 @@ struct PromptOptimizerClient: Sendable {
     }
 
     private static func prepareHistoryImage(_ data: Data) -> Data? {
-        guard let image = UIImage(data: data) else { return nil }
-        let maximumDimension: CGFloat = 1_600
-        let largest = max(image.size.width, image.size.height)
-        guard largest > 0 else { return nil }
-        let scale = min(1, maximumDimension / largest)
-        let size = CGSize(
-            width: max(1, floor(image.size.width * scale)),
-            height: max(1, floor(image.size.height * scale))
-        )
-        let renderer = UIGraphicsImageRenderer(size: size)
-        let rendered = renderer.image { _ in
-            image.draw(in: CGRect(origin: .zero, size: size))
-        }
-        return rendered.jpegData(compressionQuality: 0.78)
+        ReferenceImageProcessor.jpegData(from: data, maximumPixelSize: MediaImagePolicy.optimizerPixels, quality: 0.78)
     }
 
     private static func multipartBody(
@@ -153,10 +139,6 @@ enum PromptOptimizerError: LocalizedError {
         }
     }
 
-    var shouldRetryContractFailure: Bool {
-        if case let .server(status, _) = self { return status == 502 }
-        return false
-    }
 }
 
 private struct PromptOptimizeRequest: Encodable {

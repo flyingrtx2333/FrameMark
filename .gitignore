@@ -5,4 +5,9 @@ build/
 xcuserdata/
 *.moved-aside
 *.ipa
+.build/
+.swiftpm/
+__pycache__/
+*.pyc
+*.xcresult/
 

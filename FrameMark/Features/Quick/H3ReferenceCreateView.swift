@@ -48,11 +48,16 @@ struct H3ReferenceCreateView: View {
     @State private var megapixels = 0.3
     @State private var referenceMode = "match"
     @State private var useLightningLoRA = false
-    @State private var submitting = false
+    @ObservedObject private var generationCoordinator = GenerationCoordinator.shared
+    @State private var draftProjectID: UUID?
+    @State private var draftLoaded = false
+    @State private var optimizationToken = UUID()
+    @State private var showingSubmissionUnlock = false
+    @State private var recoveryTaskID = ""
 
-    @State private var taskID: String?
-    @State private var stateMessage: String?
-    @State private var generationProgress: Double?
+    private var submitting: Bool { generationCoordinator.isBusy }
+    private var stateMessage: String? { generationCoordinator.stateMessage }
+    private var generationProgress: Double? { generationCoordinator.progress }
     @State private var errorTitle = "生成失败"
     @State private var errorMessage: String?
     @State private var outputURL: URL?
@@ -95,15 +100,25 @@ struct H3ReferenceCreateView: View {
             .task(id: projectStore.selectedProjectID) { await restoreWorkspaceDraft() }
             .onChange(of: scenePhase, handleScenePhaseChange)
             .onChange(of: projectStore.selectedProjectID) { _, _ in
+                saveWorkspaceDraftImmediately()
+                optimizationToken = UUID()
+                optimizingPrompt = false
                 selectedHistoryRecordID = nil
                 outputURL = nil
                 refreshVisibleHistoryRecords()
                 revealCompletedGenerationIfAvailable()
             }
-            .onReceive(generationHistory.$records) { _ in
+            .onChange(of: generationHistory.records) { _, _ in
                 refreshVisibleHistoryRecords()
                 revealCompletedGenerationIfAvailable()
             }
+            .onChange(of: generationCoordinator.phase) { _, phase in
+                if phase == .completed {
+                    generationHistory.reload()
+                    revealCompletedGenerationIfAvailable()
+                }
+            }
+            .onDisappear { saveWorkspaceDraftImmediately() }
             .onChange(of: idea) { _, value in
                 if ideaBeforeOptimization != nil,
                    let optimizedIdea,
@@ -141,7 +156,36 @@ struct H3ReferenceCreateView: View {
             )
             .equatable()
             workflowPanel
+                .disabled(isRestoringWorkspace || !draftLoaded)
             if let errorMessage { statusCard(icon: "exclamationmark.triangle.fill", title: errorTitle, detail: errorMessage, color: .red) }
+            if let message = generationCoordinator.errorMessage {
+                statusCard(icon: "exclamationmark.triangle.fill", title: "任务状态", detail: message, color: .orange)
+            }
+            if let message = generationHistory.errorMessage {
+                statusCard(icon: "externaldrive.badge.exclamationmark", title: "存储异常", detail: message, color: .red)
+            }
+            if generationCoordinator.hasUncertainSubmission { submissionRecoveryPanel }
+        }
+    }
+
+    private var submissionRecoveryPanel: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            TextField("服务端任务 UUID", text: $recoveryTaskID)
+                .textInputAutocapitalization(.never)
+                .autocorrectionDisabled()
+                .textFieldStyle(.roundedBorder)
+            Button("使用任务 ID 恢复监控") {
+                do { try generationCoordinator.recoverUnknownSubmission(taskID: recoveryTaskID) }
+                catch { errorTitle = "恢复任务"; errorMessage = error.localizedDescription }
+            }
+            Button("服务端已确认未接收此任务") { showingSubmissionUnlock = true }
+                .foregroundStyle(.orange)
+        }
+        .cinematicPanel()
+        .confirmationDialog("确认服务端未接收任务？", isPresented: $showingSubmissionUnlock, titleVisibility: .visible) {
+            Button("已确认，解除提交锁定", role: .destructive) { generationCoordinator.acknowledgeUnknownSubmission() }
+        } message: {
+            Text("解除锁定不会取消服务器任务。若原任务仍在运行，再次生成可能产生重复任务和额外费用。")
         }
     }
 
@@ -393,6 +437,8 @@ struct H3ReferenceCreateView: View {
     }
 
     private var generationButtonTitle: String {
+        if generationCoordinator.hasUncertainSubmission { return "提交结果待确认" }
+        if generationCoordinator.phase == .retrying { return "连接恢复中" }
         guard submitting else { return "生成视频" }
         if let progress = generationProgress {
             if progress >= 1 { return "生成完成" }
@@ -487,7 +533,7 @@ struct H3ReferenceCreateView: View {
     }
 
     private var canSubmit: Bool {
-        !generationPrompt.isEmpty
+        draftLoaded && !isRestoringWorkspace && draftProjectID == projectStore.selectedProjectID && !generationPrompt.isEmpty
             && (authSession.quota?.unlimited == true || (authSession.quota?.remaining ?? 0) > 0)
     }
 
@@ -496,28 +542,35 @@ struct H3ReferenceCreateView: View {
     }
 
     private func optimizePrompt() async {
+        guard !optimizingPrompt, !isRestoringWorkspace, draftLoaded else { return }
         let originalIdea = idea
         let trimmedIdea = idea.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmedIdea.isEmpty else { return }
+        let projectID = draftProjectID
+        let imageIDs = referenceImages.map(\.id)
+        let duration = durationSeconds
+        let token = UUID()
+        optimizationToken = token
         let configuration = promptOptimizerSettings.configuration
         optimizingPrompt = true
-        defer { optimizingPrompt = false }
+        defer { if optimizationToken == token { optimizingPrompt = false } }
         do {
-            let optimizedIdea = try await PromptOptimizerClient(configuration: configuration).optimize(
-                idea: trimmedIdea,
-                imageData: referenceImages.map(\.data),
-                audioCount: 0,
-                durationSeconds: durationSeconds
+            let result = try await PromptOptimizerClient(configuration: configuration).optimize(
+                idea: trimmedIdea, imageData: referenceImages.map(\.data), audioCount: 0, durationSeconds: duration
             )
-            guard !optimizedIdea.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
+            guard !Task.isCancelled, optimizationToken == token,
+                  projectStore.selectedProjectID == projectID, draftProjectID == projectID,
+                  idea == originalIdea, referenceImages.map(\.id) == imageIDs, durationSeconds == duration else { return }
+            let limitedResult = String(result.prefix(3000))
+            guard !limitedResult.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
                 throw ComfyUIError.invalidResponse("AI 未返回优化结果")
             }
             ideaBeforeOptimization = originalIdea
-            self.optimizedIdea = optimizedIdea
-            idea = optimizedIdea
+            optimizedIdea = limitedResult
+            idea = limitedResult
             errorMessage = nil
         } catch {
-            NSLog("AI 提示词优化失败：%@", String(describing: error))
+            guard optimizationToken == token, projectStore.selectedProjectID == projectID else { return }
             errorTitle = "AI 优化失败"
             errorMessage = userFacingErrorMessage(for: error, operation: .promptOptimization)
         }
@@ -568,6 +621,7 @@ struct H3ReferenceCreateView: View {
 
 
     private func restoreWorkspaceDraft() async {
+        saveWorkspaceDraftImmediately()
         let projectID = projectStore.selectedProjectID
         let restoreToken = UUID()
         workspaceRestoreToken = restoreToken
@@ -584,6 +638,8 @@ struct H3ReferenceCreateView: View {
               projectStore.selectedProjectID == projectID
         else { return }
 
+        draftProjectID = projectID
+        draftLoaded = true
         guard let draft else {
             idea = ""
             ideaBeforeOptimization = nil
@@ -610,7 +666,10 @@ struct H3ReferenceCreateView: View {
             ideaBeforeOptimization = nil
             optimizedIdea = nil
         }
-        referenceImages = draft.images.compactMap { SelectedReferenceImage(id: $0.id, data: $0.data) }
+        referenceImages = draft.images.compactMap { restored in
+            guard let thumbnail = UIImage(data: restored.thumbnailData) else { return nil }
+            return SelectedReferenceImage(id: restored.id, data: restored.data, image: Image(uiImage: thumbnail))
+        }
         durationSeconds = draft.durationSeconds
         aspectRatio = draft.aspectRatio
         megapixels = draft.megapixels
@@ -635,9 +694,10 @@ struct H3ReferenceCreateView: View {
     }
 
     private func saveWorkspaceDraft() {
-        guard !isRestoringWorkspace else { return }
+        guard draftLoaded, !isRestoringWorkspace,
+              draftProjectID == nil || projectStore.projects.contains(where: { $0.id == draftProjectID }) else { return }
         workspaceDrafts.save(
-            projectID: projectStore.selectedProjectID,
+            projectID: draftProjectID,
             idea: idea,
             optimizedPrompt: ideaBeforeOptimization ?? "",
             images: referenceImages,
@@ -653,159 +713,22 @@ struct H3ReferenceCreateView: View {
 
 
     private func submit() async {
-        let configuration = comfySettings.configuration
-        let prompt = generationPrompt
-        guard !prompt.isEmpty else { return }
-        submitting = true; errorMessage = nil; outputURL = nil; taskID = nil; generationProgress = nil
+        guard canSubmit, !generationCoordinator.isBusy else { return }
+        let snapshot = GenerationSubmissionSnapshot(
+            projectID: draftProjectID, prompt: generationPrompt, imageData: referenceImages.map(\.data),
+            durationSeconds: durationSeconds, aspectRatio: aspectRatio, megapixels: megapixels,
+            referenceMode: referenceMode, useLightningLoRA: useLightningLoRA,
+            seed: Int64.random(in: 0...Int64.max)
+        )
+        errorMessage = nil
+        outputURL = nil
         selectedHistoryRecordID = nil
-        defer { submitting = false }
-        let client = ComfyUIClient(configuration: configuration)
-        do {
-            var imageReferenceNames: [String] = []
-            for (index, reference) in referenceImages.enumerated() {
-                stateMessage = "正在上传参考图 \(index + 1) / \(referenceImages.count)"
-                imageReferenceNames.append(try await client.uploadReference(
-                    data: reference.data,
-                    fileName: "framemark-image-\(UUID().uuidString).jpg",
-                    contentType: "image/jpeg"
-                ))
-            }
-            let request = ComfyH3Request(
-                prompt: prompt,
-                durationSeconds: durationSeconds,
-                aspectRatio: aspectRatio,
-                megapixels: megapixels,
-                referenceMode: referenceMode,
-                useLightningLoRA: useLightningLoRA,
-                seed: Int64.random(in: 0...Int64.max)
-            )
-            let id = try await client.queueH3Video(request, imageReferences: imageReferenceNames, audioReferences: [])
-            if configuration.usesGateway { await authSession.refreshQuota() }
-            taskID = id
-            let pending = PendingGeneration(
-                taskID: id,
-                prompt: prompt,
-                durationSeconds: durationSeconds,
-                aspectRatio: aspectRatio,
-                megapixels: megapixels,
-                referenceMode: referenceMode,
-                useLightningLoRA: useLightningLoRA,
-                projectID: projectStore.selectedProjectID,
-                createdAt: .now,
-                baseURL: configuration.baseURL,
-                deviceID: configuration.deviceID,
-                usesGateway: configuration.usesGateway
-            )
-            PendingGenerationStore.save(pending)
-            CompletedGenerationStore.save(taskID: pending.taskID, projectID: pending.projectID)
-            GenerationBackgroundMonitor.schedule()
-            await GenerationNotifications.requestAuthorization()
-            await GenerationLiveActivityManager.start(for: pending)
-            generationProgress = 0.02
-            stateMessage = "任务已进入 ComfyUI 队列"
-            try await waitForOutput(client: client, pending: pending)
-        } catch {
-            if let taskID { await GenerationLiveActivityManager.fail(taskID: taskID, message: "生成未能完成") }
-            generationProgress = nil
-            stateMessage = nil
-            NSLog("视频生成失败：%@", String(describing: error))
-            errorTitle = "生成失败"
-            errorMessage = userFacingErrorMessage(for: error, operation: .videoGeneration)
-        }
+        await generationCoordinator.submit(snapshot, configuration: comfySettings.configuration)
+        await authSession.refreshQuota()
     }
 
     private func resumePendingGenerationIfNeeded() async {
-        guard !submitting, let pending = PendingGenerationStore.load() else { return }
-        submitting = true
-        errorMessage = nil
-        outputURL = nil
-        taskID = pending.taskID
-        selectedHistoryRecordID = nil
-        await GenerationLiveActivityManager.start(for: pending)
-        let elapsed = Date().timeIntervalSince(pending.createdAt)
-        generationProgress = estimatedGenerationProgress(elapsed: elapsed, pending: pending)
-        stateMessage = "已耗时 \(formattedElapsedTime(elapsed)) · 正在恢复生成进度"
-        defer { submitting = false }
-        do {
-            try await waitForOutput(
-                client: ComfyUIClient(configuration: pending.configuration),
-                pending: pending
-            )
-        } catch {
-            generationProgress = nil
-            stateMessage = nil
-            NSLog("恢复视频生成失败：%@", String(describing: error))
-            errorTitle = "生成失败"
-            errorMessage = userFacingErrorMessage(for: error, operation: .videoGeneration)
-        }
-    }
-
-    private func waitForOutput(client: ComfyUIClient, pending: PendingGeneration) async throws {
-        let startedAt = pending.createdAt
-        for _ in 1...180 {
-            try await Task.sleep(for: .seconds(3))
-            if let file = try await client.outputFile(for: pending.taskID) {
-                let elapsed = Date().timeIntervalSince(startedAt)
-                generationProgress = 0.96
-                stateMessage = "已耗时 \(formattedElapsedTime(elapsed)) · 视频已生成，正在下载"
-                await GenerationLiveActivityManager.update(
-                    taskID: pending.taskID,
-                    progress: 0.96,
-                    status: "视频已生成，正在下载",
-                    phase: .downloading
-                )
-                let remoteURL = client.outputURL(for: file)
-                let downloadedURL = try await client.downloadOutput(for: file)
-                outputURL = try await generationHistory.addGeneration(
-                    prompt: pending.prompt,
-                    durationSeconds: pending.durationSeconds,
-                    aspectRatio: pending.aspectRatio,
-                    megapixels: pending.megapixels,
-                    referenceMode: pending.referenceMode,
-                    useLightningLoRA: pending.useLightningLoRA,
-                    taskID: pending.taskID,
-                    projectID: pending.projectID,
-                    remoteVideoURL: remoteURL,
-                    downloadedVideoURL: downloadedURL
-                )
-                refreshVisibleHistoryRecords()
-                revealCompletedGenerationIfAvailable()
-                let shouldNotify = scenePhase != .active
-                    && PendingGenerationStore.load()?.taskID == pending.taskID
-                PendingGenerationStore.clear(taskID: pending.taskID)
-                generationProgress = 1
-                stateMessage = "生成完成 · 耗时 \(formattedElapsedTime(Date().timeIntervalSince(startedAt)))，已保存到本机"
-                await GenerationLiveActivityManager.complete(taskID: pending.taskID)
-                if shouldNotify { await GenerationNotifications.notifyCompleted() }
-                return
-            }
-            let elapsed = Date().timeIntervalSince(startedAt)
-            let progress = estimatedGenerationProgress(elapsed: elapsed, pending: pending)
-            generationProgress = progress
-            stateMessage = "已耗时 \(formattedElapsedTime(elapsed)) · 预计进度 \(Int((progress * 100).rounded()))%"
-            await GenerationLiveActivityManager.update(
-                taskID: pending.taskID,
-                progress: progress,
-                status: "正在生成视频"
-            )
-        }
-        throw ComfyUIError.invalidResponse("任务仍在处理中，请稍后重新查看")
-    }
-
-    private func estimatedGenerationProgress(elapsed: TimeInterval, pending: PendingGeneration) -> Double {
-        let secondsPerVideoSecond = pending.useLightningLoRA ? 14.0 : 35.0
-        let resolutionMultiplier = pending.megapixels > 0.3 ? 1.7 : 1.0
-        let minimumEstimate = pending.useLightningLoRA ? 90.0 : 180.0
-        let estimatedDuration = max(
-            minimumEstimate,
-            Double(pending.durationSeconds) * secondsPerVideoSecond * resolutionMultiplier
-        )
-        return min(0.95, max(0.03, elapsed / estimatedDuration * 0.9))
-    }
-
-    private func formattedElapsedTime(_ interval: TimeInterval) -> String {
-        let totalSeconds = max(0, Int(interval.rounded(.down)))
-        return String(format: "%02d:%02d", totalSeconds / 60, totalSeconds % 60)
+        generationCoordinator.resume()
     }
 
     private func controlMenu<Content: View>(title: String, icon: String, @ViewBuilder content: () -> Content) -> some View {
@@ -1119,48 +1042,6 @@ private struct CreationOutputCarousel: View, Equatable {
         }
         .buttonStyle(.plain)
         .accessibilityLabel(label)
-    }
-}
-
-private struct StableVideoPlayer: UIViewControllerRepresentable {
-    let url: URL
-    let isActive: Bool
-
-    func makeCoordinator() -> Coordinator {
-        Coordinator(url: url)
-    }
-
-    func makeUIViewController(context: Context) -> AVPlayerViewController {
-        let controller = AVPlayerViewController()
-        controller.player = context.coordinator.player
-        return controller
-    }
-
-    func updateUIViewController(_ controller: AVPlayerViewController, context: Context) {
-        if context.coordinator.url != url {
-            context.coordinator.url = url
-            context.coordinator.player.replaceCurrentItem(with: AVPlayerItem(url: url))
-            controller.player = context.coordinator.player
-        }
-        if !isActive {
-            context.coordinator.player.pause()
-        }
-    }
-
-    static func dismantleUIViewController(_ controller: AVPlayerViewController, coordinator: Coordinator) {
-        coordinator.player.pause()
-        coordinator.player.replaceCurrentItem(with: nil)
-        controller.player = nil
-    }
-
-    final class Coordinator {
-        var url: URL
-        let player: AVPlayer
-
-        init(url: URL) {
-            self.url = url
-            player = AVPlayer(url: url)
-        }
     }
 }
 

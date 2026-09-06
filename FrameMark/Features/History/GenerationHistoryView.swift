@@ -51,7 +51,7 @@ struct GenerationLibraryView: View {
     }
 
     private var visibleRecords: [GenerationHistoryRecord] {
-        history.records(for: projectStore.selectedProjectID).sorted { $0.createdAt > $1.createdAt }
+        history.records(for: projectStore.selectedProjectID)
     }
 
     private var filteredRecords: [GenerationHistoryRecord] {
@@ -385,31 +385,24 @@ private struct VideoPreviewImage: View {
         }
         .clipped()
         .task(id: url) {
-            let generator = AVAssetImageGenerator(asset: AVURLAsset(url: url))
-            generator.appliesPreferredTrackTransform = true
-            generator.maximumSize = CGSize(width: 720, height: 720)
-            guard let result = try? await generator.image(at: CMTime(seconds: 0.2, preferredTimescale: 600)) else { return }
-            thumbnail = UIImage(cgImage: result.image)
+            thumbnail = nil
+            guard let image = try? await VideoThumbnailCache.shared.image(for: url), !Task.isCancelled else { return }
+            thumbnail = UIImage(cgImage: image)
         }
-    }
-}
-
-private extension GenerationHistoryRecord {
-    var previewAspectRatio: CGFloat {
-        let values = aspectRatio.split(separator: ":").compactMap { Double($0) }
-        guard values.count == 2, values[1] > 0 else { return 16 / 9 }
-        return values[0] / values[1]
     }
 }
 
 private struct GenerationHistoryDetailView: View {
     let record: GenerationHistoryRecord
     @EnvironmentObject private var history: GenerationHistoryStore
+    @State private var playbackActive = false
 
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 16) {
-                VideoPlayer(player: AVPlayer(url: record.playbackURL))
+                StableVideoPlayer(url: record.playbackURL, isActive: playbackActive)
+                    .onAppear { playbackActive = true }
+                    .onDisappear { playbackActive = false }
                     .frame(height: 260)
                     .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
                 HStack(spacing: 8) {

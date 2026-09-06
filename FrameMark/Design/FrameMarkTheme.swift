@@ -61,17 +61,6 @@ private extension UIColor {
     }
 }
 
-struct FrameMarkCardModifier: ViewModifier {
-    func body(content: Content) -> some View {
-        content
-            .padding(18)
-            .background(FrameMarkTheme.surface)
-            .clipShape(RoundedRectangle(cornerRadius: 22, style: .continuous))
-            .overlay { RoundedRectangle(cornerRadius: 22, style: .continuous).stroke(FrameMarkTheme.line.opacity(0.9), lineWidth: 1) }
-            .shadow(color: FrameMarkTheme.ink.opacity(0.05), radius: 16, y: 8)
-    }
-}
-
 struct CinematicPanelModifier: ViewModifier {
     func body(content: Content) -> some View {
         content
@@ -83,7 +72,6 @@ struct CinematicPanelModifier: ViewModifier {
 }
 
 extension View {
-    func framemarkCard() -> some View { modifier(FrameMarkCardModifier()) }
     func cinematicPanel() -> some View { modifier(CinematicPanelModifier()) }
 }
 

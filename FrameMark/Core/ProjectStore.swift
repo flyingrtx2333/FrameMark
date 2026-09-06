@@ -55,16 +55,21 @@ final class ProjectStore: ObservableObject {
         save()
     }
 
-    /// 删除项目后返回承接其生成记录的项目 ID；最后一个项目不可删除。
-    func delete(_ project: FrameMarkProject) -> UUID? {
-        guard projects.count > 1,
-              let index = projects.firstIndex(where: { $0.id == project.id })
-        else { return nil }
-        projects.remove(at: index)
-        let fallbackID = projects[max(0, min(index, projects.count - 1))].id
+    /// Block deletion while any generation is unresolved. Commit record migration before removing the project.
+    func delete(_ project: FrameMarkProject, history: GenerationHistoryStore, drafts: CreationWorkspaceStore) async throws {
+        guard projects.count > 1, let index = projects.firstIndex(where: { $0.id == project.id }) else { return }
+        guard GenerationCoordinator.shared.beginProjectMutation() else {
+            throw ComfyUIError.invalidResponse("请先完成或确认当前生成任务，再删除项目")
+        }
+        defer { GenerationCoordinator.shared.endProjectMutation() }
+        let remaining = projects.filter { $0.id != project.id }
+        let fallbackID = remaining[min(index, remaining.count - 1)].id
+        try await history.reassignRecords(from: project.id, to: fallbackID)
+        projects.removeAll { $0.id == project.id }
         if selectedProjectID == project.id { selectedProjectID = fallbackID }
         save()
-        return fallbackID
+        do { try await drafts.archive(projectID: project.id) }
+        catch { history.errorMessage = "项目已删除，草稿仍保留在本机，归档未完成：\(error.localizedDescription)" }
     }
 
     private func save() {

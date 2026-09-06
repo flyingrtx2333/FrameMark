@@ -145,24 +145,13 @@ private struct HistoryFrameRecordTile: View {
                 .stroke(FrameMarkTheme.cinematicLine, lineWidth: 1)
         }
         .task(id: record.playbackURL) {
-            thumbnail = await frameImage(at: min(0.2, Double(record.durationSeconds)), maximumSize: 720)
+            thumbnail = nil
+            guard let image = try? await VideoThumbnailCache.shared.image(for: record.playbackURL), !Task.isCancelled else { return }
+            thumbnail = UIImage(cgImage: image)
         }
     }
 
-    private var previewAspectRatio: CGFloat {
-        let values = record.aspectRatio.split(separator: ":").compactMap { Double($0) }
-        guard values.count == 2, values[1] > 0 else { return 16 / 9 }
-        return values[0] / values[1]
-    }
-
-    private func frameImage(at seconds: Double, maximumSize: CGFloat) async -> UIImage? {
-        let generator = AVAssetImageGenerator(asset: AVURLAsset(url: record.playbackURL))
-        generator.appliesPreferredTrackTransform = true
-        generator.maximumSize = CGSize(width: maximumSize, height: maximumSize)
-        let time = CMTime(seconds: seconds, preferredTimescale: 600)
-        guard let result = try? await generator.image(at: time) else { return nil }
-        return UIImage(cgImage: result.image)
-    }
+    private var previewAspectRatio: CGFloat { CGFloat(record.previewAspectRatio) }
 }
 
 private struct VideoFrameSelectionView: View {
@@ -175,6 +164,9 @@ private struct VideoFrameSelectionView: View {
     @State private var loadingFrame = true
     @State private var errorMessage: String?
     @State private var frameTask: Task<Void, Never>?
+    @State private var frameGenerator: AVAssetImageGenerator?
+    @State private var frameRequestID = UUID()
+    @State private var confirmingFrame = false
 
     var body: some View {
         VStack(spacing: 20) {
@@ -205,7 +197,7 @@ private struct VideoFrameSelectionView: View {
             VStack(spacing: 10) {
                 Slider(value: $selectedTime, in: 0...max(duration, 0.01))
                     .tint(FrameMarkTheme.gold)
-                    .disabled(duration <= 0)
+                    .disabled(duration <= 0 || confirmingFrame)
                     .onChange(of: selectedTime) { _, value in
                         scheduleFrameUpdate(at: value)
                     }
@@ -226,8 +218,8 @@ private struct VideoFrameSelectionView: View {
             Spacer(minLength: 0)
 
             Button {
-                guard let previewImage else { return }
-                onSelect(previewImage)
+                guard previewImage != nil, !loadingFrame else { return }
+                scheduleFrameUpdate(at: selectedTime, exact: true)
             } label: {
                 Label("添加这一帧", systemImage: "plus.circle.fill")
                     .font(.headline)
@@ -248,14 +240,13 @@ private struct VideoFrameSelectionView: View {
         }
         .onDisappear {
             frameTask?.cancel()
+            frameGenerator?.cancelAllCGImageGeneration()
+            frameGenerator = nil
+            frameRequestID = UUID()
         }
     }
 
-    private var previewAspectRatio: CGFloat {
-        let values = record.aspectRatio.split(separator: ":").compactMap { Double($0) }
-        guard values.count == 2, values[1] > 0 else { return 16 / 9 }
-        return values[0] / values[1]
-    }
+    private var previewAspectRatio: CGFloat { CGFloat(record.previewAspectRatio) }
 
     private func loadVideo() async {
         loadingFrame = true
@@ -263,43 +254,63 @@ private struct VideoFrameSelectionView: View {
         let asset = AVURLAsset(url: record.playbackURL)
         do {
             let loadedDuration = try await asset.load(.duration).seconds
+            try Task.checkCancellation()
             duration = loadedDuration.isFinite ? max(0, loadedDuration) : Double(record.durationSeconds)
-            await updateFrame(at: 0)
+            let generator = AVAssetImageGenerator(asset: asset)
+            generator.appliesPreferredTrackTransform = true
+            frameGenerator = generator
+            scheduleFrameUpdate(at: 0)
         } catch {
+            guard !Task.isCancelled else { return }
             loadingFrame = false
             errorMessage = error.localizedDescription
         }
     }
 
-    private func scheduleFrameUpdate(at seconds: Double) {
+    private func scheduleFrameUpdate(at seconds: Double, exact: Bool = false) {
         frameTask?.cancel()
+        frameGenerator?.cancelAllCGImageGeneration()
+        let requestID = UUID()
+        frameRequestID = requestID
+        loadingFrame = true // Disable selection during the debounce, not after it.
+        confirmingFrame = exact
         frameTask = Task {
-            try? await Task.sleep(for: .milliseconds(90))
-            guard !Task.isCancelled else { return }
-            await updateFrame(at: seconds)
+            if !exact { try? await Task.sleep(for: .milliseconds(90)) }
+            guard !Task.isCancelled, frameRequestID == requestID else { return }
+            await updateFrame(at: seconds, requestID: requestID, exact: exact)
         }
     }
 
     @MainActor
-    private func updateFrame(at seconds: Double) async {
-        loadingFrame = true
-        let generator = AVAssetImageGenerator(asset: AVURLAsset(url: record.playbackURL))
-        generator.appliesPreferredTrackTransform = true
-        generator.requestedTimeToleranceBefore = .zero
-        generator.requestedTimeToleranceAfter = .zero
-        let lastAvailableTime = max(0, duration - (1 / 600))
+    private func updateFrame(at seconds: Double, requestID: UUID, exact: Bool) async {
+        defer {
+            if frameRequestID == requestID { loadingFrame = false; confirmingFrame = false }
+        }
+        guard let generator = frameGenerator else { return }
+        // Fast, bounded previews while scrubbing; full reference resolution only on confirmation.
+        generator.maximumSize = CGSize(width: exact ? 2048 : 960, height: exact ? 2048 : 960)
+        let tolerance = exact ? CMTime.zero : CMTime(seconds: 0.1, preferredTimescale: 600)
+        generator.requestedTimeToleranceBefore = tolerance
+        generator.requestedTimeToleranceAfter = tolerance
+        let lastAvailableTime = max(0, duration - (1.0 / 600.0))
         let time = CMTime(seconds: min(max(0, seconds), lastAvailableTime), preferredTimescale: 600)
-
         do {
-            let result = try await generator.image(at: time)
-            guard !Task.isCancelled else { return }
-            previewImage = UIImage(cgImage: result.image)
+            // Register on MainActor without sending the shared generator to another executor.
+            let generatedImage = try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<CGImage, Error>) in
+                generator.generateCGImageAsynchronously(for: time) { image, _, error in
+                    if let image { continuation.resume(returning: image) }
+                    else { continuation.resume(throwing: error ?? ComfyUIError.invalidResponse("无法读取视频帧")) }
+                }
+            }
+            guard !Task.isCancelled, frameRequestID == requestID else { return }
+            let image = UIImage(cgImage: generatedImage)
+            previewImage = image
             errorMessage = nil
+            if exact { onSelect(image) }
         } catch {
-            guard !Task.isCancelled else { return }
+            guard !Task.isCancelled, frameRequestID == requestID else { return }
             errorMessage = error.localizedDescription
         }
-        loadingFrame = false
     }
 
     private func formatTime(_ seconds: Double) -> String {
