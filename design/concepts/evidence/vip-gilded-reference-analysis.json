@@ -1,0 +1,82 @@
+{
+  "source": "design/concepts/home-vip-gilded-crystal.png",
+  "size": {
+    "width": 853,
+    "height": 1844
+  },
+  "aspect_ratio": 0.4625813449023861,
+  "top_colors": [
+    {
+      "rgb": [
+        252,
+        251,
+        251
+      ],
+      "hex": "#fcfbfb",
+      "count": 100568
+    },
+    {
+      "rgb": [
+        251,
+        250,
+        250
+      ],
+      "hex": "#fbfafa",
+      "count": 81764
+    },
+    {
+      "rgb": [
+        252,
+        252,
+        252
+      ],
+      "hex": "#fcfcfc",
+      "count": 62507
+    },
+    {
+      "rgb": [
+        253,
+        253,
+        253
+      ],
+      "hex": "#fdfdfd",
+      "count": 62183
+    },
+    {
+      "rgb": [
+        251,
+        251,
+        251
+      ],
+      "hex": "#fbfbfb",
+      "count": 61747
+    },
+    {
+      "rgb": [
+        253,
+        252,
+        252
+      ],
+      "hex": "#fdfcfc",
+      "count": 60969
+    },
+    {
+      "rgb": [
+        250,
+        249,
+        249
+      ],
+      "hex": "#faf9f9",
+      "count": 41917
+    },
+    {
+      "rgb": [
+        250,
+        250,
+        250
+      ],
+      "hex": "#fafafa",
+      "count": 24491
+    }
+  ]
+}

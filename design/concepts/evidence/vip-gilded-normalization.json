@@ -1,0 +1,24 @@
+{
+  "source": "design/concepts/home-vip-gilded-crystal.png",
+  "output": "design/concepts/evidence/vip-gilded-reference-1320x2868.png",
+  "source_size": {
+    "width": 853,
+    "height": 1844
+  },
+  "target_size": {
+    "width": 1320,
+    "height": 2868
+  },
+  "scale": 1.5553145336225596,
+  "scaled_size": {
+    "width": 1327,
+    "height": 2868
+  },
+  "crop": {
+    "x": 3,
+    "y": 0,
+    "width": 1320,
+    "height": 2868
+  },
+  "method": "proportional cover resize followed by centered crop"
+}

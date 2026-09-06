@@ -1,0 +1,78 @@
+{
+  "reference": "design/concepts/evidence/vip-gilded-reference-1320x2868.png",
+  "actual": "design/concepts/evidence/vip-gilded-render-final.png",
+  "size": {
+    "width": 1320,
+    "height": 2868
+  },
+  "tolerance": 24,
+  "normalized_mae": 0.05696202908843404,
+  "pixel_similarity": 0.9430379709115659,
+  "within_tolerance_ratio": 0.8163245953256414,
+  "regions": {
+    "top_navigation": {
+      "box": [
+        0,
+        120,
+        1320,
+        390
+      ],
+      "normalized_mae": 0.04201240408103153,
+      "pixel_similarity": 0.9579875959189684,
+      "within_tolerance_ratio": 0.9421833721833722
+    },
+    "video_output": {
+      "box": [
+        45,
+        500,
+        1230,
+        790
+      ],
+      "normalized_mae": 0.07104392342508682,
+      "pixel_similarity": 0.9289560765749132,
+      "within_tolerance_ratio": 0.7581516929093342
+    },
+    "prompt_editor": {
+      "box": [
+        45,
+        1290,
+        1230,
+        710
+      ],
+      "normalized_mae": 0.04092404365082038,
+      "pixel_similarity": 0.9590759563491796,
+      "within_tolerance_ratio": 0.8936711324859727
+    },
+    "parameter_controls": {
+      "box": [
+        45,
+        2000,
+        1230,
+        310
+      ],
+      "normalized_mae": 0.023194825408089627,
+      "pixel_similarity": 0.9768051745919104,
+      "within_tolerance_ratio": 0.910057697351167
+    },
+    "generation_actions": {
+      "box": [
+        45,
+        2310,
+        1230,
+        500
+      ],
+      "normalized_mae": 0.10584077793719114,
+      "pixel_similarity": 0.8941592220628088,
+      "within_tolerance_ratio": 0.6208357723577236
+    }
+  },
+  "thresholds": {
+    "max_mae": 0.035,
+    "min_within_tolerance": 0.9
+  },
+  "passed": false,
+  "violations": [
+    "normalized_mae 0.056962 > 0.035000",
+    "within_tolerance_ratio 0.816325 < 0.900000"
+  ]
+}

@@ -1,0 +1,7 @@
+{
+  "top_navigation": [0, 120, 1320, 390],
+  "video_output": [45, 500, 1230, 790],
+  "prompt_editor": [45, 1290, 1230, 710],
+  "parameter_controls": [45, 2000, 1230, 310],
+  "generation_actions": [45, 2310, 1230, 500]
+}
