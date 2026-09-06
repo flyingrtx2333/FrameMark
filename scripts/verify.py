@@ -18,8 +18,9 @@ ROOT = Path(__file__).resolve().parents[1]
 
 def source_digest() -> str:
     paths = set()
-    for folder in (ROOT / "FrameMark", ROOT / "FrameMarkLiveActivity", ROOT / "Tests", ROOT / "scripts"):
-        paths.update(path for path in folder.rglob("*") if path.is_file() and path.suffix in {".swift", ".py", ".sh", ".plist", ".strings", ".entitlements", ".png", ".json"})
+    for folder in (ROOT / "FrameMark", ROOT / "FrameMarkLiveActivity", ROOT / "Tests", ROOT / "scripts",
+                   ROOT / "ci_scripts", ROOT / "FrameMark.xcodeproj/xcshareddata"):
+        paths.update(path for path in folder.rglob("*") if path.is_file() and path.suffix in {".swift", ".py", ".sh", ".plist", ".strings", ".entitlements", ".png", ".json", ".xcscheme"})
     paths.update([ROOT / "Package.swift", ROOT / "FrameMark-Info.plist", ROOT / "FrameMark.xcodeproj/project.pbxproj"])
     digest = hashlib.sha256()
     for path in sorted(paths):

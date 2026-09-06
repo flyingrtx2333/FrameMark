@@ -53,4 +53,6 @@ rtk proxy bash scripts/release_testflight.sh --commit-message "chore: release Fr
 
 只有签名/归档校验通过、IPA 验证通过、上传返回 Delivery ID、App Store Connect 处理达到有效状态，且归档日志保留完整，才能记录一次发布成功。仅本地编译成功或上传命令退出码为零都不充分。
 
-2026-09-06 的审查、性能优化及后续本地 Git 整理均未执行发布脚本、递增版本或上传 TestFlight。本地提交与发布独立；提交记录以 Git 历史为准。
+2026-09-06 在用户明确授权发布后，业务改动已提交为 `5a006ee`。原发布脚本因默认 ASC 配置文件不存在而在上传前停止；旧分发描述文件与当前分发证书不匹配。Xcode 自动签名尝试已获得匹配开发描述文件，但归档停在 codesign 并被工具超时中断，本轮遗留签名进程已停止。此次没有上传 IPA、Delivery ID 或 VALID 处理结果，版本仍为 `0.1.0 (24)`。不能将离线验证或本地提交记录当作 TestFlight 发布成功。
+
+Xcode Cloud 的共享 Scheme、预检脚本及接入说明见 `docs/XCODE-CLOUD.md`。仓库尚无 Git 远端，云端授权、自动签名和实际工作流仍需完成；本次未启动云构建。

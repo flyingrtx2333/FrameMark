@@ -81,3 +81,5 @@ rtk proxy python3 -B scripts/clean_workspace.py --apply  # 只清理白名单内
 本轮验证增加了缩图真实像素、取消传播、共享工作限流、缓存键失效、历史快照复用及暂存文件移动检查。Python unittest 覆盖分页与清理/归档安全；这些测试只使用临时目录和模拟响应。详细结果见 `docs/PERFORMANCE-HYGIENE-2026-09-06.md`。
 
 发布说明见 `TESTFLIGHT.md`。发布脚本会修改构建号、提交代码并上传，只有明确要求发布时才执行。当前构建号需从工程读取，线上最高构建号需从 App Store Connect 查询；二者不可混用。
+
+Xcode Cloud 接入说明见 `docs/XCODE-CLOUD.md`。仓库已包含共享 Scheme 和 `ci_scripts/ci_post_clone.sh` 云端预检入口；它只运行离线检查，不调用本机发布脚本。实际云工作流仍需远程私有 Git 仓库、源码授权与云端自动签名配置，不能把准备文件的存在当作已经启用或发布成功。
