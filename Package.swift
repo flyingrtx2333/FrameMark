@@ -9,7 +9,7 @@ let package = Package(
     targets: [
         .target(name: "FrameMarkCore", path: "FrameMark", exclude: [
             "App", "Assets.xcassets", "Design", "FrameMark.entitlements",
-            "Features/History", "Features/Projects", "Features/Quick", "Features/Root", "Features/Settings",
+            "Features/History", "Features/Projects", "Features/Quick", "Features/Root", "Features/Settings", "Features/Chapters",
             "Features/Shared/StableVideoPlayer.swift",
             "en.lproj", "zh-Hans.lproj", "zh-Hant.lproj", "Models/ReferenceAssets.swift",
             "Core/AppearanceSettings.swift", "Core/BackgroundGenerationMonitor.swift",
@@ -22,7 +22,8 @@ let package = Package(
             "Models/GenerationModels.swift", "Core/HistoryRepository.swift", "Core/ComfyHistoryParser.swift",
             "Core/CoalescingWorkQueue.swift", "Core/ImageDownsampler.swift", "Core/ThumbnailIdentity.swift",
             "Core/WorkspaceRepository.swift", "Core/GenerationRuntime.swift", "Core/GenerationCoordinator.swift",
-            "Features/Shared/VideoThumbnailCache.swift", "Core/PerformanceTrace.swift"
+            "Features/Shared/VideoThumbnailCache.swift", "Core/PerformanceTrace.swift",
+            "Models/LifeChapter.swift", "Core/ChapterRepository.swift", "Core/ChapterFramePainter.swift", "Core/ChapterMovieRenderer.swift"
         ]),
         .testTarget(name: "FrameMarkCoreTests", dependencies: ["FrameMarkCore"], path: "Tests/FrameMarkCoreTests")
     ]
