@@ -51,6 +51,7 @@ struct H3ReferenceCreateView: View {
     @ObservedObject private var generationCoordinator = GenerationCoordinator.shared
     @State private var draftProjectID: UUID?
     @State private var draftLoaded = false
+    @State private var draftRecoveryMessage: String?
     @State private var optimizationToken = UUID()
     @State private var showingSubmissionUnlock = false
     @State private var recoveryTaskID = ""
@@ -163,6 +164,17 @@ struct H3ReferenceCreateView: View {
             }
             if let message = generationHistory.errorMessage {
                 statusCard(icon: "externaldrive.badge.exclamationmark", title: "存储异常", detail: message, color: .red)
+            }
+            if let message = draftRecoveryMessage {
+                statusCard(icon: "doc.badge.exclamationmark", title: "草稿保护", detail: message, color: .orange)
+                Button("重试读取草稿") { Task { await restoreWorkspaceDraft() } }
+                    .disabled(isRestoringWorkspace)
+            }
+            if let message = workspaceDrafts.errorMessage {
+                statusCard(icon: "externaldrive.badge.exclamationmark", title: "草稿保存异常", detail: message, color: .red)
+            }
+            if generationCoordinator.canRetryMonitoring {
+                Button("继续原任务（不重新生成）") { generationCoordinator.retryPending() }
             }
             if generationCoordinator.hasUncertainSubmission { submissionRecoveryPanel }
         }
@@ -437,6 +449,9 @@ struct H3ReferenceCreateView: View {
     }
 
     private var generationButtonTitle: String {
+        if generationCoordinator.phase == .awaitingLogin { return "等待登录，原任务已保留" }
+        if generationCoordinator.phase == .storageBlocked { return "存储受阻，未重新生成" }
+        if generationCoordinator.phase == .monitoringPaused { return "原任务监控已暂停" }
         if generationCoordinator.hasUncertainSubmission { return "提交结果待确认" }
         if generationCoordinator.phase == .retrying { return "连接恢复中" }
         guard submitting else { return "生成视频" }
@@ -632,14 +647,27 @@ struct H3ReferenceCreateView: View {
             }
         }
 
-        let draft = await workspaceDrafts.load(projectID: projectID)
+        let loadResult = await workspaceDrafts.load(projectID: projectID)
         guard !Task.isCancelled,
               workspaceRestoreToken == restoreToken,
               projectStore.selectedProjectID == projectID
         else { return }
 
         draftProjectID = projectID
-        draftLoaded = true
+        draftLoaded = loadResult.permitsSaving
+        draftRecoveryMessage = nil
+        let draft: RestoredCreationWorkspace?
+        switch loadResult {
+        case .missing: draft = nil
+        case let .ready(value): draft = value
+        case let .partial(value, issues):
+            draft = value
+            draftRecoveryMessage = "草稿仅部分恢复，已停止自动保存。" + issues.joined(separator: "；")
+        case let .failed(message):
+            draftRecoveryMessage = message
+            idea = ""; ideaBeforeOptimization = nil; optimizedIdea = nil; referenceImages = []
+            return
+        }
         guard let draft else {
             idea = ""
             ideaBeforeOptimization = nil
@@ -701,7 +729,6 @@ struct H3ReferenceCreateView: View {
             idea: idea,
             optimizedPrompt: ideaBeforeOptimization ?? "",
             images: referenceImages,
-            audios: [],
             durationSeconds: durationSeconds,
             aspectRatio: aspectRatio,
             megapixels: megapixels,

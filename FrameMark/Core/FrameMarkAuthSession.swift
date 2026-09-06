@@ -183,6 +183,11 @@ nonisolated enum FrameMarkAuthError: LocalizedError {
 
 @MainActor
 final class FrameMarkAuthSession: ObservableObject {
+    static let shared = FrameMarkAuthSession()
+    private var refreshFlight: Task<Void, Error>?
+    private var sessionRevision = 0
+
+    func refreshForGeneration() async throws { try await refreshSession() }
     @Published private(set) var currentUser: FrameMarkUser?
     @Published private(set) var quota: FrameMarkQuota?
     @Published private(set) var isWorking = false
@@ -245,6 +250,8 @@ final class FrameMarkAuthSession: ObservableObject {
                nsError.code == ASAuthorizationError.canceled.rawValue { return }
             errorMessage = "Apple 登录失败：\(error.localizedDescription)"
         case let .success(authorization):
+            sessionRevision &+= 1
+            refreshFlight?.cancel()
             guard let credential = authorization.credential as? ASAuthorizationAppleIDCredential,
                   let tokenData = credential.identityToken,
                   let identityToken = String(data: tokenData, encoding: .utf8),
@@ -290,6 +297,8 @@ final class FrameMarkAuthSession: ObservableObject {
     }
 
     func signOut() {
+        sessionRevision &+= 1
+        refreshFlight?.cancel()
         try? tokenStore.delete(account: "access-token")
         try? tokenStore.delete(account: "refresh-token")
         accessToken = nil
@@ -302,13 +311,26 @@ final class FrameMarkAuthSession: ObservableObject {
     }
 
     private func refreshSession() async throws {
+        if let refreshFlight { return try await refreshFlight.value }
+        let flight = Task { try await self.performSessionRefresh() }
+        refreshFlight = flight
+        defer { refreshFlight = nil }
+        try await flight.value
+    }
+
+    private func performSessionRefresh() async throws {
+        let revision = sessionRevision
         guard let refreshToken, !refreshToken.isEmpty else {
             signOut()
             throw FrameMarkAuthError.message("登录已过期，请重新登录")
         }
         let refreshed = try await FrameMarkAPI.refresh(refreshToken)
+        guard revision == sessionRevision else { throw CancellationError() }
+        try Task.checkCancellation()
         try save(refreshed, fallbackRefreshToken: refreshToken)
-        currentUser = try await FrameMarkAPI.currentUser(token: refreshed.accessToken)
+        let user = try await FrameMarkAPI.currentUser(token: refreshed.accessToken)
+        guard revision == sessionRevision else { throw CancellationError() }
+        currentUser = user
     }
 
     private func save(_ token: FrameMarkToken, fallbackRefreshToken: String? = nil) throws {

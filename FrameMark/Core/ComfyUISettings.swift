@@ -22,9 +22,3 @@ final class ComfyUISettings: ObservableObject {
         ComfyUIConfiguration(baseURL: Self.builtInGatewayURL, deviceID: deviceID, usesGateway: true)
     }
 }
-
-struct ComfyUIConfiguration: Sendable, Equatable {
-    let baseURL: URL
-    let deviceID: String
-    let usesGateway: Bool
-}

@@ -53,6 +53,12 @@ actor HistoryRepository {
         return recordsByTask[taskID]
     }
 
+    func cachedRecord(taskID: String) throws -> GenerationHistoryRecord? {
+        guard let record = try record(taskID: taskID), let name = record.cachedVideoFileName,
+              let url = videoURL(name), FileManager.default.fileExists(atPath: url.path) else { return nil }
+        return record
+    }
+
     @discardableResult
     func upsert(_ proposed: GenerationHistoryRecord, downloadedVideoURL source: URL) throws -> GenerationHistoryRecord {
         defer { removeStagedFile(source) }
@@ -116,6 +122,8 @@ actor HistoryRepository {
 
     private func loadIfNeeded() throws {
         guard document == nil else { return }
+        let interval = PerformanceTrace.signposter.beginInterval("HistoryColdLoad", id: PerformanceTrace.signposter.makeSignpostID())
+        defer { PerformanceTrace.signposter.endInterval("HistoryColdLoad", interval) }
         guard FileManager.default.fileExists(atPath: indexURL.path) else { document = Document(); return }
         let data = try Data(contentsOf: indexURL)
         let decoder = JSONDecoder()

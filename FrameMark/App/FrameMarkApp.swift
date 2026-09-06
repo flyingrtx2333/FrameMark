@@ -9,7 +9,7 @@ struct FrameMarkApp: App {
     @StateObject private var generationHistory = GenerationHistoryStore()
     @StateObject private var projectStore = ProjectStore()
     @StateObject private var workspaceDrafts = CreationWorkspaceStore()
-    @StateObject private var authSession = FrameMarkAuthSession()
+    @StateObject private var authSession = FrameMarkAuthSession.shared
     @StateObject private var languageSettings = LanguageSettings()
 
     var body: some Scene {

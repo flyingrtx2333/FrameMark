@@ -14,10 +14,20 @@ actor VideoThumbnailCache {
     private let directory: URL
     private var didPrune = false
     private var writesSincePrune = 0
+    private let renderImage: @Sendable (URL, Int) async throws -> CGImage
+    private var memoryHits = 0
+    private var generatedImages = 0
+
+    struct Statistics: Sendable { let memoryHits: Int; let generatedImages: Int }
+    func statistics() -> Statistics { Statistics(memoryHits: memoryHits, generatedImages: generatedImages) }
 
     init(directory: URL = FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask)[0]
-        .appendingPathComponent("FrameMark Thumbnails", isDirectory: true)) {
+        .appendingPathComponent("FrameMark Thumbnails", isDirectory: true),
+         renderer: @escaping @Sendable (URL, Int) async throws -> CGImage = { url, pixels in
+             try await ThumbnailRenderer().render(url: url, maximumPixels: pixels)
+         }) {
         self.directory = directory
+        self.renderImage = renderer
         memory.countLimit = 96
         // Charge decoded bitmap bytes rather than the much smaller compressed JPEG size.
         memory.totalCostLimit = 32 * 1_024 * 1_024
@@ -25,7 +35,14 @@ actor VideoThumbnailCache {
 
     func image(for url: URL, maximumPixels: Int = MediaImagePolicy.videoPreviewPixels) async throws -> CGImage {
         try Task.checkCancellation()
+        let interval = PerformanceTrace.signposter.beginInterval("ThumbnailRequest", id: PerformanceTrace.signposter.makeSignpostID())
+        defer { PerformanceTrace.signposter.endInterval("ThumbnailRequest", interval) }
         let key = try ThumbnailIdentity.key(url: url, maximumPixels: maximumPixels)
+        // Hot memory hits must not wait behind slow disk reads or three occupied video decoders.
+        if let entry = memory.object(forKey: key as NSString) {
+            memoryHits += 1
+            return entry.image
+        }
         return try await work.value(for: key) {
             try await self.loadOrGenerate(url: url, key: key, maximumPixels: maximumPixels)
         }
@@ -47,8 +64,8 @@ actor VideoThumbnailCache {
             }
             try? FileManager.default.removeItem(at: file) // Corrupt cache only; source remains untouched.
         }
-        let renderer = ThumbnailRenderer()
-        let image = try await renderer.render(url: url, maximumPixels: maximumPixels)
+        let image = try await renderImage(url, maximumPixels)
+        generatedImages += 1
         try Task.checkCancellation()
         cache(image, key: key)
         if let data = ImageDownsampler.jpeg(from: image, quality: 0.8) {
