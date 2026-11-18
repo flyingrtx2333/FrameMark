@@ -1,0 +1,145 @@
+[
+  {
+    "key": "cinematic-realism",
+    "name": "电影级写实",
+    "preview_url": "/style-presets/cinematic-realism.webp",
+    "category": "real",
+    "description": "真实人物与材质，克制的电影光影，适合现代剧情与悬疑短剧",
+    "prompt": "电影级真人写实，真实皮肤与材质，精确自然光影，克制调色，浅景深，电影摄影机质感，人物比例与空间透视真实统一",
+    "palette": [
+      "#17191b",
+      "#8d6b4a",
+      "#d9c4a7"
+    ]
+  },
+  {
+    "key": "urban-realism",
+    "name": "国产都市写实",
+    "preview_url": "/style-presets/urban-realism.webp",
+    "category": "real",
+    "description": "自然生活光与城市质感，适合都市、家庭、职场和情感故事",
+    "prompt": "国产都市剧写实风格，自然生活光，真实城市空间与日常陈设，人物妆造克制，肤色自然，中性暖灰调，镜头语言沉稳",
+    "palette": [
+      "#4c5353",
+      "#a99a82",
+      "#e7dfd1"
+    ]
+  },
+  {
+    "key": "suspense-noir",
+    "name": "悬疑冷调",
+    "preview_url": "/style-presets/suspense-noir.webp",
+    "category": "real",
+    "description": "高反差暗部与冷色环境，适合犯罪、惊悚、推理和恐怖题材",
+    "prompt": "现实主义悬疑电影，低调光，高反差暗部，冷青灰色调，局部暖光，潮湿空气与真实颗粒，压迫构图，细节清晰但不过度锐化",
+    "palette": [
+      "#071316",
+      "#23434a",
+      "#9a6f43"
+    ]
+  },
+  {
+    "key": "chinese-period",
+    "name": "古装唯美柔光",
+    "preview_url": "/style-presets/chinese-period.webp",
+    "category": "real",
+    "description": "东方古典美学与柔和逆光，适合古装情感、仙侠和宫廷故事",
+    "prompt": "东方古装电影美学，真实精致妆造，柔和逆光与薄雾，典雅低饱和色彩，丝绸木石材质清晰，构图含蓄，画面唯美但保持真人质感",
+    "palette": [
+      "#48352f",
+      "#b98c6a",
+      "#f0dcb9"
+    ]
+  },
+  {
+    "key": "wuxia-realism",
+    "name": "武侠江湖写实",
+    "preview_url": "/style-presets/wuxia-realism.webp",
+    "category": "real",
+    "description": "山水实景、风沙雨雪与硬朗光影，适合武侠、历史与动作题材",
+    "prompt": "东方武侠电影写实风格，山水实景与真实天气，硬朗侧光，低饱和墨绿色和土褐色，服装材质厚重，动作构图有力量感，电影宽容度",
+    "palette": [
+      "#263229",
+      "#6d6446",
+      "#c0ad7f"
+    ]
+  },
+  {
+    "key": "japanese-life",
+    "name": "日式生活自然",
+    "preview_url": "/style-presets/japanese-life.webp",
+    "category": "real",
+    "description": "清淡自然光与安静日常感，适合青春、治愈和生活题材",
+    "prompt": "日式生活电影风格，自然窗光，清淡低对比色彩，安静日常构图，真实室内外环境，人物表演松弛，细腻胶片颗粒与柔和高光",
+    "palette": [
+      "#748077",
+      "#c4bda9",
+      "#f1eee5"
+    ]
+  },
+  {
+    "key": "anime-cinematic",
+    "name": "日系动画电影",
+    "preview_url": "/style-presets/anime-cinematic.webp",
+    "category": "2d",
+    "description": "细腻二维人物与电影级光影，适合青春、奇幻和情感故事",
+    "prompt": "高品质日系二维动画电影，干净稳定线稿，细腻赛璐璐上色，电影级光影与天空环境，人物造型一致，空间层次丰富，色彩通透",
+    "palette": [
+      "#355b87",
+      "#e8a36d",
+      "#f4e8c9"
+    ]
+  },
+  {
+    "key": "chinese-animation",
+    "name": "国漫电影质感",
+    "preview_url": "/style-presets/chinese-animation.webp",
+    "category": "2d",
+    "description": "东方造型与现代动画光影，适合国风、玄幻和武侠漫剧",
+    "prompt": "高品质国漫电影风格，东方人物造型，精细二维线稿与厚涂结合，体积光和大气透视，色彩浓郁克制，动作画面有力量，角色设计稳定",
+    "palette": [
+      "#172236",
+      "#a13d32",
+      "#d9a84e"
+    ]
+  },
+  {
+    "key": "retro-comic",
+    "name": "复古漫画电影",
+    "preview_url": "/style-presets/retro-comic.webp",
+    "category": "2d",
+    "description": "网点、粗线与复古印刷色，适合喜剧、动作和年代题材",
+    "prompt": "复古漫画电影风格，稳定粗细线条，印刷网点与有限色板，动态分镜构图，人物表情清晰，复古纸张质感，画面统一且无文字",
+    "palette": [
+      "#18233b",
+      "#d0553f",
+      "#e8d49a"
+    ]
+  },
+  {
+    "key": "stylized-3d",
+    "name": "3D 动画电影",
+    "preview_url": "/style-presets/stylized-3d.webp",
+    "category": "3d",
+    "description": "精致三维角色与柔和材质，适合家庭、奇幻和轻喜剧",
+    "prompt": "高品质三维动画电影，精致稳定角色建模，柔和真实材质，电影级全局光照，表情自然，景深克制，色彩明快但不过曝，空间结构清晰",
+    "palette": [
+      "#32536a",
+      "#e09b57",
+      "#f3d9a9"
+    ]
+  },
+  {
+    "key": "clay-3d",
+    "name": "定格粘土动画",
+    "preview_url": "/style-presets/clay-3d.webp",
+    "category": "3d",
+    "description": "手工粘土、微缩布景与定格质感，适合童话、喜剧和创意短片",
+    "prompt": "精致定格粘土动画，手工塑形痕迹，微缩实体布景，柔和棚拍光，浅景深，材质触感清楚，角色比例与造型连续稳定，电影级构图",
+    "palette": [
+      "#5e4034",
+      "#c07955",
+      "#e7c78f"
+    ]
+  }
+]

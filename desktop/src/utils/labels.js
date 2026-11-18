@@ -1,0 +1,70 @@
+const STATUS_LABELS = {
+  DRAFT: '草稿',
+  ANALYZED: '已分析',
+  APPROVED: '已确认',
+  STALE: '需更新',
+  LOCKED: '已锁定',
+  MATCHED: '已匹配',
+  UNMATCHED: '未匹配',
+  AMBIGUOUS: '待确认',
+  PENDING: '排队中',
+  SUBMITTING: '正在提交',
+  QUEUED: '已进入队列',
+  RUNNING: '处理中',
+  GENERATING: '生成中',
+  READY: '已生成',
+  FAILED: '失败',
+  SUCCEEDED: '已完成',
+}
+
+const ROLE_LABELS = {
+  MAJOR: '主要角色',
+  SUPPORTING: '次要角色',
+  EXTRA: '群演',
+}
+
+const JOB_LABELS = {
+  SCRIPT_ANALYZE: '剧本分析',
+  SCRIPT_CREATE: '剧本创作',
+  SEGMENT_AI_WRITE: 'AI 编剧',
+  CHARACTER_REFERENCE: '角色参考图',
+  CHARACTER_FROM_SCRIPT: '剧本角色生成',
+  CHARACTER_VIRTUAL_ASSET: '私域素材入库',
+  STYLE_REFERENCE: '风格参考图',
+  SCENE_REFERENCE: '场景参考图',
+  STORYBOARD_FIRST_FRAME: '分镜首帧',
+  STORYBOARD_FIRST_FRAMES: '分镜帧生成',
+  VIDEO_EXPORT: '视频合并',
+  EPISODE_COVER: '封面生成',
+}
+
+const STYLE_LABELS = {
+  'cinematic-realism': '电影写实',
+  'urban-realism': '国产都市写实',
+  'suspense-noir': '悬疑冷调',
+  'chinese-period': '东方古装电影',
+  'wuxia-realism': '武侠江湖写实',
+  'japanese-life': '日式生活自然',
+  'anime-cinematic': '动画电影',
+  'chinese-animation': '国漫电影',
+  'retro-comic': '复古漫画电影',
+  'stylized-3d': '3D 动画电影',
+  'clay-3d': '定格粘土动画',
+  'neo-noir': '新黑色电影',
+}
+
+export function statusLabel(value) {
+  return STATUS_LABELS[String(value || '').toUpperCase()] || value || '未知状态'
+}
+
+export function roleLabel(value) {
+  return ROLE_LABELS[String(value || '').toUpperCase()] || value || '未分类'
+}
+
+export function jobLabel(value) {
+  return JOB_LABELS[String(value || '').toUpperCase()] || 'AI 任务'
+}
+
+export function styleLabel(value) {
+  return STYLE_LABELS[value] || value || '未选择'
+}

@@ -1,0 +1,78 @@
+<script setup>
+import { computed, onBeforeUnmount, ref, watch } from 'vue'
+import { useRoute, useRouter } from 'vue-router'
+import { clearStorySession, storyApi } from '@/api/story.js'
+import StoryAppChrome from '@/components/StoryAppChrome.vue'
+import StoryLoading from '@/components/StoryLoading.vue'
+
+const route = useRoute()
+const router = useRouter()
+const loading = ref(true)
+const creating = ref(false)
+const error = ref('')
+const project = ref(null)
+const projectId = computed(() => String(route.params.projectId || ''))
+let loadSequence = 0
+
+function studioLocation(episodeId) {
+  const { episode: _episode, ...query } = route.query
+  const step = query.segment === 'export' ? 'film' : String(query.step || 'script')
+  return { name: 'studio', params: { episodeId }, query: { ...query, step: ['script','assets','shots','film'].includes(step) ? step : 'script' } }
+}
+
+async function load() {
+  const sequence = ++loadSequence
+  const id = projectId.value
+  loading.value = true
+  error.value = ''
+  project.value = null
+  try {
+    const result = await storyApi.project(id)
+    if (sequence !== loadSequence || id !== projectId.value) return
+    project.value = result
+    const episodes = result.episodes || []
+    const episode = episodes.find(item => item.id === route.query.episode) || episodes[0]
+    if (episode) await router.replace(studioLocation(episode.id))
+  } catch (requestError) {
+    if (sequence === loadSequence) error.value = requestError.message || '无法读取项目'
+  } finally {
+    if (sequence === loadSequence) loading.value = false
+  }
+}
+
+async function createFirstEpisode() {
+  if (creating.value || !project.value) return
+  creating.value = true
+  error.value = ''
+  const id = projectId.value
+  try {
+    const episode = await storyApi.createEpisode(id, '第1集')
+    if (id === projectId.value) await router.replace(studioLocation(episode.id))
+  } catch (requestError) {
+    if (id === projectId.value) error.value = requestError.message || '新建剧集失败'
+  } finally {
+    creating.value = false
+  }
+}
+function logout() { clearStorySession(); router.replace({ name: 'home' }) }
+watch(() => route.fullPath, () => {
+  if (route.name === 'project-detail') load()
+  else loadSequence += 1
+}, { immediate: true })
+onBeforeUnmount(() => { loadSequence += 1 })
+</script>
+
+<template>
+  <main class="library-page app-chrome-page project-entry-page">
+    <StoryAppChrome :current-project-id="projectId" @logout="logout" />
+    <section class="library-main">
+      <StoryLoading v-if="loading" compact class="project-entry-loading" message="正在打开工作台" />
+      <section v-else class="project-entry-state">
+        <h1>{{ project?.title || '无法打开项目' }}</h1>
+        <p v-if="error" role="alert">{{ error }}</p>
+        <p v-else>项目暂无剧集</p>
+        <div><RouterLink to="/projects">返回我的项目</RouterLink><button v-if="project && !project.episodes?.length" class="primary" type="button" :disabled="creating" @click="createFirstEpisode">{{ creating ? '正在新建…' : '新建第1集' }}</button><button v-else type="button" @click="load">重试</button></div>
+      </section>
+    </section>
+  </main>
+</template>

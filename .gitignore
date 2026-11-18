@@ -11,3 +11,7 @@ __pycache__/
 *.pyc
 *.xcresult/
 
+
+# Desktop packaging icons are source assets.
+!/desktop/build/
+!/desktop/build/**

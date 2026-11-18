@@ -1,0 +1,42 @@
+import { createRouter, createWebHistory } from 'vue-router'
+
+import { hasStorySession } from '@/api/story.js'
+
+const router = createRouter({
+  history: createWebHistory(import.meta.env.BASE_URL),
+  routes: [
+    {
+      path: '/login',
+      redirect: (to) => ({
+        name: 'home',
+        query: {
+          ...to.query,
+          auth: to.query.mode === 'register' ? 'register' : 'login',
+        },
+      }),
+    },
+    { path: '/', name: 'home', component: () => import('@/views/QuickHomeView.vue') },
+    { path: '/quick-generate', redirect: to => ({ name: 'home', query: { ...to.query, mode: 'quick' } }) },
+    { path: '/templates', name: 'video-templates', component: () => import('@/views/VideoTemplatesView.vue') },
+    { path: '/admin/video-templates', name: 'admin-video-templates', component: () => import('@/views/VideoTemplatesView.vue'), meta: { requiresAuth: true, templateAdmin: true } },
+    { path: '/history', name: 'generation-history', component: () => import('@/views/GenerationHistoryView.vue'), meta: { requiresAuth: true } },
+    { path: '/projects', name: 'projects', component: () => import('@/views/QuickHomeView.vue'), meta: { requiresAuth: true } },
+    { path: '/characters', name: 'characters', component: () => import('@/views/CharacterLibraryView.vue'), meta: { requiresAuth: true } },
+    { path: '/styles', name: 'styles', component: () => import('@/views/StyleLibraryView.vue'), meta: { requiresAuth: true } },
+    { path: '/scenes', name: 'scenes', component: () => import('@/views/SceneLibraryView.vue'), meta: { requiresAuth: true } },
+    { path: '/profile', name: 'profile', component: () => import('@/views/DesktopSettingsView.vue'), meta: { requiresAuth: true } },
+    { path: '/projects/:projectId', name: 'project-detail', component: () => import('@/views/ProjectDetailView.vue'), meta: { requiresAuth: true } },
+    { path: '/studio/:episodeId', name: 'studio', component: () => import('@/views/StudioView.vue'), meta: { requiresAuth: true } },
+    { path: '/:pathMatch(.*)*', redirect: '/' },
+  ],
+  scrollBehavior: () => ({ top: 0 }),
+})
+
+router.beforeEach((to) => {
+  if (to.meta.requiresAuth && !hasStorySession()) {
+    return { name: 'home', query: { auth: 'login', redirect: to.fullPath } }
+  }
+  return true
+})
+
+export default router

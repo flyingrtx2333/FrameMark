@@ -1,0 +1,63 @@
+const path=require('node:path')
+const fs=require('node:fs/promises')
+const {spawn}=require('node:child_process')
+const {randomUUID}=require('node:crypto')
+const children=new Set()
+
+function run(executable,args) {
+  return new Promise((resolve,reject)=>{const child=spawn(executable,args,{windowsHide:true});children.add(child);let tail='';child.stderr.on('data',chunk=>{tail=(tail+chunk).slice(-8000)});child.once('error',()=>{children.delete(child);reject(new Error('本地视频引擎无法启动，请重新安装桌面版'))});child.once('exit',code=>{children.delete(child);code===0?resolve():reject(new Error('本地视频导出失败；原素材与剪辑草稿未修改'))})})
+}
+function hasAudio(executable,filename){return new Promise((resolve,reject)=>{const child=spawn(executable,['-hide_banner','-i',filename],{windowsHide:true});let metadata='';child.stderr.on('data',chunk=>{metadata=(metadata+chunk).slice(-20000)});child.once('error',reject);child.once('exit',()=>resolve(/Stream #.*Audio:/m.test(metadata)))})}
+async function exportFilm({episode,film,store,directory,ffmpeg}) {
+  if(!ffmpeg)throw new Error('本地视频引擎未安装')
+  if(film?.texts?.length||film?.audio?.length||film?.text)throw new Error('此版本支持片段裁切、排序、倍速与合并；文字和附加音轨请先移除再导出。草稿已保留。')
+  const clips=film?.clips||episode.segments.filter(item=>item.video?.output_url).map(item=>({segmentId:item.id,start:0,end:item.video.duration_seconds||item.duration_seconds,speed:1,volume:1}))
+  if(!clips.length)throw new Error('请先导入或生成视频')
+  if(clips.length>200)throw new Error('单次最多导出 200 个片段')
+  const temporary=path.join(directory,'render-'+randomUUID());await fs.mkdir(temporary,{recursive:true})
+  const ratio=film?.ratio||episode.project.aspect_ratio,[width,height]=ratio==='9:16'?[720,1280]:ratio==='1:1'?[720,720]:[1280,720]
+  const paths=[];let duration=0
+  try {
+    for(const [index,clip] of clips.entries()){
+      if(clip.kind&&clip.kind!=='video')throw new Error('此版本的成片导出仅支持视频片段')
+      if(clip.transform&&Object.entries(clip.transform).some(([key,value])=>key==='keyframes'?Object.values(value||{}).some(frames=>frames?.length):['x','y','rotation'].includes(key)?Number(value)!==0:key==='scale'?Number(value)!==100:key==='opacity'?Number(value)!==100:Boolean(value)))throw new Error('此版本暂不支持导出变换或关键帧，请恢复默认变换后导出；草稿已保留')
+      const segment=episode.segments.find(item=>item.id===clip.segmentId),asset=clip.mediaId&&store.get(clip.mediaId),url=asset?.url||segment?.video?.output_url
+      const media=store.list('media').find(item=>item.url===url)
+      if(!media)throw new Error('片段素材不在本机工作区，请重新导入')
+      const start=Math.max(0,Number(clip.start)||0),end=Number(clip.end)||segment?.duration_seconds||5,speed=Math.max(.25,Math.min(4,Number(clip.speed)||1)),length=(end-start)/speed
+      if(!Number.isFinite(length)||length<=0||length>3600)throw new Error('片段时长无效')
+      duration+=length
+      const input=path.join(directory,'media',path.basename(media.url)),output=path.join(temporary,`${index}.mp4`)
+      const audio=await hasAudio(ffmpeg,input),tempo=[];let factor=speed
+      while(factor<.5){tempo.push('atempo=0.5');factor/=.5}while(factor>2){tempo.push('atempo=2');factor/=2}tempo.push('atempo='+factor)
+      tempo.push('volume='+(clip.muted?0:Math.max(0,Math.min(2,Number(clip.volume??1)))))
+      // Every normalized clip has an audio stream; silent clips remain composable.
+      await run(ffmpeg,['-y','-nostdin','-ss',String(start),'-t',String(end-start),'-i',input,'-f','lavfi','-i','anullsrc=channel_layout=stereo:sample_rate=48000','-map','0:v:0','-map',audio?'0:a:0':'1:a:0','-vf',`setpts=PTS/${speed},scale=${width}:${height}:force_original_aspect_ratio=decrease,pad=${width}:${height}:(ow-iw)/2:(oh-ih)/2,setsar=1,format=yuv420p`,'-af',tempo.join(','),'-r','30','-t',String(length),'-c:v','libx264','-preset','fast','-crf','20','-c:a','aac','-ar','48000','-movflags','+faststart',output])
+      paths.push(output)
+    }
+    const outputName=randomUUID()+'.mp4',output=path.join(directory,'media',outputName),list=path.join(temporary,'clips.txt')
+    await fs.writeFile(list,paths.map(filename=>`file '${filename.replace(/'/g,"'\\''")}'`).join('\n'))
+    await run(ffmpeg,['-y','-nostdin','-f','concat','-safe','0','-i',list,'-c','copy','-movflags','+faststart',output])
+    const stat=await fs.stat(output);store.put('media',{url:'/media/'+outputName,name:outputName,mime_type:'video/mp4',size:stat.size})
+    const subtitle=await writeSubtitles({episode,film,store,directory})
+    return {output_url:'/media/'+outputName,duration_seconds:Math.round(duration*100)/100,width,height,...subtitle}
+  }finally{await fs.rm(temporary,{recursive:true,force:true})}
+}
+async function writeSubtitles({episode,film,store,directory}){
+  const clips=film?.clips||episode.segments.filter(item=>item.video?.output_url).map(item=>({segmentId:item.id,start:0,end:item.video.duration_seconds||item.duration_seconds,speed:1})),lines=[]
+  const stamp=value=>{const ms=Math.round(value*1000);return `${String(Math.floor(ms/3600000)).padStart(2,'0')}:${String(Math.floor(ms/60000)%60).padStart(2,'0')}:${String(Math.floor(ms/1000)%60).padStart(2,'0')},${String(ms%1000).padStart(3,'0')}`}
+  let offset=0
+  for(const clip of clips){const segment=episode.segments.find(item=>item.id===clip.segmentId),duration=(Number(clip.end)-Number(clip.start||0))/Number(clip.speed||1),text=segment?.dialogue?.trim();if(text)lines.push(`${lines.length+1}\n${stamp(offset)} --> ${stamp(offset+duration)}\n${text}\n`);offset+=duration}
+  if(!lines.length)return {}
+  const name=randomUUID()+'.srt';await fs.writeFile(path.join(directory,'media',name),lines.join('\n'),'utf8');store.put('media',{url:'/media/'+name,name,mime_type:'application/x-subrip',size:Buffer.byteLength(lines.join('\n'))})
+  return {subtitle_url:'/media/'+name}
+}
+async function extractAudio({url,store,directory,ffmpeg}){
+  if(!ffmpeg)throw new Error('本地音频引擎未安装')
+  const media=store.list('media').find(item=>item.url===url)
+  if(!media)throw new Error('素材不在本机工作区')
+  const name=randomUUID()+'.mp3',output=path.join(directory,'media',name)
+  await run(ffmpeg,['-y','-nostdin','-i',path.join(directory,'media',path.basename(media.url)),'-t','5','-vn','-c:a','libmp3lame','-b:a','128k',output])
+  const stat=await fs.stat(output);return store.put('media',{url:'/media/'+name,name,mime_type:'audio/mpeg',size:stat.size})
+}
+module.exports={exportFilm,writeSubtitles,extractAudio,cancelAll:()=>{for(const child of children)child.kill()}}
