@@ -4565,12 +4565,19 @@ button:has(> .story-close-icon) { display:inline-flex; align-items:center; justi
 .story-prompt-editor { position:relative; min-height:0; min-width:0; display:flex; flex:1; }
 .story-prompt-editor__input { flex:1; min-width:0; min-height:120px; padding:0; outline:none; white-space:pre-wrap; overflow-wrap:anywhere; overflow:auto; font:inherit; line-height:inherit; color:inherit; }
 .story-prompt-editor__input:empty::before { content:attr(data-placeholder); color:var(--color-text-subtle); pointer-events:none; }
-.story-prompt-mention { --mention-color:var(--color-accent-strong); display:inline-flex; align-items:center; vertical-align:baseline; gap:3px; padding:0 4px; border-radius:4px; background:color-mix(in srgb,var(--mention-color) 12%,transparent); color:var(--mention-color); line-height:1.4; white-space:nowrap; }
-.story-prompt-mention[data-kind='景'] { --mention-color:var(--color-success); }
-.story-prompt-mention[data-kind='物'] { --mention-color:var(--color-warning); }
+:is(.story-prompt-mention,.story-prompt-preview) { --mention-color:var(--color-accent-strong); }
+:is(.story-prompt-mention,.story-prompt-preview)[data-kind='景'] { --mention-color:var(--color-success); }
+:is(.story-prompt-mention,.story-prompt-preview)[data-kind='物'] { --mention-color:var(--color-warning); }
+.story-prompt-mention { display:inline-flex; align-items:center; vertical-align:baseline; gap:3px; padding:0 4px; border-radius:4px; background:color-mix(in srgb,var(--mention-color) 12%,transparent); color:var(--mention-color); line-height:1.4; white-space:nowrap; }
 .story-prompt-mention[data-bound='false'] { background:transparent; outline:1px dashed color-mix(in srgb,var(--mention-color) 65%,transparent); outline-offset:-1px; }
 .story-prompt-mention::before { content:attr(data-kind); flex:none; padding:0 2px; border-radius:2px; background:color-mix(in srgb,var(--mention-color) 14%,transparent); font-size:11px; }
 .story-prompt-mention img { flex:none; width:16px; height:16px; object-fit:cover; border-radius:2px; }
+.story-prompt-preview { position:fixed; z-index:200; display:grid; gap:8px; padding:8px; border:1px solid var(--color-border); border-radius:var(--radius-md); background:var(--color-surface-raised); color:var(--color-text); box-shadow:var(--shadow-md); }
+.story-prompt-preview > img { display:block; width:100%; max-height:var(--preview-image-height); object-fit:contain; border-radius:var(--radius-xs); background:var(--color-surface-soft); }
+.story-prompt-preview__caption { display:flex; align-items:center; gap:8px; min-width:0; font:13px/18px var(--font-sans); }
+.story-prompt-preview__caption > span { flex:none; padding:0 4px; border-radius:4px; color:var(--mention-color); background:color-mix(in srgb,var(--mention-color) 14%,transparent); font-size:12px; }
+.story-prompt-preview__caption > strong { min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; font-weight:500; }
+.story-prompt-preview__caption > small { flex:none; margin-left:auto; color:var(--color-text-muted); font-size:11px; }
 .story-prompt-choices { position:absolute; z-index:60; left:0; bottom:0; width:min(280px,100%); max-height:260px; overflow:auto; padding:6px; border:1px solid var(--color-border); border-radius:8px; background:var(--color-surface-raised); box-shadow:var(--shadow-md); }
 .story-prompt-choices > button { display:flex; align-items:center; justify-content:flex-start; width:100%; gap:8px; padding:6px 8px; border:0; background:transparent; }
 .story-prompt-choices > button.active { background:var(--color-surface-soft); }
