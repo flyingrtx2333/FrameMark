@@ -24,6 +24,7 @@ const router = createRouter({
     { path: '/characters', name: 'characters', component: () => import('@/views/CharacterLibraryView.vue'), meta: { requiresAuth: true } },
     { path: '/styles', name: 'styles', component: () => import('@/views/StyleLibraryView.vue'), meta: { requiresAuth: true } },
     { path: '/scenes', name: 'scenes', component: () => import('@/views/SceneLibraryView.vue'), meta: { requiresAuth: true } },
+    { path: '/music', name: 'music', component: () => import('@/views/MusicLibraryView.vue'), meta: { requiresAuth: true } },
     { path: '/profile', name: 'profile', component: () => import('@/views/DesktopSettingsView.vue'), meta: { requiresAuth: true } },
     { path: '/projects/:projectId', name: 'project-detail', component: () => import('@/views/ProjectDetailView.vue'), meta: { requiresAuth: true } },
     { path: '/studio/:episodeId', name: 'studio', component: () => import('@/views/StudioView.vue'), meta: { requiresAuth: true } },

@@ -16,7 +16,7 @@ async function exportFilm({episode,film,store,directory,ffmpeg}) {
   if(clips.length>200)throw new Error('单次最多导出 200 个片段')
   const temporary=path.join(directory,'render-'+randomUUID());await fs.mkdir(temporary,{recursive:true})
   const ratio=film?.ratio||episode.project.aspect_ratio,[width,height]=ratio==='9:16'?[720,1280]:ratio==='1:1'?[720,720]:[1280,720]
-  const paths=[];let duration=0
+  const paths=[],timeline=[];let duration=0
   try {
     for(const [index,clip] of clips.entries()){
       if(clip.kind&&clip.kind!=='video')throw new Error('此版本的成片导出仅支持视频片段')
@@ -34,13 +34,18 @@ async function exportFilm({episode,film,store,directory,ffmpeg}) {
       // Every normalized clip has an audio stream; silent clips remain composable.
       await run(ffmpeg,['-y','-nostdin','-ss',String(start),'-t',String(end-start),'-i',input,'-f','lavfi','-i','anullsrc=channel_layout=stereo:sample_rate=48000','-map','0:v:0','-map',audio?'0:a:0':'1:a:0','-vf',`setpts=PTS/${speed},scale=${width}:${height}:force_original_aspect_ratio=decrease,pad=${width}:${height}:(ow-iw)/2:(oh-ih)/2,setsar=1,format=yuv420p`,'-af',tempo.join(','),'-r','30','-t',String(length),'-c:v','libx264','-preset','fast','-crf','20','-c:a','aac','-ar','48000','-movflags','+faststart',output])
       paths.push(output)
+      timeline.push({
+        segment_id: asset ? null : segment?.id ?? null,
+        duration_seconds: length,
+        label: asset?.name || '',
+      })
     }
     const outputName=randomUUID()+'.mp4',output=path.join(directory,'media',outputName),list=path.join(temporary,'clips.txt')
     await fs.writeFile(list,paths.map(filename=>`file '${filename.replace(/'/g,"'\\''")}'`).join('\n'))
     await run(ffmpeg,['-y','-nostdin','-f','concat','-safe','0','-i',list,'-c','copy','-movflags','+faststart',output])
     const stat=await fs.stat(output);store.put('media',{url:'/media/'+outputName,name:outputName,mime_type:'video/mp4',size:stat.size})
     const subtitle=await writeSubtitles({episode,film,store,directory})
-    return {output_url:'/media/'+outputName,duration_seconds:Math.round(duration*100)/100,width,height,...subtitle}
+    return {output_url:'/media/'+outputName,duration_seconds:Math.round(duration*100)/100,width,height,timeline,...subtitle}
   }finally{await fs.rm(temporary,{recursive:true,force:true})}
 }
 async function writeSubtitles({episode,film,store,directory}){
@@ -60,4 +65,21 @@ async function extractAudio({url,store,directory,ffmpeg}){
   await run(ffmpeg,['-y','-nostdin','-i',path.join(directory,'media',path.basename(media.url)),'-t','5','-vn','-c:a','libmp3lame','-b:a','128k',output])
   const stat=await fs.stat(output);return store.put('media',{url:'/media/'+name,name,mime_type:'audio/mpeg',size:stat.size})
 }
-module.exports={exportFilm,writeSubtitles,extractAudio,cancelAll:()=>{for(const child of children)child.kill()}}
+async function referenceVideo({filename,start,duration,directory,ffmpeg}) {
+  if (!ffmpeg) throw new Error('本地视频引擎未安装')
+  const output = path.join(directory, 'h3-reference-' + randomUUID() + '.mp4')
+  try {
+    await run(ffmpeg, ['-y','-nostdin','-ss',String(start),'-i',filename,'-t',String(duration),'-an',
+      '-vf','fps=24,scale=416:416:force_original_aspect_ratio=decrease:force_divisible_by=2',
+      '-c:v','libx264','-preset','fast','-pix_fmt','yuv420p',output])
+    return await fs.readFile(output)
+  } finally {
+    await fs.rm(output, { force: true })
+  }
+}
+async function videoThumbnail({ filename, output, ffmpeg }) {
+  await run(ffmpeg, ['-y', '-nostdin', '-i', filename, '-map', '0:v:0', '-an',
+    '-vf', 'scale=256:256:force_original_aspect_ratio=decrease:force_divisible_by=2,setsar=1,thumbnail=12',
+    '-frames:v', '1', '-threads', '1', '-q:v', '3', '-update', '1', output])
+}
+module.exports={exportFilm,writeSubtitles,extractAudio,referenceVideo,videoThumbnail,cancelAll:()=>{for(const child of children)child.kill()}}

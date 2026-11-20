@@ -3,3 +3,9 @@
 This directory is the desktop module of the FrameMark repository. The project goal is to develop the FrameMark desktop client for macOS and Windows, with local projects, scripts, assets, storyboards, generation and editing. Use 帧章 as the user-facing Chinese app name, FrameMark as the English brand and technical identity, and share brand assets with iOS. Keep desktop data separate from iOS data; cross-device synchronization is not implemented.
 
 Use the existing Vue UI and styles. Keep all user projects and media local. Never commit credentials, local data, installers or acceptance screenshots. Bind the local server to 127.0.0.1 only; keep Electron nodeIntegration off, contextIsolation and sandbox on. Run npm test and npm run build before a release. macOS and Windows packages require separate runtime verification; do not call a cross-built Windows installer Windows-tested.
+
+## 短剧创作文案
+
+- 剧本、分镜、人物设定、提示词及项目说明，只写剧情、画面、动作、情绪、对白和必要制作要求，表述直接、简洁。
+- 永远不加防御性或免责声明式旁注，不替观众限定剧情理解，不写“这是他的猜测，不在这里确认”“不假设角色能通过监控看清”等解释。
+- 用户给定情节直接呈现；已有此类旁注直接删除，保留人物对白和故事原意。

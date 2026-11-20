@@ -6,6 +6,8 @@ const { randomBytes, randomUUID, timingSafeEqual } = require('node:crypto')
 const { Store } = require('./store.cjs')
 const { Domain, snake, requireText } = require('./domain.cjs')
 const { aiClient } = require('./ai.cjs')
+const { inspectBatch, referenceChoices, comicImages } = require('./comic.cjs')
+const { createLocalH3, localConfig, validateConfig, isLocal, model: h3Model, modelName: h3ModelName } = require('./local-h3.cjs')
 const presets = require('./style-presets.json')
 
 const types = {'.html':'text/html; charset=utf-8','.js':'text/javascript; charset=utf-8','.css':'text/css; charset=utf-8','.json':'application/json','.svg':'image/svg+xml','.webp':'image/webp','.png':'image/png','.jpg':'image/jpeg','.jpeg':'image/jpeg','.gif':'image/gif','.mp4':'video/mp4','.webm':'video/webm','.mp3':'audio/mpeg','.wav':'audio/wav','.woff2':'font/woff2','.srt':'text/plain; charset=utf-8'}
@@ -17,6 +19,9 @@ async function startServer({directory,staticDirectory,vault,port=0,ffmpeg}) {
   let origin, memoryCredentials={},closing=false
   vault ||= {load:async()=>memoryCredentials,save:async value=>{memoryCredentials=value}}
   const settings = () => store.get('desktop-settings') || {}
+  const h3 = createLocalH3()
+  const pendingThumbnails = new Map()
+  let thumbnailQueue = Promise.resolve()
   const saveMedia = async (bytes,extension,type) => {
     const name=randomUUID()+extension
     await fsp.writeFile(path.join(directory,'media',name),bytes,{mode:0o600})
@@ -31,9 +36,21 @@ async function startServer({directory,staticDirectory,vault,port=0,ffmpeg}) {
   }
   for(const job of store.list('job').filter(item=>['PENDING','RUNNING'].includes(item.status)))store.put('job',{...job,status:'FAILED',error_message:'上次任务随应用退出中断。请先检查服务商任务，避免重复生成。'},job.episode_id||null)
   const getProfile=()=>({id:'local-user',creator_id:'LOCAL',user_name:'本机工作区',tenant_id:1,tenant_name:'本机创作空间',is_developer:true,nickname:store.get('local-profile')?.nickname||'本机创作者',avatar_key:store.get('local-profile')?.avatar_key||'creator-avatar-01.webp',stats:{projects:store.list('project').length,characters:store.list('character').length,styles:store.list('style').filter(item=>!item.is_preset).length,generations:store.list('video').length},wallet:{available_cny:'0',frozen_cny:'0',available_credits:'0',frozen_credits:'0'},daily_spending:[]})
-  const job = (episodeId,type,action) => {
-    const initial=store.put('job',{episode_id:episodeId,job_type:type,status:'PENDING',progress:0,message:'等待处理'},episodeId||null)
-    setImmediate(async()=>{try{if(closing)return;store.put('job',{...initial,status:'RUNNING',message:'正在处理'},episodeId||null);const result=await action(initial);if(!closing)store.put('job',{...store.get(initial.id),status:'DONE',progress:100,message:'处理完成',result_json:result},episodeId||null)}catch(error){if(!closing)store.put('job',{...store.get(initial.id),status:'FAILED',error_message:error.message,message:error.message},episodeId||null)}})
+  const job = (episodeId,type,action,payload) => {
+    const initial=store.put('job',{episode_id:episodeId,job_type:type,status:'PENDING',progress:0,message:'等待处理',payload_json:payload},episodeId||null)
+    const update = fields => {
+      const current = !closing && store.get(initial.id)
+      if (current) return store.put('job', { ...current, ...fields }, episodeId || null)
+    }
+    setImmediate(async () => {
+      try {
+        if (!update({ status: 'RUNNING', message: '正在处理' })) return
+        const result = await action(initial)
+        update({ status: 'DONE', progress: 100, message: '处理完成', result_json: result })
+      } catch (error) {
+        update({ status: 'FAILED', error_message: error.message, message: error.message })
+      }
+    })
     return initial
   }
   async function body(req) {
@@ -56,11 +73,364 @@ async function startServer({directory,staticDirectory,vault,port=0,ffmpeg}) {
     const media=await saveMedia(data.bytes,data.extension,types[data.extension]||'application/octet-stream')
     return {...media,name:data.file.name,filename:data.file.name,asset_id:media.id}
   }
-  function videoModels() { const config=settings();return {models:config.videoModel?[{model_name:config.videoModel,display_name:config.videoModel,provider_key:'ark',resolutions:['480p','720p','1080p'],duration_seconds:[4,5,6,7,8,9,10,12,15],aspect_ratios:['16:9','9:16','1:1'],supports_audio:true}]:[],default_model:config.videoModel||'',default_resolution:'720p',credential_mode:'BYOK'} }
+  function videoModels() {
+    const config = settings()
+    if (isLocal(config)) return { models: [h3Model], default_model: h3ModelName, default_resolution: '480p', credential_mode: 'LOCAL_H3' }
+    return {models:config.videoModel?[{model_name:config.videoModel,display_name:config.videoModel,provider_key:'ark',resolutions:['480p','720p','1080p'],duration_seconds:[4,5,6,7,8,9,10,12,15],aspect_ratios:['16:9','9:16','1:1'],supports_audio:true}]:[],default_model:config.videoModel||'',default_resolution:'720p',credential_mode:'BYOK'}
+  }
+  function h3Asset(url, mediaType) {
+    const filename = String(url || '').match(/^\/media\/([a-f0-9-]+\.[a-z0-9]+)$/i)?.[1]
+    if (!filename) throw failure('请选择已导入帧章的本地素材', 422)
+    const extension = path.extname(filename).toLowerCase()
+    if (!(mediaType === 'video' ? ['.mp4', '.webm'] : ['.png', '.jpg', '.jpeg', '.webp']).includes(extension)) {
+      throw failure('本地 H3 参考素材格式不受支持', 422)
+    }
+    const file = path.join(directory, 'media', filename)
+    return { extension, file, read: () => fsp.readFile(file) }
+  }
+  async function generationThumbnail(id) {
+    const source = domain.require(id, 'video').output_url
+    if (!ffmpeg || !/^\/media\/[a-f0-9-]+\.(mp4|webm)$/i.test(source || '')) throw failure('暂无视频缩略图', 404)
+    const filename = path.join(directory, source.slice(1))
+    const thumbnailDirectory = path.join(directory, 'thumbnails')
+    const thumbnail = path.join(thumbnailDirectory, path.basename(source) + '.jpg')
+    if (await fsp.access(thumbnail).then(() => true, () => false)) return thumbnail
+    if (pendingThumbnails.has(thumbnail)) return pendingThumbnails.get(thumbnail)
+
+    const operation = thumbnailQueue.then(async () => {
+      if (closing) throw failure('帧章正在退出', 503)
+      await fsp.mkdir(thumbnailDirectory, { recursive: true })
+      const output = thumbnail + '.' + randomUUID() + '.jpg'
+      try {
+        await require('./film.cjs').videoThumbnail({ filename, output, ffmpeg })
+        await fsp.rename(output, thumbnail)
+        return thumbnail
+      } catch {
+        throw failure('暂无视频缩略图', 404)
+      } finally {
+        await fsp.rm(output, { force: true })
+      }
+    })
+    pendingThumbnails.set(thumbnail, operation)
+    thumbnailQueue = operation.catch(() => {})
+    try { return await operation } finally { pendingThumbnails.delete(thumbnail) }
+  }
+  const videoPending = video => ['PENDING', 'QUEUED', 'RUNNING'].includes(video?.status)
+  const comicOptions = () => {
+    const config = settings()
+    return {
+      vision: Boolean(config.baseUrl && (config.comicVisionModel || config.textModel)),
+      edit: Boolean(config.baseUrl && (config.comicEditModel || config.imageModel)),
+    }
+  }
+  function requireComicModels() {
+    const options = comicOptions()
+    if (!options.vision || !options.edit) throw failure('请先在「AI 接口」配置漫画解析与遮罩修图模型', 422)
+  }
+  function queueComicShot(shot, config, project, withCast = false) {
+    const video = generateLocalVideo(shot, {
+      useCharacterReferences: withCast, useCurrentFrame: true,
+      aspectRatio: project.aspect_ratio, durationSeconds: shot.duration_seconds,
+    }, false, shot.video_prompt, config)
+    domain.saveSegment(shot.id, { currentVideoId: video.id })
+  }
+
+  function startComicAnalysis(episode) {
+    if (!episode.comic_enrich) throw failure('本集使用快速动画模式', 422)
+    const existing = store.list('job', episode.id).filter(item => item.job_type === 'COMIC_ANALYSIS').at(-1)
+    if (existing && ['PENDING', 'RUNNING', 'DONE'].includes(existing.status)) return existing
+    requireComicModels()
+    return job(episode.id, 'COMIC_ANALYSIS', async initial => {
+      const rawShots = domain.episode(episode.id).segments
+      const images = comicImages(ffmpeg)
+      if (!rawShots.length || rawShots.some(shot => !shot.comic_original_frame_url || store.list('video', shot.id).length)) {
+        throw new Error('漫画分镜已变化，请重新导入漫画')
+      }
+      const checkpoint = store.get(episode.id)?.comic_checkpoint || { panels: [], characters: [], summaries: [] }
+      if (checkpoint.panels.some((panel, index) => panel.id !== rawShots[index]?.id)) throw new Error('漫画分镜顺序已变化，请重新导入漫画')
+      function update(message, progress) {
+        if (closing || !store.get(episode.id)) throw new Error('漫画项目已关闭或删除')
+        store.put('job', { ...store.get(initial.id), message, progress }, episode.id)
+      }
+      function saveCheckpoint() {
+        const current = !closing && store.get(episode.id)
+        if (!current) throw new Error('漫画项目已关闭或删除')
+        store.put('episode', { ...current, comic_checkpoint: checkpoint }, episode.project_id)
+      }
+
+      for (let index = checkpoint.panels.length; index < rawShots.length; index += 4) {
+        update(`正在识别剧情与对白 ${index}/${rawShots.length} 格`, Math.round(35 * index / rawShots.length))
+        const batch = await inspectBatch(ai, rawShots.slice(index, index + 4), checkpoint.characters, checkpoint.summaries.at(-1) || '')
+        update(`已识别 ${index + batch.panels.length}/${rawShots.length} 格`, Math.round(35 * (index + batch.panels.length) / rawShots.length))
+        checkpoint.panels.push(...batch.panels)
+        checkpoint.characters = batch.characters
+        checkpoint.summaries.push(batch.summary)
+        saveCheckpoint()
+      }
+      for (const [index, panel] of checkpoint.panels.entries()) {
+        if (panel.cleanUrl) continue
+        update(`正在处理气泡 ${index + 1}/${rawShots.length} 格`, 36 + Math.round(43 * index / rawShots.length))
+        const original = rawShots[index].comic_original_frame_url
+        if (panel.bubbles.length) {
+          const source = await h3Asset(original, 'image').read()
+          const clean = await images.clean(source, panel.bubbles, ai.comicEdit)
+          update(`已处理第 ${index + 1} 格`, 36 + Math.round(43 * (index + 1) / rawShots.length))
+          panel.cleanUrl = (await saveMedia(clean, '.png', 'image/png')).url
+        } else {
+          panel.cleanUrl = original
+        }
+        saveCheckpoint()
+      }
+
+      update('正在建立角色参考', 82)
+      const choices = referenceChoices(checkpoint.panels)
+      const panels = new Map(checkpoint.panels.map(panel => [panel.id, panel]))
+      const referenceAssets = checkpoint.referenceAssets ||= {}
+      for (const character of checkpoint.characters) {
+        const selected = choices.get(character.id) || {}
+        const assets = referenceAssets[character.id] ||= {}
+        for (const kind of ['face', 'body']) {
+          const choice = selected[kind]
+          if (!choice || assets[kind]) continue
+          const source = await h3Asset(panels.get(choice.panelId).cleanUrl, 'image').read()
+          const crop = await images.crop(source, choice.box)
+          update('正在建立角色参考', 85)
+          assets[kind] = { url: (await saveMedia(crop, '.png', 'image/png')).url, segment_id: choice.panelId }
+          saveCheckpoint()
+        }
+      }
+
+      update('正在保存分镜并提交视频队列', 95)
+      const config = localConfig(settings())
+      if (!isLocal(config)) throw new Error('请启用本地 ComfyUI 视频模式后重试')
+      validateConfig(config)
+      return store.transaction(() => {
+        const latest = domain.episode(episode.id)
+        if (latest.segments.length !== rawShots.length || latest.segments.some((shot, index) => shot.id !== rawShots[index].id || store.list('video', shot.id).length)) {
+          throw new Error('漫画分镜已变化，请重新导入漫画')
+        }
+        const cast = new Map()
+        for (const character of checkpoint.characters) {
+          const refs = referenceAssets[character.id] || {}
+          let version
+          if (refs.face || refs.body) {
+            const asset = domain.createLibrary('character', {
+              name: character.name, description: character.description, identityPrompt: character.description,
+              identitySource: 'VIRTUAL', faceUrl: refs.face?.url || refs.body?.url, fullBodyUrl: refs.body?.url,
+              comicReferenceSources: refs,
+            }, true)
+            version = store.put('character-version', { ...asset.versions[0], status: 'LOCKED' }, asset.id)
+          }
+          cast.set(character.id, store.put('cast', {
+            project_id: episode.project_id, character_version_id: version?.id,
+            extracted_name: character.name, description: character.description, role_type: 'MAJOR',
+          }, episode.project_id))
+        }
+        const script = [], shots = [], project = domain.require(episode.project_id, 'project')
+        let scene = 0, location = ''
+        for (const [index, panel] of checkpoint.panels.entries()) {
+          const shot = latest.segments[index], sceneName = panel.scene || shot.location
+          const newScene = sceneName !== location || index === 0
+          if (newScene) { location = sceneName; scene += 1 }
+          const dialogue = panel.dialogue.map(line => `${cast.get(line.speaker)?.extracted_name || (line.speaker === 'NARRATOR' ? '旁白' : '对白')}：${line.text}`).join('\n')
+          const dialogueLength = panel.dialogue.reduce((length, line) => length + [...line.text].length, 0)
+          const duration = h3Model.duration_seconds.find(value => value >= Math.max(4, Math.ceil(dialogueLength / 5 + 1))) || 15
+          const scriptBlock = [newScene ? `场次${scene}：${location}` : '', `画面：${panel.action}`, dialogue].filter(Boolean).join('\n')
+          const audio = dialogue ? `按原文演绎以下对白和旁白，声音自然。\n${dialogue}` : '声音使用场景环境音和动作音效。'
+          const prompt = `延续参考画格的线条、配色、角色和构图。场景：${location}。动作：${panel.action}。画面只呈现人物和场景。\n${audio}`
+          script.push(scriptBlock)
+          shots.push(store.put('segment', {
+            ...shot, scene_key: `comic-scene-${scene}`, scene_order: scene, location, description: panel.action,
+            dialogue, video_prompt: prompt, duration_seconds: duration, frame_url: panel.cleanUrl,
+            comic_dialogue: panel.dialogue, comic_bubble_boxes: panel.bubbles,
+            character_ids: panel.cast.slice(0, 8).map(id => cast.get(id).id),
+            video_settings_json: { ...shot.video_settings_json, durationSeconds: duration, useCharacterReferences: true },
+          }, episode.id))
+        }
+        store.put('project', { ...project, summary: checkpoint.summaries.join('\n').slice(0, 1800),
+          cover_url: shots[0].frame_url, target_duration_seconds: shots.reduce((sum, shot) => sum + shot.duration_seconds, 0) })
+        const { comic_checkpoint, ...current } = store.get(episode.id)
+        store.put('episode', { ...current, script: script.join('\n\n'), status: 'APPROVED', comic_analysis_complete: true }, episode.project_id)
+        for (const shot of shots) queueComicShot(shot, config, project, true)
+        const result = { segment_count: shots.length, character_count: cast.size }
+        store.put('job', { ...store.get(initial.id), status: 'DONE', progress: 100, result_json: result }, episode.id)
+        return result
+      })
+    })
+  }
+  function exportComicWhenReady(episodeId) {
+    const episode = store.get(episodeId)
+    if (episode?.analysis_method !== 'COMIC_PANELS' || store.get(episode.project_id)?.entry_mode !== 'COMIC') return
+    const snapshot = domain.episode(episodeId)
+    if (!snapshot.segments.length || snapshot.segments.some(shot => shot.video?.status !== 'SUCCEEDED' || !shot.video.output_url)) return
+    const exports = snapshot.jobs.filter(item => item.job_type === 'VIDEO_EXPORT')
+    if (exports.some(item => item.payload_json?.comic_auto_export || videoPending(item))) return
+    const videos = snapshot.segments.map(shot => ({ video_id: shot.video.id }))
+    job(episodeId, 'VIDEO_EXPORT', async () => {
+      const output = await require('./film.cjs').exportFilm({ episode: snapshot, store, directory, ffmpeg })
+      const project = !closing && store.get(episode.project_id)
+      if (project) store.put('project', { ...project, status: 'COMPLETED', active_step: 'film' })
+      return output
+    }, { comic_auto_export: true, videos })
+  }
+
+  function createComicProject(data) {
+    const requestId = data?.requestId
+    if (typeof requestId !== 'string' || !/^[\da-f]{8}(?:-[\da-f]{4}){3}-[\da-f]{12}$/i.test(requestId)) {
+      throw failure('漫剧请求编号无效', 422)
+    }
+    const existing = store.list('project').find(item => item.entry_mode === 'COMIC' && item.comic_request_id === requestId)
+    if (existing) return domain.episode(store.list('episode', existing.id).find(item => item.episode_no === 1).id)
+    const config = localConfig(settings()), ratio = data.aspectRatio, duration = 4
+    const enrich = data.enrich === true
+    if (enrich) requireComicModels()
+    if (!isLocal(config) || !ffmpeg) throw failure('请配置本地 ComfyUI 视频生成和本地视频引擎', 422)
+    try { validateConfig(config) } catch (error) { throw failure(error.message, 422) }
+    if (!h3Model.aspect_ratios.includes(ratio)) throw failure('请选择有效的漫剧画幅', 422)
+    if (!Array.isArray(data.pages) || !data.pages.length || data.pages.length > 8) throw failure('请导入 1–8 张漫画图', 422)
+    const sourceImage = id => {
+      const asset = domain.require(id, 'media')
+      h3Asset(asset.url, 'image')
+      if (asset.size > 10 * 1024 * 1024) throw failure('漫画图不能超过 10 MB', 422)
+      return asset
+    }
+    let shotCount = 0
+    const pages = data.pages.map(page => {
+      if (!Array.isArray(page?.shotAssetIds) || !page.shotAssetIds.length || (shotCount += page.shotAssetIds.length) > 24) {
+        throw failure('一次最多生成 24 镜，每页至少包含 1 镜', 422)
+      }
+      return {
+        name: requireText(page.name, '漫画文件名', 255),
+        source: sourceImage(page.assetId),
+        frames: page.shotAssetIds.map(sourceImage),
+      }
+    })
+    const title = pages[0].name.replace(/\.(png|jpe?g|webp)$/i, '').trim().slice(0, 120) || '漫画漫剧'
+    const prompt = '以参考漫画画格为基础制作一个连续的动态镜头。保持角色造型、服装、线条、配色、构图和视线关系。让画面中可见的动作自然展开。画面只呈现人物和场景，声音使用贴合画面的环境音与动作音效。'
+    return domain.createProject({
+      title, genre: '漫剧', entryMode: 'COMIC', aspectRatio: ratio, segmentDurationSeconds: duration,
+      targetDurationSeconds: shotCount * duration, comicRequestId: requestId,
+      comicPageAssetIds: pages.map(page => page.source.id), coverUrl: pages[0].frames[0].url,
+    }, initial => {
+      const { id: episodeId, project_id: projectId } = initial
+      const project = domain.require(projectId, 'project')
+      store.put('project', { ...project, active_step: 'shots', status: 'ANALYZED' })
+      const episode = domain.require(episodeId, 'episode')
+      const script = pages.map((page, index) => `第 ${index + 1} 页　${page.name}（${page.frames.length} 镜）`).join('\n')
+      const imported = store.put('episode', { ...episode, script, status: 'APPROVED', analysis_method: 'COMIC_PANELS', comic_enrich: enrich }, projectId)
+      let segmentIndex = 0
+      for (const [pageIndex, page] of pages.entries()) {
+        const location = `漫画第 ${pageIndex + 1} 页`
+        for (const [panelIndex, frame] of page.frames.entries()) {
+          const description = `${location} · 画格 ${panelIndex + 1}`
+          const shot = store.put('segment', {
+            episode_id: episodeId, project_id: projectId, segment_index: ++segmentIndex,
+            scene_key: `comic-page-${pageIndex + 1}`, scene_order: pageIndex + 1, location,
+            description, video_prompt: prompt, dialogue: '', duration_seconds: duration, status: 'APPROVED',
+            character_ids: [], frame_url: frame.url, comic_original_frame_url: frame.url, comic_source_asset_id: page.source.id,
+            video_settings_json: { useCurrentFrame: true, resolution: '480p', durationSeconds: duration },
+          }, episodeId)
+          if (!enrich) queueComicShot(shot, config, project)
+        }
+      }
+      if (enrich) startComicAnalysis(imported)
+      return domain.episode(episodeId)
+    })
+  }
+  function runLocalVideo(video) {
+    const parent = video.segment_id || 'quick'
+    const put = patch => {
+      const current = !closing && store.get(video.id)
+      if (!current) return
+      return store.put('video', { ...current, ...patch }, parent)
+    }
+    h3.schedule(async () => {
+      if (closing || !store.get(video.id)) return
+      const input = video.request_json
+      const source = input.referenceVideoUrl ? h3Asset(input.referenceVideoUrl, 'video') : null
+      const bytes = await h3.generate(video.local_h3_config, {
+        id: video.id, prompt: video.prompt, aspectRatio: input.aspectRatio, durationSeconds: input.durationSeconds,
+        seed: video.seed, images: input.referenceImageUrls.map(url => h3Asset(url, 'image')),
+        video: source && { extension: '.mp4', read: () => require('./film.cjs').referenceVideo({
+          filename: source.file, start: 0, duration: input.durationSeconds, directory, ffmpeg,
+        }) },
+      }, video.local_h3_checkpoints || {}, put, patch => {
+        put({ local_h3_checkpoints: { ...store.get(video.id)?.local_h3_checkpoints, ...patch } })
+      })
+      if (closing) return
+      const media = await saveMedia(bytes, '.mp4', 'video/mp4')
+      if (closing) return
+      store.transaction(() => {
+        put({ status: 'SUCCEEDED', output_url: media.url, phase: 'done', queue_position: null, progress_steps: null })
+        if (video.segment_id && store.get(video.segment_id)) domain.saveSegment(video.segment_id, { currentVideoId: video.id, status: 'READY' })
+      })
+      exportComicWhenReady(video.episode_id)
+    }).catch(error => {
+      put({ status: 'FAILED', error_message: error.message, queue_position: null })
+    })
+  }
+  function generateLocalVideo(segment, data, quick, prompt, config) {
+    try { validateConfig(config) } catch (error) { throw failure(error.message, 422) }
+    const durationSeconds = Number(data.durationSeconds || segment?.duration_seconds || 5)
+    const aspectRatio = data.aspectRatio || (segment ? domain.project(segment.project_id).aspect_ratio : '16:9')
+    if (!h3Model.duration_seconds.includes(durationSeconds) || !h3Model.aspect_ratios.includes(aspectRatio) ||
+        (data.resolution && data.resolution !== '480p')) throw failure('请选择本地 H3 支持的 480p、画幅和时长', 422)
+    if (data.usePreviousTail || data.previousFrameAssetIds?.length || data.firstFrameInput || data.lastFrameInput) {
+      throw failure('本地 H3 支持普通参考，请关闭首尾帧衔接', 422)
+    }
+    if (data.referenceAudioUrls?.length) throw failure('本地 H3 暂未接入音频参考', 422)
+    const assets = (data.referenceAssetIds || []).map(id => domain.require(id, 'media'))
+    const imageUrls = [
+      ...(data.referenceImageUrls || []).map(item => typeof item === 'string' ? item : item.url),
+      ...assets.filter(asset => asset.mime_type.startsWith('image/')).map(asset => asset.url),
+    ]
+    const videoUrls = [
+      ...assets.filter(asset => asset.mime_type.startsWith('video/')).map(asset => asset.url),
+      ...(data.referenceQuickVideoIds || []).map(id => domain.require(id, 'video').output_url),
+    ]
+    if (segment) {
+      const hydrated = domain.segment(segment)
+      if (segment.comic_source_asset_id && data.useCurrentFrame && segment.frame_url) imageUrls.push(segment.frame_url)
+      if (data.useCharacterReferences) for (const cast of hydrated.characters) {
+        const image = cast.full_body_url || cast.half_body_url || cast.face_url || cast.contact_sheet_url
+        if (image) imageUrls.push(image)
+      }
+      if (data.useSceneReference && hydrated.scene?.reference_url) imageUrls.push(hydrated.scene.reference_url)
+      if (data.useCurrentFrame && segment.frame_url) imageUrls.push(segment.frame_url)
+      if (data.customReferenceAssetId) imageUrls.push(domain.require(data.customReferenceAssetId, 'media').url)
+      if (data.videoReferenceAssetId) videoUrls.push(domain.require(data.videoReferenceAssetId, 'media').url)
+    }
+    const referenceImageUrls = [...new Set(imageUrls)]
+    if (referenceImageUrls.length > 9 || videoUrls.length > 1) throw failure('本地 H3 最多支持 9 张图和 1 段参考视频', 422)
+    if (assets.some(asset => !/^(image|video)\//.test(asset.mime_type))) throw failure('本地 H3 支持图片与视频参考', 422)
+    referenceImageUrls.forEach(url => h3Asset(url, 'image'))
+    if (videoUrls.length) h3Asset(videoUrls[0], 'video')
+    if (segment && store.list('video', segment.id).some(videoPending)) throw failure('该分镜已有进行中的任务', 409)
+    const local_h3_config = Object.fromEntries(Object.entries(config).filter(([key]) => key === 'videoBackend' || key.startsWith('h3')))
+    const video = store.put('video', {
+      segment_id: segment?.id || null, episode_id: segment?.episode_id || null, project_id: segment?.project_id || null,
+      status: 'QUEUED', phase: 'waiting', version_no: quick ? 1 : store.list('video', segment.id).length + 1,
+      prompt, model_name: h3ModelName, duration_seconds: durationSeconds, aspect_ratio: aspectRatio, resolution: '480p',
+      generate_audio: true, output_url: '', billing_mode: 'LOCAL_H3', seed: Math.floor(Math.random() * 2 ** 32),
+      request_json: { aspectRatio, durationSeconds, referenceImageUrls, referenceVideoUrl: videoUrls[0],
+        useCurrentFrame: Boolean(data.useCurrentFrame), useCharacterReferences: Boolean(data.useCharacterReferences) },
+      local_h3_config,
+    }, segment?.id || 'quick')
+    runLocalVideo(video)
+    return video
+  }
   function updateEntity(kind,id,data,parent=null){const current=domain.require(id,kind);return store.put(kind,{...current,...snake(data)},parent)}
   function generateVideo(segmentId,data,quick=false) {
     const segment=quick?null:domain.require(segmentId,'segment')
+    const episode = segment?.comic_source_asset_id && store.get(segment.episode_id)
+    if (episode?.comic_enrich && !episode.comic_analysis_complete) throw failure('请先完成漫画解析', 409)
     const prompt=requireText(data.prompt||segment?.video_prompt,'视频提示词')
+    const config = localConfig(settings())
+    if (isLocal(config)) {
+      if (data.modelName !== h3ModelName) throw failure('请先在 AI 接口配置或选择本地 H3 视频模型', 409)
+      return generateLocalVideo(segment, data, quick, prompt, config)
+    }
+    if (data.modelName === h3ModelName) throw failure('视频生成模式已更改，请重新打开页面', 409)
     if(!settings().videoBaseUrl||!settings().videoModel)throw failure('请先在 AI 接口配置视频模型',409)
     if(data.videoReferenceAssetId||data.referenceQuickVideoIds?.length||Number(data.referenceVideoCount))throw failure('当前方舟接入支持文字与图片参考，视频参考请先移除',422)
     if(data.usePreviousTail||data.previousFrameAssetIds?.length)throw failure('自动衔接尾帧尚未接入本地引擎，请先关闭衔接尾帧；可手动导入参考图片',422)
@@ -93,17 +463,20 @@ async function startServer({directory,staticDirectory,vault,port=0,ffmpeg}) {
     if(p==='/api/auth/me'||p==='/api/story/profile'&&method==='GET')return getProfile()
     if(p==='/api/story/profile'&&method==='PATCH'){store.put('profile',{id:'local-profile',...store.get('local-profile'),...data});return getProfile()}
     if(p==='/api/local/settings'){
-      if(method==='GET'){const keys=await vault.load();return {...settings(),hasApiKey:Boolean(keys.apiKey),hasVideoApiKey:Boolean(keys.videoApiKey)}}
+      if(method==='GET'){const keys=await vault.load();return {...localConfig(settings()),hasApiKey:Boolean(keys.apiKey),hasVideoApiKey:Boolean(keys.videoApiKey)}}
       if(method==='PUT'){
-        const allowed=['baseUrl','textModel','imageModel','videoBaseUrl','videoModel']
+        const allowed=['baseUrl','textModel','imageModel','comicVisionModel','comicEditModel','videoBaseUrl','videoModel','videoBackend','h3RenderHost','h3RenderPort','h3EncodeHost','h3EncodePort','h3RestartScript']
         for(const field of ['baseUrl','videoBaseUrl'])if(data[field]){try{require('./ai.cjs').endpoint(data[field],'')}catch(error){throw failure(error.message,422)}}
+        const next = localConfig({ ...settings(), ...Object.fromEntries(allowed.filter(key => key in data).map(key => [key, String(data[key] ?? '').trim()])) })
+        try { validateConfig(next) } catch (error) { throw failure(error.message, 422) }
         const keys=await vault.load()
         for(const field of ['apiKey','videoApiKey'])if(data[field])keys[field]=String(data[field]).trim()
         if(data.apiKey||data.videoApiKey)await vault.save(keys)
-        store.put('settings',{id:'desktop-settings',...settings(),...Object.fromEntries(allowed.map(key=>[key,String(data[key]||'').trim()]))})
+        store.put('settings',{id:'desktop-settings',...next})
         return {saved:true}
       }
     }
+    if(p==='/api/local/h3-machines'&&method==='GET')return {items:await h3.machineStatus(localConfig(settings()))}
     if(p==='/api/local/info')return {directory,version:require('../package.json').version,projects:store.list('project').length,media:store.list('media').length}
     if(p==='/api/local/backup'&&method==='GET'){
       const documents=store.db.prepare('SELECT kind,parent,body FROM documents').all().map(row=>({...row,body:JSON.parse(row.body)}))
@@ -127,11 +500,13 @@ async function startServer({directory,staticDirectory,vault,port=0,ffmpeg}) {
     if(p==='/api/story/ai-credentials')return {configured:Boolean(settings().videoModel),enabled:true,credential_mode:'BYOK',validation_status:settings().videoModel?'CONFIGURED':'UNCONFIGURED'}
     if(p==='/api/story/wallet')return getProfile().wallet
     if(p==='/api/story/wallet/transactions')return []
-    if(p==='/api/story/wallet/video-estimate')return {sufficient:true,billing_mode:'BYOK',estimated_cost_cny:null,reserve_amount:null,notice:'费用由你配置的接口服务商结算'}
+    if(p==='/api/story/wallet/video-estimate')return {sufficient:true,billing_mode:isLocal(settings())?'LOCAL_H3':'BYOK',estimated_cost_cny:null,reserve_amount:null}
     if(p==='/api/story/video-options')return videoModels()
+    if(p==='/api/story/comic-options'&&method==='GET')return comicOptions()
     if(p==='/api/story/image-options')return {models:settings().imageModel?[{model_name:settings().imageModel,display_name:settings().imageModel}]:[],default_model:settings().imageModel||''}
     if(p==='/api/story/style-presets')return presets
     if(p==='/api/story/bootstrap')return {activeEpisode:store.list('episode')[0]?domain.episode(store.list('episode')[0].id):null}
+    if(p==='/api/story/comic-projects'&&method==='POST')return createComicProject(data)
     if(p==='/api/story/projects'){
       if(method==='POST')return domain.createProject(data)
       return store.list('project').filter(item=>!url.searchParams.get('keyword')||item.title.includes(url.searchParams.get('keyword'))).map(item=>domain.project(item.id))
@@ -175,6 +550,7 @@ async function startServer({directory,staticDirectory,vault,port=0,ffmpeg}) {
     if(parts[2]==='episodes'){
       const id=parts[3],episode=domain.require(id,'episode'),suffix=parts[4]
       if(!suffix)return domain.episode(id)
+      if(suffix==='comic-analysis'&&method==='POST')return startComicAnalysis(episode)
       if(suffix==='script'&&method==='PUT')return domain.saveScript(id,data)
       if(suffix==='scripts'&&parts[5]==='analyze')return domain.analyze(id,data)
       if(suffix==='scripts'&&parts[5]==='generate')return job(id,'SCRIPT_GENERATE',async()=>{const content=await ai.text('请根据以下要求编写中文短剧剧本，以空行分隔场次与段落，场次标题用「场次1：地点 时间」，人物对白用「人物名：对白」。只输出剧本：\n'+(data.brief||data.idea||data.instruction||data.content||domain.project(episode.project_id).summary));domain.saveScript(id,{content});domain.analyze(id,{content,segmentDurationSeconds:data.segmentDurationSeconds});return {content}})
@@ -222,7 +598,7 @@ async function startServer({directory,staticDirectory,vault,port=0,ffmpeg}) {
       if(suffix==='copy')return domain.newSegment(segment.episode_id,{afterSegmentId:id},segment)
       if(suffix==='characters'){const ids=new Set(segment.character_ids||[]);if(method==='PUT'){const cast=domain.require(data.projectCharacterId,'cast');if(cast.project_id!==segment.project_id)throw failure('角色不属于当前项目',422);ids.add(data.projectCharacterId)}else ids.delete(parts[5]);return domain.saveSegment(id,{characterIds:[...ids]})}
       if(suffix==='scene')return domain.saveSegment(id,{sceneVersionId:data.sceneVersionId||null})
-      if(suffix==='video-settings')return domain.saveSegment(id,{videoSettings:data})
+      if(suffix==='video-settings')return domain.saveSegment(id,{videoSettingsJson:{...segment.video_settings,...segment.video_settings_json,...data,...snake(data)}})
       if(suffix==='merge'){const items=store.list('segment',segment.episode_id).sort((a,b)=>a.segment_index-b.segment_index),index=items.findIndex(item=>item.id===id),other=items[index+(data.direction==='previous'?-1:1)];if(!other)throw failure('没有可合并的相邻镜头');domain.saveSegment(other.id,{videoPrompt:[other.video_prompt,segment.video_prompt].join('\n'),durationSeconds:Math.min(15,other.duration_seconds+segment.duration_seconds)});store.delete(id);return domain.episode(segment.episode_id)}
       if(suffix==='videos'){
         if(parts[6]==='current'){const video=domain.require(parts[5],'video');if(video.segment_id!==id)throw failure('视频不属于该镜头',422);domain.saveSegment(id,{currentVideoId:video.id});return domain.segment(store.get(id))}
@@ -230,9 +606,26 @@ async function startServer({directory,staticDirectory,vault,port=0,ffmpeg}) {
         if(method==='POST')return generateVideo(id,data)
       }
       if(suffix==='external-videos'&&method==='PUT'){if(!store.list('media').some(item=>item.url===data.outputUrl&&item.mime_type.startsWith('video/')))throw failure('请选择本机已导入的视频');const video=store.put('video',{segment_id:id,episode_id:segment.episode_id,project_id:segment.project_id,status:'SUCCEEDED',output_url:data.outputUrl,duration_seconds:Number(data.durationSeconds)||segment.duration_seconds,version_no:store.list('video',id).length+1,model_name:'本机导入',aspect_ratio:domain.project(segment.project_id).aspect_ratio,billing_mode:'LOCAL'},id);domain.saveSegment(id,{currentVideoId:video.id,status:'READY'});return video}
+      if(suffix==='reference-video-clip'&&method==='POST'){
+        const sourceVideo = data.sourceVideoId ? domain.require(data.sourceVideoId, 'video') : null
+        const sourceAsset = data.sourceAssetId ? domain.require(data.sourceAssetId, 'media') : null
+        const start = Number(data.startSeconds), duration = Number(data.endSeconds) - start
+        if (!Number.isFinite(start) || start < 0 || !Number.isFinite(duration) || duration <= 0 || duration > 15) {
+          throw failure('请选择不超过 15 秒的视频参考片段', 422)
+        }
+        const { file } = h3Asset(sourceVideo?.output_url || sourceAsset?.url, 'video')
+        const bytes = await require('./film.cjs').referenceVideo({filename:file,start,duration,directory,ffmpeg})
+        const clip = await saveMedia(bytes, '.mp4', 'video/mp4')
+        return store.put('media', { ...clip, duration_seconds: duration, source_video_id: sourceVideo?.id,
+          source_asset_id: sourceAsset?.id, label: '视频参考' })
+      }
       if(['regenerate','regenerate-chain'].includes(suffix))return job(segment.episode_id,'STORYBOARD_FIRST_FRAME',async()=>{const media=await ai.image(segment.video_prompt||segment.description);domain.saveSegment(id,{frameUrl:media.url});return {url:media.url}})
       if(suffix==='approve-frame')return domain.saveSegment(id,{status:'APPROVED'})
-      if(['reference-videos','continuity-videos'].includes(suffix))return {items:store.list('video').filter(item=>item.status==='SUCCEEDED')}
+      if(suffix==='reference-videos')return {items:store.list('video').filter(item=>item.status==='SUCCEEDED'&&item.output_url&&
+        (!url.searchParams.get('project_id')||item.project_id===url.searchParams.get('project_id'))&&
+        (!url.searchParams.get('keyword')||String(item.prompt||'').includes(url.searchParams.get('keyword'))))
+        .map(item=>({...item,source_type:'VIDEO',url:item.output_url,label:'镜头 '+(store.get(item.segment_id)?.segment_index||''),title:item.prompt}))}
+      if(suffix==='continuity-videos')return {items:store.list('video').filter(item=>item.status==='SUCCEEDED')}
     }
     if(parts[2]==='jobs'&&method==='GET')return domain.require(parts[3],'job')
     if(parts[2]==='videos'&&method==='GET')return domain.require(parts[3],'video')
@@ -296,6 +689,12 @@ async function startServer({directory,staticDirectory,vault,port=0,ffmpeg}) {
       const cookie=Object.fromEntries((req.headers.cookie||'').split(';').map(item=>item.trim().split('=')))
       if(!equal(cookie.framemark_desktop_session,secret))throw failure('本机会话无效，请重新打开桌面应用',401)
       if(req.headers.origin&&req.headers.origin!==origin)throw failure('不允许跨站请求',403)
+      const thumbnailId = url.pathname.match(/^\/api\/story\/videos\/([\w-]+)\/thumbnail$/)?.[1]
+      if (thumbnailId && ['GET', 'HEAD'].includes(req.method)) {
+        const thumbnail = await generationThumbnail(thumbnailId)
+        res.setHeader('Cache-Control', 'private, max-age=86400')
+        return await serveFile(req, res, thumbnail)
+      }
       if(url.pathname.startsWith('/api/')){
         const result=await route(req.method,url,['GET','HEAD'].includes(req.method)?{}:await body(req))
         res.writeHead(200,{'Content-Type':'application/json; charset=utf-8','Cache-Control':'no-store'});return res.end(JSON.stringify(result))
@@ -309,6 +708,10 @@ async function startServer({directory,staticDirectory,vault,port=0,ffmpeg}) {
   })
   await new Promise((resolve,reject)=>{server.once('error',reject);server.listen(port,'127.0.0.1',resolve)})
   origin='http://127.0.0.1:'+server.address().port
-  return {origin,secret,store,domain,close:()=>{closing=true;require('./film.cjs').cancelAll();return new Promise(resolve=>server.close(()=>{store.close();resolve()}))}}
+  for (const video of store.list('video').filter(item => item.local_h3_config && videoPending(item)).reverse()) runLocalVideo(video)
+  for (const project of store.list('project').filter(item => item.entry_mode === 'COMIC')) {
+    for (const episode of store.list('episode', project.id)) exportComicWhenReady(episode.id)
+  }
+  return {origin,secret,store,domain,close:()=>{closing=true;h3.close();require('./film.cjs').cancelAll();return new Promise(resolve=>server.close(()=>{store.close();resolve()}))}}
 }
 module.exports={startServer}

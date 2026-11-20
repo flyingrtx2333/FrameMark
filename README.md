@@ -2,6 +2,8 @@
 
 FrameMark 包含原生 iOS 客户端与 `desktop/` 桌面客户端。当前桌面端开发目标是实现 macOS 与 Windows 上的本地视频创作工作台，详见 [桌面端开发说明](desktop/README.md)。
 
+人物替换的模型配置、单人／双人方案、3070 Ti 编码与 4080 生成流程，见 [H3 人物替换方案与操作流程](docs/H3-CHARACTER-REPLACEMENT.md)。
+
 iOS 端是原生视频创作客户端，使用 SwiftUI、URLSession、AVFoundation 和系统框架，不引入第三方 App 依赖。最低支持 iOS 17，工程为 `FrameMark.xcodeproj`，Bundle ID 为 `com.flyingrtx.framemark`。
 
 ## 当前产品试验：人生章节 / 故事礼物

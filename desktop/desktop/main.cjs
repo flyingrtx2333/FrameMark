@@ -29,7 +29,14 @@ else {
     server = await startServer({ directory, staticDirectory: path.join(__dirname, '..', 'dist'), vault, port, ffmpeg })
     await fs.writeFile(path.join(directory,'server.json'),JSON.stringify({port:Number(new URL(server.origin).port)}))
     await session.defaultSession.cookies.set({ url: server.origin, name: 'framemark_desktop_session', value: server.secret, httpOnly: true, sameSite: 'strict' })
-    session.defaultSession.setPermissionRequestHandler((_contents, _permission, callback) => callback(false))
+    session.defaultSession.setPermissionRequestHandler((contents, permission, callback, details) => {
+      const allowed = permission === 'fullscreen'
+        && contents === window?.webContents
+        && details.isMainFrame
+        && URL.canParse(details.requestingUrl)
+        && new URL(details.requestingUrl).origin === server.origin
+      callback(allowed)
+    })
     window = new BrowserWindow({ width: 1120, height: 760, minWidth: 900, minHeight: 640, center: true, title: '帧章', backgroundColor: '#fafafa', icon:path.join(__dirname,'..','build','icon.png'), show: false, autoHideMenuBar: true, webPreferences: { zoomFactor: 0.9, contextIsolation: true, sandbox: true, nodeIntegration: false, webSecurity: true } })
     window.webContents.setWindowOpenHandler(({ url }) => { const target=new URL(url);if(target.origin===server.origin&&target.pathname.startsWith('/media/'))window.webContents.downloadURL(url);else if (/^https?:\/\//.test(url)) shell.openExternal(url); return { action: 'deny' } })
     window.webContents.on('will-navigate', (event, url) => { if (new URL(url).origin !== server.origin) { event.preventDefault(); if (/^https?:\/\//.test(url)) shell.openExternal(url) } })

@@ -11,14 +11,47 @@ async function providerRequest(url, key, options = {}) {
   return response.json()
 }
 function aiClient(settings, credentials, saveMedia, localImage) {
-  async function text(prompt, json = false) {
+  async function chat(prompt, json, visual = false) {
     const config = settings()
-    if (!config.baseUrl || !config.textModel) throw new Error('请先在「AI 接口」配置文本模型')
+    const model = visual ? config.comicVisionModel || config.textModel : config.textModel
+    if (!config.baseUrl || !model) throw new Error(visual ? '请先在「AI 接口」配置支持图片输入的漫画解析模型' : '请先在「AI 接口」配置文本模型')
     const secret = await credentials()
-    const result = await providerRequest(endpoint(config.baseUrl, '/chat/completions'), secret.apiKey, { method:'POST', body:JSON.stringify({ model:config.textModel, messages:[{role:'user',content:prompt}], ...(json ? {response_format:{type:'json_object'}} : {}) }) })
+    const result = await providerRequest(endpoint(config.baseUrl, '/chat/completions'), secret.apiKey, { method:'POST', body:JSON.stringify({ model, messages:[{role:'user',content:prompt}], ...(json ? {response_format:{type:'json_object'}} : {}) }) })
     const content = result.choices?.[0]?.message?.content
     if (typeof content !== 'string' || !content.trim()) throw new Error('文本接口未返回可用内容')
     return content
+  }
+  const text = (prompt, json = false) => chat(prompt, json)
+  async function comicVision(prompt, urls) {
+    const images = await Promise.all(urls.map(localImage))
+    const content = [{ type: 'text', text: prompt }]
+    for (const [index, url] of images.entries()) {
+      content.push({ type: 'text', text: `本批画格 ${index + 1}` }, { type: 'image_url', image_url: { url } })
+    }
+    return chat(content, true, true)
+  }
+  async function comicEdit(image, mask, size) {
+    const config = settings()
+    const model = config.comicEditModel || config.imageModel
+    if (!config.baseUrl || !model) throw new Error('请先在「AI 接口」配置支持遮罩编辑的漫画修图模型')
+    const secret = await credentials()
+    const body = new FormData()
+    body.set('model', model)
+    body.set('image', new Blob([image], { type: 'image/png' }), 'panel.png')
+    body.set('mask', new Blob([mask], { type: 'image/png' }), 'mask.png')
+    body.set('size', size)
+    body.set('prompt', '只在透明遮罩区移除漫画对白气泡、文字、描边和尾巴，补全被遮住的线条、人物轮廓或背景。延续原漫画的线条、上色和光影，保持原图的构图、镜头和人物表情。保持未遮罩区域原样。')
+    const result = await providerRequest(endpoint(config.baseUrl, '/images/edits'), secret.apiKey, { method: 'POST', body })
+    const item = result.data?.[0]
+    if (item?.b64_json) {
+      if (item.b64_json.length > 32 * 1024 * 1024) throw new Error('漫画修图结果过大')
+      return Buffer.from(item.b64_json, 'base64')
+    }
+    if (item?.url) {
+      const output = await fetchMedia(item.url, 24 * 1024 * 1024)
+      if (output.type.startsWith('image/')) return output.bytes
+    }
+    throw new Error('漫画修图接口未返回图片')
   }
   async function image(prompt) {
     const config = settings()
@@ -30,16 +63,19 @@ function aiClient(settings, credentials, saveMedia, localImage) {
     if (item?.url) return download(item.url)
     throw new Error('图像接口未返回图片')
   }
-  async function download(url) {
+  async function fetchMedia(url, limit) {
     if (!/^https:\/\//.test(url)) throw new Error('生成结果需要有效的 HTTPS 下载地址')
     const response = await fetch(url, {signal:AbortSignal.timeout(180000)})
     if (!response.ok) throw new Error('生成结果下载失败，请在生成记录中重试下载')
     const type = response.headers.get('content-type')?.split(';')[0] || 'application/octet-stream'
-    const limit = 512 * 1024 * 1024
-    if (Number(response.headers.get('content-length')) > limit) throw new Error('生成结果超过 512MB，请在服务商控制台下载')
+    if (Number(response.headers.get('content-length')) > limit) throw new Error('生成结果超过下载大小限制')
     const chunks = []; let size = 0
-    for await (const chunk of response.body) { size += chunk.length; if (size > limit) throw new Error('生成结果超过 512MB'); chunks.push(chunk) }
-    return saveMedia(Buffer.concat(chunks), type.startsWith('video/') ? '.mp4' : type.includes('jpeg') ? '.jpg' : '.png', type)
+    for await (const chunk of response.body) { size += chunk.length; if (size > limit) throw new Error('生成结果超过下载大小限制'); chunks.push(chunk) }
+    return { bytes: Buffer.concat(chunks), type }
+  }
+  async function download(url) {
+    const { bytes, type } = await fetchMedia(url, 512 * 1024 * 1024)
+    return saveMedia(bytes, type.startsWith('video/') ? '.mp4' : type.includes('jpeg') ? '.jpg' : '.png', type)
   }
   // This is the Ark content-generation tasks protocol, not an invented common video API.
   async function video(prompt, payload, onTask) {
@@ -65,6 +101,6 @@ function aiClient(settings, credentials, saveMedia, localImage) {
     }
     throw new Error('视频任务仍在服务商处理，请使用任务编号 '+task.id+' 查询；没有重复提交任务')
   }
-  return {text,image,video,download}
+  return {text,image,video,download,comicVision,comicEdit}
 }
 module.exports = { aiClient, endpoint }

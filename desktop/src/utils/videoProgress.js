@@ -25,3 +25,13 @@ export function videoProgressPercent(video) {
   if (!Number.isFinite(percent) || percent < 0 || percent > 100) return null
   return Math.round(percent * 10) / 10
 }
+
+export function localH3ProgressLabel(video) {
+  if (video?.billing_mode !== 'LOCAL_H3') return ''
+  const phase = { waiting: '等待调度', encode: '编码', transfer: '传输缓存', release: '释放编码模型', render: '生成视频', download: '导回帧章' }[video.phase]
+  const steps = video.progress_steps
+  return [video.machine, phase,
+    video.status === 'QUEUED' && video.queue_position ? `排队第 ${video.queue_position} 位` : '',
+    Array.isArray(steps) && video.status === 'RUNNING' ? `${steps[0]}/${steps[1]} 步` : '',
+  ].filter(Boolean).join(' · ')
+}

@@ -3,6 +3,7 @@ import StoryTaskStatus from '@/components/StoryTaskStatus.vue'
 import StoryCloseIcon from '@/components/StoryCloseIcon.vue'
 import StoryLoading from '@/components/StoryLoading.vue'
 import AssetLibraryNav from '@/components/AssetLibraryNav.vue'
+import WorkbenchIcon from '@/components/WorkbenchIcon.vue'
 import { computed, onMounted, ref } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 
@@ -79,6 +80,11 @@ const visibleCharacters = computed(() => {
     return `${character.name} ${character.description || ''} ${aliases}`.toLowerCase().includes(query)
   })
 })
+const characterCards = computed(() => visibleCharacters.value.map(character => ({
+  character,
+  version: character.versions?.[0],
+  preset: character.identity_source === 'ARK_PRESET',
+})))
 const ownedCharacterCount = computed(() => characters.value.filter((character) => character.identity_source !== 'ARK_PRESET').length)
 const presetCharacterCount = computed(() => characters.value.filter((character) => character.identity_source === 'ARK_PRESET').length)
 const currentVersionCount = computed(() => characters.value
@@ -615,31 +621,60 @@ function logout() {
         <div v-if="error && !showCreate && !showPresetImport && !editCharacterDraft && !deleteCandidate" class="library-error"><span>!</span>{{ error }}<button type="button" @click="load">重试</button></div>
         <div v-else-if="notice" class="library-notice"><span>✓</span>{{ notice }}<button type="button" aria-label="关闭提示" @click="notice = ''"><StoryCloseIcon /></button></div>
         <StoryLoading v-if="loading" compact message="正在读取角色库" />
-        <section v-else-if="visibleCharacters.length" class="character-library-grid">
-          <article v-for="(character, characterIndex) in visibleCharacters" :key="character.id" class="character-card" :class="{ 'preset-character-card': character.identity_source === 'ARK_PRESET' }">
-            <div v-if="character.versions?.[0]" class="character-version">
-              <div class="version-line"><strong>第 {{ character.versions[0].version_no }} 版</strong><button v-if="character.identity_source !== 'ARK_PRESET' && character.versions[0].status === 'LOCKED'" class="version-line__create" type="button" :disabled="jobRunning" @click="createNextCharacterVersion(character)"><span aria-hidden="true">＋</span>新建版本</button><span>{{ roleLabel(character.versions[0].role_type) }}</span><i :class="{ locked: character.versions[0].status === 'LOCKED' }">{{ characterVersionStatusLabel(character.versions[0].status) }}</i></div>
-              <div class="character-card__visual">
-              <template v-if="character.identity_source === 'ARK_PRESET'">
-                <button v-if="character.versions[0].face_url" class="preset-character-preview image-preview-trigger" type="button" @click="openImagePreview(character.versions[0].face_url, character.name, '方舟预置形象', character.versions[0].version_no)"><img :src="characterThumbnailUrl(character, character.versions[0])" :alt="character.name" :loading="characterIndex < 4 ? 'eager' : 'lazy'" :fetchpriority="characterIndex < 2 ? 'high' : 'auto'" decoding="async" @error="handleCharacterThumbnailError(character)" /></button>
-                <div v-else class="preset-character-preview preset-character-preview-empty"><span>未上传人物预览图</span><code>{{ character.versions[0].ark_asset?.provider_asset_id }}</code><small>视频仍使用方舟 Asset ID</small></div>
-              </template>
-              <div v-else class="reference-strip single-character-reference">
-                <div class="reference-view">
-                  <button v-if="character.versions[0].face_url" class="image-preview-trigger" type="button" @click="openImagePreview(character.versions[0].face_url, character.name, '角色标准图', character.versions[0].version_no)"><img :src="characterThumbnailUrl(character, character.versions[0])" alt="角色标准图" :loading="characterIndex < 4 ? 'eager' : 'lazy'" :fetchpriority="characterIndex < 2 ? 'high' : 'auto'" decoding="async" @error="handleCharacterThumbnailError(character)" /></button>
-                  <label v-else><span>上传角色图</span><input v-if="character.versions[0].status !== 'LOCKED'" type="file" accept="image/*" @change="uploadCharacterView(character.versions[0], 'face', $event)" /></label>
-                  <label v-if="character.versions[0].face_url && character.versions[0].status !== 'LOCKED'" class="reference-replace">更换<input type="file" accept="image/*" @change="uploadCharacterView(character.versions[0], 'face', $event)" /></label>
+        <section v-else-if="characterCards.length" class="character-library-grid">
+          <article v-for="({ character, version, preset }, index) in characterCards" :key="character.id" class="character-card">
+            <button v-if="version?.face_url" class="character-card__media image-preview-trigger" type="button"
+              :aria-label="`查看角色图 ${character.name}`"
+              @click="openImagePreview(version.face_url, character.name, preset ? '方舟预置形象' : '角色标准图', version.version_no)">
+              <img :src="characterThumbnailUrl(character, version)" :alt="character.name"
+                :loading="index < 4 ? 'eager' : 'lazy'" :fetchpriority="index < 2 ? 'high' : 'auto'"
+                decoding="async" @error="handleCharacterThumbnailError(character)" />
+            </button>
+            <label v-else-if="version && !preset && version.status !== 'LOCKED'" class="character-card__media character-card__placeholder character-card__upload">
+              <WorkbenchIcon name="image" />
+              <span>上传角色图</span>
+              <input type="file" accept="image/*" :disabled="jobRunning" @change="uploadCharacterView(version, 'face', $event)" />
+            </label>
+            <div v-else class="character-card__media character-card__placeholder">
+              <WorkbenchIcon name="image" />
+              <span>暂无角色图</span>
+            </div>
+
+            <div class="character-card__content">
+              <header class="character-card__identity">
+                <h3 :title="character.name">{{ character.name }}</h3>
+                <div class="character-card__tools">
+                  <button type="button" :disabled="jobRunning || savingCharacterId === character.id" aria-label="编辑角色" title="编辑角色"
+                    @click="openEditCharacter(character)"><WorkbenchIcon name="edit" /></button>
+                  <button type="button" class="danger" :disabled="jobRunning || deletingCharacterId === character.id" aria-label="删除角色" title="删除角色"
+                    @click="openDeleteCharacter(character)"><WorkbenchIcon name="trash" /></button>
                 </div>
+              </header>
+              <div v-if="version" class="character-card__metadata">
+                <span>第 {{ version.version_no }} 版</span>
+                <span v-if="preset">方舟预置</span>
+                <span v-else-if="version.role_type">{{ roleLabel(version.role_type) }}</span>
+                <span class="character-card__status" :class="{ locked: version.status === 'LOCKED' }">{{ characterVersionStatusLabel(version.status) }}</span>
               </div>
-                <div class="character-card__visual-overlay">
-                  <div class="character-card__visual-title"><h3>{{ character.name }}</h3></div>
-                  <div class="character-card__visual-actions"><button type="button" :disabled="jobRunning || savingCharacterId === character.id" aria-label="编辑角色" title="编辑角色" @click="openEditCharacter(character)"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 20h4l10.8-10.8a2.8 2.8 0 0 0-4-4L4 16v4Z" /><path d="m13.5 6.5 4 4" /></svg></button><button class="danger" type="button" :disabled="jobRunning || deletingCharacterId === character.id" aria-label="删除角色" title="删除角色" @click="openDeleteCharacter(character)"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h16M9 7V4h6v3M18 7l-1 13H7L6 7M10 11v5M14 11v5" /></svg></button></div>
-                  <div v-if="character.projects?.length" class="character-card__visual-projects"><span v-for="project in character.projects.slice(0, 2)" :key="project.id">{{ project.title }}</span><b v-if="character.projects.length > 2">+{{ character.projects.length - 2 }}</b></div>
-                  <button v-if="character.identity_source !== 'ARK_PRESET' && character.identity_source !== 'REAL_PERSON' && character.versions[0].status === 'LOCKED' && character.versions[0].ark_asset?.status !== 'ACTIVE' && character.versions[0].ark_asset?.status !== 'PROCESSING'" class="character-card__visual-create-asset" :disabled="jobRunning" type="button" @click="createVirtualAsset(character.versions[0], character.name)">{{ character.versions[0].ark_asset ? '重新创建素材' : '创建素材' }}</button>
-                </div>
+              <code v-if="preset && version?.ark_asset?.provider_asset_id" class="character-card__asset-id" :title="version.ark_asset.provider_asset_id">{{ version.ark_asset.provider_asset_id }}</code>
+              <div v-if="character.projects?.length" class="character-card__projects">
+                <span v-for="project in character.projects.slice(0, 2)" :key="project.id" :title="project.title">{{ project.title }}</span>
+                <b v-if="character.projects.length > 2">+{{ character.projects.length - 2 }}</b>
               </div>
-              <div v-if="character.identity_source === 'ARK_PRESET'" class="preset-character-meta"><span>方舟公共虚拟人像</span><code>{{ character.versions[0].ark_asset?.provider_asset_id }}</code><b>可用于视频</b></div>
-              <div v-if="character.identity_source !== 'ARK_PRESET' && character.versions[0].status !== 'LOCKED'" class="reference-actions single-character-actions"><button type="button" :disabled="jobRunning" @click="generateCharacterView(character.versions[0], 'face')">生成角色图</button><button class="lock" type="button" :disabled="!character.versions[0].face_url" @click="lockCharacter(character.versions[0])">设为当前版本</button></div>
+              <footer v-if="version && !preset" class="character-card__actions">
+                <template v-if="version.status === 'LOCKED'">
+                  <button type="button" :disabled="jobRunning" @click="createNextCharacterVersion(character)">新建版本</button>
+                  <button v-if="character.identity_source !== 'REAL_PERSON' && !['ACTIVE', 'PROCESSING'].includes(version.ark_asset?.status)"
+                    class="primary" type="button" :disabled="jobRunning" @click="createVirtualAsset(version, character.name)">{{ version.ark_asset ? '重新创建素材' : '创建素材' }}</button>
+                </template>
+                <template v-else>
+                  <label v-if="version.face_url" class="character-card__upload">
+                    更换图<input type="file" accept="image/*" :disabled="jobRunning" @change="uploadCharacterView(version, 'face', $event)" />
+                  </label>
+                  <button type="button" :disabled="jobRunning" @click="generateCharacterView(version, 'face')">生成角色图</button>
+                  <button class="character-card__set-current" type="button" :disabled="jobRunning || !version.face_url" @click="lockCharacter(version)">设为当前版本</button>
+                </template>
+              </footer>
             </div>
           </article>
         </section>

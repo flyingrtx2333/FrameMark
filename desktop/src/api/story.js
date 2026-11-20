@@ -440,6 +440,9 @@ export const storyApi = {
   project: (projectId) => request(`/api/story/projects/${projectId}`),
   episode: (episodeId) => request(`/api/story/episodes/${episodeId}`),
   createProject: (payload) => request('/api/story/projects', { method: 'POST', body: JSON.stringify(payload) }),
+  createComicProject: (payload) => request('/api/story/comic-projects', { method: 'POST', body: JSON.stringify(payload) }),
+  comicOptions: () => request('/api/story/comic-options'),
+  retryComicAnalysis: (episodeId) => request(`/api/story/episodes/${episodeId}/comic-analysis`, { method: 'POST' }),
   updateProject: (projectId, payload) =>
     request(`/api/story/projects/${projectId}`, { method: 'PATCH', body: JSON.stringify(payload) }),
   deleteProject: (projectId) => request(`/api/story/projects/${projectId}`, { method: 'DELETE' }),

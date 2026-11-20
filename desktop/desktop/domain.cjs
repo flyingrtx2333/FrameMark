@@ -38,7 +38,11 @@ class Domain {
     const allCast = this.store.list('cast',value.project_id).map(item=>this.cast(item))
     const videos = this.store.list('video',value.id)
     const scene = value.scene_version_id && this.store.get(value.scene_version_id)
-    return {...value,characters:(value.character_ids || []).map(id=>allCast.find(item=>item.id===id)).filter(Boolean),scene:scene?{...scene,name:this.store.get(scene.scene_id)?.name}:null,video:videos.find(item=>item.id===value.current_video_id)||null}
+    const activeVideo = videos.find(item => item.billing_mode === 'LOCAL_H3' && ['QUEUED', 'RUNNING'].includes(item.status))
+    const videoSettings = value.video_settings_json || value.video_settings || {}
+    const reference = this.store.get(videoSettings.video_reference_asset_id || videoSettings.videoReferenceAssetId)
+    return {...value,characters:(value.character_ids || []).map(id=>allCast.find(item=>item.id===id)).filter(Boolean),scene:scene?{...scene,name:this.store.get(scene.scene_id)?.name}:null,video:videos.find(item=>item.id===value.current_video_id)||null,
+      pending_local_video:activeVideo, draft_video_reference:reference?{...reference,media_asset_id:reference.id}:null}
   }
   episode(id) {
     const episode = this.require(id,'episode'), project = this.project(episode.project_id)
@@ -47,11 +51,12 @@ class Domain {
   library(kind) {
     return this.store.list(kind).map(item=>({...item,versions:this.store.list(kind+'-version',item.id),projects:this.store.list(kind==='character'?'cast':'segment').filter(value=>kind==='character'?this.store.get(value.character_version_id)?.character_id===item.id:this.store.get(value.scene_version_id)?.scene_id===item.id).map(value=>this.store.get(value.project_id)).filter(Boolean)}))
   }
-  createProject(body) {
+  createProject(body, initialize) {
     return this.store.transaction(()=>{
       const project = this.store.put('project',{...snake(body),title:requireText(body.title,'项目名称',120),summary:body.summary||'',genre:body.genre||'剧情短剧',status:'DRAFT',active_step:'script',aspect_ratio:body.aspectRatio||'16:9',target_duration_seconds:Number(body.targetDurationSeconds)||60,segment_duration_seconds:Number(body.segmentDurationSeconds)||8,entry_mode:body.entryMode||'IMPORT'})
       if (body.stylePresetKey) { const style=this.store.list('style').find(item=>item.preset_key===body.stylePresetKey); if(style) this.store.put('project',{...project,active_style_version_id:this.store.list('style-version',style.id)[0]?.id}) }
-      return this.createEpisode(project.id,'第1集')
+      const episode = this.createEpisode(project.id,'第1集')
+      return initialize ? initialize(episode) : episode
     })
   }
   createEpisode(projectId,title) {
@@ -83,13 +88,14 @@ class Domain {
     })
     return this.store.put('job',{job_type:'SCRIPT_ANALYSIS',status:'DONE',progress:100,message:`已按场次和段落拆分 ${segments.length} 个镜头`,result_json:{segment_count:segments.length,method:'LOCAL_PARAGRAPHS'}},episodeId)
   }
-  createLibrary(kind,body) {
+  createLibrary(kind,body,withinTransaction=false) {
     const data=snake(body), name=requireText(body.name,kind==='character'?'角色名称':'素材名称',120)
-    return this.store.transaction(()=>{
+    const create = () => {
       const item=this.store.put(kind,{...data,name,description:body.description||'',aliases:body.aliases||[],is_preset:false})
       this.version(kind,item.id,{...body,identityPrompt:body.identityPrompt||body.description,referenceUrl:body.referenceUrl})
       return this.library(kind).find(value=>value.id===item.id)
-    })
+    }
+    return withinTransaction ? create() : this.store.transaction(create)
   }
   version(kind,id,body) {
     this.require(id,kind)

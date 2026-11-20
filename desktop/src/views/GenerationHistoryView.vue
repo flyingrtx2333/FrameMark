@@ -1,7 +1,10 @@
 <script setup>
 import StoryCloseIcon from '@/components/StoryCloseIcon.vue'
 import StoryLoading from '@/components/StoryLoading.vue'
+import H3MachineStatus from '@/components/H3MachineStatus.vue'
+import WorkbenchIcon from '@/components/WorkbenchIcon.vue'
 import { formatCnyCredits } from '@/utils/billingUnits.js'
+import { localH3ProgressLabel } from '@/utils/videoProgress.js'
 import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 
@@ -219,11 +222,13 @@ function statusText(status) {
 }
 
 function modelLabel(modelName) {
+  if (modelName === 'FrameMark-H3-Q3') return '本地 MiniMax H3 Q3'
   if (modelName === 'MiniMax-H3') return '优云智算 MiniMax H3'
   return options.value.models?.find((item) => item.model_name === modelName)?.display_name || modelName
 }
 
 function balanceText(record) {
+  if (record.billing_mode === 'LOCAL_H3') return '本地机器'
   if(record.billing_mode === 'LOCAL')return '本机素材'
   if (record.billing_status === 'NO_CHARGE_EDIT') return '免费剪辑'
   if (record.credential_mode === 'LOCAL_COMPSHARE' || record.billing_mode === 'LOCAL_COMPSHARE' || record.billing_status === 'LOCAL_COMPSHARE') {
@@ -249,6 +254,32 @@ function formatDate(value) {
   }).format(new Date(value))
 }
 
+function localThumbnailUrl(record) {
+  if (!/^\/media\/[a-f0-9-]+\.(mp4|webm)$/i.test(record.output_url || '')) return ''
+  return `/api/story/videos/${encodeURIComponent(record.id)}/thumbnail?v=${encodeURIComponent(record.output_url)}`
+}
+
+function recordThumbnailUrl(record) {
+  return record.first_frame_url || record.last_frame_url || localThumbnailUrl(record)
+}
+
+function onThumbnailError(event, record) {
+  const image = event.currentTarget
+  const fallback = localThumbnailUrl(record)
+  if (fallback && image.getAttribute('src') !== fallback) image.src = fallback
+  else image.hidden = true
+}
+
+function formatRecordSpec(record) {
+  const seconds = Number(record.duration_seconds)
+  return [
+    record.resolution?.toUpperCase(),
+    record.aspect_ratio,
+    Number.isFinite(seconds) && seconds > 0 ? `${Number(seconds.toFixed(2))} 秒` : '',
+    typeof record.generate_audio === 'boolean' ? (record.generate_audio ? '有声' : '无声') : '',
+  ].filter(Boolean).join(' · ')
+}
+
 function logout() {
   clearStorySession()
   router.replace({ name: 'home' })
@@ -271,20 +302,28 @@ function logout() {
 
       <div class="library-content generation-history-content">
         <header class="generation-history-heading"><h1>生成历史</h1><span>共 {{ total }} 条</span></header>
+        <H3MachineStatus />
 
         <p v-if="error" class="quick-message error">{{ error }}</p>
         <p v-else-if="notice" class="quick-message">{{ notice }}</p>
 
         <StoryLoading v-if="loading" compact message="正在读取生成记录" />
         <section v-else-if="records.length" class="generation-history-list">
-          <header><span>时间 / 状态</span><span>提示词</span><span>生成规格</span><span>计费方式</span><span>操作</span></header>
+          <header><span>时间 / 状态</span><span>视频 / 提示词</span><span>生成规格</span><span>计费方式</span><span>操作</span></header>
           <article v-for="record in records" :key="record.id">
-            <div class="generation-record-time"><span>{{ formatDate(record.created_at) }}</span><small>{{ recordSource(record) }}</small><i :class="record.status?.toLowerCase()">{{ statusText(record.status) }}</i></div>
-            <button class="generation-record-prompt" type="button" @click="openPreview(record)">
-              <span>{{ record.prompt_snapshot }}</span>
-              <small v-if="hasPromptOptimization(record)"><i>{{ optimizationStatusText(record.prompt_optimization_status) }}</i> 原始：{{ record.original_prompt_snapshot }}</small>
+            <div class="generation-record-time"><span>{{ formatDate(record.created_at) }}</span><small>{{ recordSource(record) }}</small><i :class="record.status?.toLowerCase()">{{ statusText(record.status) }}</i><small v-if="record.billing_mode === 'LOCAL_H3'">{{ localH3ProgressLabel(record) }}</small></div>
+            <button class="generation-record-prompt" type="button" :title="record.prompt_snapshot || '查看视频详情'" @click="openPreview(record)">
+              <span class="generation-record-thumbnail" aria-hidden="true">
+                <WorkbenchIcon :name="record.output_url ? 'play' : 'image'" />
+                <img v-if="recordThumbnailUrl(record)" :key="recordThumbnailUrl(record)" :src="recordThumbnailUrl(record)"
+                  alt="" loading="lazy" decoding="async" @error="onThumbnailError($event, record)" />
+              </span>
+              <span class="generation-record-copy">
+                <span>{{ record.prompt_snapshot || '查看视频详情' }}</span>
+                <small v-if="hasPromptOptimization(record)"><i>{{ optimizationStatusText(record.prompt_optimization_status) }}</i> 原始：{{ record.original_prompt_snapshot }}</small>
+              </span>
             </button>
-            <div class="generation-record-spec"><strong>{{ modelLabel(record.model_name) }}</strong><span>{{ record.resolution?.toUpperCase() }} · {{ record.aspect_ratio }} · {{ record.duration_seconds }} 秒 · {{ record.generate_audio ? '有声' : '无声' }}</span></div>
+            <div class="generation-record-spec"><strong>{{ modelLabel(record.model_name) }}</strong><span>{{ formatRecordSpec(record) }}</span></div>
             <div class="generation-record-balance" :class="{ pending: balanceText(record) === '待结算' }">{{ balanceText(record) }}</div>
             <div class="generation-record-actions"><button type="button" @click="openPreview(record)">查看</button><button v-if="record.source_type === 'SEGMENT'" type="button" @click="openRecordProject(record)">打开项目</button><button v-else type="button" @click="reuseRecord(record)">再次生成</button><button v-if="record.source_type !== 'SEGMENT'" class="danger" type="button" :disabled="isActive(record.status)" @click="deleteCandidate = record">删除</button></div>
           </article>
@@ -302,10 +341,10 @@ function logout() {
         <div class="history-preview-stage">
           <div class="history-preview-media" :class="`ratio-${previewRecord.aspect_ratio?.replace(':', '-')}`">
             <video v-if="previewRecord.output_url" :src="previewRecord.output_url" :poster="previewRecord.last_frame_url || previewRecord.first_frame_url || undefined" controls playsinline preload="metadata"></video>
-            <div v-else><i v-if="isActive(previewRecord.status)"></i><strong>{{ statusText(previewRecord.status) }}</strong><span v-if="previewRecord.error_message">{{ previewRecord.error_message }}</span></div>
+            <div v-else><i v-if="isActive(previewRecord.status)"></i><strong>{{ statusText(previewRecord.status) }}</strong><span v-if="localH3ProgressLabel(previewRecord)">{{ localH3ProgressLabel(previewRecord) }}</span><span v-if="previewRecord.error_message">{{ previewRecord.error_message }}</span></div>
           </div>
         </div>
-        <dl><div><dt>来源</dt><dd>{{ recordSource(previewRecord) }}{{ previewRecord.edit ? ' · 剪辑版' : '' }}</dd></div><div><dt>模型</dt><dd>{{ modelLabel(previewRecord.model_name) }}</dd></div><div><dt>规格</dt><dd>{{ previewRecord.resolution?.toUpperCase() }} · {{ previewRecord.aspect_ratio }} · {{ previewRecord.duration_seconds }} 秒</dd></div><div><dt>计费方式</dt><dd>{{ balanceText(previewRecord) }}</dd></div></dl>
+        <dl><div><dt>来源</dt><dd>{{ recordSource(previewRecord) }}{{ previewRecord.edit ? ' · 剪辑版' : '' }}</dd></div><div><dt>模型</dt><dd>{{ modelLabel(previewRecord.model_name) }}</dd></div><div><dt>规格</dt><dd>{{ formatRecordSpec(previewRecord) }}</dd></div><div><dt>计费方式</dt><dd>{{ balanceText(previewRecord) }}</dd></div></dl>
         <template v-if="hasPromptOptimization(previewRecord)">
           <div class="history-preview-prompt is-original"><span>原始提示词</span><p>{{ previewRecord.original_prompt_snapshot }}</p></div>
           <div class="history-preview-prompt is-optimized"><span>优化后提示词</span><p>{{ previewRecord.prompt_snapshot }}</p></div>

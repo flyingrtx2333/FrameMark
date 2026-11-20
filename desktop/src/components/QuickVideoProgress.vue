@@ -1,7 +1,7 @@
 <script setup>
 import { onBeforeUnmount, ref, watch } from 'vue'
 
-import { formatVideoElapsed, videoElapsedSeconds } from '@/utils/videoProgress.js'
+import { formatVideoElapsed, localH3ProgressLabel, videoElapsedSeconds } from '@/utils/videoProgress.js'
 
 const props = defineProps({ video: { type: Object, required: true } })
 const elapsed = ref(null)
@@ -28,6 +28,7 @@ onBeforeUnmount(stopClock)
 
 <template>
   <span class="quick-video-progress" aria-live="off">
-    <span>已耗时 <time :datetime="elapsed === null ? undefined : `PT${elapsed}S`">{{ formatVideoElapsed(elapsed) }}</time></span>
+    <span v-if="localH3ProgressLabel(video)">{{ localH3ProgressLabel(video) }}</span>
+    <span v-if="elapsed !== null || video.billing_mode !== 'LOCAL_H3'">已耗时 <time :datetime="elapsed === null ? undefined : `PT${elapsed}S`">{{ formatVideoElapsed(elapsed) }}</time></span>
   </span>
 </template>

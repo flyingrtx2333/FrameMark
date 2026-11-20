@@ -12,6 +12,7 @@ import StorySelect from '@/components/StorySelect.vue'
 import AutodlVideoInputs from '@/components/AutodlVideoInputs.vue'
 import QuickConversationVideo from '@/components/QuickConversationVideo.vue'
 import QuickVideoProgress from '@/components/QuickVideoProgress.vue'
+import ComicCreationPanel from '@/components/ComicCreationPanel.vue'
 import { detectTargetDuration } from '@/utils/creation.js'
 import {
   orderQuickConversationVideos,
@@ -28,6 +29,7 @@ const loading = ref(true)
 const projectLoading = ref(false)
 const creating = ref(false)
 const creatingFromIdea = ref(false)
+const creatingComic = ref(false)
 const creativeInput = ref(null)
 const creativeIdea = ref('')
 const creationEntry = ref(route.query.mode === 'quick' ? 'quick' : 'script')
@@ -155,6 +157,8 @@ const createForm = ref({
 })
 const quickModels = computed(() => quickOptions.value.models || [])
 const selectedQuickModel = computed(() => quickModels.value.find((item) => item.model_name === quickModelName.value) || null)
+const quickLocalH3 = computed(() => selectedQuickModel.value?.provider_key === 'local-h3')
+const quickVideoReferenceLimit = computed(() => quickLocalH3.value ? 1 : 3)
 const quickModelSelectOptions = computed(() => quickModels.value.map((model) => ({
   value: model.model_name,
   label: model.display_name || model.model_name,
@@ -166,7 +170,7 @@ const quickResolutionOptions = computed(() => (selectedQuickModel.value?.resolut
 const quickDurationOptions = computed(() => {
   const durations = selectedQuickModel.value?.duration_seconds || quickOptions.value.duration_seconds || [5]
   return [...new Set((Array.isArray(durations) ? durations : [durations]).map(Number))]
-    .filter((duration) => Number.isInteger(duration) && duration >= (selectedQuickModel.value?.provider_key === 'autodl' ? 1 : 4) && duration <= 15)
+    .filter((duration) => Number.isInteger(duration) && duration >= (selectedQuickModel.value?.provider_key === 'autodl' ? 1 : quickLocalH3.value ? 3 : 4) && duration <= 15)
     .sort((left, right) => left - right)
     .map((duration) => ({ value: duration, label: `${duration}秒` }))
 })
@@ -355,6 +359,10 @@ function setHomeMode(mode) {
 function selectCreationEntry(entry) {
   creationEntry.value = entry
   if (entry === 'quick') void loadQuickMode()
+}
+function openComicProject(episode) {
+  window.dispatchEvent(new CustomEvent('story:projects-updated'))
+  router.push({ name: 'studio', params: { episodeId: episode.id }, query: { step: 'shots' } })
 }
 watch(() => route.query.mode, mode => selectCreationEntry(mode === 'quick' ? 'quick' : 'script'))
 watch(homeMode, () => {
@@ -617,7 +625,7 @@ async function generateQuickVideo() {
   quickUploading.value = false
   quickError.value = ''
   const submittedPrompt = quickPrompt.value.trim()
-  const submittedAutoOptimizePrompt = quickAutoOptimizePrompt.value
+  const submittedAutoOptimizePrompt = quickAutoOptimizePrompt.value && !quickLocalH3.value
   const submittedOptimizationAuditId = quickPromptOptimizationAudit.value.prompt === submittedPrompt
     ? quickPromptOptimizationAudit.value.id
     : ''
@@ -748,8 +756,8 @@ function addQuickFiles(files) {
       rejected = '参考图片最多 9 张'
       continue
     }
-    if (isVideo && quickAttachmentCounts.value.video >= 3) {
-      rejected = '参考视频最多 3 段'
+    if (isVideo && quickAttachmentCounts.value.video >= quickVideoReferenceLimit.value) {
+      rejected = `参考视频最多 ${quickVideoReferenceLimit.value} 段`
       continue
     }
     const maxSize = isVideo ? 250 * 1024 * 1024 : 10 * 1024 * 1024
@@ -1595,10 +1603,11 @@ function logout() {
               <rect x=".5" y=".5" width="671" height="35" rx="5" fill="none" stroke="var(--color-border-strong)" />
             </svg>
             <nav class="creation-entry-tabs" aria-label="创作入口">
-              <button v-for="item in [{key:'script',label:'有剧本',icon:'file'},{key:'idea',label:'有想法',icon:'sparkles'},{key:'video',label:'有视频',icon:'play'},{key:'quick',label:'快速生成',icon:'batch'}]" :key="item.key" type="button" :class="{active:creationEntry===item.key}" :aria-pressed="creationEntry===item.key" :disabled="creatingFromIdea" @click="selectCreationEntry(item.key)"><WorkbenchIcon :name="item.icon" /><span>{{ item.label }}</span></button>
+              <button v-for="item in [{key:'script',label:'有剧本',icon:'file'},{key:'idea',label:'有想法',icon:'sparkles'},{key:'video',label:'有视频',icon:'play'},{key:'comic',label:'漫画转漫剧',icon:'image'},{key:'quick',label:'快速生成',icon:'batch'}]" :key="item.key" type="button" :class="{active:creationEntry===item.key}" :aria-pressed="creationEntry===item.key" :disabled="creatingFromIdea || creatingComic" @click="selectCreationEntry(item.key)"><WorkbenchIcon :name="item.icon" /><span>{{ item.label }}</span></button>
             </nav>
 
-          <div v-show="homeMode === 'professional'" class="story-home-creator">
+          <ComicCreationPanel v-if="creationEntry === 'comic'" @busy="creatingComic = $event" @created="openComicProject" />
+          <div v-show="homeMode === 'professional' && creationEntry !== 'comic'" class="story-home-creator">
             <ProjectIdeaComposer
               ref="creativeInput"
               v-model="entryText"
@@ -1776,7 +1785,7 @@ function logout() {
                 </label>
                 <label class="story-quick-advanced__optimize">
                   <span>提示词</span>
-                  <button type="button" role="switch" :aria-checked="quickAutoOptimizePrompt" :class="{ active: quickAutoOptimizePrompt }" :disabled="quickGenerating" @click="quickAutoOptimizePrompt = !quickAutoOptimizePrompt">
+                  <button v-if="!quickLocalH3" type="button" role="switch" :aria-checked="quickAutoOptimizePrompt" :class="{ active: quickAutoOptimizePrompt }" :disabled="quickGenerating" @click="quickAutoOptimizePrompt = !quickAutoOptimizePrompt">
                     <i></i><b>{{ quickAutoOptimizePrompt ? '自动优化' : '使用原文' }}</b>
                   </button>
                 </label>
@@ -1797,7 +1806,7 @@ function logout() {
                   </button>
                   <div v-if="quickResourceMenuOpen" class="story-quick-resource-menu" role="menu">
                     <button type="button" :disabled="quickAttachmentCounts.image >= 9" @click="openQuickFilePicker('image')"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 5h16v14H4zM7 15l3-3 2 2 2-2 3 3M8 9h.01" /></svg><span>上传图片</span></button>
-                    <button type="button" :disabled="quickAttachmentCounts.video >= 3 || selectedQuickModel?.supports_video_reference === false" @click="openQuickFilePicker('video')"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 6h12v12H4zM16 10l4-2v8l-4-2z" /></svg><span>上传视频</span></button>
+                    <button type="button" :disabled="quickAttachmentCounts.video >= quickVideoReferenceLimit || selectedQuickModel?.supports_video_reference === false" @click="openQuickFilePicker('video')"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 6h12v12H4zM16 10l4-2v8l-4-2z" /></svg><span>上传视频</span></button>
                     <template v-if="selectedQuickModel?.provider_key === 'autodl'">
                       <button type="button" role="menuitem" @click="openQuickAutodlInput('audio')"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 18V5l11-2v13M9 8l11-2" /><ellipse cx="6" cy="18" rx="3" ry="2" /><ellipse cx="17" cy="16" rx="3" ry="2" /></svg><span>添加参考音频</span></button>
                       <button type="button" role="menuitem" @click="openQuickAutodlInput('seed')"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="4" y="4" width="16" height="16" rx="3" /><path d="M8 8h.01M16 16h.01M12 12h.01" /></svg><span>设置随机种子</span></button>
