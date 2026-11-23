@@ -73,6 +73,7 @@ const quickUploading = ref(false)
 const creationProgress = ref('')
 const creationProgressValue = ref(0)
 const savingProject = ref(false)
+const updatingProjectStatus = ref(false)
 const deletingProject = ref(false)
 const showCreate = ref(false)
 const showEditProject = ref(false)
@@ -1368,11 +1369,12 @@ async function createProjectFromIdea() {
 }
 
 async function loadProjects() {
-  if (!isAuthenticated.value) return
+  if (!isAuthenticated.value || loading.value || projectLoading.value) return
   projectLoading.value = true
   projectError.value = ''
   try {
     projects.value = await storyApi.projects(keyword.value.trim())
+    failedProjectMedia.value = new Set()
   } catch (requestError) {
     projectError.value = requestError.message
   } finally {
@@ -1475,6 +1477,25 @@ async function saveProjectChanges() {
     projectError.value = requestError.message
   } finally {
     savingProject.value = false
+  }
+}
+
+async function toggleProjectCompletion(project, event) {
+  if (updatingProjectStatus.value) return
+  const trigger = event.currentTarget.closest('[data-project-menu]')?.querySelector('button')
+  projectMenu.value = ''
+  trigger?.focus()
+  updatingProjectStatus.value = true
+  projectError.value = ''
+  try {
+    const status = projectStatusKey(project) === 'completed' ? 'APPROVED' : 'COMPLETED'
+    const updated = await storyApi.updateProject(project.id, { status })
+    projects.value = projects.value.map(item => item.id === project.id ? { ...item, ...updated } : item)
+    window.dispatchEvent(new CustomEvent('story:projects-updated'))
+  } catch (requestError) {
+    projectError.value = requestError.message || '项目状态更新失败'
+  } finally {
+    updatingProjectStatus.value = false
   }
 }
 
@@ -1853,14 +1874,18 @@ function logout() {
             <span v-if="isAuthenticated">{{ projects.length }} 个项目 · {{ generatedVideos }}/{{ totalSegments }} 个分镜视频已生成</span>
           </div>
           <div v-if="isAuthenticated" class="story-home-project-actions">
-            <form @submit.prevent="loadProjects"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="7" /><path d="m16 16 5 5" /></svg><input v-model="keyword" placeholder="搜索项目名称/简介" /><button type="submit">搜索</button></form>
-            <StorySelect v-model="projectSort" aria-label="项目排序" :options="[{value:'latest',label:'最新'},{value:'name',label:'名称'}]" /><button type="button" @click="openCreate"><b>＋</b>新建项目</button>
+            <form @submit.prevent="loadProjects"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="7" /><path d="m16 16 5 5" /></svg><input v-model="keyword" placeholder="搜索项目名称/简介" /><button type="submit" :disabled="loading || projectLoading">搜索</button></form>
+            <StorySelect v-model="projectSort" aria-label="项目排序" :options="[{value:'latest',label:'最新'},{value:'name',label:'名称'}]" />
+            <button class="project-refresh" type="button" :disabled="loading || projectLoading" @click="loadProjects">
+              <WorkbenchIcon name="reset" />刷新
+            </button>
+            <button type="button" @click="openCreate"><b>＋</b>新建项目</button>
           </div>
         </header>
 
         <nav class="story-project-status" aria-label="项目状态"><button v-for="(label, key) in projectStatusLabels" :key="key" :class="{active:projectStatus===key}" type="button" @click="projectStatus=key">{{ label }}</button></nav>
         <div v-if="projectError && !showCreate && !showEditProject && !showDeleteProject" class="library-error"><span>!</span>{{ projectError }}<button type="button" @click="loadProjects">重试</button></div>
-        <div v-if="isAuthenticated && (loading || projectLoading)" class="home-project-loading"><i></i><span>正在读取项目</span></div>
+        <div v-if="isAuthenticated && (loading || projectLoading)" class="home-project-loading" role="status"><i></i><span>正在读取项目</span></div>
         <div v-else-if="isAuthenticated ? sortedProjects.length : guestShowcases.length" class="story-home-project-grid">
           <article
             v-for="(project, index) in (isAuthenticated ? (isProjectLibrary ? sortedProjects : projects.slice(0, 8)) : guestShowcases)"
@@ -1879,6 +1904,11 @@ function logout() {
                 <div v-if="projectMenu === project.id" class="story-project-menu" role="menu" aria-label="项目操作" @keydown="onProjectMenuKeydown">
                   <button type="button" role="menuitem" @click.stop="openEditProject(project, true)"><WorkbenchIcon name="edit" /><span>重命名</span></button>
                   <button type="button" role="menuitem" @click.stop="openEditProject(project)"><WorkbenchIcon name="file" /><span>编辑项目</span></button>
+                  <button type="button" role="menuitem" :aria-disabled="updatingProjectStatus" @click.stop="toggleProjectCompletion(project, $event)">
+                    <WorkbenchIcon v-if="projectStatusKey(project) === 'completed'" name="reset" />
+                    <svg v-else class="wb-icon" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="8.5" /><path d="m8.2 12.1 2.5 2.5 5.3-5.4" /></svg>
+                    <span>{{ projectStatusKey(project) === 'completed' ? '恢复制作中' : '标记为已完成' }}</span>
+                  </button>
                   <button class="danger" type="button" role="menuitem" @click.stop="projectMenu = ''; openDeleteProject(project)"><WorkbenchIcon name="trash" /><span>删除项目</span></button>
                 </div>
               </div>

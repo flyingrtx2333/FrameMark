@@ -30,7 +30,11 @@ test('local projects, library, shots and backup survive a real database restart'
     const cast=await api('/api/story/projects/'+episode.project.id+'/cast','POST',{name:'甲',characterVersionId:character.versions[0].id})
     await api('/api/story/segments/'+parsed.segments[0].id+'/characters','PUT',{projectCharacterId:cast.id})
     await api('/api/story/episodes/'+episode.id+'/workbench','PUT',{revision:0,data:{props:[{id:'prop-1',name:'长剑'}]}})
+    const projectPath='/api/story/projects/'+episode.project.id
+    assert.equal((await api(projectPath,'PATCH',{status:'COMPLETED'})).status,'COMPLETED')
     await app.close();app=await startServer({directory,staticDirectory:directory})
+    assert.equal((await api('/api/story/projects'))[0].status,'COMPLETED')
+    assert.equal((await api(projectPath,'PATCH',{status:'APPROVED'})).status,'APPROVED')
     const reopened=await api('/api/story/episodes/'+episode.id)
     assert.equal(reopened.script,script);assert.equal(reopened.segments[0].characters[0].face_url,media.url)
     assert.equal((await api('/api/story/episodes/'+episode.id+'/workbench')).data.props[0].name,'长剑')
