@@ -612,6 +612,9 @@ export const storyApi = {
     ? getCompshareH3Video(videoId)
     : request(`/api/story/videos/${videoId}`),
   job: (jobId) => request(`/api/story/jobs/${jobId}`),
+  exportStoryboardPreview: (episodeId, settings) => request(`/api/story/episodes/${episodeId}/storyboard-previews`, {
+    method: 'POST', body: JSON.stringify(settings),
+  }),
   createVideoExport: (episodeId, film = null) => request(`/api/story/episodes/${episodeId}/exports`, {
     method: 'POST', body: JSON.stringify({ confirmExport: true, generateSrt: true, ...(film ? { film } : {}) }),
   }),

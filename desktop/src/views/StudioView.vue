@@ -14,6 +14,7 @@ import WorkbenchImageEditor from '@/components/WorkbenchImageEditor.vue'
 import WorkbenchCanvas from '@/components/WorkbenchCanvas.vue'
 import WorkbenchVoice from '@/components/WorkbenchVoice.vue'
 import WorkbenchFilmEditor from '@/components/WorkbenchFilmEditor.vue'
+import StoryboardPreview from '@/components/StoryboardPreview.vue'
 import { useWorkbench } from '@/composables/useWorkbench.js'
 import { usesArkCharacterAssets, characterImageReferenceCount } from '@/utils/videoCharacterReferences.js'
 import { formatBillingAmount } from '@/utils/billingUnits.js'
@@ -246,6 +247,12 @@ watch(
 
 const project = computed(() => episode.value?.project || {})
 const segments = computed(() => episode.value?.segments || [])
+const storyboardPreviewOpen = ref(false)
+function editPreviewShot(id) {
+  storyboardPreviewOpen.value = false
+  sceneFilter.value = ''
+  scrollToRequestedShot(id)
+}
 const selectedShotId = ref(String(route.query.segment || ''))
 const sceneFilter = ref('')
 const assetTab = ref('characters')
@@ -4438,6 +4445,7 @@ onBeforeUnmount(() => document.removeEventListener('pointerdown', closeWorkbench
           <div v-if="wb.importUndoId" class="wb-undo-import" role="status">分镜已导入<button type="button" :disabled="wb.busy" @click="wb.undoImport">撤销导入</button></div><header class="workspace-header shot-workspace-header">
             <div class="workbench-toolbar-start"><StorySelect v-model="sceneFilter" :options="sceneFilterOptions" aria-label="筛选场次" /><span>共 {{ sceneGroups.length }} 个场次 · {{ segments.length }} 个镜头</span></div>
             <div class="workspace-header-actions">
+              <button type="button" :disabled="!segments.length || !wb.ready" @click="storyboardPreviewOpen = true"><WorkbenchIcon name="play" /><span>分镜预演</span></button>
               <button type="button" :disabled="!segments.length" @click="copyEpisodeStoryboard"><WorkbenchIcon name="copy" /><span>复制整集分镜</span></button>
               <button type="button" :disabled="jobRunning" @click="wb.modal = 'reextract'" aria-label="↶ 重新提取分镜脚本"><WorkbenchIcon name="reset" /><span>重新提取分镜脚本</span></button>
               <button type="button" @click="wb.modal = 'import'" aria-label="⇧ 导入分镜脚本"><WorkbenchIcon name="import" /><span>导入分镜脚本</span></button>
@@ -4782,6 +4790,7 @@ onBeforeUnmount(() => document.removeEventListener('pointerdown', closeWorkbench
       </section>
     </div>
 
+    <StoryboardPreview v-if="storyboardPreviewOpen && activeStep === 'shots' && episode" :key="episode.id" :episode="episode" :wb="wb" @close="storyboardPreviewOpen = false" @edit-shot="editPreviewShot" />
     <input ref="shotImageUpload" type="file" hidden accept="image/jpeg,image/png,image/webp" @change="uploadWorkbenchShotImage" />
     <input ref="localVideoInput" type="file" hidden accept="video/mp4,video/webm" @change="importLocalVideo" /><WorkbenchDialogs v-if="episode" :wb="wb" :episode="episode" :shot="currentShot" :models="videoOptions.models" @reextract="reextractWorkbench" @batch="generateWorkbenchBatch" @insert-preset="insertWorkbenchPresets" @select-model="selectWorkbenchModel" @select-library="selectWorkbenchLibrary" />
     <WorkbenchVideoRegion v-if="wb.videoRegion" :shot="wb.videoRegion" :wb="wb" />

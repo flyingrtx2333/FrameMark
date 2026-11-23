@@ -590,6 +590,15 @@ async function startServer({directory,staticDirectory,vault,port=0,ffmpeg}) {
         return job(id,'COVER_POSTER',async()=>{const bytes=Buffer.from(data.imageData.slice('data:image/png;base64,'.length),'base64');if(bytes.length>10*1024*1024)throw failure('封面图片不能超过 10MB');const media=await saveMedia(bytes,'.png','image/png');return store.put('cover',{...media,episode_id:id,title:requireText(data.title,'封面标题',120),frame_time_seconds:Number(data.frameTimeSeconds)||0},id)})
       }
       if(suffix==='subtitles')return job(id,'VIDEO_SUBTITLE',async()=>{const subtitle=await require('./film.cjs').writeSubtitles({episode:domain.episode(id),store,directory});if(!subtitle.subtitle_url)throw failure('请先在分镜中填写台词');const exported=domain.episode(id).latest_export;if(exported)store.put('job',{...exported,result_json:{...exported.result_json,...subtitle}},id);return subtitle})
+      if(suffix==='storyboard-previews'&&method==='POST'){
+        const snapshot=domain.episode(id)
+        if(!snapshot.segments.length||snapshot.segments.length>200)throw failure('预演需要 1 至 200 个分镜',422)
+        if(store.list('job',id).some(item=>item.job_type==='STORYBOARD_PREVIEW'&&['PENDING','RUNNING'].includes(item.status)))throw failure('正在导出预演',409)
+        const workbench=store.get('workbench-'+id)?.data
+        return job(id,'STORYBOARD_PREVIEW',()=>require('./film.cjs').exportStoryboardPreview({
+          episode:snapshot,settings:workbench?.storyboardPreview,images:workbench?.images,subtitles:data.subtitles===true,store,directory,ffmpeg
+        }))
+      }
       if(suffix==='exports'){if(data.confirmExport!==true)throw failure('请确认导出',422);return job(id,'VIDEO_EXPORT',()=>require('./film.cjs').exportFilm({episode:domain.episode(id),film:data.film,store,directory,ffmpeg}))}
     }
     if(parts[2]==='segments'){
