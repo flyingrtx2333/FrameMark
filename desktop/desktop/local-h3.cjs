@@ -27,6 +27,10 @@ function machines(config) {
   return { encode, render }
 }
 
+function validLaunchScript(script) {
+  return typeof script === 'string' && /^[A-Z]:\/[a-z0-9_.\/-]+\.ps1$/i.test(script) && !script.includes('..')
+}
+
 function validateConfig(config) {
   if (!['ark', 'h3-single', 'h3-split'].includes(config.videoBackend)) throw new Error('请选择有效的视频生成模式')
   if (!isLocal(config)) return
@@ -37,8 +41,7 @@ function validateConfig(config) {
     }
   }
   if (config.videoBackend === 'h3-split' && encode.host === render.host) throw new Error('双机模式需要两个不同的 SSH 主机')
-  if (config.videoBackend === 'h3-single' &&
-      (!/^[A-Z]:\/[a-z0-9_.\/-]+\.ps1$/i.test(config.h3RestartScript) || config.h3RestartScript.includes('..'))) {
+  if (config.videoBackend === 'h3-single' && !validLaunchScript(config.h3RestartScript)) {
     throw new Error('请填写 Windows ComfyUI 重启脚本的绝对路径')
   }
 }
@@ -105,6 +108,7 @@ function renderGraph({ dimensions, cache, seed, id }) {
 function createLocalH3() {
   const controller = new AbortController()
   const tunnels = new Map()
+  const serviceOperations = new Map()
   let queue = Promise.resolve()
   const wait = ms => delay(ms, undefined, { signal: controller.signal })
 
@@ -244,6 +248,41 @@ function createLocalH3() {
     return !error.status && ['TypeError', 'TimeoutError', 'AbortError'].includes(error.name) || error.status === 409
   }
 
+  async function launchService(machine, script, restarting = false) {
+    const pending = serviceOperations.get(machine.host)
+    if (pending) {
+      if (!restarting) return pending
+      await pending
+    }
+    const action = restarting ? '重启' : '启动'
+    const task = (async () => {
+      try {
+        await exec('ssh', [...sshArgs(machine.host), '--', machine.host, 'powershell', '-NoProfile',
+          '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-File', script, ...(restarting ? ['-Restart'] : [])],
+        { timeout: 45000, windowsHide: true, signal: controller.signal })
+      } catch {
+        throw new Error(`${machine.host} 无法${action} ComfyUI，请检查 SSH 连接和启动脚本`)
+      }
+      const deadline = Date.now() + 75000
+      while (Date.now() < deadline) {
+        try { await getQueue(machine); return } catch { await wait(1500) }
+      }
+      throw new Error(`${machine.host} 的 ComfyUI ${action}后未响应，请检查生成机`)
+    })()
+    serviceOperations.set(machine.host, task)
+    try {
+      await task
+    } finally {
+      if (serviceOperations.get(machine.host) === task) serviceOperations.delete(machine.host)
+    }
+  }
+
+  function startRender(config) {
+    validateConfig(config)
+    if (!validLaunchScript(config.h3RestartScript)) throw new Error('请填写 Windows ComfyUI 启动脚本的绝对路径')
+    return launchService(machines(config).render, config.h3RestartScript)
+  }
+
   async function restart(machine, script, report) {
     while (true) {
       const state = await getQueue(machine)
@@ -252,16 +291,7 @@ function createLocalH3() {
       await wait(3000)
     }
     report({ status: 'RUNNING' })
-    try {
-      await exec('ssh', [...sshArgs(machine.host), '--', machine.host, 'powershell', '-NoProfile',
-        '-ExecutionPolicy', 'Bypass', '-File', script, '-Restart'], { timeout: 45000, windowsHide: true, signal: controller.signal })
-    } catch {
-      throw new Error(`${machine.host} 无法重启 ComfyUI，请检查启动脚本`)
-    }
-    for (let i = 0; i < 50; i++) {
-      try { await getQueue(machine); return } catch { await wait(1500) }
-    }
-    throw new Error(`${machine.host} 的 ComfyUI 重启后未恢复连接`)
+    await launchService(machine, script, true)
   }
 
   async function generate(config, input, previous, report, checkpoint) {
@@ -340,7 +370,7 @@ function createLocalH3() {
     controller.abort()
     for (const attempt of tunnels.values()) attempt.then(({ child }) => child.kill(), () => {})
   }
-  return { generate, machineStatus, schedule, close }
+  return { generate, machineStatus, startRender, schedule, close }
 }
 
 module.exports = { createLocalH3, localConfig, validateConfig, isLocal, model, modelName }

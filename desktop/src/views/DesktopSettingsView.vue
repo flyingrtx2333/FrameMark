@@ -53,7 +53,7 @@ onMounted(async()=>{try{await load()}catch(reason){error.value=reason.message}fi
             <label>{{ config.videoBackend==='h3-single'?'SSH 主机':'生成机 SSH 主机' }}<input v-model.trim="config.h3RenderHost" required /></label>
             <label>生成机端口<input v-model="config.h3RenderPort" type="number" min="1" max="65535" required /></label>
           </div>
-          <label v-if="config.videoBackend==='h3-single'">ComfyUI 重启脚本<input v-model.trim="config.h3RestartScript" required /></label>
+          <label>ComfyUI 启动脚本<input v-model.trim="config.h3RestartScript" :required="config.videoBackend==='h3-single'" /></label>
         </template>
       </section>
       <section aria-labelledby="settings-text-image-heading">

@@ -477,6 +477,12 @@ async function startServer({directory,staticDirectory,vault,port=0,ffmpeg}) {
       }
     }
     if(p==='/api/local/h3-machines'&&method==='GET')return {items:await h3.machineStatus(localConfig(settings()))}
+    if (p === '/api/local/h3-machines/start' && method === 'POST') {
+      const config = localConfig(settings())
+      if (!isLocal(config)) throw failure('请先选择本地 ComfyUI 模式', 422)
+      try { await h3.startRender(config) } catch (error) { throw failure(error.message, 503) }
+      return { started: true }
+    }
     if(p==='/api/local/info')return {directory,version:require('../package.json').version,projects:store.list('project').length,media:store.list('media').length}
     if(p==='/api/local/backup'&&method==='GET'){
       const documents=store.db.prepare('SELECT kind,parent,body FROM documents').all().map(row=>({...row,body:JSON.parse(row.body)}))
