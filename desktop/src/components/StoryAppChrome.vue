@@ -45,6 +45,8 @@ const links = [
   { name: 'quick-generate', to: '/?mode=quick', label: '快速生成', path: 'm13 2-9 12h7l-1 8 10-13h-7Z' },
   { name: 'video-templates', to: '/templates', label: '拍同款', path: 'M4 4h16v16H4zM10 8l6 4-6 4z' },
   { name: 'generation-history', to: '/history', label: '生成历史', path: 'M4 5h16M4 12h16M4 19h10M7 3v4m10-4v4' },
+  { name: 'camera-learning', to: '/learn/camera', label: '运镜学习', path: 'M3 5h12v14H3zM15 9l6-4v14l-6-4' },
+  { name: 'production-rules', to: '/production-rules', label: '制作规则库', path: 'M5 3h14v18H5zM8 7h8m-8 5h8m-8 5h5' },
 ]
 const activeProjectId = computed(() => String(
   props.currentProjectId || route.params.projectId || route.query.project || '',
@@ -332,6 +334,8 @@ watch(() => props.minimal, (value) => {
       <RouterLink to="/projects" :class="{active:route.name==='projects'||route.name==='project-detail'}">我的项目</RouterLink>
       <RouterLink to="/characters" :class="{active:['characters','scenes','styles','music'].includes(route.name)}">资产库</RouterLink>
       <RouterLink to="/history" :class="{active:route.name==='generation-history'}">生成记录</RouterLink>
+      <RouterLink to="/learn/camera" :class="{active:route.name==='camera-learning'}">运镜学习</RouterLink>
+      <RouterLink to="/production-rules" :class="{active:route.name==='production-rules'}">制作规则库</RouterLink>
     </nav>
     <div class="story-platform-account">
       <span v-if="signedIn" class="story-platform-balance">本机工作区</span>

@@ -5,6 +5,7 @@ const path = require('node:path')
 const { randomBytes, randomUUID, timingSafeEqual } = require('node:crypto')
 const { Store } = require('./store.cjs')
 const { Domain, snake, requireText } = require('./domain.cjs')
+const { libraryId, readProductionRules, normalizeProductionRules, applicableRules, appendProductionRules } = require('./production-rules.cjs')
 const { aiClient } = require('./ai.cjs')
 const { inspectBatch, referenceChoices, comicImages } = require('./comic.cjs')
 const { createLocalH3, localConfig, validateConfig, isLocal, model: h3Model, modelName: h3ModelName } = require('./local-h3.cjs')
@@ -19,6 +20,7 @@ async function startServer({directory,staticDirectory,vault,port=0,ffmpeg}) {
   let origin, memoryCredentials={},closing=false
   vault ||= {load:async()=>memoryCredentials,save:async value=>{memoryCredentials=value}}
   const settings = () => store.get('desktop-settings') || {}
+  const rulesFor = (stage, prompt, segment) => applicableRules(readProductionRules(store).rules, stage, prompt, segment)
   const h3 = createLocalH3()
   const pendingThumbnails = new Map()
   let thumbnailQueue = Promise.resolve()
@@ -349,7 +351,7 @@ async function startServer({directory,staticDirectory,vault,port=0,ffmpeg}) {
       const input = video.request_json
       const source = input.referenceVideoUrl ? h3Asset(input.referenceVideoUrl, 'video') : null
       const bytes = await h3.generate(video.local_h3_config, {
-        id: video.id, prompt: video.prompt, aspectRatio: input.aspectRatio, durationSeconds: input.durationSeconds,
+        id: video.id, prompt: video.provider_prompt ?? video.prompt, aspectRatio: input.aspectRatio, durationSeconds: input.durationSeconds,
         seed: video.seed, images: input.referenceImageUrls.map(url => h3Asset(url, 'image')),
         video: source && { extension: '.mp4', read: () => require('./film.cjs').referenceVideo({
           filename: source.file, start: 0, duration: input.durationSeconds, directory, ffmpeg,
@@ -410,7 +412,8 @@ async function startServer({directory,staticDirectory,vault,port=0,ffmpeg}) {
     const video = store.put('video', {
       segment_id: segment?.id || null, episode_id: segment?.episode_id || null, project_id: segment?.project_id || null,
       status: 'QUEUED', phase: 'waiting', version_no: quick ? 1 : store.list('video', segment.id).length + 1,
-      prompt, model_name: h3ModelName, duration_seconds: durationSeconds, aspect_ratio: aspectRatio, resolution: '480p',
+      prompt, provider_prompt: appendProductionRules(prompt, rulesFor('video', prompt, segment)),
+      model_name: h3ModelName, duration_seconds: durationSeconds, aspect_ratio: aspectRatio, resolution: '480p',
       generate_audio: true, output_url: '', billing_mode: 'LOCAL_H3', seed: Math.floor(Math.random() * 2 ** 32),
       request_json: { aspectRatio, durationSeconds, referenceImageUrls, referenceVideoUrl: videoUrls[0],
         useCurrentFrame: Boolean(data.useCurrentFrame), useCharacterReferences: Boolean(data.useCharacterReferences) },
@@ -445,10 +448,13 @@ async function startServer({directory,staticDirectory,vault,port=0,ffmpeg}) {
     }
     if(references.length>9)throw failure('最多使用 9 张参考图片',422)
     data={...data,durationSeconds:Number(data.durationSeconds)||segment?.duration_seconds||5,referenceImageUrls:references,aspectRatio:data.aspectRatio||(segment?domain.project(segment.project_id).aspect_ratio:'16:9')}
+    const productionRules = rulesFor('video', prompt, segment)
     const video=store.put('video',{segment_id:segmentId||null,episode_id:segment?.episode_id||null,project_id:segment?.project_id||null,status:'QUEUED',version_no:quick?1:store.list('video',segmentId).length+1,prompt,model_name:settings().videoModel,duration_seconds:Number(data.durationSeconds)||segment?.duration_seconds||5,aspect_ratio:data.aspectRatio||'16:9',resolution:data.resolution||'720p',output_url:'',request_json:data},quick?'quick':segmentId)
     const task=job(segment?.episode_id,'VIDEO_GENERATE',async()=>{
       try {
-        const actualPrompt=quick&&data.autoOptimizePrompt?await ai.text('把以下内容整理为视频提示词，保留人物与对白，只输出提示词：\n'+prompt):prompt
+        const optimized=quick&&data.autoOptimizePrompt?await ai.text('把以下内容整理为视频提示词，保留人物与对白，只输出提示词：\n'+prompt):prompt
+        const actualPrompt=appendProductionRules(optimized,productionRules)
+        store.put('video',{...store.get(video.id),provider_prompt:actualPrompt},quick?'quick':segmentId)
         const media=await ai.video(actualPrompt,data,providerId=>store.put('video',{...store.get(video.id),provider_task_id:providerId,status:'RUNNING'},quick?'quick':segmentId))
         const result=store.put('video',{...store.get(video.id),status:'SUCCEEDED',output_url:media.url},quick?'quick':segmentId)
         if(segment)domain.saveSegment(segment.id,{currentVideoId:video.id,status:'READY'})
@@ -462,6 +468,15 @@ async function startServer({directory,staticDirectory,vault,port=0,ffmpeg}) {
     const p=url.pathname,parts=p.split('/').filter(Boolean)
     if(p==='/api/auth/me'||p==='/api/story/profile'&&method==='GET')return getProfile()
     if(p==='/api/story/profile'&&method==='PATCH'){store.put('profile',{id:'local-profile',...store.get('local-profile'),...data});return getProfile()}
+    if (p === '/api/local/production-rules') {
+      const current = readProductionRules(store)
+      if (method === 'GET') return current
+      if (method === 'PUT') {
+        if (data.revision !== current.revision) throw failure('规则库已更新，请重新打开后编辑', 409)
+        const rules = normalizeProductionRules(data.rules)
+        return store.put('production-rules', { id: libraryId, revision: current.revision + 1, rules })
+      }
+    }
     if(p==='/api/local/settings'){
       if(method==='GET'){const keys=await vault.load();return {...localConfig(settings()),hasApiKey:Boolean(keys.apiKey),hasVideoApiKey:Boolean(keys.videoApiKey)}}
       if(method==='PUT'){
@@ -494,8 +509,15 @@ async function startServer({directory,staticDirectory,vault,port=0,ffmpeg}) {
       if(data.confirm!==true)throw failure('请确认导入备份，已有相同编号内容将被覆盖',422)
       const backup=data.backup
       if(backup?.format!=='framemark-desktop'||backup.version!==1||!Array.isArray(backup.documents)||!Array.isArray(backup.media)||backup.documents.length>100000)throw failure('不是有效的帧章备份',422)
-      const kinds=new Set(['project','episode','segment','cast','video','job','workbench','revision','character','character-version','scene','scene-version','style','style-version','media','film-asset','profile','settings','template','cover'])
+      const kinds=new Set(['project','episode','segment','cast','video','job','workbench','revision','character','character-version','scene','scene-version','style','style-version','media','film-asset','profile','settings','template','cover','production-rules'])
       for(const row of backup.documents)if(!kinds.has(row.kind)||typeof row.body?.id!=='string'||row.body.id.length>100||row.body.apiKey||row.body.videoApiKey)throw failure('备份数据无效，未导入',422)
+      for (const row of backup.documents) {
+        if (row.kind !== 'production-rules' && row.body.id !== libraryId) continue
+        if (row.kind !== 'production-rules' || row.body.id !== libraryId || !Number.isSafeInteger(row.body.revision) || row.body.revision < 1) {
+          throw failure('备份中的制作规则库无效', 422)
+        }
+        row.body.rules = normalizeProductionRules(row.body.rules)
+      }
       for(const item of backup.media){if(!/^[a-f0-9-]+\.(png|jpe?g|webp|gif|mp4|webm|mp3|wav|json|txt|md|srt)$/.test(item.name)||typeof item.content!=='string')throw failure('备份素材无效，未导入',422)}
       for(const item of backup.media)await fsp.writeFile(path.join(directory,'media',item.name),Buffer.from(item.content,'base64'),{mode:0o600})
       store.transaction(()=>{for(const row of backup.documents)store.put(row.kind,row.body,row.parent||null)})
@@ -562,7 +584,23 @@ async function startServer({directory,staticDirectory,vault,port=0,ffmpeg}) {
       if(suffix==='scripts'&&parts[5]==='generate')return job(id,'SCRIPT_GENERATE',async()=>{const content=await ai.text('请根据以下要求编写中文短剧剧本，以空行分隔场次与段落，场次标题用「场次1：地点 时间」，人物对白用「人物名：对白」。只输出剧本：\n'+(data.brief||data.idea||data.instruction||data.content||domain.project(episode.project_id).summary));domain.saveScript(id,{content});domain.analyze(id,{content,segmentDurationSeconds:data.segmentDurationSeconds});return {content}})
       if(suffix==='segments'&&parts.length===5&&method==='POST')return domain.newSegment(id,data)
       if(suffix==='cast'&&parts[6]==='generate-character')return job(id,'CHARACTER_IMAGE',async()=>{const cast=domain.require(parts[5],'cast');if(cast.project_id!==episode.project_id)throw failure('角色不属于此项目');const prompt=cast.description||`${cast.extracted_name}，角色设计，清晰的正面全身形象，无文字`;const media=await ai.image(prompt);const character=domain.createLibrary('character',{name:cast.extracted_name,description:cast.description||'',identityPrompt:prompt,faceUrl:media.url});const version=character.versions[0];store.put('character-version',{...version,status:'LOCKED'},character.id);store.put('cast',{...cast,character_version_id:version.id},episode.project_id);return {character_id:character.id,character_version_id:version.id}})
-      if(suffix==='segments'&&parts[5]==='ai-write')return job(id,'SEGMENT_AI_WRITE',async()=>{const selected=domain.episode(id).segments.filter(item=>!data.segmentIds?.length||data.segmentIds.includes(item.id));const proposals=[];for(const item of selected){const prompt=await ai.text('将以下分镜优化为视频提示词，保留原对白和人物，只输出提示词：\n'+item.video_prompt);proposals.push({segment_id:item.id,video_prompt:prompt,description:prompt})}return {proposals}})
+      if (suffix === 'segments' && parts[5] === 'ai-write') {
+        const selected = domain.episode(id).segments.filter(item => !data.segmentIds?.length || data.segmentIds.includes(item.id))
+        const requests = selected.map(item => {
+          const instruction = typeof data.instruction === 'string' ? data.instruction.trim() : ''
+          const source = [item.video_prompt || item.description, instruction].filter(Boolean).join('\n\n')
+          const prompt = '将以下分镜优化为视频提示词，保留原对白和人物。只输出可直接生成的镜头提示词。\n' + source
+          return [item.id, appendProductionRules(prompt, rulesFor('storyboard', source, item))]
+        })
+        return job(id, 'SEGMENT_AI_WRITE', async () => {
+          const proposals = []
+          for (const [segmentId, request] of requests) {
+            const prompt = await ai.text(request)
+            proposals.push({ segment_id: segmentId, video_prompt: prompt, description: prompt })
+          }
+          return { proposals }
+        })
+      }
       if(suffix==='segment-scenes'&&method==='PUT'){for(const segmentId of data.segmentIds||[])domain.saveSegment(segmentId,{sceneVersionId:data.sceneVersionId||null});return domain.episode(id)}
       if(suffix==='workbench'){
         if(parts.length===5){const current=store.get('workbench-'+id)||{id:'workbench-'+id,episode_id:id,revision:0,data:{}};if(method==='PUT'){if(Number(data.revision)!==current.revision)throw failure('编辑版本已变化，请重新打开项目',409);return store.put('workbench',{...current,revision:current.revision+1,data:data.data},id)}return current}
@@ -634,7 +672,16 @@ async function startServer({directory,staticDirectory,vault,port=0,ffmpeg}) {
         return store.put('media', { ...clip, duration_seconds: duration, source_video_id: sourceVideo?.id,
           source_asset_id: sourceAsset?.id, label: '视频参考' })
       }
-      if(['regenerate','regenerate-chain'].includes(suffix))return job(segment.episode_id,'STORYBOARD_FIRST_FRAME',async()=>{const media=await ai.image(segment.video_prompt||segment.description);domain.saveSegment(id,{frameUrl:media.url});return {url:media.url}})
+      if (['regenerate','regenerate-chain'].includes(suffix)) {
+        const prompt = segment.video_prompt || segment.description
+        const rules = rulesFor('storyboard', prompt, segment)
+        return job(segment.episode_id, 'STORYBOARD_FIRST_FRAME', async () => {
+          const opening = rules.length ? '生成分镜的起始画面，取制作规则中适用于这一帧的画面要求。\n' + (prompt || '') : prompt
+          const media = await ai.image(appendProductionRules(opening, rules))
+          domain.saveSegment(id, { frameUrl: media.url })
+          return { url: media.url }
+        })
+      }
       if(suffix==='approve-frame')return domain.saveSegment(id,{status:'APPROVED'})
       if(suffix==='reference-videos')return {items:store.list('video').filter(item=>item.status==='SUCCEEDED'&&item.output_url&&
         (!url.searchParams.get('project_id')||item.project_id===url.searchParams.get('project_id'))&&

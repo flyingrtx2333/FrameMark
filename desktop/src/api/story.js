@@ -369,6 +369,10 @@ export const authApi = {
 }
 
 export const storyApi = {
+  productionRules: () => request('/api/local/production-rules'),
+  saveProductionRules: (payload) => request('/api/local/production-rules', {
+    method: 'PUT', body: JSON.stringify(payload),
+  }),
   workbenchVoices: () => request('/api/story/workbench/voices'),
   workbenchVoicePreview: (id, payload) => request(`/api/story/episodes/${id}/workbench/voices/preview`, { method: 'POST', body: JSON.stringify(payload) }),
   workbenchVoiceUpload: (id, file) => { const body = new FormData(); body.append('file', file); return request(`/api/story/episodes/${id}/workbench/voices/upload`, { method: 'POST', body }) },
