@@ -3,6 +3,7 @@ import StoryCloseIcon from './StoryCloseIcon.vue'
 import { formatBillingAmount } from '@/utils/billingUnits.js'
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
+import { openAiSettings } from '@/composables/aiSettings.js'
 
 import { saveStoryCreatorProfile, storyApi, storyCreatorProfile } from '@/api/story.js'
 
@@ -46,6 +47,12 @@ async function openProfile(query = {}) {
   closeMenu()
   emit('navigate')
   await router.push({ name: 'profile', query })
+}
+
+function openAccountAiSettings() {
+  closeMenu()
+  identityButton.value?.focus()
+  openAiSettings()
 }
 
 function logout() {
@@ -123,7 +130,7 @@ watch(() => route.fullPath, closeMenu)
         </header>
         <nav class="library-account-menu__links" aria-label="本机功能">
           <button type="button" role="menuitem" @click="openProfile()">本机总览</button>
-          <button type="button" role="menuitem" @click="openProfile({ section: 'ai' })">AI 接口</button>
+          <button type="button" role="menuitem" @click="openAccountAiSettings">AI 接口</button>
           <button type="button" role="menuitem" @click="openProfile({ section: 'storage' })">本地数据</button>
           <button type="button" role="menuitem" @click="openProfile({ section: 'settings' })">个人设置</button>
         </nav>

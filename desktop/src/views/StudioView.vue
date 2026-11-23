@@ -16,6 +16,7 @@ import WorkbenchVoice from '@/components/WorkbenchVoice.vue'
 import WorkbenchFilmEditor from '@/components/WorkbenchFilmEditor.vue'
 import StoryboardPreview from '@/components/StoryboardPreview.vue'
 import { useWorkbench } from '@/composables/useWorkbench.js'
+import { aiSettingsRevision, openAiSettings } from '@/composables/aiSettings.js'
 import { usesArkCharacterAssets, characterImageReferenceCount } from '@/utils/videoCharacterReferences.js'
 import { formatBillingAmount } from '@/utils/billingUnits.js'
 import { copyPlainText } from '@/utils/clipboard.js'
@@ -615,6 +616,29 @@ function syncProjectUpdate(event) {
   if (!updated || String(updated.id) !== String(project.value?.id || '')) return
   episode.value = { ...episode.value, project: { ...project.value, ...updated } }
 }
+
+watch(aiSettingsRevision, async (revision) => {
+  const [video, image] = await Promise.all([
+    storyApi.videoOptions().catch(() => videoOptions.value),
+    storyApi.imageOptions().catch(() => imageOptions.value),
+  ])
+  if (revision !== aiSettingsRevision.value) return
+
+  const options = withCompshareH3VideoOption(video)
+  videoOptions.value = options
+  imageOptions.value = image
+  for (const [id, settings] of Object.entries(segmentSettings.value)) {
+    if (options.models.some(model => model.model_name === settings.modelName)) continue
+    settings.modelName = options.models.find(model => model.model_name === project.value.default_video_model_name)?.model_name
+      || options.default_model || options.models[0]?.model_name || ''
+    onModelChange(id)
+  }
+  for (const settings of Object.values(frameSettings.value)) {
+    if (!image.models.some(model => model.model_name === settings.modelName)) {
+      settings.modelName = image.default_model || image.models[0]?.model_name || ''
+    }
+  }
+})
 
 onMounted(() => {
   window.addEventListener('story:profile-updated', syncCreatorProfile)
@@ -4391,7 +4415,7 @@ onBeforeUnmount(() => document.removeEventListener('pointerdown', closeWorkbench
     <header class="workbench-topbar">
       <div class="workbench-project"><button type="button" aria-label="返回我的项目" @click="router.push({ name: 'projects' })"><WorkbenchIcon name="back" /></button><strong>{{ project.title || '短剧项目' }}</strong><span v-if="activeStep === 'script'" class="workbench-all-episodes">全部剧集</span><StorySelect v-else :model-value="episode?.id || ''" :options="(project.episodes?.length ? project.episodes : [episode]).filter(Boolean).map(item => ({ value: item.id, label: item.title || `第 ${item.episode_no} 集` }))" aria-label="切换剧集" @update:model-value="router.push({ name: 'studio', params: { episodeId: $event }, query: { step: activeStep } })" /></div>
       <nav class="workbench-steps" aria-label="制作步骤"><button v-for="step in workbenchSteps" :key="step.key" :class="{ active: activeStep === step.key }" :aria-current="activeStep === step.key ? 'step' : undefined" type="button" @click="openWorkbenchStep(step.key)"><svg viewBox="0 0 24 24" aria-hidden="true"><path :d="step.icon" /></svg>{{ step.label }}</button></nav>
-      <div class="workbench-account"><button class="workbench-balance" type="button" @click="router.push('/profile')">本机工作区</button><button class="workbench-recharge" type="button" @click="router.push({name:'profile',query:{section:'ai'}})">AI 接口</button><ThemeToggle /><CreatorAccount compact :tenant-name="creatorProfile.tenant_name" @logout="logout" /></div>
+      <div class="workbench-account"><button class="workbench-balance" type="button" @click="router.push('/profile')">本机工作区</button><button class="workbench-recharge" type="button" @click="openAiSettings">AI 接口</button><ThemeToggle /><CreatorAccount compact :tenant-name="creatorProfile.tenant_name" @logout="logout" /></div>
     </header>
 
     <StoryLoading v-if="loading" compact class="studio-loading-character" message="正在加载制作数据" />
@@ -4455,7 +4479,7 @@ onBeforeUnmount(() => document.removeEventListener('pointerdown', closeWorkbench
           </header>
 
           <div v-if="!segments.length" class="empty-stage"><h2>请先完成剧本拆分</h2><button type="button" @click="openWorkbenchStep('script')">返回剧本输入</button></div>
-          <div v-else-if="!videoOptions.models?.length" class="shot-model-notice" role="status"><span>尚未配置视频模型</span><RouterLink :to="{ name: 'profile', query: { section: 'ai' } }">配置 AI 接口</RouterLink></div>
+          <div v-else-if="!videoOptions.models?.length" class="shot-model-notice" role="status"><span>尚未配置视频模型</span><button type="button" class="ai-settings-link" @click="openAiSettings">配置 AI 接口</button></div>
           <div v-if="!episode.generation_gate?.ready" class="shot-gate"><strong>生成帧前还需完成</strong><span v-for="reason in episode.generation_gate?.reasons" :key="reason">{{ reason }}</span></div>
 
           <section v-if="segments.length" class="workbench-shot-stage"><aside v-if="currentShot" class="workbench-shot-assets"><h2>镜头号 {{ wb.shotLabel(currentShot) }}</h2><section><header><h3>出镜角色</h3><button type="button" aria-label="添加出镜角色" @click="openSegmentCharacterPicker(currentShot)"><WorkbenchIcon name="plus" /></button></header><article v-for="character in currentShot.characters || []" :key="character.id" class="wb-shot-character"><img v-if="character.face_url" :src="character.face_url" alt="" /><b v-else>{{ (character.extracted_name || '角').slice(0,1) }}</b><button class="wb-shot-character-name" type="button" :title="character.extracted_name" @click="openSegmentCharacterPicker(currentShot)"><span>{{ character.extracted_name }}</span><WorkbenchIcon name="chevron" /></button><button class="wb-shot-character-remove" type="button" :aria-label="`移除${character.extracted_name}`" @click="removePromptCharacterReference(currentShot, character)"><WorkbenchIcon name="trash" /></button><button class="wb-shot-character-voice" type="button" @click="wb.openVoice(character)"><WorkbenchIcon name="play" /><span>{{ wb.data.voices?.[character.id]?.name || '选择音色' }}</span></button><button v-if="wb.data.voices?.[character.id]?.url" class="wb-shot-character-audio" type="button" @click="useWorkbenchVoice(currentShot,character)">{{ wb.data.shotAssets?.[currentShot.id]?.voiceIds?.includes(character.id) ? '已引用音频' : '引用音频' }}</button></article><button v-if="!currentShot.characters?.length" type="button" @click="openSegmentCharacterPicker(currentShot)">选择角色</button></section><section :class="{ 'is-empty-binding': !currentShot.scene?.reference_url }"><header><h3>分镜场景</h3><button type="button" aria-label="选择分镜场景" @click="openSegmentScenePicker(currentShot)"><WorkbenchIcon name="plus" /></button></header><template v-if="currentShot.scene?.reference_url"><button class="workbench-scene-image" type="button" @click="openSegmentScenePicker(currentShot)"><img :src="currentShot.scene.reference_url" alt="" /></button><strong>{{ currentShot.location }}</strong><button type="button" @click="openSegmentScenePicker(currentShot)">更换场景</button></template></section><section><header><h3>分镜道具</h3><button type="button" aria-label="添加分镜道具" @click="wb.toggleMenu('props')"><WorkbenchIcon name="plus" /></button></header><div v-if="wb.menu === 'props'" class="wb-prop-picker"><button v-for="item in wb.props" :key="item.id" :class="{ active: wb.propRefs(currentShot).some(value => value.id === item.id) }" type="button" @click="wb.toggleProp(currentShot,item)">{{ item.name }}</button><button type="button" @click="wb.openAsset('prop')">＋ 新建道具</button></div><article v-for="item in wb.propRefs(currentShot)" :key="item.id"><img v-if="item.url" :src="item.url" alt="" /><span>{{ item.name }}</span><button type="button" :aria-label="`移除${item.name}`" @click="wb.toggleProp(currentShot,item)"><StoryCloseIcon /></button></article></section><section class="wb-other-references"><header><h3>其他关联</h3></header><div><button type="button" @click="addPromptReferenceImage(currentShot)"><WorkbenchIcon name="plus" /><span>上传</span></button><button type="button" @click="openFrameConfirmation(currentShot)"><WorkbenchIcon name="plus" /><span>创作</span></button></div></section><section class="wb-shot-previz-card"><header><nav aria-label="分镜图片类型"><button v-for="item in [{key:'storyboard',label:'故事板'},{key:'frame',label:'分镜图'}]" :key="item.key" type="button" :class="{active:shotImageTab===item.key}" :aria-label="item.label" :aria-pressed="shotImageTab===item.key" @click="shotImageTab=item.key">{{ item.label }}</button></nav><div class="wb-menu-wrap" data-wb-menu><button type="button" aria-label="更多分镜图片" :aria-expanded="wb.menu==='shot-images'" @click="wb.toggleMenu('shot-images')">···</button><div v-if="wb.menu==='shot-images'" class="wb-menu" role="menu"><button type="button" role="menuitem" @click="shotImageTab='position'; wb.menu=''">站位图</button></div></div></header><div class="wb-shot-previz"><button class="wb-shot-previz-preview" type="button" :aria-label="`查看${shotImageTabLabel}`" :disabled="!shotImageUrl" @click="imagePreview={src:shotImageUrl,title:shotImageTabLabel}"><img v-if="shotImageUrl" :src="shotImageUrl" :alt="shotImageTabLabel" /></button><div class="wb-shot-previz-actions"><button type="button" :aria-label="`生成${shotImageTabLabel}`" @click="createWorkbenchShotImage"><WorkbenchIcon name="image" /></button><button type="button" :aria-label="`上传${shotImageTabLabel}`" @click="chooseWorkbenchShotImage(currentShot,shotImageTab)"><WorkbenchIcon name="upload" /></button></div></div><span v-if="shotImageTab==='position'" class="wb-shot-previz-caption">站位图</span></section><details class="workbench-ai-settings"><summary>AI 编剧要求</summary><div v-if="segments.length" class="ai-write-bar">

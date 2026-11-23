@@ -13,6 +13,7 @@ import AutodlVideoInputs from '@/components/AutodlVideoInputs.vue'
 import QuickConversationVideo from '@/components/QuickConversationVideo.vue'
 import QuickVideoProgress from '@/components/QuickVideoProgress.vue'
 import ComicCreationPanel from '@/components/ComicCreationPanel.vue'
+import { aiSettingsRevision } from '@/composables/aiSettings.js'
 import { detectTargetDuration } from '@/utils/creation.js'
 import {
   orderQuickConversationVideos,
@@ -244,6 +245,11 @@ const generatedVideos = computed(() => projects.value.reduce((sum, item) => sum 
 
 let quickModeLoaded = false
 let quickPollTimer = null
+
+watch(aiSettingsRevision, () => {
+  quickModeLoaded = false
+  if (homeMode.value === 'quick') void loadQuickMode()
+})
 
 watch(detectedCreativeDuration, (duration) => {
   if (duration) creativeDuration.value = duration
@@ -602,17 +608,21 @@ function onQuickConversationScroll() {
 
 async function loadQuickMode(force = false) {
   if (!isAuthenticated.value || quickOptionsLoading.value || (quickModeLoaded && !force)) return
+  const revision = aiSettingsRevision.value
   quickOptionsLoading.value = true
   quickError.value = ''
   try {
     const optionsPayload = await storyApi.videoOptions()
-    applyQuickOptions(optionsPayload)
-    quickModeLoaded = true
+    if (revision === aiSettingsRevision.value) {
+      applyQuickOptions(optionsPayload)
+      quickModeLoaded = true
+    }
   } catch (requestError) {
     quickError.value = requestError.message
   } finally {
     quickOptionsLoading.value = false
   }
+  if (revision !== aiSettingsRevision.value && homeMode.value === 'quick') return loadQuickMode(force)
   void loadLatestQuickVideo(force)
 }
 

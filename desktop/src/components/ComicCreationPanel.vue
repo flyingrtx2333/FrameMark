@@ -3,6 +3,7 @@ import { ref } from 'vue'
 import { storyApi } from '@/api/story.js'
 import StorySelect from '@/components/StorySelect.vue'
 import WorkbenchIcon from '@/components/WorkbenchIcon.vue'
+import { openAiSettings } from '@/composables/aiSettings.js'
 import { comicPageToShots } from '@/utils/comicPanels.js'
 
 const emit = defineEmits(['busy', 'created'])
@@ -110,7 +111,7 @@ async function create() {
       <StorySelect v-model="aspectRatio" aria-label="漫剧画幅" :disabled="busy" :options="[{value:'9:16',label:'9:16'},{value:'16:9',label:'16:9'},{value:'1:1',label:'1:1'}]" />
       <button class="comic-creation-submit" type="submit" :disabled="busy || !files.length">一键生成漫剧</button>
     </div>
-    <p v-if="error" class="quick-message error" role="alert">{{ error }}&nbsp;<RouterLink v-if="needsConfiguration" :to="{name:'profile',query:{section:'ai'}}">配置 AI 接口</RouterLink></p>
+    <p v-if="error" class="quick-message error" role="alert">{{ error }}&nbsp;<button v-if="needsConfiguration" type="button" class="ai-settings-link" @click="openAiSettings">配置 AI 接口</button></p>
     <p v-else-if="message" class="quick-message" role="status">{{ message }}</p>
   </form>
 </template>

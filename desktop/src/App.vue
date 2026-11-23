@@ -1,8 +1,21 @@
 <script setup>
-import { onBeforeUnmount, onMounted } from 'vue'
-import { RouterView, useRouter } from 'vue-router'
+import { computed, onBeforeUnmount, onMounted } from 'vue'
+import { RouterView, useRoute, useRouter } from 'vue-router'
+import AiSettingsDialog from '@/components/AiSettingsDialog.vue'
+import { aiSettingsOpen } from '@/composables/aiSettings.js'
 
+const route = useRoute()
 const router = useRouter()
+const legacyAiSettings = computed(() => route.name === 'profile' && route.query.section === 'ai')
+
+function closeAiSettings() {
+  aiSettingsOpen.value = false
+  if (legacyAiSettings.value) {
+    const query = { ...route.query }
+    delete query.section
+    router.replace({ query })
+  }
+}
 
 function handleUnauthorized() {
   const redirect = router.currentRoute.value.fullPath
@@ -15,4 +28,5 @@ onBeforeUnmount(() => window.removeEventListener('story:unauthorized', handleUna
 
 <template>
   <RouterView />
+  <AiSettingsDialog v-if="aiSettingsOpen || legacyAiSettings" @close="closeAiSettings" />
 </template>

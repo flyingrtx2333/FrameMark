@@ -8,6 +8,7 @@ import { hasStorySession, storyApi, storyCreatorProfile } from '@/api/story.js'
 import BrandMark from '@/components/BrandMark.vue'
 import CreatorAccount from '@/components/CreatorAccount.vue'
 import ThemeToggle from '@/components/ThemeToggle.vue'
+import { openAiSettings } from '@/composables/aiSettings.js'
 import { useProjectNavigation } from '@/composables/useProjectNavigation.js'
 
 const props = defineProps({
@@ -337,7 +338,7 @@ watch(() => props.minimal, (value) => {
     </nav>
     <div class="story-platform-account">
       <span v-if="signedIn" class="story-platform-balance">本机工作区</span>
-      <RouterLink v-if="signedIn" class="story-platform-recharge" to="/profile?section=ai">AI 接口</RouterLink>
+      <button v-if="signedIn" type="button" class="story-platform-recharge" @click="openAiSettings">AI 接口</button>
       <ThemeToggle />
   <button v-if="showRail && drawerMode" class="story-app-mobile-toggle" type="button" :aria-label="railCollapsed ? '展开导航' : '收起导航'" @click="toggleRail">
     <svg viewBox="0 0 24 24" aria-hidden="true"><path :d="drawerMode && !railCollapsed ? 'M6 6l12 12M18 6 6 18' : 'M4 7h16M4 12h16M4 17h16'" /></svg>

@@ -369,6 +369,9 @@ export const authApi = {
 }
 
 export const storyApi = {
+  aiSettings: () => request('/api/local/settings'),
+  saveAiSettings: (payload) => request('/api/local/settings', { method: 'PUT', body: JSON.stringify(payload) }),
+  testTextConnection: () => request('/api/local/test', { method: 'POST', body: '{}' }),
   productionRules: () => request('/api/local/production-rules'),
   saveProductionRules: (payload) => request('/api/local/production-rules', {
     method: 'PUT', body: JSON.stringify(payload),

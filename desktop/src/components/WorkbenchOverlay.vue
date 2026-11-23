@@ -6,7 +6,11 @@ const emit = defineEmits(['close'])
 const root = ref(null)
 const previousFocus = document.activeElement
 function keydown(event) {
-  if (event.key === 'Escape' && !props.busy) { event.stopPropagation(); emit('close') }
+  if (event.key === 'Escape') {
+    event.stopPropagation()
+    if (!props.busy) emit('close')
+    return
+  }
   if (event.key !== 'Tab') return
   const elements = [...root.value.querySelectorAll('button:not(:disabled),a[href],input:not(:disabled),textarea:not(:disabled),select:not(:disabled),[contenteditable="true"],[tabindex="0"]')].filter(element => element.getClientRects().length)
   if (!elements.length) { event.preventDefault(); root.value.focus(); return }
