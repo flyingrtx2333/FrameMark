@@ -17,8 +17,6 @@ const router = createRouter({
     },
     { path: '/', name: 'home', component: () => import('@/views/QuickHomeView.vue') },
     { path: '/quick-generate', redirect: to => ({ name: 'home', query: { ...to.query, mode: 'quick' } }) },
-    { path: '/templates', name: 'video-templates', component: () => import('@/views/VideoTemplatesView.vue') },
-    { path: '/admin/video-templates', name: 'admin-video-templates', component: () => import('@/views/VideoTemplatesView.vue'), meta: { requiresAuth: true, templateAdmin: true } },
     { path: '/history', name: 'generation-history', component: () => import('@/views/GenerationHistoryView.vue'), meta: { requiresAuth: true } },
     { path: '/learn/camera', name: 'camera-learning', component: () => import('@/views/CameraLearningView.vue') },
     { path: '/production-rules', name: 'production-rules', component: () => import('@/views/ProductionRulesView.vue'), meta: { requiresAuth: true } },

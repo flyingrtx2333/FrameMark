@@ -43,7 +43,6 @@ const {
 const links = [
   { name: 'home', to: '/', label: '主页', path: 'M4 11l8-7 8 7v9h-6v-6h-4v6H4v-9Z' },
   { name: 'quick-generate', to: '/?mode=quick', label: '快速生成', path: 'm13 2-9 12h7l-1 8 10-13h-7Z' },
-  { name: 'video-templates', to: '/templates', label: '拍同款', path: 'M4 4h16v16H4zM10 8l6 4-6 4z' },
   { name: 'generation-history', to: '/history', label: '生成历史', path: 'M4 5h16M4 12h16M4 19h10M7 3v4m10-4v4' },
   { name: 'camera-learning', to: '/learn/camera', label: '运镜学习', path: 'M3 5h12v14H3zM15 9l6-4v14l-6-4' },
   { name: 'production-rules', to: '/production-rules', label: '制作规则库', path: 'M5 3h14v18H5zM8 7h8m-8 5h8m-8 5h5' },
@@ -330,7 +329,6 @@ watch(() => props.minimal, (value) => {
     <nav aria-label="主导航">
       <RouterLink to="/" :class="{active:route.name==='home' && route.query.mode!=='quick'}">开始创作</RouterLink>
       <RouterLink to="/?mode=quick" :class="{active:route.name==='home' && route.query.mode==='quick'}">快速生成</RouterLink>
-      <RouterLink to="/templates" :class="{active:route.name==='video-templates'}">拍同款</RouterLink>
       <RouterLink to="/projects" :class="{active:route.name==='projects'||route.name==='project-detail'}">我的项目</RouterLink>
       <RouterLink to="/characters" :class="{active:['characters','scenes','styles','music'].includes(route.name)}">资产库</RouterLink>
       <RouterLink to="/history" :class="{active:route.name==='generation-history'}">生成记录</RouterLink>

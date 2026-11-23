@@ -404,21 +404,6 @@ export const storyApi = {
   applyWorkbenchMedia: (episodeId, mediaId) => request(`/api/story/episodes/${episodeId}/workbench/media/${mediaId}/apply`, {method:'POST'}),
   cancelVideo: (projectId, segmentId, videoId) => request(`/api/story/projects/${projectId}/segments/${segmentId}/videos/${videoId}/cancel`, { method: 'POST', body: JSON.stringify({ reason: '用户取消视频生成' }) }),
   assets: (params = {}) => request(`/api/story/assets?${new URLSearchParams(params)}`),
-  videoTemplates: (params = {}) => request(`/api/story/video-templates?${new URLSearchParams(params)}`),
-  videoTemplate: (id) => request(`/api/story/video-templates/${encodeURIComponent(id)}`),
-  adminVideoTemplates: () => request('/api/story/admin/video-templates'),
-  saveVideoTemplate: (id, payload) => request(`/api/story/admin/video-templates${id ? `/${encodeURIComponent(id)}` : ''}`, {
-    method: id ? 'PUT' : 'POST', body: JSON.stringify(payload),
-  }),
-  publishVideoTemplate: (id, payload) => request(`/api/story/admin/video-templates/${encodeURIComponent(id)}/status`, {
-    method: 'PATCH', body: JSON.stringify(payload),
-  }),
-  estimateVideoTemplate: (id, payload) => request(`/api/story/video-templates/${encodeURIComponent(id)}/estimate`, {
-    method: 'POST', body: JSON.stringify(payload),
-  }),
-  generateVideoTemplate: (id, payload) => request(`/api/story/video-templates/${encodeURIComponent(id)}/generate`, {
-    method: 'POST', body: JSON.stringify(payload),
-  }),
   profile: () => request('/api/story/profile'),
   updateProfile: (payload) => request('/api/story/profile', {
     method: 'PATCH', body: JSON.stringify(payload),

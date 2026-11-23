@@ -1858,7 +1858,6 @@ function logout() {
           </div>
           <nav class="creation-home-tools" aria-label="创作工具">
             <button type="button" @click="selectCreationEntry('quick'); quickInput?.focus()"><div><h2>快速生成</h2><span>图片、文字、视频参考</span></div><div class="creation-tool-preview" aria-hidden="true"><img src="/story-showcase-rain.webp" alt="" /><WorkbenchIcon name="sparkles" /><img src="/story-showcase-future.webp" alt="" /></div></button>
-            <RouterLink to="/templates"><div><h2>拍同款</h2><span>选择模板开始创作</span></div><div class="creation-tool-preview" aria-hidden="true"><img src="/story-showcase-metro.webp" alt="" /><WorkbenchIcon name="play" /><img src="/story-showcase-rain.webp" alt="" /></div></RouterLink>
             <RouterLink to="/characters"><div><h2>资产库</h2><span>角色、场景、画面风格</span></div><div class="creation-tool-preview" aria-hidden="true"><img src="/style-presets/chinese-period.webp" alt="" /><WorkbenchIcon name="image" /><img src="/style-presets/urban-realism.webp" alt="" /></div></RouterLink>
           </nav>
         <div v-if="homeMode === 'professional' && creationEntry === 'idea'" class="story-home-inspirations">
