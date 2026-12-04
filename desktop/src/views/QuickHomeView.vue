@@ -7,6 +7,7 @@ import { useRoute, useRouter } from 'vue-router'
 import { authApi, clearStorySession, hasStorySession, storyApi, storySession } from '@/api/story.js'
 import AuthOverlay from '@/components/AuthOverlay.vue'
 import ProjectIdeaComposer from '@/components/ProjectIdeaComposer.vue'
+import CreativeGenerationPreview from '@/components/CreativeGenerationPreview.vue'
 import StoryAppChrome from '@/components/StoryAppChrome.vue'
 import StorySelect from '@/components/StorySelect.vue'
 import AutodlVideoInputs from '@/components/AutodlVideoInputs.vue'
@@ -15,6 +16,7 @@ import QuickVideoProgress from '@/components/QuickVideoProgress.vue'
 import ComicCreationPanel from '@/components/ComicCreationPanel.vue'
 import { aiSettingsRevision } from '@/composables/aiSettings.js'
 import { detectTargetDuration } from '@/utils/creation.js'
+import { localVideoThumbnailUrl } from '@/utils/videoThumbnail.js'
 import {
   orderQuickConversationVideos,
   quickConversationRequestAssets,
@@ -73,6 +75,7 @@ const quickDragging = ref(false)
 const quickUploading = ref(false)
 const creationProgress = ref('')
 const creationProgressValue = ref(0)
+const creationPreview = ref(null)
 const savingProject = ref(false)
 const updatingProjectStatus = ref(false)
 const deletingProject = ref(false)
@@ -263,8 +266,12 @@ watch(
   { immediate: true },
 )
 function projectCoverImage(project) {
-  const url = String(project?.cover_url || '')
-  return url && !failedProjectMedia.value.has(url) ? url : ''
+  const explicit = project?.cover_url
+  if (explicit && !failedProjectMedia.value.has(explicit)) return explicit
+  if (projectCoverVideo(project)) return ''
+  const auto = project?.auto_cover
+  const urls = [localVideoThumbnailUrl(auto?.video), auto?.video?.first_frame_url, auto?.frame_url]
+  return urls.find(url => url && !failedProjectMedia.value.has(url)) || ''
 }
 
 function projectCoverVideo(project) {
@@ -284,6 +291,32 @@ onMounted(async () => {
   homeEntryReady.value = true
   await handleHomeEntry()
 })
+
+watch(
+  () => isProjectLibrary.value && isAuthenticated.value && projects.value.some(project => project.auto_cover?.pending),
+  (pending, _, onCleanup) => {
+    if (!pending) return
+    let stopped = false
+    let timer
+    async function refresh() {
+      try {
+        if (loading.value || projectLoading.value) return
+        const search = keyword.value.trim()
+        const updated = await storyApi.projects(search)
+        if (!stopped && !projectLoading.value && keyword.value.trim() === search) projects.value = updated
+      } catch {
+        // A transient refresh failure can be retried while a cover is pending.
+      } finally {
+        if (!stopped) timer = window.setTimeout(refresh, 3500)
+      }
+    }
+    timer = window.setTimeout(refresh, 3500)
+    onCleanup(() => {
+      stopped = true
+      window.clearTimeout(timer)
+    })
+  },
+)
 
 async function loadStylePresets() {
   try {
@@ -937,7 +970,8 @@ function usableCharacterVersion(character) {
 }
 
 function usableSceneVersion(scene) {
-  return (scene?.versions || []).find((version) => version.status === 'LOCKED' && version.reference_url) || null
+  return (scene?.versions || []).filter(version=>version.status==='LOCKED' && version.reference_url)
+    .sort((a,b)=>b.version_no-a.version_no)[0] || null
 }
 
 function resourceImage(item) {
@@ -1099,7 +1133,7 @@ function buildCreativeBrief(idea, characterContexts, sceneContexts) {
   return `${idea}\n\n连续创作约束：\n${context.join('\n')}\n沿用角色不得改名或改变身份；剧情需要新人物或新场景时才新增。`.slice(0, 20000)
 }
 
-async function prepareCreativeCharacterVersions(shouldStoreInArk) {
+async function prepareCreativeCharacterVersions(shouldStoreInArk, projectId) {
   const prepared = []
   for (let index = 0; index < creativeCharacters.value.length; index += 1) {
     const item = creativeCharacters.value[index]
@@ -1119,7 +1153,7 @@ async function prepareCreativeCharacterVersions(shouldStoreInArk) {
       roleType: item.version.role_type || 'MAJOR',
       identityPrompt: `${item.version.identity_prompt || item.character.description}。保持同一人物的脸型、五官、年龄、发型与身份特征，只调整本版造型：${item.outfit}`.slice(0, 3000),
     })
-    await waitForAgentJob(await storyApi.generateCharacterView(version.id, 'face'), {
+    await waitForAgentJob(await storyApi.generateCharacterView(version.id, 'turnaround', projectId), {
       start,
       end: end - 1,
       fallback: `正在生成 ${item.character.name} 的换装角色图`,
@@ -1167,11 +1201,13 @@ function setCreationProgress(progress, message) {
   if (message) creationProgress.value = message
 }
 
-async function waitForAgentJob(job, { start = 0, end = 100, fallback = '正在执行创作工具' } = {}) {
+async function waitForAgentJob(job, { start = 0, end = 100, fallback = '正在执行创作工具', onUpdate } = {}) {
   let current = job
   while (true) {
     const taskProgress = Math.max(0, Math.min(100, Number(current.progress) || 0))
-    setCreationProgress(start + ((end - start) * taskProgress / 100), current.message || fallback)
+    const genericMessage = !current.message || ['等待处理','正在处理','处理完成'].includes(current.message)
+    setCreationProgress(start + ((end - start) * taskProgress / 100), genericMessage ? fallback : current.message)
+    onUpdate?.(current)
     if (!['PENDING', 'RUNNING'].includes(current.status)) break
     await wait(1200)
     current = await storyApi.job(current.id)
@@ -1185,15 +1221,19 @@ async function createProjectCharacters(episode, shouldStoreInArk) {
   const issues = []
   for (let index = 0; index < casts.length; index += 1) {
     const cast = casts[index]
+    const preview = creationPreview.value.characters.find(item => item.id === cast.id)
     const start = 42 + (index / Math.max(1, casts.length)) * 22
     const end = 42 + ((index + 1) / Math.max(1, casts.length)) * 22
     try {
+      preview.state = 'running'
       setCreationProgress(start, `角色工具 ${index + 1}/${casts.length} · 正在创建 ${cast.extracted_name}`)
       const completed = await waitForAgentJob(
         await storyApi.generateCastCharacter(episode.id, cast.id),
         { start, end: end - 2, fallback: `正在创建角色 ${cast.extracted_name}` },
       )
       const versionId = completed.result_json?.character_version_id
+      preview.imageUrl = completed.result_json?.face_url || ''
+      preview.state = preview.imageUrl ? 'ready' : 'pending'
       if (shouldStoreInArk && versionId) {
         try {
           setCreationProgress(end - 2, `角色工具 ${index + 1}/${casts.length} · 正在入库私域素材`)
@@ -1208,6 +1248,7 @@ async function createProjectCharacters(episode, shouldStoreInArk) {
         setCreationProgress(end, `角色工具 ${index + 1}/${casts.length} · 已创建角色`)
       }
     } catch (requestError) {
+      preview.state = 'failed'
       issues.push(`${cast.extracted_name}：${requestError.message}`)
     }
   }
@@ -1230,6 +1271,7 @@ function projectScenePlans(episode) {
     return {
       sceneKey,
       segments,
+      timeOfDay: plan.time_of_day || first.time_of_day || '',
       name: String(plan.name || first.location || `场景 ${index + 1}`).slice(0, 120),
       description: String(plan.description || `${first.location || ''} ${first.time_of_day || ''}`).trim().slice(0, 1000),
       prompt: [
@@ -1254,41 +1296,44 @@ function preferredSceneForPlan(plan, preferredScenes) {
   }) || null
 }
 
-async function createProjectScenes(episode, aspectRatio, preferredScenes = []) {
-  const plans = projectScenePlans(episode)
+async function createProjectScenes(plans, aspectRatio, preferredScenes, projectId) {
   const issues = []
   for (let index = 0; index < plans.length; index += 1) {
     const plan = plans[index]
+    const preview = creationPreview.value.scenes[index]
     const start = 66 + (index / Math.max(1, plans.length)) * 29
     const end = 66 + ((index + 1) / Math.max(1, plans.length)) * 29
     try {
+      preview.state = 'running'
       const preferred = preferredSceneForPlan(plan, preferredScenes)
-      if (preferred?.version?.id) {
-        setCreationProgress(start, `场景工具 ${index + 1}/${plans.length} · 正在沿用 ${preferred.scene.name}`)
-        for (const segment of plan.segments) await storyApi.bindSegmentScene(segment.id, preferred.version.id)
-        setCreationProgress(end, `场景工具 ${index + 1}/${plans.length} · 已沿用场景`)
-        continue
-      }
       setCreationProgress(start, `场景工具 ${index + 1}/${plans.length} · 正在创建 ${plan.name}`)
-      const scene = await storyApi.createLibraryScene({
+      const draft = {
         name: plan.name,
         description: plan.description,
         prompt: plan.prompt,
-        referenceUrl: null,
         aspectRatio,
+        timeOfDay:plan.timeOfDay,
         source: 'AI_GENERATED',
-      })
-      const version = scene.versions?.[0]
+      }
+      const version = preferred?.version?.id
+        ? await storyApi.createSceneVersion(preferred.scene.id,draft)
+        : (await storyApi.createLibraryScene(draft)).versions?.[0]
       if (!version?.id) throw new Error('场景版本创建失败')
-      await waitForAgentJob(
-        await storyApi.generateScene(version.id),
+      const completed = await waitForAgentJob(
+        await storyApi.generateScene(version.id, {
+          projectId,referenceVersionId:preferred?.version?.id,reuseReference:true,
+          sceneContext:plan.segments[0]?.description?.slice(0,1600),
+        }),
         { start: start + 1, end: end - 3, fallback: `正在生成场景 ${plan.name}` },
       )
       await storyApi.lockScene(version.id)
       setCreationProgress(end - 2, `场景工具 ${index + 1}/${plans.length} · 正在绑定分镜`)
       for (const segment of plan.segments) await storyApi.bindSegmentScene(segment.id, version.id)
+      preview.imageUrl = completed.result_json?.reference_url || ''
+      preview.state = preview.imageUrl ? 'ready' : 'pending'
       setCreationProgress(end, `场景工具 ${index + 1}/${plans.length} · 已完成`)
     } catch (requestError) {
+      preview.state = 'failed'
       issues.push(`${plan.name}：${requestError.message}`)
     }
   }
@@ -1305,6 +1350,7 @@ async function createProjectFromIdea() {
   const targetDuration = creativeTargetDuration.value
   const shouldStoreInArk = storeCharactersInArk.value
   creatingFromIdea.value = true
+  creationPreview.value = { section:'script', script:'', shots:[], characters:[], scenes:[] }
   error.value = ''
   creationProgressValue.value = 4
   creationProgress.value = '正在分析创意与时长'
@@ -1336,23 +1382,37 @@ async function createProjectFromIdea() {
         )
       }
     }
-    const preparedCharacters = await prepareCreativeCharacterVersions(shouldStoreInArk)
+    const preparedCharacters = await prepareCreativeCharacterVersions(shouldStoreInArk, created.project.id)
     const preferredSceneMap = new Map()
     ;[...sourceProjectScenes(), ...creativeScenes.value].forEach((item) => preferredSceneMap.set(item.version.id, item))
     const preferredScenes = [...preferredSceneMap.values()]
     const creativeBrief = buildCreativeBrief(idea, preparedCharacters, preferredScenes)
-    setCreationProgress(18, '正在准备剧本分镜任务')
+    setCreationProgress(18, '正在生成剧本与分镜')
     const job = await storyApi.generateScript(created.id, {
       brief: creativeBrief,
       targetDurationSeconds: targetDuration,
       segmentDurationSeconds: creativeSegmentDuration.value,
       characterVersionIds: preparedCharacters.map((item) => item.characterVersionId),
     })
-    await waitForAgentJob(job, { start: 18, end: 40, fallback: '正在生成剧本与分镜' })
+    await waitForAgentJob(job, {
+      start: 18, end: 40, fallback: '正在生成剧本与分镜',
+      onUpdate: (task) => {
+        if (task.result_json?.content) creationPreview.value.script = task.result_json.content
+      },
+    })
     setCreationProgress(41, '正在读取剧本工具输出')
     const episode = await storyApi.episode(created.id)
+    const scenes = projectScenePlans(episode)
+    creationPreview.value.script = episode.script
+    creationPreview.value.shots = episode.segments || []
+    creationPreview.value.characters = (episode.cast || []).filter(item => item.role_type !== 'EXTRA').map(item => ({
+      id:item.id, name:item.extracted_name, imageUrl:item.face_url || '', state:item.face_url ? 'ready' : 'pending',
+    }))
+    creationPreview.value.scenes = scenes.map(plan => ({id:plan.sceneKey, name:plan.name, imageUrl:'', state:'pending'}))
+    creationPreview.value.section = creationPreview.value.characters.length ? 'characters' : 'shots'
     const characterIssues = await createProjectCharacters(episode, shouldStoreInArk)
-    const sceneIssues = await createProjectScenes(episode, creativeAspectRatio.value, preferredScenes)
+    if (scenes.length) creationPreview.value.section = 'scenes'
+    const sceneIssues = await createProjectScenes(scenes, creativeAspectRatio.value, preferredScenes, episode.project.id)
     const agentIssues = [...characterIssues, ...sceneIssues]
     setCreationProgress(98, '正在整理项目素材')
     clearCreativeAttachments()
@@ -1373,6 +1433,7 @@ async function createProjectFromIdea() {
     }
   } finally {
     creatingFromIdea.value = false
+    creationPreview.value = null
     creationProgress.value = ''
     creationProgressValue.value = 0
   }
@@ -1626,7 +1687,7 @@ function logout() {
     <section class="story-home-main">
       <section v-if="!isProjectLibrary" class="story-home-hero">
           <div class="creation-film-background" aria-hidden="true"><div v-for="row in 3" :key="row"><img v-for="(preset,index) in ['cinematic-realism','suspense-noir','anime-cinematic','chinese-period','stylized-3d','urban-realism']" :key="index" :src="`/style-presets/${preset}.webp`" alt="" /></div></div>
-          <div class="creation-slate">
+          <div class="creation-slate" :class="{ 'is-generating': creationPreview }">
             <svg class="creation-slate-clapper" viewBox="0 0 672 36" preserveAspectRatio="none" aria-hidden="true">
               <defs><pattern id="creation-slate-stripes" width="96" height="36" patternUnits="userSpaceOnUse"><path d="M-24 0H24L60 36H12ZM72 0H120L156 36H108Z" fill="currentColor" /></pattern></defs>
               <rect x=".5" y=".5" width="671" height="35" rx="5" fill="var(--color-surface)" />
@@ -1676,6 +1737,9 @@ function logout() {
               @resource:remove="removeCreativeResource"
               @submit="startHomeCreation"
             >
+              <template v-if="creationPreview" #generation-preview>
+                <CreativeGenerationPreview :preview="creationPreview" />
+              </template>
               <template v-if="creationEntry === 'script'" #input-before>
                 <div class="creation-script-upload">
                   <input ref="scriptUpload" type="file" accept=".txt,.md,text/plain,text/markdown" @change="readScriptFiles($event.target.files); $event.target.value=''" />
@@ -1903,7 +1967,7 @@ function logout() {
             @click="isAuthenticated ? openProject(project) : useShowcase(project)"
           >
             <div class="story-home-project-card__media">
-              <img v-if="!isAuthenticated || projectCoverImage(project)" :src="isAuthenticated ? projectCoverImage(project) : project.image" :alt="`${project.title}封面`" loading="lazy" @error="isAuthenticated && markProjectMediaFailed(project.cover_url)" />
+              <img v-if="!isAuthenticated || projectCoverImage(project)" :src="isAuthenticated ? projectCoverImage(project) : project.image" :alt="`${project.title}封面`" loading="lazy" @error="isAuthenticated && markProjectMediaFailed($event.currentTarget.getAttribute('src'))" />
               <video v-else-if="projectCoverVideo(project)" :src="projectCoverVideo(project)" muted playsinline preload="metadata" @error="markProjectMediaFailed(project.cover_video_url)"></video>
               <div v-else class="story-home-project-card__fallback"><span>{{ String(index + 1).padStart(2, '0') }}</span></div>
               <i>{{ project.title }}</i>

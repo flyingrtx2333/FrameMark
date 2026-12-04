@@ -371,7 +371,9 @@ export const authApi = {
 export const storyApi = {
   aiSettings: () => request('/api/local/settings'),
   saveAiSettings: (payload) => request('/api/local/settings', { method: 'PUT', body: JSON.stringify(payload) }),
-  testTextConnection: () => request('/api/local/test', { method: 'POST', body: '{}' }),
+  listAiModels: (connection) => request('/api/local/models', { method: 'POST', body: JSON.stringify(connection) }),
+  readAiKey: (kind) => request('/api/local/settings/key', { method: 'POST', body: JSON.stringify({kind}) }),
+  testTextConnection: (connection = {}) => request('/api/local/test', { method: 'POST', body: JSON.stringify(connection) }),
   productionRules: () => request('/api/local/production-rules'),
   saveProductionRules: (payload) => request('/api/local/production-rules', {
     method: 'PUT', body: JSON.stringify(payload),
@@ -444,6 +446,10 @@ export const storyApi = {
     request(`/api/story/episodes/${episodeId}/scripts/analyze`, { method: 'POST', body: JSON.stringify(payload) }),
   generateScript: (episodeId, payload) =>
     request(`/api/story/episodes/${episodeId}/scripts/generate`, { method: 'POST', body: JSON.stringify(payload) }),
+  generateStoryboard: (episodeId, payload) =>
+    request(`/api/story/episodes/${episodeId}/scripts/storyboard`, { method: 'POST', body: JSON.stringify(payload) }),
+  reviewScriptCast: (episodeId, payload) =>
+    request(`/api/story/episodes/${episodeId}/scripts/cast`, { method: 'POST', body: JSON.stringify(payload) }),
   characters: ({ latestOnly = false } = {}) => request(`/api/story/characters?${new URLSearchParams({ latest_only: latestOnly })}`),
   createCharacter: (payload) => request('/api/story/characters', { method: 'POST', body: JSON.stringify(payload) }),
   updateCharacter: (characterId, payload) =>
@@ -457,9 +463,9 @@ export const storyApi = {
     request(`/api/story/characters/${characterId}/versions`, { method: 'POST', body: JSON.stringify(payload) }),
   updateCharacterVersion: (versionId, payload) =>
     request(`/api/story/character-versions/${versionId}`, { method: 'PATCH', body: JSON.stringify(payload) }),
-  generateCharacterView: (versionId, view) =>
+  generateCharacterView: (versionId, view, projectId) =>
     request(`/api/story/character-versions/${versionId}/generate`, {
-      method: 'POST', body: JSON.stringify({ view }),
+      method: 'POST', body: JSON.stringify({ view, projectId }),
     }),
   lockCharacterVersion: (versionId, { createVirtualAsset = true } = {}) =>
     request(`/api/story/character-versions/${versionId}/lock?${new URLSearchParams({
@@ -491,8 +497,8 @@ export const storyApi = {
     request(`/api/story/projects/${projectId}/cast/${castId}`, {
       method: 'PUT', body: JSON.stringify({ characterVersionId }),
     }),
-  generateCastCharacter: (episodeId, castId) =>
-    request(`/api/story/episodes/${episodeId}/cast/${castId}/generate-character`, { method: 'POST' }),
+  generateCastCharacter: (episodeId, castId, lookId) =>
+    request(`/api/story/episodes/${episodeId}/cast/${castId}/generate-character`, { method: 'POST', ...(lookId ? {body:JSON.stringify({lookId})} : {}) }),
   createStyle: (projectId, payload) =>
     request(`/api/story/projects/${projectId}/styles`, { method: 'POST', body: JSON.stringify(payload) }),
   updateStyle: (styleId, payload) =>
@@ -509,7 +515,7 @@ export const storyApi = {
   updateSceneVersion: (versionId, payload) =>
     request(`/api/story/scene-versions/${versionId}`, { method: 'PATCH', body: JSON.stringify(payload) }),
   deleteSceneVersion: (versionId) => request(`/api/story/scene-versions/${versionId}`, { method: 'DELETE' }),
-  generateScene: (versionId) => request(`/api/story/scene-versions/${versionId}/generate`, { method: 'POST' }),
+  generateScene: (versionId, options = {}) => request(`/api/story/scene-versions/${versionId}/generate`, { method: 'POST', body: JSON.stringify(options) }),
   lockScene: (versionId) => request(`/api/story/scene-versions/${versionId}/lock`, { method: 'POST' }),
   uploadMedia: (file, assetType, projectId = '') => {
     const form = new FormData()
@@ -579,6 +585,10 @@ export const storyApi = {
   }),
   generateVideo: (segmentId, payload) =>
     request(`/api/story/segments/${segmentId}/videos`, { method: 'POST', body: JSON.stringify(payload) }),
+  previewLocalVideoPrompt: (segmentId, payload) =>
+    request(`/api/story/segments/${segmentId}/video-prompt-preview`, { method: 'POST', body: JSON.stringify(payload) }),
+  optimizeLocalVideoPrompt: (segmentId, payload) =>
+    request(`/api/story/segments/${segmentId}/video-prompt-optimize`, { method: 'POST', body: JSON.stringify(payload) }),
   generateCompshareH3Video: (payload) => createCompshareH3Video(payload),
   syncCompshareH3SegmentVideo: (segmentId, task) => syncCompshareH3SegmentVideo(segmentId, task),
   selectContinuityFrame: (segmentId, payload) =>

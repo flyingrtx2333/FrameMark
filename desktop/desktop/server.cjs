@@ -2,24 +2,37 @@ const http = require('node:http')
 const fs = require('node:fs')
 const fsp = require('node:fs/promises')
 const path = require('node:path')
-const { randomBytes, randomUUID, timingSafeEqual } = require('node:crypto')
+const { createHash, randomBytes, randomUUID, timingSafeEqual } = require('node:crypto')
 const { Store } = require('./store.cjs')
 const { Domain, snake, requireText } = require('./domain.cjs')
 const { libraryId, readProductionRules, normalizeProductionRules, applicableRules, appendProductionRules } = require('./production-rules.cjs')
 const { aiClient } = require('./ai.cjs')
 const { inspectBatch, referenceChoices, comicImages } = require('./comic.cjs')
 const { createLocalH3, localConfig, validateConfig, isLocal, model: h3Model, modelName: h3ModelName } = require('./local-h3.cjs')
+const { validateH3Input, comicH3Prompt, h3RewriteRequest, h3RewriteResult, referenceFields, textFields } = require('./h3-prompt.cjs')
+const { creativeScriptRequest, castExtractionRequest, parseCreativeScript } = require('./creative-script.cjs')
+const { storyboardRequest, parseStoryboard } = require('./storyboard.cjs')
+const { renderScene } = require('./scene-images.cjs')
 const presets = require('./style-presets.json')
 
 const types = {'.html':'text/html; charset=utf-8','.js':'text/javascript; charset=utf-8','.css':'text/css; charset=utf-8','.json':'application/json','.svg':'image/svg+xml','.webp':'image/webp','.png':'image/png','.jpg':'image/jpeg','.jpeg':'image/jpeg','.gif':'image/gif','.mp4':'video/mp4','.webm':'video/webm','.mp3':'audio/mpeg','.wav':'audio/wav','.woff2':'font/woff2','.srt':'text/plain; charset=utf-8'}
 const failure = (message,status=400) => Object.assign(new Error(message),{status})
 const equal = (a,b) => {const left=Buffer.from(a||''),right=Buffer.from(b||'');return left.length===right.length&&timingSafeEqual(left,right)}
+const sameProvider = (left,right) => URL.canParse(left) && URL.canParse(right) && new URL(left).origin === new URL(right).origin
 
-async function startServer({directory,staticDirectory,vault,port=0,ffmpeg}) {
+async function startServer({directory,staticDirectory,vault,port=0,ffmpeg,fetchPublic}) {
   const store = new Store(directory), domain = new Domain(store),secret=randomBytes(32).toString('hex')
   let origin, memoryCredentials={},closing=false
   vault ||= {load:async()=>memoryCredentials,save:async value=>{memoryCredentials=value}}
   const settings = () => store.get('desktop-settings') || {}
+  async function textConnection(data) {
+    const saved = settings()
+    const baseUrl = String(data.baseUrl ?? saved.baseUrl ?? '').trim()
+    if (!baseUrl) throw failure('请填写接口地址', 422)
+    const apiKey = String(data.apiKey || '').trim()
+      || (sameProvider(baseUrl, saved.baseUrl) ? (await vault.load()).apiKey : '')
+    return { baseUrl, apiKey, textModel:String(data.textModel ?? saved.textModel ?? '').trim() }
+  }
   const rulesFor = (stage, prompt, segment) => applicableRules(readProductionRules(store).rules, stage, prompt, segment)
   const h3 = createLocalH3()
   const pendingThumbnails = new Map()
@@ -47,7 +60,7 @@ async function startServer({directory,staticDirectory,vault,port=0,ffmpeg}) {
     setImmediate(async () => {
       try {
         if (!update({ status: 'RUNNING', message: '正在处理' })) return
-        const result = await action(initial)
+        const result = await action(initial,update)
         update({ status: 'DONE', progress: 100, message: '处理完成', result_json: result })
       } catch (error) {
         update({ status: 'FAILED', error_message: error.message, message: error.message })
@@ -74,6 +87,109 @@ async function startServer({directory,staticDirectory,vault,port=0,ffmpeg}) {
     if(!data.file)throw failure('请选择素材',422)
     const media=await saveMedia(data.bytes,data.extension,types[data.extension]||'application/octet-stream')
     return {...media,name:data.file.name,filename:data.file.name,asset_id:media.id}
+  }
+  function projectVisualStyle(projectId) {
+    if (!projectId) return ''
+    const style = domain.project(projectId).styles[0]
+    return [style?.style_name,style?.prompt?.trim() || style?.style_description?.trim()].filter(Boolean).join('。')
+  }
+  async function produceSceneImage({projectId,name,description,instruction,aspectRatio,timeOfDay,referenceVersionId,referenceMediaId,reuse}, update) {
+    const style = projectId ? projectVisualStyle(projectId) : ''
+    const normalize = value => String(value || '').normalize('NFKC').replace(/[\s·/]+/g,'').toLowerCase()
+    const localReference = projectId && !referenceVersionId && !referenceMediaId
+      ? store.list('segment').find(shot=>shot.project_id===projectId && shot.scene_version_id &&
+        normalize(shot.location)===normalize(name) && normalize(shot.time_of_day)===normalize(timeOfDay) &&
+        store.get(shot.scene_version_id)?.reference_url)
+      : null
+    const sourceVersion = referenceVersionId ? domain.require(referenceVersionId,'scene-version') : store.get(localReference?.scene_version_id)
+    const sourceMedia = referenceMediaId ? selectedCastImage({faceMediaId:referenceMediaId}) : null
+    const referenceUrl = sourceMedia?.url || sourceVersion?.reference_url
+    if (reuse && referenceUrl && style && sourceVersion?.image_style===style && sourceVersion.aspect_ratio===aspectRatio) {
+      return {url:referenceUrl,reference_url:referenceUrl,output_url:referenceUrl,image_style:style,scene_method:'REUSE',scene_source:sourceVersion.scene_source}
+    }
+    let reference
+    if (referenceUrl) {
+      const file = h3Asset(referenceUrl,'image')
+      const bytes = await file.read()
+      if (bytes.length > 10*1024*1024) throw failure('场景参考图不能超过 10MB',422)
+      reference = {bytes,mimeType:types[file.extension],filename:'scene'+file.extension}
+    }
+    const source = sourceVersion
+      ? {...sourceVersion.scene_source,reference_version_id:sourceVersion.id}
+      : sourceMedia?.scene_source
+    const result = await renderScene({ai,name,description,instruction,style,aspectRatio,reference,source,update,fetchPublic})
+    const fields = {image_style:style,scene_method:result.method,scene_source:result.source,provider_prompt:result.prompt}
+    store.put('media',{...result.media,...fields})
+    return {...result.media,...fields,reference_url:result.media.url,output_url:result.media.url}
+  }
+  function generateCharacterSheet(identity, style, reference) {
+    const prompt = [
+      '标准角色设定三视图，同一人物在一张横版设定图上分三列排列。左列正面，中列严格 90° 侧面，右列背面。三列均为全身正交平视，头脚完整入画。',
+      '统一人物五官、身高体型、发型、服装、鞋和配饰。自然直立，三列等比例，头顶和脚线对齐，视图之间留空。中性纯色背景，只呈现三个全身视图。仅保留衣服上明确指定的字样，无边框和标注。',
+      reference && '参考图只用于保持同一张脸、发型和体型。三个视角统一穿下面指定的同一套服装，重新绘制衣服及其标识。',
+      identity && `人物设定中的身份、外貌与服装：${identity}`,
+      style && `整体画风：${style}`,
+    ].filter(Boolean).join('\n')
+    return ai.image(prompt,{size:'1536x1024',reference})
+  }
+  function saveCastImage(cast, media, style, look) {
+    const current = store.get(cast.character_version_id)
+    const description = look?.description || cast.description || ''
+    const input = {description,identityPrompt:description||cast.extracted_name,faceUrl:media.url,imageStyle:style,...(look ? {name:look.name} : {})}
+    const version = current?.character_id
+      ? domain.version('character',current.character_id,input)
+      : domain.createLibrary('character',{name:cast.extracted_name,...input},true).versions[0]
+    store.put('character-version',{...version,status:'LOCKED'},version.character_id)
+    const binding = {character_version_id:version.id,face_media_id:media.id}
+    const saved = store.put('cast',{
+      ...cast,
+      ...(!look || cast.looks[0].id===look.id ? binding : {}),
+      ...(look ? {looks:cast.looks.map(item=>item.id===look.id ? {...item,...binding} : item)} : {}),
+    },cast.project_id)
+    return {cast:saved,version}
+  }
+  function selectedCastImage(data) {
+    if (!data.faceMediaId) return null
+    const media=domain.require(data.faceMediaId,'media')
+    if (!media.mime_type?.startsWith('image/')) throw failure('请选择角色图片',422)
+    return media
+  }
+  function bindWorkbenchImage(episodeId, segmentId, data) {
+    const shot = domain.require(segmentId, 'segment')
+    if (shot.episode_id !== episodeId) throw failure('镜头不属于当前剧集', 422)
+    const kind = data.kind || 'storyboard'
+    if (!['frame', 'storyboard', 'position'].includes(kind)) throw failure('不支持此图片类型', 422)
+    const media = kind === 'frame' && data.mediaId === null ? null : domain.require(data.mediaId, 'media')
+    if (media && !media.mime_type?.startsWith('image/')) throw failure('请选择图片', 422)
+    if (kind === 'frame') {
+      const previousUrl = shot.frame_url || ''
+      if (data.expectedUrl !== undefined && data.expectedUrl !== previousUrl) throw failure('分镜图已变化，请刷新后重试', 409)
+      const frameUrl = media?.url || ''
+      const videoSettings = { ...shot.video_settings, ...shot.video_settings_json }
+      const changes = {}
+      if (!frameUrl || typeof data.useCurrentFrame === 'boolean') changes.useCurrentFrame = Boolean(frameUrl && data.useCurrentFrame)
+      const firstKey = videoSettings.first_frame_key ?? videoSettings.firstFrameKey
+      const lastKey = videoSettings.last_frame_key ?? videoSettings.lastFrameKey
+      if (firstKey === 'current') {
+        changes.firstFrameUrl = frameUrl
+        if (!frameUrl) Object.assign(changes, {
+          firstFrameKey: '', lastFrameKey: '', lastFrameUrl: '', continuityMode: 'REFERENCE',
+        })
+      }
+      if (lastKey === 'current') {
+        changes.lastFrameUrl = frameUrl
+        if (!frameUrl) changes.lastFrameKey = ''
+      }
+      const providerMetadata = { ...shot.provider_metadata_json }
+      delete providerMetadata.seedance_input_trusted
+      return domain.saveSegment(segmentId, {
+        frameUrl, frameReviewStatus: 'PENDING', providerMetadataJson: providerMetadata,
+        videoSettingsJson: { ...videoSettings, ...changes, ...snake(changes) },
+      })
+    }
+    const wb = store.get('workbench-' + episodeId) || { id: 'workbench-' + episodeId, revision: 0, data: {} }
+    const images = { ...wb.data.images, [kind + ':' + segmentId]: { ...data, url: media.url } }
+    return store.put('workbench', { ...wb, revision: wb.revision + 1, data: { ...wb.data, images } }, episodeId)
   }
   function videoModels() {
     const config = settings()
@@ -133,7 +249,7 @@ async function startServer({directory,staticDirectory,vault,port=0,ffmpeg}) {
     const video = generateLocalVideo(shot, {
       useCharacterReferences: withCast, useCurrentFrame: true,
       aspectRatio: project.aspect_ratio, durationSeconds: shot.duration_seconds,
-    }, false, shot.video_prompt, config)
+    }, false, shot.video_prompt, config, shot.comic_h3_action)
     domain.saveSegment(shot.id, { currentVideoId: video.id })
   }
 
@@ -148,7 +264,8 @@ async function startServer({directory,staticDirectory,vault,port=0,ffmpeg}) {
       if (!rawShots.length || rawShots.some(shot => !shot.comic_original_frame_url || store.list('video', shot.id).length)) {
         throw new Error('漫画分镜已变化，请重新导入漫画')
       }
-      const checkpoint = store.get(episode.id)?.comic_checkpoint || { panels: [], characters: [], summaries: [] }
+      const saved = store.get(episode.id)?.comic_checkpoint
+      const checkpoint = saved?.panels.every(panel => panel.h3Action) ? saved : { panels: [], characters: [], summaries: [] }
       if (checkpoint.panels.some((panel, index) => panel.id !== rawShots[index]?.id)) throw new Error('漫画分镜顺序已变化，请重新导入漫画')
       function update(message, progress) {
         if (closing || !store.get(episode.id)) throw new Error('漫画项目已关闭或删除')
@@ -243,7 +360,7 @@ async function startServer({directory,staticDirectory,vault,port=0,ffmpeg}) {
           script.push(scriptBlock)
           shots.push(store.put('segment', {
             ...shot, scene_key: `comic-scene-${scene}`, scene_order: scene, location, description: panel.action,
-            dialogue, video_prompt: prompt, duration_seconds: duration, frame_url: panel.cleanUrl,
+            dialogue, comic_h3_action: panel.h3Action, video_prompt: prompt, duration_seconds: duration, frame_url: panel.cleanUrl,
             comic_dialogue: panel.dialogue, comic_bubble_boxes: panel.bubbles,
             character_ids: panel.cast.slice(0, 8).map(id => cast.get(id).id),
             video_settings_json: { ...shot.video_settings_json, durationSeconds: duration, useCharacterReferences: true },
@@ -328,7 +445,7 @@ async function startServer({directory,staticDirectory,vault,port=0,ffmpeg}) {
           const shot = store.put('segment', {
             episode_id: episodeId, project_id: projectId, segment_index: ++segmentIndex,
             scene_key: `comic-page-${pageIndex + 1}`, scene_order: pageIndex + 1, location,
-            description, video_prompt: prompt, dialogue: '', duration_seconds: duration, status: 'APPROVED',
+            description, comic_h3_action: 'The figures in <Picture 1> carry their visible gesture through to its natural conclusion. Keep their eyelines and show the surroundings reacting to their movement.', video_prompt: prompt, dialogue: '', duration_seconds: duration, status: 'APPROVED',
             character_ids: [], frame_url: frame.url, comic_original_frame_url: frame.url, comic_source_asset_id: page.source.id,
             video_settings_json: { useCurrentFrame: true, resolution: '480p', durationSeconds: duration },
           }, episodeId)
@@ -352,6 +469,7 @@ async function startServer({directory,staticDirectory,vault,port=0,ffmpeg}) {
       const source = input.referenceVideoUrl ? h3Asset(input.referenceVideoUrl, 'video') : null
       const bytes = await h3.generate(video.local_h3_config, {
         id: video.id, prompt: video.provider_prompt ?? video.prompt, aspectRatio: input.aspectRatio, durationSeconds: input.durationSeconds,
+        useOriginalPrompt: input.useOriginalPrompt,
         seed: video.seed, images: input.referenceImageUrls.map(url => h3Asset(url, 'image')),
         video: source && { extension: '.mp4', read: () => require('./film.cjs').referenceVideo({
           filename: source.file, start: 0, duration: input.durationSeconds, directory, ffmpeg,
@@ -371,51 +489,139 @@ async function startServer({directory,staticDirectory,vault,port=0,ffmpeg}) {
       put({ status: 'FAILED', error_message: error.message, queue_position: null })
     })
   }
-  function generateLocalVideo(segment, data, quick, prompt, config) {
+  function localVideoInput(segment, data, config) {
     try { validateConfig(config) } catch (error) { throw failure(error.message, 422) }
     const durationSeconds = Number(data.durationSeconds || segment?.duration_seconds || 5)
     const aspectRatio = data.aspectRatio || (segment ? domain.project(segment.project_id).aspect_ratio : '16:9')
     if (!h3Model.duration_seconds.includes(durationSeconds) || !h3Model.aspect_ratios.includes(aspectRatio) ||
         (data.resolution && data.resolution !== '480p')) throw failure('请选择本地 H3 支持的 480p、画幅和时长', 422)
-    if (data.usePreviousTail || data.previousFrameAssetIds?.length || data.firstFrameInput || data.lastFrameInput) {
+    if (data.usePreviousTail || data.continuityMode === 'STRICT_FIRST_FRAME' || data.firstFrameInput || data.lastFrameInput) {
       throw failure('本地 H3 支持普通参考，请关闭首尾帧衔接', 422)
     }
     if (data.referenceAudioUrls?.length) throw failure('本地 H3 暂未接入音频参考', 422)
     const assets = (data.referenceAssetIds || []).map(id => domain.require(id, 'media'))
-    const imageUrls = [
-      ...(data.referenceImageUrls || []).map(item => typeof item === 'string' ? item : item.url),
-      ...assets.filter(asset => asset.mime_type.startsWith('image/')).map(asset => asset.url),
-    ]
+    const images = new Map()
+    function addImage(url, name, purpose, role = 'reference') {
+      if (url && !images.has(url)) images.set(url, {url, name, purpose, role})
+    }
+    for (const item of data.referenceImageUrls || []) addImage(typeof item === 'string' ? item : item.url, '参考图', '按分镜说明使用')
+    for (const asset of assets) if (asset.mime_type.startsWith('image/')) addImage(asset.url, '参考图', '按分镜说明使用')
+    for (const id of data.previousFrameAssetIds || []) {
+      const asset = domain.require(id, 'media')
+      if (!asset.mime_type.startsWith('image/')) throw failure('请选择视频画面的参考图', 422)
+      addImage(asset.url, '分镜参考画面', '环境与光线', 'location')
+    }
     const videoUrls = [
       ...assets.filter(asset => asset.mime_type.startsWith('video/')).map(asset => asset.url),
       ...(data.referenceQuickVideoIds || []).map(id => domain.require(id, 'video').output_url),
     ]
     if (segment) {
       const hydrated = domain.segment(segment)
-      if (segment.comic_source_asset_id && data.useCurrentFrame && segment.frame_url) imageUrls.push(segment.frame_url)
+      if (segment.comic_source_asset_id && data.useCurrentFrame) addImage(segment.frame_url, '漫画分镜图', '构图与站位', 'composition')
       if (data.useCharacterReferences) for (const cast of hydrated.characters) {
         const image = cast.full_body_url || cast.half_body_url || cast.face_url || cast.contact_sheet_url
-        if (image) imageUrls.push(image)
+        addImage(image, cast.extracted_name, '人物身份与服装', 'identity')
       }
-      if (data.useSceneReference && hydrated.scene?.reference_url) imageUrls.push(hydrated.scene.reference_url)
-      if (data.useCurrentFrame && segment.frame_url) imageUrls.push(segment.frame_url)
-      if (data.customReferenceAssetId) imageUrls.push(domain.require(data.customReferenceAssetId, 'media').url)
+      if (data.useSceneReference) addImage(hydrated.scene?.reference_url, hydrated.scene?.name || '场景图', '空间与场景', 'location')
+      if (data.useCurrentFrame) addImage(segment.frame_url, '当前分镜图', '构图与站位', 'composition')
+      if (data.customReferenceAssetId) addImage(domain.require(data.customReferenceAssetId, 'media').url, '自定义参考图', '按分镜说明使用')
       if (data.videoReferenceAssetId) videoUrls.push(domain.require(data.videoReferenceAssetId, 'media').url)
     }
-    const referenceImageUrls = [...new Set(imageUrls)]
+    const referenceImageUrls = [...images.keys()]
     if (referenceImageUrls.length > 9 || videoUrls.length > 1) throw failure('本地 H3 最多支持 9 张图和 1 段参考视频', 422)
     if (assets.some(asset => !/^(image|video)\//.test(asset.mime_type))) throw failure('本地 H3 支持图片与视频参考', 422)
     referenceImageUrls.forEach(url => h3Asset(url, 'image'))
     if (videoUrls.length) h3Asset(videoUrls[0], 'video')
+    const references = [...images.values()].map((image, index) => ({
+      label: `<Picture ${index+1}>`, kind: 'image', ...image,
+    }))
+    if (videoUrls.length) references.push({
+      label: '<Video 1>', kind: 'video', url: videoUrls[0], name: '参考视频', purpose: '动作与节奏', role:'motion',
+    })
+    const signature = createHash('sha256')
+      .update(JSON.stringify([durationSeconds, aspectRatio, referenceImageUrls, videoUrls]))
+      .digest('hex')
+    return {durationSeconds, aspectRatio, referenceImageUrls, videoUrls, references, signature}
+  }
+  async function prepareLocalVideoPrompt(segment, data, optimize = false) {
+    const config = localConfig(settings())
+    if (!isLocal(config) || data.modelName !== h3ModelName) throw failure('请选择本地 H3 视频模型', 422)
+    const source = requireText(data.prompt ?? segment.video_prompt, '视频提示词')
+    const {durationSeconds, aspectRatio, references, signature} = localVideoInput(segment, data, config)
+    const result = {references, signature}
+    if (optimize) {
+      if (!config.baseUrl || !config.textModel) throw failure('请在「AI 接口」配置文本模型', 422)
+      const needsKey = ['https://api.openai.com', 'https://api.deepseek.com'].some(url => sameProvider(config.baseUrl, url))
+      if (needsKey && !(await vault.load()).apiKey) throw failure('请在「AI 接口」保存 API Key', 422)
+    }
+    const readDialogue = text => String(text || '').split('\n').flatMap(line => {
+      const match = line.trim().match(/^([^：:]{1,32})[：:]\s*(.+)$/)
+      return match ? [{speaker:match[1],line:match[2].trim()}] : []
+    })
+    const originalDialogue = readDialogue(segment.dialogue)
+    const project = domain.project(segment.project_id)
+    const names = new Set([...project.cast.map(item => item.extracted_name), ...originalDialogue.map(item => item.speaker)])
+    const editedDialogue = readDialogue(source).filter(item => names.has(item.speaker))
+    const silent = /无对白|无台词|\bno (?:dialogue|speech)\b/i.test(source)
+    const dialogue = silent ? [] : (editedDialogue.length ? editedDialogue : originalDialogue)
+    const style = project.styles[0]
+    const aliases = new Map()
+    for (const reference of references) {
+      if (reference.role === 'identity' && !aliases.has(reference.name)) aliases.set(reference.name, `<Subject ${aliases.size+1}>`)
+    }
+    for (const name of names) {
+      if (name && !aliases.has(name) && (source.includes(name) || dialogue.some(item => item.speaker === name))) {
+        aliases.set(name, `Character ${aliases.size+1}`)
+      }
+    }
+    const aliasSource = [...aliases].sort(([left],[right])=>right.length-left.length)
+      .reduce((text,[name,alias])=>text.replaceAll(name,alias),source)
+    const rules = rulesFor('video',source,{...segment,dialogue:dialogue.map(item=>item.line).join('\n')}).map(item=>item.instruction)
+    if (typeof data.instruction === 'string' && data.instruction.trim()) rules.push(data.instruction.trim())
+    const shotCast = new Map(domain.segment(segment).characters.map(item=>[item.id,item]))
+    const context = {
+      source:aliasSource,
+      cast:project.cast.filter(item => aliases.has(item.extracted_name)).map(item => ({
+        subject:aliases.get(item.extracted_name), description:(shotCast.get(item.id) || item).description,
+      })),
+      dialogue:dialogue.map(item => ({
+        ...item, speaker:aliases.get(item.speaker) || item.speaker,
+        language:/[\p{Script=Hiragana}\p{Script=Katakana}]/u.test(item.line) ? 'Japanese' :
+          /\p{Script=Han}/u.test(item.line) ? 'Mandarin' : null,
+      })),
+      silent, durationSeconds, aspectRatio, lockedCamera:/运镜[：:]\s*固定|固定机位/.test(source),
+      references: references.map(({label,kind,name,role}) => ({label,kind,role,subject:aliases.get(name)})),
+      style: style && {name:style.style_name,description:style.prompt || style.style_description},
+      rules,
+    }
+    const rewriteRequest = h3RewriteRequest(context)
+    const inputSignature = createHash('sha256').update(JSON.stringify([source, signature, rewriteRequest])).digest('hex')
+    if (!optimize) {
+      const saved = segment.optimized_video_prompt
+      const optimized = saved?.input_signature === inputSignature && typeof saved.prompt === 'string'
+      return {...result, prompt:optimized ? saved.prompt : source, optimized}
+    }
+    const prompt = h3RewriteResult(await ai.text(rewriteRequest, true), context)
+    domain.saveSegment(segment.id, {optimizedVideoPrompt:{input_signature:inputSignature, prompt}})
+    return {...result, prompt, optimized:true}
+  }
+  function generateLocalVideo(segment, data, quick, prompt, config, comicAction) {
+    const {durationSeconds, aspectRatio, referenceImageUrls, videoUrls, signature} = localVideoInput(segment, data, config)
+    if (data.referenceSignature && data.referenceSignature!==signature) throw failure('视频参考素材已变更，请重新确认提示词',409)
     if (segment && store.list('video', segment.id).some(videoPending)) throw failure('该分镜已有进行中的任务', 409)
+    const useOriginalPrompt = Boolean(segment && !comicAction && data.useOriginalPrompt === true)
+    const providerPrompt = validateH3Input(comicAction ? comicH3Prompt(comicAction, referenceImageUrls.length) : prompt,
+      referenceImageUrls.length, Boolean(videoUrls.length), useOriginalPrompt)
     const local_h3_config = Object.fromEntries(Object.entries(config).filter(([key]) => key === 'videoBackend' || key.startsWith('h3')))
     const video = store.put('video', {
       segment_id: segment?.id || null, episode_id: segment?.episode_id || null, project_id: segment?.project_id || null,
       status: 'QUEUED', phase: 'waiting', version_no: quick ? 1 : store.list('video', segment.id).length + 1,
-      prompt, provider_prompt: appendProductionRules(prompt, rulesFor('video', prompt, segment)),
+      prompt, provider_prompt: providerPrompt,
       model_name: h3ModelName, duration_seconds: durationSeconds, aspect_ratio: aspectRatio, resolution: '480p',
       generate_audio: true, output_url: '', billing_mode: 'LOCAL_H3', seed: Math.floor(Math.random() * 2 ** 32),
       request_json: { aspectRatio, durationSeconds, referenceImageUrls, referenceVideoUrl: videoUrls[0],
+        useOriginalPrompt,
+        previousFrameAssetIds: data.previousFrameAssetIds || [],
         useCurrentFrame: Boolean(data.useCurrentFrame), useCharacterReferences: Boolean(data.useCharacterReferences) },
       local_h3_config,
     }, segment?.id || 'quick')
@@ -486,10 +692,19 @@ async function startServer({directory,staticDirectory,vault,port=0,ffmpeg}) {
         try { validateConfig(next) } catch (error) { throw failure(error.message, 422) }
         const keys=await vault.load()
         for(const field of ['apiKey','videoApiKey'])if(data[field])keys[field]=String(data[field]).trim()
-        if(data.apiKey||data.videoApiKey)await vault.save(keys)
+        const clearTextKey = keys.apiKey && !data.apiKey && !sameProvider(next.baseUrl,settings().baseUrl)
+        if(clearTextKey)delete keys.apiKey
+        if(data.apiKey||data.videoApiKey||clearTextKey)await vault.save(keys)
         store.put('settings',{id:'desktop-settings',...next})
         return {saved:true}
       }
+    }
+    if(p==='/api/local/settings/key'&&method==='POST'){
+      if(!['text','video'].includes(data.kind))throw failure('无效的密钥类型',422)
+      const keys=await vault.load()
+      const key=data.kind==='text'?keys.apiKey:keys.videoApiKey
+      if(!key)throw failure('还没有保存 API Key',404)
+      return {key}
     }
     if(p==='/api/local/h3-machines'&&method==='GET')return {items:await h3.machineStatus(localConfig(settings()))}
     if (p === '/api/local/h3-machines/start' && method === 'POST') {
@@ -523,7 +738,8 @@ async function startServer({directory,staticDirectory,vault,port=0,ffmpeg}) {
       store.transaction(()=>{for(const row of backup.documents)store.put(row.kind,row.body,row.parent||null)})
       return {restored:true,documents:backup.documents.length}
     }
-    if(p==='/api/local/test'&&method==='POST'){await ai.text('只回复 OK');return {ok:true}}
+    if(p==='/api/local/models'&&method==='POST')return {models:await ai.models(await textConnection(data))}
+    if(p==='/api/local/test'&&method==='POST'){await ai.testText(await textConnection(data));return {ok:true}}
     if(p==='/api/story/compshare-h3/provider')return {configured:false,enabled:false}
     if(p==='/api/story/ai-credentials')return {configured:Boolean(settings().videoModel),enabled:true,credential_mode:'BYOK',validation_status:settings().videoModel?'CONFIGURED':'UNCONFIGURED'}
     if(p==='/api/story/wallet')return getProfile().wallet
@@ -546,16 +762,31 @@ async function startServer({directory,staticDirectory,vault,port=0,ffmpeg}) {
       if(suffix==='style'&&method==='PUT'){if(data.styleVersionId)domain.require(data.styleVersionId,'style-version');return store.put('project',{...project,active_style_version_id:data.styleVersionId||null})}
       if(suffix==='cast'){
         const castId=parts[5]
-        if(!castId){if(method==='GET')return domain.project(id).cast;const name=data.name||data.extractedName||'新角色',existing=store.list('cast',id).find(item=>item.extracted_name===name);return store.put('cast',{...existing,...snake(data),project_id:id,extracted_name:name,role_type:data.roleType||existing?.role_type||'MAJOR'},id)}
+        if(!castId){
+          if(method==='GET')return domain.project(id).cast
+          const name=data.name||data.extractedName||data.castName||'新角色'
+          const existing=store.list('cast',id).find(item=>item.extracted_name===name)
+          const media=selectedCastImage(data)
+          return store.transaction(()=>{
+            const cast=store.put('cast',{...existing,...snake(data),project_id:id,extracted_name:name,role_type:data.roleType||existing?.role_type||'MAJOR'},id)
+            return media ? saveCastImage(cast,media,projectVisualStyle(id)).cast : cast
+          })
+        }
         const cast=domain.require(castId,'cast')
+        if(cast.project_id!==id)throw failure('角色不属于此项目',422)
         if(method==='DELETE'){store.delete(castId);return {deleted:true}}
         if(parts[6]==='name')return store.put('cast',{...cast,extracted_name:requireText(data.name,'角色名称',120),description:data.description||cast.description},id)
+        const media=selectedCastImage(data)
+        if(media)return store.transaction(()=>saveCastImage({...cast,...snake(data)},media,projectVisualStyle(id)).cast)
         return store.put('cast',{...cast,...snake(data)},id)
       }
     }
     if(p==='/api/story/characters'||p==='/api/story/scene-library'||p==='/api/story/style-library'){
       const kind=parts[2]==='characters'?'character':parts[2]==='scene-library'?'scene':'style'
-      if(method==='POST')return domain.createLibrary(kind,data)
+      if(method==='POST') {
+        const media = kind==='scene' && data.referenceMediaId ? selectedCastImage({faceMediaId:data.referenceMediaId}) : null
+        return domain.createLibrary(kind,media ? {...data,referenceUrl:media.url,imageStyle:media.image_style,sceneMethod:media.scene_method,sceneSource:media.scene_source} : data)
+      }
       return domain.library(kind)
     }
     if(['characters','scene-library','style-library'].includes(parts[2])&&parts[3]){
@@ -569,7 +800,30 @@ async function startServer({directory,staticDirectory,vault,port=0,ffmpeg}) {
       if(method==='PATCH'&&parts.length===4){if(version.status==='LOCKED')throw failure('此版本已锁定，请创建新版本再修改',409);return updateEntity(kind+'-version',id,data,parent)}
       if(method==='DELETE'&&parts.length===4){store.delete(id);return {deleted:true}}
       if(parts[4]==='lock'){if(kind!=='style'&&!version.reference_url&&!version.face_url)throw failure('请先上传或生成素材图片',422);return store.put(kind+'-version',{...version,status:'LOCKED'},parent)}
-      if(parts[4]==='generate')return job(null,kind.toUpperCase()+'_IMAGE',async()=>{const media=await ai.image(version.identity_prompt||version.prompt||version.description||store.get(parent).description);return store.put(kind+'-version',{...version,[kind==='character'?'face_url':'reference_url']:media.url},parent)})
+      if(parts[4]==='generate'&&method==='POST')return job(null,kind.toUpperCase()+'_IMAGE',async(_initial,update)=>{
+        const asset = store.get(parent)
+        const prompt = version.identity_prompt || version.prompt || version.description || asset.description || asset.name
+        if (kind === 'character') {
+          const style = data.projectId ? projectVisualStyle(data.projectId) : version.image_style
+          const media = await generateCharacterSheet(prompt,style)
+          return store.put('character-version',{...version,face_url:media.url,image_style:style},parent)
+        }
+        if (kind === 'scene') {
+          const result = await produceSceneImage({
+            projectId:data.projectId,name:version.name||asset.name,description:version.description||asset.description,
+            instruction:[prompt,data.sceneContext].filter(Boolean).join('\n').slice(0,7000),
+            aspectRatio:version.aspect_ratio || asset.aspect_ratio || '16:9',timeOfDay:version.time_of_day,
+            referenceVersionId:data.referenceVersionId || (version.status==='LOCKED' && version.reference_url ? version.id : null),
+            referenceMediaId:data.referenceMediaId,reuse:data.reuseReference===true,
+          },update)
+          const latest = store.get(id)
+          if (closing || latest?.updated_at!==version.updated_at) throw failure('场景版本已变化，请重试',409)
+          const {reference_url,output_url,image_style,scene_method,scene_source,provider_prompt} = result
+          return store.put('scene-version',{...latest,reference_url,output_url,image_style,scene_method,scene_source,provider_prompt},parent)
+        }
+        const media = await ai.image(prompt)
+        return store.put(kind+'-version',{...version,reference_url:media.url},parent)
+      })
       if(parts[4]==='ark-asset'&&method==='PUT')return store.put(kind+'-version',{...version,ark_asset_id:requireText(data.assetId||data.arkAssetId,'方舟素材编号',200)},parent)
       if(parts[4]==='ark-asset'&&method==='DELETE')return store.put(kind+'-version',{...version,ark_asset_id:null},parent)
     }
@@ -580,16 +834,108 @@ async function startServer({directory,staticDirectory,vault,port=0,ffmpeg}) {
       if(!suffix)return domain.episode(id)
       if(suffix==='comic-analysis'&&method==='POST')return startComicAnalysis(episode)
       if(suffix==='script'&&method==='PUT')return domain.saveScript(id,data)
-      if(suffix==='scripts'&&parts[5]==='analyze')return domain.analyze(id,data)
-      if(suffix==='scripts'&&parts[5]==='generate')return job(id,'SCRIPT_GENERATE',async()=>{const content=await ai.text('请根据以下要求编写中文短剧剧本，以空行分隔场次与段落，场次标题用「场次1：地点 时间」，人物对白用「人物名：对白」。只输出剧本：\n'+(data.brief||data.idea||data.instruction||data.content||domain.project(episode.project_id).summary));domain.saveScript(id,{content});domain.analyze(id,{content,segmentDurationSeconds:data.segmentDurationSeconds});return {content}})
+      if(suffix==='scripts'&&['analyze','generate','storyboard','cast'].includes(parts[5])&&method==='POST') {
+        if (store.list('job',id).some(task=>['SCRIPT_GENERATE','STORYBOARD_GENERATE','CAST_ANALYSIS'].includes(task.job_type)&&['PENDING','RUNNING'].includes(task.status))) {
+          throw failure('本集已有创作任务正在进行',409)
+        }
+        const analyzing = parts[5] === 'analyze'
+        if (analyzing && !(data.storyboard === true && settings().textModel && settings().baseUrl)) return domain.analyze(id,data)
+        const project = domain.require(episode.project_id,'project')
+        const adjustment = typeof data.adjustment === 'string' ? data.adjustment.trim().slice(0,4000) : ''
+        const cast = store.list('cast',episode.project_id).map(({extracted_name,aliases,description,looks})=>({
+          name:extracted_name,aliases,description,looks:looks?.map(({name,description})=>({name,description})),
+        }))
+        const idea = project.idea || project.summary || ''
+        const revisingCast = parts[5] === 'cast'
+        const storyboardOnly = parts[5] === 'storyboard'
+        const preferredSeconds = Math.min(15,Math.max(4,Number(data.segmentDurationSeconds)||project.segment_duration_seconds||8))
+        const targetSeconds = Math.round(Math.min(600,Math.max(4,Number(data.targetDurationSeconds)||project.target_duration_seconds||60)))
+        const shotCount = Math.min(Math.floor(targetSeconds/4),Math.max(Math.ceil(targetSeconds/15),Math.round(Number(data.segmentCount)||targetSeconds/preferredSeconds)))
+        const before = store.list('segment',id)
+        const shotVersion = () => JSON.stringify(store.list('segment',id).map(item=>[item.id,item.updated_at]))
+        const previousVersion = shotVersion()
+        const storyboardType = storyboardOnly ? 'STORYBOARD_GENERATE' : 'SCRIPT_GENERATE'
+        return job(id,revisingCast?'CAST_ANALYSIS':storyboardType,async initial=>{
+          let script = episode.script
+          let characters
+          if (revisingCast || analyzing) {
+            if (analyzing) script = requireText(data.content||script,'剧本')
+            const shots = revisingCast ? before.map(shot=>({number:shot.segment_index,description:shot.description})) : []
+            const request = castExtractionRequest({idea,script:requireText(script,'剧本'),adjustment,cast,shots})
+            characters = parseCreativeScript(await ai.text(request,true)).characters
+          } else if (storyboardOnly) {
+            requireText(script,'剧本')
+          } else {
+            const request = creativeScriptRequest({
+              idea:requireText(data.brief||data.idea||data.instruction||data.content||idea,'创作想法'),
+              currentScript:adjustment ? script : '',adjustment,targetSeconds,cast,
+            })
+            const generated = parseCreativeScript(await ai.text(request,true),true)
+            script = generated.script
+            characters = generated.characters
+          }
+          const ensureCurrent = () => {
+            if (closing || store.get(id)?.updated_at !== episode.updated_at || (!revisingCast && shotVersion() !== previousVersion)) {
+              throw failure('剧本或分镜已变化，请基于当前版本重试',409)
+            }
+          }
+          ensureCurrent()
+          if (revisingCast) return domain.applyCastReview(id,characters,adjustment)
+          store.put('job',{
+            ...store.get(initial.id),progress:storyboardOnly?25:55,message:'正在逐镜编写分镜提示词',
+            ...(storyboardType === 'SCRIPT_GENERATE' ? {result_json:{content:script}} : {}),
+          },id)
+          const scenes = [...new Map(before.map(shot=>[shot.scene_key,{location:shot.location,timeOfDay:shot.time_of_day}])).values()]
+          const plan = {script,cast:characters || cast,scenes,style:projectVisualStyle(episode.project_id),
+            directorStyle:typeof data.directorStyle === 'string' ? data.directorStyle.slice(0,120) : '',targetSeconds,shotCount,preferredSeconds,adaptive:data.adaptive === true}
+          const request = appendProductionRules(storyboardRequest(plan), rulesFor('storyboard',script))
+          let shots
+          const content = await ai.text(request,true)
+          try {
+            shots = parseStoryboard(content,plan)
+          } catch (error) {
+            ensureCurrent()
+            shots = parseStoryboard(await ai.text(`${request}\n上次结果校验未通过：${error.message}。按原要求重新输出完整 JSON。`,true),plan)
+          }
+          ensureCurrent()
+          return {...domain.applyStoryboard(id,{script,characters,shots,adjustment,targetSeconds,preferredSeconds}),character_count:(characters||cast).length}
+        })
+      }
       if(suffix==='segments'&&parts.length===5&&method==='POST')return domain.newSegment(id,data)
-      if(suffix==='cast'&&parts[6]==='generate-character')return job(id,'CHARACTER_IMAGE',async()=>{const cast=domain.require(parts[5],'cast');if(cast.project_id!==episode.project_id)throw failure('角色不属于此项目');const prompt=cast.description||`${cast.extracted_name}，角色设计，清晰的正面全身形象，无文字`;const media=await ai.image(prompt);const character=domain.createLibrary('character',{name:cast.extracted_name,description:cast.description||'',identityPrompt:prompt,faceUrl:media.url});const version=character.versions[0];store.put('character-version',{...version,status:'LOCKED'},character.id);store.put('cast',{...cast,character_version_id:version.id},episode.project_id);return {character_id:character.id,character_version_id:version.id}})
+      if(suffix==='cast'&&parts[6]==='generate-character') {
+        const cast = domain.require(parts[5],'cast')
+        if (cast.project_id !== episode.project_id) throw failure('角色不属于此项目')
+        const look = cast.looks?.find(item=>item.id===data.lookId)
+        if (data.lookId && !look) throw failure('角色造型不存在',404)
+        const style = projectVisualStyle(episode.project_id)
+        const identity = [cast.extracted_name,look?.description || cast.description?.trim()].filter(Boolean).join('，')
+        return job(id,'CHARACTER_IMAGE',async()=>{
+          const imageUrl = look && store.get(look.character_version_id || cast.character_version_id)?.face_url
+          let reference
+          if (imageUrl) {
+            const file = h3Asset(imageUrl,'image')
+            const bytes = await file.read()
+            if (bytes.length > 10*1024*1024) throw failure('角色参考图不能超过 10MB',422)
+            reference = {bytes,mimeType:types[file.extension],filename:'character'+file.extension}
+          }
+          const media = await generateCharacterSheet(identity,style,reference)
+          const latest = store.get(cast.id)
+          const latestLook = latest?.looks?.find(item=>item.id===look?.id)
+          if (!latest || latest.description !== cast.description || latest.character_version_id !== cast.character_version_id
+            || (look && (!latestLook || latestLook.description!==look.description || latestLook.character_version_id!==look.character_version_id))) {
+            throw failure('角色设定已变化，请重新生成',409)
+          }
+          const {version} = store.transaction(()=>saveCastImage(latest,media,style,latestLook))
+          return {character_id:version.character_id,character_version_id:version.id,face_url:media.url}
+        })
+      }
       if (suffix === 'segments' && parts[5] === 'ai-write') {
         const selected = domain.episode(id).segments.filter(item => !data.segmentIds?.length || data.segmentIds.includes(item.id))
         const requests = selected.map(item => {
           const instruction = typeof data.instruction === 'string' ? data.instruction.trim() : ''
           const source = [item.video_prompt || item.description, instruction].filter(Boolean).join('\n\n')
-          const prompt = '将以下分镜优化为视频提示词，保留原对白和人物。只输出可直接生成的镜头提示词。\n' + source
+          const format = isLocal(settings()) ? '按 MiniMax H3 官方格式用英文输出，以字段名和冒号分段。有参考素材用 '+referenceFields.join('、')+'，纯文本用 '+textFields.join('、')+'。在主体定义中说明实际 <Picture N> 或 <Video N>。从 [Shot 1] 开始描述，用 <d> 保留原语言对白。\n' : ''
+          const prompt = format + '将以下分镜优化为视频提示词，保留原对白和人物。只输出可直接生成的镜头提示词。\n' + source
           return [item.id, appendProductionRules(prompt, rulesFor('storyboard', source, item))]
         })
         return job(id, 'SEGMENT_AI_WRITE', async () => {
@@ -613,10 +959,17 @@ async function startServer({directory,staticDirectory,vault,port=0,ffmpeg}) {
             if(revision.scope!=='script'&&!revision.snapshot)throw failure('此历史记录不包含可恢复快照',422)
             if(revision.scope==='film'&&!revision.workbench)throw failure('此历史记录不包含剪辑草稿',422)
             store.transaction(()=>{
-              store.put('revision',{episode_id:id,scope:revision.scope,label:'恢复前自动保存',content:episode.script||'',snapshot:domain.episode(id),workbench:store.get('workbench-'+id)},id)
+              store.put('revision',{episode_id:id,scope:revision.scope,label:'恢复前自动保存',content:episode.script||'',snapshot:domain.episode(id),workbench:store.get('workbench-'+id),include_shots:revision.include_shots},id)
               if(revision.scope==='script')domain.saveScript(id,{content:revision.content||revision.snapshot?.script||''})
-              if(revision.scope==='shots'){for(const segment of store.list('segment',id))store.delete(segment.id);for(const segment of revision.snapshot.segments||[])store.put('segment',segment,id)}
+              if(revision.scope==='shots'||(revision.scope==='script'&&revision.include_shots)){
+                for(const segment of store.list('segment',id))store.delete(segment.id)
+                for(const segment of revision.snapshot.segments||[])store.put('segment',segment,id)
+              }
               if(revision.scope==='assets'){for(const cast of store.list('cast',episode.project_id))store.delete(cast.id);for(const cast of revision.snapshot.cast||[])store.put('cast',cast,episode.project_id);const project=domain.require(episode.project_id,'project');store.put('project',{...project,active_style_version_id:revision.snapshot.project?.active_style_version_id||null})}
+              if(revision.scope==='assets'&&revision.include_shots) {
+                const existing=new Set(store.list('segment',id).map(shot=>shot.id))
+                for(const shot of revision.snapshot.segments||[])if(existing.has(shot.id))domain.saveSegment(shot.id,{characterIds:shot.character_ids||[],characterLookIds:shot.character_look_ids||{}})
+              }
               if(revision.workbench){const current=store.get('workbench-'+id);store.put('workbench',{...revision.workbench,revision:(current?.revision||0)+1},id)}
             });return domain.episode(id)
           }
@@ -624,9 +977,35 @@ async function startServer({directory,staticDirectory,vault,port=0,ffmpeg}) {
         }
         if(parts[5]==='voices'&&parts[6]==='upload'){if(!['.mp3','.wav'].includes(data.extension)||data.bytes.length>10*1024*1024)throw failure('请上传 10MB 以内的 MP3 或 WAV 音频');const source=await upload(data);return require('./film.cjs').extractAudio({url:source.url,store,directory,ffmpeg})}
         if(parts[5]==='media'&&method==='POST'&&data.operation==='extract_audio'){const video=domain.require(data.videoId,'video');if(video.episode_id!==id)throw failure('视频不属于当前剧集');return job(id,'MEDIA_AUDIO',()=>require('./film.cjs').extractAudio({url:video.output_url,store,directory,ffmpeg}))}
+        if(parts[5]==='media'&&method==='POST'&&data.operation==='image'&&data.targetKind==='scene'){
+          if(data.confirm!==true)throw failure('请确认生成场景图',422)
+          return job(id,'SCENE_IMAGE',(_initial,update)=>produceSceneImage({
+            projectId:episode.project_id,name:requireText(data.name||data.prompt,'场景名称',4000),
+            instruction:requireText(data.prompt,'场景描述',4000),aspectRatio:data.aspectRatio,
+            referenceVersionId:data.referenceVersionId,referenceMediaId:data.referenceMediaIds?.[0],
+          },update))
+        }
+        if(parts[5]==='media'&&method==='POST'&&data.operation==='image'&&data.targetKind==='character'){
+          if(data.confirm!==true)throw failure('请确认生成角色三视图',422)
+          const cast=store.get(data.target)
+          if(cast && cast.project_id!==episode.project_id)throw failure('角色不属于当前剧集',422)
+          const identity=requireText(data.prompt||cast?.description||cast?.extracted_name||data.target,'角色设定',4000)
+          const style=projectVisualStyle(episode.project_id)
+          const referenceId=data.referenceMediaIds?.[0]
+          return job(id,'CHARACTER_IMAGE',async()=>{
+            let reference
+            if(referenceId) {
+              const item=selectedCastImage({faceMediaId:referenceId})
+              if(item.size>10*1024*1024)throw failure('角色参考图不能超过 10MB',422)
+              const file=h3Asset(item.url,'image')
+              reference={bytes:await file.read(),mimeType:item.mime_type.split(';')[0],filename:'character'+file.extension}
+            }
+            return generateCharacterSheet(identity,style,reference)
+          })
+        }
         if(parts[5]==='film-assets'){if(method==='POST'){const media=await upload(data);return store.put('film-asset',{...media,episode_id:id,kind:data.file.type.startsWith('image/')?'image':data.file.type.startsWith('audio/')?'audio':'video'},id)}return {items:store.list('film-asset',id)}}
         if(parts[5]==='film-exports')return {items:store.list('job',id).filter(item=>item.job_type==='VIDEO_EXPORT'&&item.status==='DONE').map(item=>({...item,...item.result_json,url:item.result_json?.output_url}))}
-        if(parts[5]==='images'&&method==='POST'){const wb=store.get('workbench-'+id)||{id:'workbench-'+id,revision:0,data:{}};const next=structuredClone(wb.data);next.images||={};next.images[(data.kind||'storyboard')+':'+parts[6]]=data;return store.put('workbench',{...wb,revision:wb.revision+1,data:next},id)}
+        if(parts[5]==='images'&&method==='POST')return bindWorkbenchImage(id,parts[6],data)
       }
       if(suffix==='covers'){
         if(method==='GET')return {items:store.list('cover',id)}
@@ -643,7 +1022,12 @@ async function startServer({directory,staticDirectory,vault,port=0,ffmpeg}) {
           episode:snapshot,settings:workbench?.storyboardPreview,images:workbench?.images,subtitles:data.subtitles===true,store,directory,ffmpeg
         }))
       }
-      if(suffix==='exports'){if(data.confirmExport!==true)throw failure('请确认导出',422);return job(id,'VIDEO_EXPORT',()=>require('./film.cjs').exportFilm({episode:domain.episode(id),film:data.film,store,directory,ffmpeg}))}
+      if(suffix==='exports'){
+        if(data.confirmExport!==true)throw failure('请确认导出',422)
+        const snapshot=domain.episode(id)
+        const videos=snapshot.segments.filter(shot=>shot.video?.output_url).map(shot=>({video_id:shot.video.id}))
+        return job(id,'VIDEO_EXPORT',()=>require('./film.cjs').exportFilm({episode:snapshot,film:data.film,store,directory,ffmpeg}),{videos})
+      }
     }
     if(parts[2]==='segments'){
       const id=parts[3],segment=domain.require(id,'segment'),suffix=parts[4]
@@ -654,10 +1038,18 @@ async function startServer({directory,staticDirectory,vault,port=0,ffmpeg}) {
       if(suffix==='video-settings')return domain.saveSegment(id,{videoSettingsJson:{...segment.video_settings,...segment.video_settings_json,...data,...snake(data)}})
       if(suffix==='merge'){const items=store.list('segment',segment.episode_id).sort((a,b)=>a.segment_index-b.segment_index),index=items.findIndex(item=>item.id===id),other=items[index+(data.direction==='previous'?-1:1)];if(!other)throw failure('没有可合并的相邻镜头');domain.saveSegment(other.id,{videoPrompt:[other.video_prompt,segment.video_prompt].join('\n'),durationSeconds:Math.min(15,other.duration_seconds+segment.duration_seconds)});store.delete(id);return domain.episode(segment.episode_id)}
       if(suffix==='videos'){
-        if(parts[6]==='current'){const video=domain.require(parts[5],'video');if(video.segment_id!==id)throw failure('视频不属于该镜头',422);domain.saveSegment(id,{currentVideoId:video.id});return domain.segment(store.get(id))}
+        if(parts[6]==='current'&&method==='PUT'){
+          const video=domain.require(parts[5],'video')
+          if(video.segment_id!==id)throw failure('视频不属于该镜头',422)
+          if(!video.output_url||!['SUCCEEDED','STALE'].includes(video.status))throw failure('当前版本还没有可播放的视频',422)
+          domain.saveSegment(id,{currentVideoId:video.id})
+          return {...video,is_current:true}
+        }
         if(method==='GET')return store.list('video',id).map(item=>({...item,is_current:segment.current_video_id===item.id}))
         if(method==='POST')return generateVideo(id,data)
       }
+      if(suffix==='video-prompt-preview'&&method==='POST')return prepareLocalVideoPrompt(segment,data)
+      if(suffix==='video-prompt-optimize'&&method==='POST')return prepareLocalVideoPrompt(segment,data,true)
       if(suffix==='external-videos'&&method==='PUT'){if(!store.list('media').some(item=>item.url===data.outputUrl&&item.mime_type.startsWith('video/')))throw failure('请选择本机已导入的视频');const video=store.put('video',{segment_id:id,episode_id:segment.episode_id,project_id:segment.project_id,status:'SUCCEEDED',output_url:data.outputUrl,duration_seconds:Number(data.durationSeconds)||segment.duration_seconds,version_no:store.list('video',id).length+1,model_name:'本机导入',aspect_ratio:domain.project(segment.project_id).aspect_ratio,billing_mode:'LOCAL'},id);domain.saveSegment(id,{currentVideoId:video.id,status:'READY'});return video}
       if(suffix==='reference-video-clip'&&method==='POST'){
         const sourceVideo = data.sourceVideoId ? domain.require(data.sourceVideoId, 'video') : null

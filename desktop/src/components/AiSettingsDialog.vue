@@ -1,5 +1,6 @@
 <script setup>
-import { onMounted, ref } from 'vue'
+import { computed, onMounted, ref } from 'vue'
+import AiKeyField from '@/components/AiKeyField.vue'
 import WorkbenchOverlay from '@/components/WorkbenchOverlay.vue'
 import StoryLoading from '@/components/StoryLoading.vue'
 import H3MachineStatus from '@/components/H3MachineStatus.vue'
@@ -16,9 +17,43 @@ const error = ref('')
 const notice = ref('')
 const confirmTest = ref(false)
 const machineStatusRevision = ref(0)
+const providerModels = ref(null)
+const savedTextOrigin = ref('')
+const customModels = ref({})
+const textFeedback = ref(null)
+const manualModel = '__custom_model__'
+const modelFields = [
+  { key:'textModel', group:'text', label:'文本模型', placeholder:'选择文本模型' },
+  { key:'imageModel', group:'image', label:'图像模型', placeholder:'选择图像模型' },
+  { key:'comicVisionModel', group:'vision', label:'漫画解析模型', placeholder:'默认文本模型' },
+  { key:'comicEditModel', group:'image', label:'漫画修图模型', placeholder:'默认图像模型' },
+]
+const originOf = url => URL.canParse(url) ? new URL(url).origin : ''
+const textOrigin = computed(() => originOf(config.value?.baseUrl))
+const hasSavedTextKey = computed(() => config.value?.hasApiKey && textOrigin.value === savedTextOrigin.value)
+const imageModel = /^(gpt-image-|chatgpt-image-)/i
+const chatModel = /^(gpt-[456]|chatgpt-|o[134]|ft:)/i
+const nonChatModel = /audio|realtime|transcribe|search|codex|tts|embedding|moderation/i
+const openAiTextModels = ['gpt-5.4-mini','gpt-5.4','gpt-5-mini']
+const openAiImageModels = ['gpt-image-2.6-flare','gpt-image-2.6-sunburst']
+
+const modelOptions = computed(() => {
+  const fetched = providerModels.value
+  if (textOrigin.value === 'https://api.openai.com') {
+    const text = fetched?.filter(id => chatModel.test(id) && !imageModel.test(id) && !nonChatModel.test(id)) ?? openAiTextModels
+    return { text, vision:text, image:fetched?.filter(id => imageModel.test(id)) ?? openAiImageModels }
+  }
+  if (textOrigin.value === 'https://api.deepseek.com') {
+    return { text:fetched ?? ['deepseek-flash','deepseek-v4-pro'], vision:['deepseek-flash'], image:[] }
+  }
+  return { text:fetched ?? [], vision:fetched ?? [], image:fetched ?? [] }
+})
+let modelRequest = 0
 
 async function load() {
-  config.value = { ...await storyApi.aiSettings(), apiKey: '', videoApiKey: '' }
+  const saved = await storyApi.aiSettings()
+  savedTextOrigin.value = originOf(saved.baseUrl)
+  config.value = { ...saved, apiKey: '', videoApiKey: '' }
 }
 
 async function loadInitialSettings() {
@@ -26,6 +61,7 @@ async function loadInitialSettings() {
   error.value = ''
   try {
     await load()
+    if (hasSavedTextKey.value) refreshModels().catch(() => {})
   } catch (reason) {
     error.value = reason.message
   } finally {
@@ -42,10 +78,42 @@ async function run(type, request) {
   try {
     await request()
   } catch (reason) {
-    error.value = reason.message
+    if (type === 'save') error.value = reason.message
+    else textFeedback.value = { message:reason.message, error:true }
   } finally {
     action.value = ''
   }
+}
+
+function textConnection() {
+  const {baseUrl, apiKey, textModel} = config.value
+  return {baseUrl, apiKey, textModel}
+}
+
+function resetModelList() {
+  modelRequest++
+  providerModels.value = null
+  textFeedback.value = null
+}
+
+function selectModel(key, model) {
+  customModels.value[key] = model === manualModel
+  if (model !== manualModel) config.value[key] = model
+  textFeedback.value = null
+}
+
+async function refreshModels() {
+  const request = ++modelRequest
+  const {models} = await storyApi.listAiModels(textConnection())
+  if (request === modelRequest && models.length) providerModels.value = models
+  return models.length
+}
+
+function loadModels() {
+  return run('models', async () => {
+    textFeedback.value = null
+    if (!(await refreshModels())) textFeedback.value = { message:'接口没有返回可选模型', error:true }
+  })
 }
 
 function save() {
@@ -63,8 +131,9 @@ function save() {
 function test() {
   confirmTest.value = false
   return run('test', async () => {
-    await storyApi.testTextConnection()
-    notice.value = '文本接口连接成功'
+    textFeedback.value = null
+    await storyApi.testTextConnection(textConnection())
+    textFeedback.value = { message:'文本接口连接成功', error:false }
   })
 }
 
@@ -87,7 +156,7 @@ onMounted(loadInitialSettings)
           </label>
           <template v-if="config.videoBackend==='ark'">
             <label>视频接口地址<input v-model="config.videoBaseUrl" type="url" placeholder="https://ark.cn-beijing.volces.com/api/v3" /></label>
-            <label>视频 API Key<input v-model="config.videoApiKey" type="password" autocomplete="new-password" :placeholder="config.hasVideoApiKey?'已加密保存；留空保持原密钥':'填写方舟接口密钥'" /></label>
+            <AiKeyField v-model="config.videoApiKey" kind="video" label="视频 API Key" :saved="config.hasVideoApiKey" />
             <label>视频模型<input v-model="config.videoModel" placeholder="模型名称或 Endpoint ID" /></label>
           </template>
           <template v-else>
@@ -104,16 +173,29 @@ onMounted(loadInitialSettings)
         </section>
         <section aria-labelledby="settings-text-image-heading">
           <h2 id="settings-text-image-heading">文本与图像</h2>
-          <label>接口地址<input v-model="config.baseUrl" type="url" placeholder="https://你的接口地址/v1" /></label>
-          <label>API Key<input v-model="config.apiKey" type="password" autocomplete="new-password" :placeholder="config.hasApiKey?'已加密保存；留空保持原密钥':'填写接口密钥'" /></label>
-          <div class="desktop-settings-columns">
-            <label>文本模型<input v-model="config.textModel" placeholder="模型名称" /></label>
-            <label>图像模型<input v-model="config.imageModel" placeholder="模型名称" /></label>
+          <label>接口地址<input v-model="config.baseUrl" type="url" placeholder="https://你的接口地址/v1" @input="resetModelList" /></label>
+          <AiKeyField v-model="config.apiKey" kind="text" :saved="hasSavedTextKey" @update:model-value="resetModelList" />
+          <div class="desktop-settings-columns desktop-ai-models">
+            <div v-for="field in modelFields" :key="field.key">
+              <label>{{ field.label }}
+                <select :value="customModels[field.key] ? manualModel : config[field.key] || ''"
+                  @change="selectModel(field.key, $event.target.value)">
+                  <option value="">{{ field.placeholder }}</option>
+                  <option v-if="config[field.key] && !modelOptions[field.group].includes(config[field.key])" :value="config[field.key]">{{ config[field.key] }}</option>
+                  <option v-for="id in modelOptions[field.group]" :key="id" :value="id">{{ id }}</option>
+                  <option :value="manualModel">手动输入…</option>
+                </select>
+              </label>
+              <input v-if="customModels[field.key]" v-model.trim="config[field.key]"
+                :aria-label="field.label + '名称'" placeholder="模型名称" @input="textFeedback = null" />
+            </div>
           </div>
-          <div class="desktop-settings-columns">
-            <label>漫画解析模型<input v-model.trim="config.comicVisionModel" placeholder="支持读图，默认文本模型" /></label>
-            <label>漫画修图模型<input v-model.trim="config.comicEditModel" placeholder="支持遮罩，默认图像模型" /></label>
+          <div class="desktop-settings-actions desktop-ai-text-actions">
+            <button type="button" :disabled="!config.baseUrl?.trim()" @click="loadModels">{{ action === 'models' ? '正在获取…' : '获取模型' }}</button>
+            <button type="button" :disabled="!config.baseUrl?.trim() || !config.textModel?.trim()" @click="confirmTest=true">{{ action === 'test' ? '正在测试…' : '测试文本连接' }}</button>
           </div>
+          <p v-if="textFeedback" class="desktop-ai-text-feedback" :class="{ 'wb-error':textFeedback.error }"
+            :role="textFeedback.error ? 'alert' : 'status'">{{ textFeedback.message }}</p>
         </section>
       </fieldset>
       <p v-if="error" class="wb-error" role="alert">{{ error }}</p>
@@ -121,7 +203,6 @@ onMounted(loadInitialSettings)
       <footer class="desktop-ai-footer">
         <H3MachineStatus :key="machineStatusRevision" />
         <div class="desktop-settings-actions">
-          <button type="button" :disabled="Boolean(action) || !config.textModel" @click="confirmTest=true">{{ action === 'test' ? '正在测试…' : '测试文本连接' }}</button>
           <button class="primary" :disabled="Boolean(action)" type="submit">{{ action === 'save' ? '正在保存…' : '保存接口设置' }}</button>
         </div>
       </footer>
@@ -132,7 +213,7 @@ onMounted(loadInitialSettings)
     </div>
   </WorkbenchOverlay>
   <WorkbenchOverlay v-if="confirmTest" title="测试文本接口" kind="ai-settings-confirm" @close="confirmTest=false">
-    <p>将向已保存的文本接口发送一条测试请求，可能产生服务商费用。</p>
+    <p>将用当前文本设置发送一条测试请求，可能产生服务商费用。</p>
     <template #footer>
       <button type="button" @click="confirmTest=false">取消</button>
       <button class="primary" type="button" @click="test">确认</button>

@@ -5,6 +5,7 @@ import H3MachineStatus from '@/components/H3MachineStatus.vue'
 import WorkbenchIcon from '@/components/WorkbenchIcon.vue'
 import { formatCnyCredits } from '@/utils/billingUnits.js'
 import { localH3ProgressLabel } from '@/utils/videoProgress.js'
+import { localVideoThumbnailUrl } from '@/utils/videoThumbnail.js'
 import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 
@@ -254,18 +255,13 @@ function formatDate(value) {
   }).format(new Date(value))
 }
 
-function localThumbnailUrl(record) {
-  if (!/^\/media\/[a-f0-9-]+\.(mp4|webm)$/i.test(record.output_url || '')) return ''
-  return `/api/story/videos/${encodeURIComponent(record.id)}/thumbnail?v=${encodeURIComponent(record.output_url)}`
-}
-
 function recordThumbnailUrl(record) {
-  return record.first_frame_url || record.last_frame_url || localThumbnailUrl(record)
+  return record.first_frame_url || record.last_frame_url || localVideoThumbnailUrl(record)
 }
 
 function onThumbnailError(event, record) {
   const image = event.currentTarget
-  const fallback = localThumbnailUrl(record)
+  const fallback = localVideoThumbnailUrl(record)
   if (fallback && image.getAttribute('src') !== fallback) image.src = fallback
   else image.hidden = true
 }

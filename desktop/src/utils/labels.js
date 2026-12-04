@@ -18,12 +18,17 @@ const STATUS_LABELS = {
 }
 
 const ROLE_LABELS = {
+  PROTAGONIST: '主角',
   MAJOR: '主要角色',
   SUPPORTING: '次要角色',
   EXTRA: '群演',
 }
 
 const JOB_LABELS = {
+  SCRIPT_GENERATE: '剧本创作',
+  STORYBOARD_GENERATE: 'AI 分镜生成',
+  CAST_ANALYSIS: '角色设定调整',
+  CHARACTER_IMAGE: '角色设定图',
   SCRIPT_ANALYZE: '剧本分析',
   SCRIPT_CREATE: '剧本创作',
   SEGMENT_AI_WRITE: 'AI 编剧',

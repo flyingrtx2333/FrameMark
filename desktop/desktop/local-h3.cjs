@@ -1,3 +1,4 @@
+const { validateH3Input } = require('./h3-prompt.cjs')
 const net = require('node:net')
 const { spawn, execFile } = require('node:child_process')
 const { createHash, randomUUID } = require('node:crypto')
@@ -306,6 +307,7 @@ function createLocalH3() {
       const encodeId = previous.encodeId || randomUUID()
       let graph
       if (!previous.encodeId) {
+        validateH3Input(input.prompt, input.images.length, Boolean(input.video), input.useOriginalPrompt)
         const images = []
         for (const [index, image] of input.images.entries()) {
           images.push(await upload(encode, `${input.id}-image-${index}${image.extension}`, await image.read(), 'input'))

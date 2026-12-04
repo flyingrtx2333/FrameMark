@@ -242,7 +242,8 @@ function openImagePreview(scene, version) {
 }
 
 function sceneImage(scene) {
-  return (scene.versions || []).find((version) => version.status === 'LOCKED' && version.reference_url) || null
+  return (scene.versions || []).filter(version=>version.status==='LOCKED' && version.reference_url)
+    .sort((a,b)=>b.version_no-a.version_no)[0] || null
 }
 
 function sceneCardRatioClass(scene) {

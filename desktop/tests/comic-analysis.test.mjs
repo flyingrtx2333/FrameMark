@@ -47,10 +47,10 @@ test('comic preparation resumes after a repair error and delivers dialogue, mask
             summary: '女孩在门口认出来客。',
             characters: [{ id: 'C1', name: '豆包', description: '短发红围巾' }],
             panels: [
-              { index: 1, scene: '门口', action: '豆包打开门', cast: ['C1'],
+              { index: 1, scene: '门口', action: '豆包打开门', h3Action: 'A girl opens the door and says <d>[Mandarin] 你来了。</d>', cast: ['C1'],
                 dialogue: [{ speaker: 'C1', text: '你来了。' }], bubbles: [[150, 100, 450, 370]],
                 references: [{ id: 'C1', face: [180, 600, 470, 775], body: [100, 550, 650, 970] }] },
-              { index: 2, scene: '门口', action: '豆包微笑', cast: ['C1'], dialogue: [], bubbles: [], references: [] },
+              { index: 2, scene: '门口', action: '豆包微笑', h3Action: 'The girl smiles.', cast: ['C1'], dialogue: [], bubbles: [], references: [] },
             ],
           }
           response.end(JSON.stringify({ choices: [{ message: { content: JSON.stringify(parsed) } }] }))

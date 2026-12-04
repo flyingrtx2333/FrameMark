@@ -1,7 +1,26 @@
-const { app, BrowserWindow, session, shell, dialog, safeStorage, Menu } = require('electron')
+const { app, BrowserWindow, session, shell, dialog, Menu, net } = require('electron')
 const path = require('node:path')
 const fs = require('node:fs/promises')
 const { startServer } = require('./server.cjs')
+const { createLocalCredentials } = require('./local-credentials.cjs')
+
+function createSystemCredentials(directory) {
+  const { safeStorage } = require('electron')
+  const filename = path.join(directory, 'credentials.bin')
+  return {
+    async save(value) {
+      if (!safeStorage.isEncryptionAvailable()) throw new Error('系统密钥存储不可用，无法保存接口密钥')
+      await fs.writeFile(filename, safeStorage.encryptString(JSON.stringify(value)), { mode: 0o600 })
+    },
+    async load() {
+      try { return JSON.parse(safeStorage.decryptString(await fs.readFile(filename))) }
+      catch (error) {
+        if (error.code === 'ENOENT') return {}
+        throw new Error('无法读取本机接口密钥，请重新配置')
+      }
+    },
+  }
+}
 
 app.setName('帧章')
 app.setPath('userData', process.env.FRAMEMARK_DESKTOP_USER_DATA || path.join(app.getPath('appData'), 'FrameMark'))
@@ -16,17 +35,13 @@ else {
       Menu.setApplicationMenu(Menu.buildFromTemplate([{ role: 'appMenu', label: '帧章' }, { role: 'editMenu' }, { role: 'viewMenu' }, { role: 'windowMenu' }]))
     }
     const directory = process.env.FRAMEMARK_DESKTOP_DATA || path.join(app.getPath('userData'), 'workspace')
-    const vault = {
-      async save(value) {
-        if (!safeStorage.isEncryptionAvailable()) throw new Error('系统密钥存储不可用，无法保存接口密钥')
-        await fs.writeFile(path.join(directory, 'credentials.bin'), safeStorage.encryptString(JSON.stringify(value)), { mode: 0o600 })
-      },
-      async load() { try { return JSON.parse(safeStorage.decryptString(await fs.readFile(path.join(directory, 'credentials.bin')))) } catch (error) { if (error.code === 'ENOENT') return {}; throw new Error('无法读取本机接口密钥，请重新配置') } },
-    }
+    const vault = process.platform === 'darwin'
+      ? createLocalCredentials(directory, app.getPath('userData'))
+      : createSystemCredentials(directory)
     let port=0
     try { port=JSON.parse(await fs.readFile(path.join(directory,'server.json'),'utf8')).port || 0 } catch {}
     const ffmpeg=app.isPackaged?path.join(process.resourcesPath,process.platform==='win32'?'ffmpeg.exe':'ffmpeg'):require('ffmpeg-static')
-    server = await startServer({ directory, staticDirectory: path.join(__dirname, '..', 'dist'), vault, port, ffmpeg })
+    server = await startServer({ directory, staticDirectory: path.join(__dirname, '..', 'dist'), vault, port, ffmpeg, fetchPublic: (url, options) => net.fetch(url,options) })
     await fs.writeFile(path.join(directory,'server.json'),JSON.stringify({port:Number(new URL(server.origin).port)}))
     await session.defaultSession.cookies.set({ url: server.origin, name: 'framemark_desktop_session', value: server.secret, httpOnly: true, sameSite: 'strict' })
     session.defaultSession.setPermissionRequestHandler((contents, permission, callback, details) => {

@@ -11,17 +11,27 @@ async function providerRequest(url, key, options = {}) {
   return response.json()
 }
 function aiClient(settings, credentials, saveMedia, localImage) {
-  async function chat(prompt, json, visual = false) {
-    const config = settings()
+  async function chat(prompt, json, visual = false, draft) {
+    const config = draft || settings()
     const model = visual ? config.comicVisionModel || config.textModel : config.textModel
     if (!config.baseUrl || !model) throw new Error(visual ? '请先在「AI 接口」配置支持图片输入的漫画解析模型' : '请先在「AI 接口」配置文本模型')
-    const secret = await credentials()
-    const result = await providerRequest(endpoint(config.baseUrl, '/chat/completions'), secret.apiKey, { method:'POST', body:JSON.stringify({ model, messages:[{role:'user',content:prompt}], ...(json ? {response_format:{type:'json_object'}} : {}) }) })
+    const secret = draft || await credentials()
+    const result = await providerRequest(endpoint(config.baseUrl, '/chat/completions'), secret.apiKey, {
+      method:'POST',
+      body:JSON.stringify({ model, messages:[{role:'user',content:prompt}], ...(json ? {response_format:{type:'json_object'}} : {}) }),
+      signal:draft ? AbortSignal.timeout(30000) : undefined,
+    })
     const content = result.choices?.[0]?.message?.content
     if (typeof content !== 'string' || !content.trim()) throw new Error('文本接口未返回可用内容')
     return content
   }
   const text = (prompt, json = false) => chat(prompt, json)
+  const testText = draft => chat('只回复 OK', false, false, draft)
+  async function models({baseUrl, apiKey}) {
+    const result = await providerRequest(endpoint(baseUrl, '/models'), apiKey, { signal:AbortSignal.timeout(15000) })
+    if (!Array.isArray(result.data)) throw new Error('接口未返回模型列表')
+    return [...new Set(result.data.map(model => model?.id).filter(id => typeof id === 'string' && id.trim()))].sort()
+  }
   async function comicVision(prompt, urls) {
     const images = await Promise.all(urls.map(localImage))
     const content = [{ type: 'text', text: prompt }]
@@ -53,11 +63,19 @@ function aiClient(settings, credentials, saveMedia, localImage) {
     }
     throw new Error('漫画修图接口未返回图片')
   }
-  async function image(prompt) {
+  async function image(prompt, { size = '1024x1024', reference } = {}) {
     const config = settings()
     if (!config.baseUrl || !config.imageModel) throw new Error('请先在「AI 接口」配置图像模型，或直接上传本机图片')
     const secret = await credentials()
-    const result = await providerRequest(endpoint(config.baseUrl, '/images/generations'), secret.apiKey, { method:'POST', body:JSON.stringify({ model:config.imageModel,prompt,n:1,size:'1024x1024' }) })
+    const payload = { model:config.imageModel,prompt,n:1,size }
+    let body = JSON.stringify(payload)
+    if (reference) {
+      body = new FormData()
+      for (const [field,value] of Object.entries(payload)) body.set(field,String(value))
+      body.set('image',new Blob([reference.bytes],{type:reference.mimeType}),reference.filename)
+    }
+    const route = reference ? '/images/edits' : '/images/generations'
+    const result = await providerRequest(endpoint(config.baseUrl, route), secret.apiKey, { method:'POST', body })
     const item = result.data?.[0]
     if (item?.b64_json) return saveMedia(Buffer.from(item.b64_json,'base64'), '.png', 'image/png')
     if (item?.url) return download(item.url)
@@ -101,6 +119,6 @@ function aiClient(settings, credentials, saveMedia, localImage) {
     }
     throw new Error('视频任务仍在服务商处理，请使用任务编号 '+task.id+' 查询；没有重复提交任务')
   }
-  return {text,image,video,download,comicVision,comicEdit}
+  return {text,testText,models,image,video,download,comicVision,comicEdit}
 }
 module.exports = { aiClient, endpoint }

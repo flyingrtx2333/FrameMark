@@ -7,6 +7,8 @@ import { useDialogFocus } from '@/composables/useDialogFocus.js'
 
 const props = defineProps({
   sceneId: { type: String, default: '' },
+  projectId: { type: String, default: '' },
+  referenceVersionId: { type: String, default: '' },
   aspectRatio: { type: String, default: '9:16' },
   initialName: { type: String, default: '' },
   initialDescription: { type: String, default: '' },
@@ -28,6 +30,9 @@ const job = ref(null)
 const createdScene = ref(null)
 const draftVersion = ref(null)
 const previewUrl = ref('')
+const methodLabel = computed(() => ({
+  SEARCH_EDIT:'查找参考后绘制', EDIT:'编辑参考图', DRAW:'按画风绘制', REUSE:'沿用场景图',
+})[job.value?.result_json?.scene_method] || '')
 
 const canGenerate = computed(() => (
   draft.value.name.trim()
@@ -112,7 +117,7 @@ async function generatePreview() {
   previewUrl.value = ''
   try {
     const version = await ensureDraftVersion()
-    await waitForJob(await storyApi.generateScene(version.id))
+    await waitForJob(await storyApi.generateScene(version.id,{projectId:props.projectId,referenceVersionId:props.referenceVersionId}))
   } catch (requestError) {
     error.value = requestError.message
   } finally {
@@ -166,7 +171,11 @@ async function confirmImport() {
         </template>
         <template v-else>
           <div class="scene-ai-preview wide" :class="`ratio-${draft.aspectRatio.replace(':','-')}`"><img :src="previewUrl" :alt="`${draft.name}预览图`" /></div>
-          <div class="scene-ai-preview-meta wide"><div><span>场景名称</span><strong>{{ draft.name }}</strong></div><div><span>画面比例</span><strong>{{ draft.aspectRatio }}</strong></div><p v-if="draft.description">{{ draft.description }}</p></div>
+          <div class="scene-ai-preview-meta wide"><div><span>场景名称</span><strong>{{ draft.name }}</strong></div><div v-if="methodLabel"><span>处理方式</span><strong>{{ methodLabel }}</strong></div><p v-if="draft.description">{{ draft.description }}</p></div>
+          <p v-if="job?.result_json?.scene_source?.page" class="wide">
+            参考图 <a :href="job.result_json.scene_source.page" target="_blank" rel="noreferrer">{{ job.result_json.scene_source.title }}</a>
+            · {{ job.result_json.scene_source.author }} · {{ job.result_json.scene_source.license }}
+          </p>
         </template>
         <p v-if="error" class="create-project-error wide">{{ error }}</p>
         <footer class="wide">

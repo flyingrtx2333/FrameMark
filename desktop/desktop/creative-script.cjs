@@ -1,0 +1,61 @@
+const rosterGuide = [
+  'characters 为角色数组。每项包含 name（剧本中的固定称呼）、aliases（剧本中的其他称呼数组）、description（具体外貌、年龄、服装和辨识细节）、role（PROTAGONIST 或 SUPPORTING）。',
+  '列出每个有独立行动、特写或推动剧情的角色，包括无对白角色和共同说话的每个角色。群体背景人物不用单独建档。人物性别、身份、衣着及剧情变化按原要求保留。',
+].join('\n')
+
+function creativeScriptRequest({idea, currentScript, adjustment, targetSeconds, cast}) {
+  return [
+    '根据原始想法编写中文短剧。只返回 JSON 对象，包含 script（剧本文本）和 characters。',
+    rosterGuide,
+    `剧本需适合约 ${targetSeconds} 秒的演出。用「场次1：地点 时间」标明场次。对白单独一行，使用「角色名：台词」。`,
+    '保持原想法中指定的角色、动作、叙事顺序和对白。已有剧本时按调整要求修订相关内容。',
+    JSON.stringify({idea, currentScript, adjustment, cast}),
+  ].join('\n')
+}
+
+function castExtractionRequest({idea, script, adjustment, cast, shots = []}) {
+  return [
+    '根据剧本与原始想法更新本集角色设定。只返回 JSON 对象，包含 characters。',
+    rosterGuide,
+    '按照调整要求更新相关角色，保留其他角色的已有称呼。角色出现在动作或叙述中也必须列入。',
+    '同一个人换装或变身时保留一个角色。需要独立参考图的外形按出场顺序写进 looks 数组，每个造型含 name、description 和 shotNumbers。name 标明阶段和服装，延用同一造型的已有名称。description 只写该阶段可见的同一张脸、发型、校服、标识、配饰和体型。普通角色可省略 looks。',
+    'shotNumbers 仅填写已提供分镜中这个角色以该造型出镜的编号。镜头内发生变身时按开场的造型填写。',
+    JSON.stringify({idea, script, adjustment, cast, shots}),
+  ].join('\n')
+}
+
+function parseCreativeScript(content, withScript = false) {
+  const invalid = () => Object.assign(new Error('文本模型未返回完整的剧本或角色清单，请重试'),{status:422})
+  let value
+  try { value = JSON.parse(content) } catch { throw invalid() }
+  const script = typeof value?.script === 'string' ? value.script.trim() : ''
+  if ((withScript && (!script || script.length > 100000)) || !Array.isArray(value?.characters) || value.characters.length > 80) throw invalid()
+  const names = new Set()
+  const characters = value.characters.map(character => {
+    const name = typeof character?.name === 'string' ? character.name.trim() : ''
+    if (!name || name.length > 120 || names.has(name)) throw invalid()
+    names.add(name)
+    const aliases = Array.isArray(character.aliases) ? character.aliases : []
+    const looks = new Map()
+    const usedShots = new Set()
+    for (const item of (Array.isArray(character.looks) ? character.looks : []).slice(0,12)) {
+      const lookName = typeof item?.name === 'string' ? item.name.trim().slice(0,80) : ''
+      const description = typeof item?.description === 'string' ? item.description.trim().slice(0,3000) : ''
+      if (!lookName || !description || looks.has(lookName)) throw invalid()
+      const shotNumbers = [...new Set(Array.isArray(item.shotNumbers) ? item.shotNumbers : [])].filter(number => Number.isInteger(number) && number > 0 && number <= 300)
+      if (shotNumbers.some(number => usedShots.has(number))) throw invalid()
+      shotNumbers.forEach(number => usedShots.add(number))
+      looks.set(lookName,{name:lookName,description,shotNumbers})
+    }
+    return {
+      name,
+      aliases:[...new Set(aliases.filter(alias => typeof alias === 'string').map(alias => alias.trim()).filter(alias => alias && alias !== name && alias.length <= 120))].slice(0,20),
+      description:typeof character.description === 'string' ? character.description.trim().slice(0,3000) : '',
+      role:['PROTAGONIST','SUPPORTING'].includes(character.role) ? character.role : 'SUPPORTING',
+      looks:[...looks.values()],
+    }
+  })
+  return {script, characters}
+}
+
+module.exports = { creativeScriptRequest, castExtractionRequest, parseCreativeScript }

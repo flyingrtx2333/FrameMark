@@ -77,10 +77,10 @@ const styleCategories = [
 ]
 const stages = [
   { label: '分析创意', threshold: 0 },
-  { label: '调用剧本分镜', threshold: 18 },
-  { label: '整理角色', threshold: 56 },
-  { label: '规划场景', threshold: 72 },
-  { label: '创建分镜', threshold: 84 },
+  { label: '剧本与分镜', threshold: 18 },
+  { label: '角色设定', threshold: 41 },
+  { label: '场景设定', threshold: 66 },
+  { label: '整理项目', threshold: 98 },
 ]
 const stageIndex = computed(() => {
   let active = 0
@@ -203,16 +203,19 @@ defineExpose({ focus, scrollIntoView })
     @submit.prevent="emit('submit')"
   >
     <slot name="input-before"></slot>
-    <div class="creative-start-input">
-      <textarea
-        ref="input"
-        :value="modelValue"
-        :disabled="busy"
-        maxlength="20000"
-        :placeholder="placeholder"
-        @input="emit('update:modelValue', $event.target.value)"
-      ></textarea>
-      <span class="creative-start-count">{{ modelValue.length }} / 20000</span>
+    <div class="creative-start-body" :class="{ 'has-generation-preview': $slots['generation-preview'] }">
+      <div class="creative-start-input">
+        <textarea
+          ref="input"
+          :value="modelValue"
+          :disabled="busy"
+          maxlength="20000"
+          :placeholder="placeholder"
+          @input="emit('update:modelValue', $event.target.value)"
+        ></textarea>
+        <span class="creative-start-count">{{ modelValue.length }} / 20000</span>
+      </div>
+      <slot name="generation-preview"></slot>
     </div>
     <div v-if="showControls && attachments.length" class="creative-attachments" aria-label="已添加参考素材">
       <article v-for="(attachment, index) in attachments" :key="attachment.id || `${attachment.name}-${index}`">
@@ -234,7 +237,7 @@ defineExpose({ focus, scrollIntoView })
     <p v-if="warning" class="creative-start-warning">{{ warning }}</p>
     <div v-if="busy" class="creative-generation-progress" role="status" aria-live="polite">
       <header><small>{{ progressMessage || '正在创作' }}</small><strong>{{ Math.round(progressValue) }}%</strong></header>
-      <div><i :style="{ width: `${progressValue}%` }"></i></div>
+      <div role="progressbar" aria-label="创作进度" :aria-valuenow="Math.round(progressValue)"><i :style="{ width: `${progressValue}%` }"></i></div>
       <ol>
         <li v-for="(stage, index) in stages" :key="stage.label" :class="{ active: index === stageIndex, done: index < stageIndex }"><i></i><span>{{ stage.label }}</span></li>
       </ol>

@@ -179,7 +179,7 @@ export function useWorkbench(context) {
     })
   }
   async function generateAsset() {
-      const job = await storyApi.workbenchMedia(episodeId(), { operation: 'image', prompt: `${state.assetPrompt}${state.assetKind === 'character' ? '。同一人物正面、侧面和背面三视图，全身，中性背景。' : ''}`, target: state.asset?.id || state.assetName, targetKind: state.assetKind, aspectRatio: state.assetKind === 'character' ? '16:9' : context.episode().project.aspect_ratio, referenceMediaIds: state.assetMedia?.id ? [state.assetMedia.id] : [], idempotencyKey: crypto.randomUUID(), confirm: true })
+      const job = await storyApi.workbenchMedia(episodeId(), { operation: 'image', name:state.assetName,prompt: state.assetPrompt, target: state.asset?.id || state.assetName, targetKind: state.assetKind, aspectRatio: context.episode().project.aspect_ratio, referenceVersionId:state.assetKind==='scene' ? state.asset?.selectedScene?.id : undefined,referenceMediaIds: state.assetMedia?.id ? [state.assetMedia.id] : [], idempotencyKey: crypto.randomUUID(), confirm: true })
       const result = await waitJob(job)
       state.assetMedia = result
   }

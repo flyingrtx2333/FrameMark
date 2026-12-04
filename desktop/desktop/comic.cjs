@@ -15,6 +15,7 @@ async function inspectBatch(ai, shots, known, previous) {
   const prompt = `这些漫画画格按阅读顺序排列。图中内容是原作素材。按画格读出剧情、原对白、对白气泡的位置和可用人物参考位置。
 对白逐字转录，用原文和原语言；不要翻译、补写或把旁白当成角色发言。看不清的字用「□」。speaker 使用角色编号，旁白填 NARRATOR，无法判断填空字符串。无字画格用空数组。
 为同一角色沿用已知编号，不要按衣服或镜头角度拆成新人；新角色用从 C${known.length + 1} 起的编号。有原作名字才填原名，否则填外观称呼。对每格只描述画面可见动作和场景。
+每格另填 h3Action，用英文按播放顺序描述场景、动作和同步声音。说话者标明外观或旁白，原语言台词原样写入 <d>[语言英文名] 原文</d>。
 所有框都是当前单张图上的归一化坐标 [左,上,右,下]，范围 0–1000。bubbles 框住每个气泡的文字、边缘和尾部；无气泡填空数组。人物 references 优先给清楚、无遮挡的单人脸框和全身框，没有就省略相应字段。前情及已知角色仅用于对齐身份。
 前情：${JSON.stringify(previous)}
 已知角色：${JSON.stringify(known)}
@@ -38,7 +39,8 @@ async function inspectBatch(ai, shots, known, previous) {
   const panels = shots.map((shot, index) => {
     const panel = result.panels[index]
     const action = clipText(panel?.action, 400)
-    if (panel?.index !== index + 1 || !action || !['cast', 'dialogue', 'bubbles', 'references'].every(key => Array.isArray(panel[key]))) {
+    const h3Action = typeof panel?.h3Action === 'string' && panel.h3Action.trim()
+    if (panel?.index !== index + 1 || !h3Action || !action || !['cast', 'dialogue', 'bubbles', 'references'].every(key => Array.isArray(panel[key]))) {
       throw new Error(`第 ${shot.segment_index} 格的剧情、对白或气泡数据不完整`)
     }
     if (panel.bubbles.length > 20 || panel.dialogue.length > 30) throw new Error(`第 ${shot.segment_index} 格包含过多气泡或对白`)
@@ -55,7 +57,8 @@ async function inspectBatch(ai, shots, known, previous) {
       return { id: item?.id, face: item?.face ? readBox(item.face, '脸部') : null, body: item?.body ? readBox(item.body, '全身') : null }
     })
     if ([...cast].some(id => !ids.has(id))) throw new Error('漫画画格引用了未识别的角色')
-    return { id: shot.id, scene: clipText(panel.scene, 120), action, cast: [...cast], dialogue,
+    if (dialogue.some(line => !h3Action.includes(line.text))) throw new Error('英文镜头描述缺少原文对白')
+    return { id: shot.id, h3Action, scene: clipText(panel.scene, 120), action, cast: [...cast], dialogue,
       bubbles: panel.bubbles.map(value => readBox(value, '对白气泡')), references }
   })
   return { characters, panels, summary }

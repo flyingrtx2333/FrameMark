@@ -1,5 +1,9 @@
 const { randomUUID } = require('node:crypto')
 
+function castNames(cast) {
+  return [cast.extracted_name, ...(Array.isArray(cast.aliases) ? cast.aliases : [])].filter(Boolean)
+}
+
 const snake = object => Object.fromEntries(Object.entries(object || {}).map(([key,value]) => [key.replace(/[A-Z]/g, char => '_'+char.toLowerCase()),value]))
 function requireText(value, name, maximum = 100000) {
   if (typeof value !== 'string' || !value.trim() || value.length > maximum) throw Object.assign(new Error(`${name}不能为空，且不能超过 ${maximum} 字`),{status:422})
@@ -24,7 +28,25 @@ class Domain {
   }
   project(id) {
     const project = this.require(id,'project')
-    project.episodes = this.store.list('episode',id).map(item=>({...item,segment_count:this.store.list('segment',item.id).length}))
+    const episodes = this.store.list('episode',id).map(item => ({item, shots:this.store.list('segment',item.id)}))
+    project.episodes = episodes.map(({item, shots}) => ({...item,segment_count:shots.length}))
+    if (!project.cover_url && !project.cover_video_url) {
+      const shots = episodes.sort((a,b) => a.item.episode_no - b.item.episode_no)
+        .flatMap(({shots}) => shots.sort((a,b) => a.segment_index - b.segment_index))
+      let pending = false
+      let video = null
+      for (const shot of shots) {
+        const versions = this.store.list('video',shot.id)
+        pending ||= versions.some(item => item.billing_mode === 'LOCAL_H3' && ['PENDING','QUEUED','RUNNING'].includes(item.status))
+        video = versions.find(item => item.id === shot.current_video_id && item.output_url && ['SUCCEEDED','STALE'].includes(item.status))
+        if (video) break
+      }
+      project.auto_cover = {
+        video:video ? {id:video.id, output_url:video.output_url, first_frame_url:video.first_frame_url} : null,
+        frame_url:shots.find(shot => shot.frame_url)?.frame_url || '',
+        pending,
+      }
+    }
     project.cast = this.store.list('cast',id).map(item=>this.cast(item))
     project.styles = project.active_style_version_id ? [this.store.get(project.active_style_version_id)].filter(Boolean).map(version=>({...version,style_name:this.store.get(version.style_id)?.name,style_description:this.store.get(version.style_id)?.description})) : []
     return project
@@ -32,10 +54,17 @@ class Domain {
   cast(value) {
     const version = value.character_version_id && this.store.get(value.character_version_id)
     const character = version && this.store.get(version.character_id)
-    return {...value,...(version?{...version,id:value.id,character_version_id:version.id,extracted_name:value.extracted_name,library_name:character?.name,resolution_status:'MATCHED'}:{resolution_status:'UNRESOLVED'})}
+    const looks = (value.looks || []).map(look => ({...look,face_url:this.store.get(look.character_version_id)?.face_url || ''}))
+    return {...value,...(version?{...version,id:value.id,character_version_id:version.id,extracted_name:value.extracted_name,description:value.description || version.description,library_name:character?.name,resolution_status:'MATCHED'}:{resolution_status:'UNRESOLVED'}),looks}
   }
   segment(value) {
-    const allCast = this.store.list('cast',value.project_id).map(item=>this.cast(item))
+    const allCast = this.store.list('cast',value.project_id).map(item=>{
+      const cast = this.cast(item)
+      const look = cast.looks.find(item=>item.id===value.character_look_ids?.[cast.id])
+      if (!look) return cast
+      return {...cast,character_version_id:look.character_version_id || null,face_media_id:look.face_media_id || null,
+        description:look.description,look_name:look.name,face_url:look.face_url,full_body_url:'',half_body_url:'',contact_sheet_url:'',ark_asset_id:null,ark_asset_ids:[]}
+    })
     const videos = this.store.list('video',value.id)
     const scene = value.scene_version_id && this.store.get(value.scene_version_id)
     const activeVideo = videos.find(item => item.billing_mode === 'LOCAL_H3' && ['QUEUED', 'RUNNING'].includes(item.status))
@@ -53,8 +82,19 @@ class Domain {
   }
   createProject(body, initialize) {
     return this.store.transaction(()=>{
-      const project = this.store.put('project',{...snake(body),title:requireText(body.title,'项目名称',120),summary:body.summary||'',genre:body.genre||'剧情短剧',status:'DRAFT',active_step:'script',aspect_ratio:body.aspectRatio||'16:9',target_duration_seconds:Number(body.targetDurationSeconds)||60,segment_duration_seconds:Number(body.segmentDurationSeconds)||8,entry_mode:body.entryMode||'IMPORT'})
-      if (body.stylePresetKey) { const style=this.store.list('style').find(item=>item.preset_key===body.stylePresetKey); if(style) this.store.put('project',{...project,active_style_version_id:this.store.list('style-version',style.id)[0]?.id}) }
+      let styleVersionId
+      if (body.stylePresetKey) {
+        const preset = this.store.list('style').find(item=>item.preset_key===body.stylePresetKey)
+        if (preset) styleVersionId = this.store.list('style-version',preset.id)[0]?.id
+      } else if (body.styleVersionId) {
+        styleVersionId = this.require(body.styleVersionId,'style-version').id
+      }
+      const project = this.store.put('project',{
+        ...snake(body), title:requireText(body.title,'项目名称',120), summary:body.summary||'',
+        genre:body.genre||'剧情短剧', status:'DRAFT', active_step:'script', aspect_ratio:body.aspectRatio||'16:9',
+        target_duration_seconds:Number(body.targetDurationSeconds)||60, segment_duration_seconds:Number(body.segmentDurationSeconds)||8,
+        entry_mode:body.entryMode||'IMPORT', ...(styleVersionId ? {active_style_version_id:styleVersionId} : {}),
+      })
       const episode = this.createEpisode(project.id,'第1集')
       return initialize ? initialize(episode) : episode
     })
@@ -69,24 +109,118 @@ class Domain {
     this.store.put('episode',{...episode,script:String(body.content||'')},episode.project_id)
     return {content:String(body.content||''),saved:true}
   }
+  mergeCast(projectId, characters) {
+    const cast = this.store.list('cast',projectId)
+    for (const {name, aliases, description, role, looks = []} of characters) {
+      const existing = cast.find(item => item.extracted_name === name)
+        || cast.find(item => aliases.includes(item.extracted_name) || castNames(item).includes(name))
+      const appearance = new Map((existing?.looks || []).map(look=>[look.name,look]))
+      for (const {name, description, character_version_id, face_media_id} of looks) {
+        const previous = appearance.get(name)
+        appearance.set(name,{id:randomUUID(),...previous,name,description,
+          ...(character_version_id ? {character_version_id,face_media_id} : {})})
+      }
+      const saved = this.store.put('cast',{
+        ...existing, project_id:projectId, extracted_name:existing?.extracted_name || name,
+        aliases:[...new Set([...castNames(existing || {}),name,...aliases])].filter(alias => alias !== (existing?.extracted_name || name)),
+        description:description || existing?.description || '', role_type:role,
+        ...(appearance.size ? {looks:[...appearance.values()]} : {}),
+      },projectId)
+      if (existing) cast[cast.indexOf(existing)] = saved
+      else cast.push(saved)
+    }
+    return cast
+  }
+  applyCastReview(episodeId, characters, adjustment) {
+    const episode = this.require(episodeId,'episode')
+    return this.store.transaction(() => {
+      this.store.put('revision',{episode_id:episodeId,scope:'assets',label:'调整角色设定前',snapshot:this.episode(episodeId),include_shots:true},episodeId)
+      const cast = this.mergeCast(episode.project_id, characters)
+      const reviewedLooks = new Map(characters.filter(item=>item.looks?.length).flatMap(item=>{
+        const person = cast.find(value=>castNames(value).includes(item.name))
+        return person ? [[person.id,item.looks.map(look=>({...look,id:person.looks.find(item=>item.name===look.name).id}))]] : []
+      }))
+      for (const shot of this.store.list('segment',episodeId)) {
+        const source = [shot.script_text, shot.description, shot.dialogue, shot.video_prompt].filter(Boolean).join('\n')
+        const added = cast.filter(item => castNames(item).some(name => source.includes(name))).map(item => item.id)
+        const characterIds = [...new Set([...(shot.character_ids || []),...added])]
+        const characterLookIds = {...shot.character_look_ids}
+        for (const id of characterIds) {
+          const look = reviewedLooks.get(id)?.find(item=>item.shotNumbers?.includes(shot.segment_index))
+          if (look) characterLookIds[id] = look.id
+        }
+        if (characterIds.length !== (shot.character_ids || []).length || JSON.stringify(characterLookIds)!==JSON.stringify(shot.character_look_ids || {})) {
+          this.saveSegment(shot.id,{characterIds,characterLookIds})
+        }
+      }
+      this.store.put('episode',{...episode,cast_revision_request:adjustment},episode.project_id)
+      const pendingLookCount = cast.flatMap(item=>item.looks || []).filter(look=>!this.store.get(look.character_version_id)?.face_url).length
+      return {character_count:characters.length,pending_look_count:pendingLookCount}
+    })
+  }
   analyze(episodeId,body) {
     const episode=this.require(episodeId,'episode')
     const segments=splitScript(body.content||episode.script,body.segmentDurationSeconds)
     this.store.transaction(()=>{
       const previous=this.episode(episodeId)
-      this.store.put('revision',{scope:'script',content:previous.script,snapshot:previous,title:'拆分前的剧本'},episodeId)
+      this.store.put('revision',{
+        episode_id:episodeId,scope:'script',content:previous.script,snapshot:previous,
+        title:'拆分前的剧本',include_shots:true,workbench:this.store.get('workbench-'+episodeId),
+      },episodeId)
       for(const segment of previous.segments)this.store.delete(segment.id)
       const cast=this.store.list('cast',episode.project_id)
       for(const segment of segments){
         const names=segment.dialogue.split('\n').map(line=>line.match(/^([^：:]+)[：:]/)?.[1]).filter(name=>name&&name!=='台词')
         for(const name of names)if(!cast.some(item=>item.extracted_name===name))cast.push(this.store.put('cast',{project_id:episode.project_id,extracted_name:name,description:'',role_type:'MAJOR'},episode.project_id))
-        segment.character_ids=cast.filter(item=>segment.video_prompt.includes(item.extracted_name)).map(item=>item.id)
+        segment.character_ids=cast.filter(item=>castNames(item).some(name=>segment.video_prompt.includes(name))).map(item=>item.id)
         this.store.put('segment',{...segment,episode_id:episodeId,project_id:episode.project_id},episodeId)
       }
       this.store.put('episode',{...episode,script:body.content||episode.script,status:'APPROVED',analysis_method:'LOCAL_PARAGRAPHS'},episode.project_id)
-      this.store.put('project',{...this.require(episode.project_id,'project'),active_step:'assets',status:'ANALYZED',entry_mode:'IMPORT'})
+      const project = this.require(episode.project_id,'project')
+      this.store.put('project',{...project,active_step:'assets',status:'ANALYZED',entry_mode:'IMPORT'})
     })
     return this.store.put('job',{job_type:'SCRIPT_ANALYSIS',status:'DONE',progress:100,message:`已按场次和段落拆分 ${segments.length} 个镜头`,result_json:{segment_count:segments.length,method:'LOCAL_PARAGRAPHS'}},episodeId)
+  }
+  applyStoryboard(episodeId, {script, characters, shots, adjustment, targetSeconds, preferredSeconds}) {
+    return this.store.transaction(() => {
+      const previous = this.episode(episodeId)
+      const episode = this.require(episodeId,'episode')
+      const projectId = episode.project_id
+      const rewritesScript = Boolean(characters)
+      this.store.put('revision',{
+        episode_id:episodeId,scope:rewritesScript?'script':'shots',content:previous.script,snapshot:previous,
+        label:rewritesScript?'AI 创作前的剧本与分镜':'重新提取前的分镜',
+        include_shots:true,workbench:this.store.get('workbench-'+episodeId),
+      },episodeId)
+      const cast = rewritesScript ? this.mergeCast(projectId,characters) : previous.cast
+      const sceneKey = (location, time) => (location + (time || '')).replace(/[\s/／·]+/gu, '')
+      const sceneBindings = new Map()
+      for (const shot of previous.segments) {
+        if (!shot.scene_version_id || !shot.scene) continue
+        const key = sceneKey(shot.location || '',shot.time_of_day)
+        if (!sceneBindings.has(key)) sceneBindings.set(key,new Set())
+        sceneBindings.get(key).add(shot.scene_version_id)
+      }
+      for (const shot of previous.segments) this.store.delete(shot.id)
+      for (const {cast_names, ...shot} of shots) {
+        const bindings = sceneBindings.get(sceneKey(shot.location,shot.time_of_day))
+        this.store.put('segment',{
+          ...shot,episode_id:episodeId,project_id:projectId,status:'DRAFT',
+          scene_version_id:bindings?.size === 1 ? [...bindings][0] : null,
+          character_ids:cast.filter(item => castNames(item).some(name => cast_names.includes(name))).map(item => item.id),
+        },episodeId)
+      }
+      this.store.put('episode',{
+        ...episode,script,status:'APPROVED',analysis_method:'AI_STORYBOARD',
+        ...(rewritesScript ? {script_revision_request:adjustment || ''} : {}),
+      },projectId)
+      const project = this.require(projectId,'project')
+      this.store.put('project',{
+        ...project,target_duration_seconds:targetSeconds,segment_duration_seconds:preferredSeconds,
+        ...(rewritesScript ? {active_step:'assets',status:'ANALYZED'} : {active_step:'storyboard'}),
+      })
+      return {content:script,segment_count:shots.length,method:'AI_STORYBOARD'}
+    })
   }
   createLibrary(kind,body,withinTransaction=false) {
     const data=snake(body), name=requireText(body.name,kind==='character'?'角色名称':'素材名称',120)

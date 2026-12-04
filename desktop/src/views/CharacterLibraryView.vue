@@ -249,6 +249,7 @@ async function createNextCharacterVersion(character) {
     await storyApi.createCharacterVersion(character.id, {
       roleType: latest.role_type,
       identityPrompt: latest.identity_prompt || character.description,
+      imageStyle: latest.image_style,
     })
     await reloadCharacters()
     notice.value = `已创建 ${character.name} 的新版本`
@@ -274,6 +275,7 @@ function openEditCharacter(character) {
     identitySource: character.identity_source,
     roleType: latest?.role_type || 'MAJOR',
     identityPrompt: latest?.identity_prompt || character.description || '',
+    imageStyle: latest?.image_style,
     currentImageUrl: latest?.face_url || '',
     currentVersionNo: latest?.version_no || 0,
   }
@@ -316,6 +318,7 @@ async function createEditedCharacterVersion(draft) {
   return storyApi.createCharacterVersion(draft.id, {
     roleType: draft.roleType,
     identityPrompt: draft.identityPrompt.trim() || draft.description.trim(),
+    imageStyle: draft.imageStyle,
   })
 }
 
@@ -328,7 +331,7 @@ async function regenerateEditedCharacter() {
   editImageNotice.value = ''
   try {
     const version = await createEditedCharacterVersion(draft)
-    await pollJob(await storyApi.generateCharacterView(version.id, 'face'))
+    await pollJob(await storyApi.generateCharacterView(version.id, 'turnaround', projectFilter.value === 'all' ? undefined : projectFilter.value))
     const latest = characters.value.find((item) => item.id === draft.id)?.versions?.[0]
     if (editCharacterDraft.value && latest) {
       editCharacterDraft.value.currentImageUrl = latest.face_url || ''
@@ -420,12 +423,12 @@ async function pollJob(job) {
   notice.value = activeJob.value.message || '参考图已生成'
 }
 
-async function generateCharacterView(version, view) {
+async function generateCharacterView(version) {
   if (jobRunning.value) return
   error.value = ''
   notice.value = ''
   try {
-    await pollJob(await storyApi.generateCharacterView(version.id, view))
+    await pollJob(await storyApi.generateCharacterView(version.id, 'turnaround', projectFilter.value === 'all' ? undefined : projectFilter.value))
   } catch (requestError) {
     error.value = requestError.message
   }
@@ -671,7 +674,7 @@ function logout() {
                   <label v-if="version.face_url" class="character-card__upload">
                     更换图<input type="file" accept="image/*" :disabled="jobRunning" @change="uploadCharacterView(version, 'face', $event)" />
                   </label>
-                  <button type="button" :disabled="jobRunning" @click="generateCharacterView(version, 'face')">生成角色图</button>
+                  <button type="button" :disabled="jobRunning" @click="generateCharacterView(version)">生成三视图</button>
                   <button class="character-card__set-current" type="button" :disabled="jobRunning || !version.face_url" @click="lockCharacter(version)">设为当前版本</button>
                 </template>
               </footer>
@@ -736,7 +739,7 @@ function logout() {
               <small v-if="editCharacterDraft.currentVersionNo">当前第 {{ editCharacterDraft.currentVersionNo }} 版</small>
               <small v-else>尚未创建版本</small>
               <div>
-                <button v-if="editCharacterDraft.identitySource !== 'ARK_PRESET'" type="button" :disabled="savingCharacterId || editingImageAction || !editCharacterDraft.description.trim()" @click="regenerateEditedCharacter">{{ editingImageAction === 'generate' ? '生成中…' : '重新生成图片' }}</button>
+                <button v-if="editCharacterDraft.identitySource !== 'ARK_PRESET'" type="button" :disabled="savingCharacterId || editingImageAction || !editCharacterDraft.description.trim()" @click="regenerateEditedCharacter">{{ editingImageAction === 'generate' ? '生成中…' : '重做三视图' }}</button>
                 <label class="character-edit-upload-control" :class="{ disabled: savingCharacterId || editingImageAction }">
                   <span>{{ editingImageAction === 'upload' ? '上传中…' : '上传图片' }}</span>
                   <input type="file" accept="image/jpeg,image/png,image/webp" :disabled="savingCharacterId || editingImageAction" @change="uploadEditedCharacter" />
