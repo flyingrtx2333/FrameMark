@@ -15,6 +15,7 @@ import WorkbenchCanvas from '@/components/WorkbenchCanvas.vue'
 import WorkbenchVoice from '@/components/WorkbenchVoice.vue'
 import WorkbenchFilmEditor from '@/components/WorkbenchFilmEditor.vue'
 import StoryboardPreview from '@/components/StoryboardPreview.vue'
+import FrameLibraryGrid from '@/components/FrameLibraryGrid.vue'
 import { useWorkbench } from '@/composables/useWorkbench.js'
 import { aiSettingsRevision, openAiSettings } from '@/composables/aiSettings.js'
 import { usesArkCharacterAssets, characterImageReferenceCount } from '@/utils/videoCharacterReferences.js'
@@ -154,7 +155,6 @@ const sceneSelections = ref({})
 const bindingSceneId = ref('')
 const sceneGenerator = ref(null)
 const scenePicker = ref(null)
-const sceneSearch = ref('')
 const referenceActionMenuSegmentId = ref('')
 const generatingFrameSegmentId = ref('')
 const creatingCastAssetId = ref('')
@@ -284,6 +284,7 @@ function shotDurationLabel(segment) {
 }
 const shotImageTab = ref('storyboard')
 const shotImageTabLabel = computed(() => ({storyboard:'故事板',frame:'分镜图',position:'站位图'})[shotImageTab.value])
+const shotImageGenerateLabel = computed(() => shotImageTab.value === 'frame' ? 'AI 生成分镜图' : `生成${shotImageTabLabel.value}`)
 const shotImageUrl = computed(() => shotImageTab.value === 'frame' ? currentShot.value?.frame_url : wb.data.images?.[`${shotImageTab.value}:${currentShot.value?.id}`]?.url || '')
 const shotImageBusy = computed(() => wb.busy || jobRunning.value || Boolean(generatingFrameSegmentId.value))
 function createWorkbenchShotImage() {
@@ -426,12 +427,6 @@ const sceneGroups = computed(() => {
       selectedScene: availableScenes.value.find((scene) => scene.id === versionId) || null,
     }
   })
-})
-const filteredScenes = computed(() => {
-  const query = sceneSearch.value.trim().toLocaleLowerCase('zh-CN')
-  if (!query) return availableScenes.value
-  return availableScenes.value.filter((scene) => [scene.sceneName, scene.sceneDescription, scene.prompt]
-    .some((value) => String(value || '').toLocaleLowerCase('zh-CN').includes(query)))
 })
 const lockedVersions = computed(() =>
   characters.value.flatMap((character) =>
@@ -1282,10 +1277,10 @@ async function bindProjectStyle(versionId) {
   }
 }
 
-async function bindSegmentScene(segment, selectedVersionId = sceneSelections.value[segment.id] || '') {
+async function bindSegmentScene(segment, selectedVersionId = sceneSelections.value[segment.id] || '', mediaId) {
   const previousVersionId = segment.scene_version_id || ''
   const nextVersionId = selectedVersionId || ''
-  if (nextVersionId === previousVersionId) {
+  if (!mediaId && nextVersionId === previousVersionId) {
     const settings = segmentSettings.value[segment.id]
     if (settings && segment.scene?.reference_url) {
       settings.useSceneReference = true
@@ -1299,14 +1294,17 @@ async function bindSegmentScene(segment, selectedVersionId = sceneSelections.val
   bindingSceneId.value = segment.id
   const previousScene = segment.scene
   const selectedScene = availableScenes.value.find((scene) => scene.id === nextVersionId) || null
-  segment.scene_version_id = nextVersionId || null
-  segment.scene = selectedScene
-    ? { ...selectedScene, name: selectedScene.sceneName, description: selectedScene.sceneDescription }
-    : null
-  sceneSelections.value[segment.id] = nextVersionId
+  if (!mediaId) {
+    segment.scene_version_id = nextVersionId || null
+    segment.scene = selectedScene
+      ? { ...selectedScene, name: selectedScene.sceneName, description: selectedScene.sceneDescription }
+      : null
+    sceneSelections.value[segment.id] = nextVersionId
+  }
   try {
-    const updatedSegment = await storyApi.bindSegmentScene(segment.id, nextVersionId)
+    const updatedSegment = await storyApi.bindSegmentScene(segment.id, nextVersionId, mediaId)
     Object.assign(segment, updatedSegment)
+    sceneSelections.value[segment.id] = updatedSegment.scene_version_id || ''
     if (segmentSettings.value[segment.id]) {
       segmentSettings.value[segment.id].useSceneReference = Boolean(updatedSegment.scene?.reference_url)
       if (updatedSegment.scene?.reference_url) {
@@ -1317,7 +1315,7 @@ async function bindSegmentScene(segment, selectedVersionId = sceneSelections.val
       }
     }
     markLocalContinuityVideosStaleAfter(segment)
-    notice.value = nextVersionId
+    notice.value = updatedSegment.scene_version_id
       ? `分镜 ${segment.segment_index} 已绑定场景参考图`
       : `分镜 ${segment.segment_index} 已取消场景绑定`
     return true
@@ -1333,8 +1331,7 @@ async function bindSegmentScene(segment, selectedVersionId = sceneSelections.val
 }
 
 function openScenePicker(group) {
-  scenePicker.value = { ...group, pickerMode: 'group' }
-  sceneSearch.value = ''
+  scenePicker.value = { ...group, pickerMode: 'group', error: '' }
 }
 
 function openSegmentScenePicker(segment) {
@@ -1348,15 +1345,12 @@ function openSegmentScenePicker(segment) {
     versionId: segment.scene_version_id || '',
     mixed: false,
     segments: [segment],
+    error: '',
   }
-  sceneSearch.value = ''
 }
 
 function closeScenePicker() {
-  if (!bindingSceneId.value) {
-    scenePicker.value = null
-    sceneSearch.value = ''
-  }
+  if (!bindingSceneId.value) scenePicker.value = null
 }
 
 function sceneGenerationPrompt(group) {
@@ -1502,57 +1496,49 @@ function processShotScene(segment) {
   }
 }
 
-async function applyScenePickerSelection(versionId) {
+async function applyScenePickerSelection(versionId, mediaId) {
   const picker = scenePicker.value
   if (!picker || bindingSceneId.value) return
-  if (picker.pickerMode === 'segment') {
-    const targetVersionId = versionId || ''
-    sceneSelections.value[picker.segment.id] = targetVersionId
-    const applied = await bindSegmentScene(picker.segment, targetVersionId)
-    if (applied) closeScenePicker()
+  picker.error = ''
+  const applied = picker.pickerMode === 'segment'
+    ? await bindSegmentScene(picker.segment, versionId, mediaId)
+    : await applySceneToGroup(picker, versionId, mediaId)
+  if (!applied) {
+    picker.error = error.value
     return
   }
-  await applySceneToGroup(picker, versionId)
+  closeScenePicker()
+  if (mediaId) {
+    try { sceneLibrary.value = await storyApi.sceneLibrary() }
+    catch (requestError) { error.value = requestError.message }
+  }
 }
 
-async function applySceneToGroup(group, versionId) {
+async function applySceneToGroup(group, versionId, mediaId) {
   if (!group || bindingSceneId.value) return
   const targetVersionId = versionId || ''
-  const changedSegments = group.segments.filter((segment) => (segment.scene_version_id || '') !== targetVersionId)
-  if (!changedSegments.length) {
-    closeScenePicker()
-    return
-  }
+  const changedSegments = group.segments.filter(segment => mediaId || (segment.scene_version_id || '') !== targetVersionId)
+  if (!changedSegments.length) return true
   bindingSceneId.value = `group-${group.sceneOrder}`
   error.value = ''
   notice.value = ''
-  const selectedScene = availableScenes.value.find((scene) => scene.id === targetVersionId) || null
-  const snapshots = changedSegments.map((segment) => ({
-    segment,
-    sceneVersionId: segment.scene_version_id || '',
-    scene: segment.scene,
-    useSceneReference: segmentSettings.value[segment.id]?.useSceneReference,
-  }))
-  for (const segment of changedSegments) {
-    segment.scene_version_id = targetVersionId || null
-    segment.scene = selectedScene
-      ? { ...selectedScene, name: selectedScene.sceneName, description: selectedScene.sceneDescription }
-      : null
-    sceneSelections.value[segment.id] = targetVersionId
-    if (segmentSettings.value[segment.id]) {
-      segmentSettings.value[segment.id].useSceneReference = Boolean(selectedScene?.reference_url)
-    }
-  }
   try {
     const result = await storyApi.bindEpisodeSegmentScenes(
       episode.value.id,
       changedSegments.map((segment) => segment.id),
       targetVersionId,
+      mediaId,
     )
     const updatedById = new Map((result.segments || []).map((segment) => [segment.id, segment]))
     for (const segment of changedSegments) {
       const updatedSegment = updatedById.get(segment.id)
-      if (updatedSegment) Object.assign(segment, updatedSegment)
+      if (updatedSegment) {
+        Object.assign(segment, updatedSegment)
+        sceneSelections.value[segment.id] = updatedSegment.scene_version_id || ''
+        if (segmentSettings.value[segment.id]) {
+          segmentSettings.value[segment.id].useSceneReference = Boolean(updatedSegment.scene?.reference_url)
+        }
+      }
     }
     const staleVideoIds = new Set(result.stale_video_ids || [])
     if (staleVideoIds.size) {
@@ -1565,21 +1551,13 @@ async function applySceneToGroup(group, versionId) {
         }
       }
     }
-    scenePicker.value = null
-    sceneSearch.value = ''
-    notice.value = targetVersionId
+    notice.value = targetVersionId || mediaId
       ? `场景 ${group.sceneOrder} 已应用到 ${group.segments.length} 个分镜`
       : `场景 ${group.sceneOrder} 已取消场景参考图`
+    return true
   } catch (requestError) {
-    for (const snapshot of snapshots) {
-      snapshot.segment.scene_version_id = snapshot.sceneVersionId || null
-      snapshot.segment.scene = snapshot.scene
-      sceneSelections.value[snapshot.segment.id] = snapshot.sceneVersionId
-      if (segmentSettings.value[snapshot.segment.id]) {
-        segmentSettings.value[snapshot.segment.id].useSceneReference = snapshot.useSceneReference
-      }
-    }
     error.value = requestError.message
+    return false
   } finally {
     bindingSceneId.value = ''
   }
@@ -4652,8 +4630,46 @@ async function generateWorkbenchBatch(type) {
 }
 const shotImageUpload = ref(null)
 let shotImageUploadTarget = null
+const shotFramePicker = ref(null)
+const selectingLibraryFrame = ref(false)
+const imagePickerBusy = computed(() => Boolean(bindingSceneId.value || selectingLibraryFrame.value))
+const selectedLibrarySceneUrl = computed(() =>
+  availableScenes.value.find(scene => scene.id === scenePicker.value?.versionId)?.reference_url || '')
+
+function closeImagePicker() {
+  if (imagePickerBusy.value) return
+  closeScenePicker()
+  shotFramePicker.value = null
+}
+
+function selectLibraryImage(item) {
+  if (scenePicker.value) {
+    return item.category === 'scene' ? applyScenePickerSelection(item.id) : applyScenePickerSelection('', item.media_id)
+  }
+  return selectShotFrameFromLibrary(item)
+}
+
 function shotImageTarget(segment, kind) {
   return { segmentId: segment.id, episodeId: segment.episode_id, projectId: segment.project_id, kind, expectedUrl: segment.frame_url || '' }
+}
+function openShotFrameLibrary(segment) {
+  shotFramePicker.value = { ...shotImageTarget(segment, 'frame'), error: '' }
+}
+async function selectShotFrameFromLibrary(item) {
+  const target = shotFramePicker.value
+  if (!target || selectingLibraryFrame.value) return
+  if (item.url === target.expectedUrl) {
+    shotFramePicker.value = null
+    return
+  }
+  selectingLibraryFrame.value = true
+  target.error = ''
+  try {
+    await saveWorkbenchShotFrame(target, item.media_id)
+    notice.value = '已选用库里的分镜图'
+    shotFramePicker.value = null
+  } catch (reason) { target.error = reason.message }
+  finally { selectingLibraryFrame.value = false }
 }
 function chooseWorkbenchShotImage(segment, kind) {
   shotImageUploadTarget = shotImageTarget(segment, kind)
@@ -4744,7 +4760,7 @@ function closeStudioOverlay(event) {
   if(frameConfirmation.value){frameConfirmation.value=null;return}
   if(videoConfirmation.value){videoConfirmation.value=null;workbenchBatch.value=[];return}
   if(stylePicker.value){stylePicker.value=false;return}
-  if(scenePicker.value){closeScenePicker();return}
+  if(scenePicker.value||shotFramePicker.value){closeImagePicker();return}
   if(castPicker.value){castPicker.value=null;return}
   if(segmentCharacterPicker.value){segmentCharacterPicker.value=null;return}
   if(segmentRemoval.value){if(!segmentRemoval.value.saving)segmentRemoval.value=null;return}
@@ -4877,13 +4893,15 @@ onBeforeUnmount(() => document.removeEventListener('pointerdown', closeWorkbench
                   <img v-if="shotImageUrl" :src="shotImageUrl" :alt="shotImageTabLabel" />
                 </button>
                 <div class="wb-shot-previz-actions" :class="{ 'is-frame': shotImageTab === 'frame' }">
-                  <button type="button" :aria-label="`生成${shotImageTabLabel}`" :title="`生成${shotImageTabLabel}`"
-                    :disabled="shotImageBusy" @click="createWorkbenchShotImage"><WorkbenchIcon name="image" /></button>
+                  <button v-if="shotImageTab === 'frame'" type="button" aria-label="从库里选择" title="从库里选择"
+                    :disabled="shotImageBusy" @click="openShotFrameLibrary(currentShot)"><WorkbenchIcon name="image" /></button>
+                  <button type="button" :aria-label="shotImageGenerateLabel" :title="shotImageGenerateLabel"
+                    :disabled="shotImageBusy" @click="createWorkbenchShotImage"><WorkbenchIcon :name="shotImageTab === 'frame' ? 'sparkles' : 'image'" /></button>
                   <button type="button" :aria-label="`${shotImageUrl ? '替换' : '上传'}${shotImageTabLabel}`"
                     :title="`${shotImageUrl ? '替换' : '上传'}${shotImageTabLabel}`" :disabled="shotImageBusy"
                     @click="chooseWorkbenchShotImage(currentShot, shotImageTab)"><WorkbenchIcon :name="shotImageUrl ? 'reset' : 'upload'" /></button>
-                  <button v-if="shotImageTab === 'frame' && shotImageUrl" type="button" aria-label="删除分镜图" title="删除分镜图"
-                    :disabled="shotImageBusy" @click="deleteWorkbenchShotFrame(currentShot)"><WorkbenchIcon name="trash" /></button>
+                  <button v-if="shotImageTab === 'frame'" type="button" aria-label="删除分镜图" title="删除分镜图"
+                    :disabled="shotImageBusy || !shotImageUrl" @click="deleteWorkbenchShotFrame(currentShot)"><WorkbenchIcon name="trash" /></button>
                 </div>
               </div>
               <span v-if="shotImageTab === 'position'" class="wb-shot-previz-caption">站位图</span>
@@ -5256,11 +5274,25 @@ onBeforeUnmount(() => document.removeEventListener('pointerdown', closeWorkbench
     <WorkbenchImageEditor v-if="wb.imageEditor" :source="wb.imageEditor" :busy="wb.busy" :fetch-image="url => storyApi.workbenchImageSource(episode.id,url)" :remove-background="file => storyApi.workbenchRemoveBackground(episode.id,file)" @close="wb.imageEditor = null" @save="saveWorkbenchImage" @ai="workbenchImageAi" />
     <WorkbenchFilmEditor v-if="episode && wb.filmEditor" :wb="wb" :episode="episode" @close="wb.filmEditor = false" @export="exportWorkbenchFilm" @edit="openVideoHistory" />
     <WorkbenchOverlay v-if="wb.fullPrompt && currentShot" title="分镜脚本" kind="fullscreen" @close="wb.fullPrompt = false"><StoryPromptEditor v-model="segmentDrafts[currentShot.id].videoPrompt" class="wb-full-prompt" label="全屏分镜脚本" :references="promptMentionReferences(currentShot)" @reference="bindPromptMention(currentShot, $event)" /><template #footer><button type="button" @click="wb.fullPrompt = false">完成</button><button class="primary" type="button" @click="saveSegment(currentShot)">保存修改</button></template></WorkbenchOverlay>
+    <WorkbenchOverlay v-if="scenePicker || shotFramePicker" title="选择素材" width="820px" :busy="imagePickerBusy" @close="closeImagePicker">
+      <p v-if="scenePicker?.error || shotFramePicker?.error" class="wb-error" role="alert">{{ scenePicker?.error || shotFramePicker?.error }}</p>
+      <FrameLibraryGrid :picker-category="scenePicker ? 'scene' : 'frame'" :project-id="project.id"
+        :selected-id="scenePicker?.versionId" :selected-url="scenePicker ? selectedLibrarySceneUrl : shotFramePicker.expectedUrl"
+        :busy="imagePickerBusy" @select="selectLibraryImage" />
+      <template #footer>
+        <button v-if="scenePicker && (scenePicker.versionId || scenePicker.mixed)" type="button" class="danger"
+          :disabled="imagePickerBusy" @click="applyScenePickerSelection('')">取消绑定</button>
+        <button type="button" :disabled="imagePickerBusy" @click="closeImagePicker">关闭</button>
+        <button v-if="scenePicker" type="button" class="primary" :disabled="imagePickerBusy"
+          @click="openSceneGenerator(scenePicker)">{{ scenePicker.versionId ? 'AI 处理场景' : 'AI 生成场景' }}</button>
+      </template>
+    </WorkbenchOverlay>
+
     <div v-if="frameConfirmation" class="cost-modal frame-generation-modal">
       <div class="cost-modal__backdrop" aria-hidden="true"></div>
       <section role="dialog" aria-modal="true" aria-labelledby="frame-generation-title">
         <header><span>分镜 {{ frameConfirmation.segment.segment_index }}</span><button type="button" aria-label="关闭生成帧弹窗" @click="frameConfirmation = null"><StoryCloseIcon /></button></header>
-        <h2 id="frame-generation-title">{{ frameConfirmation.chain ? '重生成连续帧' : (frameConfirmation.segment.frame_url ? '重新生成帧' : '生成帧') }}</h2>
+        <h2 id="frame-generation-title">{{ frameConfirmation.chain ? '重生成连续帧' : (frameConfirmation.segment.frame_url ? '重新生成分镜图' : '生成分镜图') }}</h2>
         <div class="frame-generation-form">
           <label><span>图片模型</span><StorySelect v-model="frameSettings[frameConfirmation.segment.id].modelName" aria-label="选择图片模型" :options="imageOptions.models.map((model) => ({ value: model.model_name, label: model.display_name }))" @change="onImageModelChange(frameConfirmation.segment.id)" /></label>
           <label v-if="hasNamedCharacters(frameConfirmation.segment)" class="audio-switch frame-character-switch"><input :checked="frameSettings[frameConfirmation.segment.id].referenceMode === 'CONSISTENT'" type="checkbox" @change="onFrameCharacterReferenceToggle(frameConfirmation.segment.id, $event.target.checked)" /><span>采用角色参考图</span></label>
@@ -5609,23 +5641,6 @@ onBeforeUnmount(() => document.removeEventListener('pointerdown', closeWorkbench
           <article v-if="project.active_style_version_id"><button class="wb-style-picker-select" :disabled="bindingStyleVersionId !== null" type="button" aria-label="不使用风格" @click="bindProjectStyle('')"><WorkbenchIcon name="close" /><strong>不使用风格</strong></button></article>
         </div>
         <div v-else class="role-picker-empty">{{ lockedStyleVersions.length ? '没有找到匹配的风格' : '风格库暂无可用风格' }}</div>
-      </section>
-    </div>
-
-    <div v-if="scenePicker" class="cost-modal scene-picker-modal">
-      <div class="cost-modal__backdrop" aria-hidden="true"></div>
-      <section role="dialog" aria-modal="true" aria-labelledby="scene-picker-title">
-        <header><span>{{ scenePicker.pickerMode === 'segment' ? `分镜 ${scenePicker.segment.segment_index}` : `场景 ${scenePicker.sceneOrder}` }} · {{ scenePicker.location }}</span><button :disabled="Boolean(bindingSceneId)" type="button" aria-label="关闭场景选择" @click="closeScenePicker"><StoryCloseIcon /></button></header>
-        <div class="role-picker-heading"><h2 id="scene-picker-title">选择场景</h2><label class="role-picker-search"><span aria-hidden="true"></span><input v-model="sceneSearch" type="search" autocomplete="off" placeholder="搜索场景名称或描述" aria-label="搜索场景" /></label></div>
-        <div v-if="filteredScenes.length" class="scene-picker-grid">
-          <button v-for="scene in filteredScenes" :key="scene.id" :class="{ active: scenePicker.versionId === scene.id }" :disabled="Boolean(bindingSceneId)" type="button" @click="applyScenePickerSelection(scene.id)">
-            <span class="scene-picker-image"><img :src="scene.reference_url" :alt="scene.sceneName" /></span>
-            <span class="scene-picker-copy"><strong>{{ scene.sceneName }}</strong><small>第 {{ scene.version_no }} 版 · {{ scene.sceneDescription || '场景参考图' }}</small></span>
-            <i>{{ scenePicker.versionId === scene.id ? '当前场景' : '选择' }}</i>
-          </button>
-        </div>
-        <div v-else class="role-picker-empty">{{ availableScenes.length ? '没有找到匹配的场景' : '场景库暂无可用场景' }}</div>
-        <footer class="cost-modal__actions"><button v-if="scenePicker.versionId || scenePicker.mixed" class="role-picker-unbind" :disabled="Boolean(bindingSceneId)" type="button" @click="applyScenePickerSelection('')">取消绑定</button><button class="cost-modal__cancel" :disabled="Boolean(bindingSceneId)" type="button" @click="closeScenePicker">关闭</button><button class="cost-modal__confirm" :disabled="Boolean(bindingSceneId)" type="button" @click="openSceneGenerator(scenePicker)">{{ scenePicker.versionId ? 'AI 处理场景' : 'AI 生成场景' }}</button></footer>
       </section>
     </div>
 

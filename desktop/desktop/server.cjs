@@ -13,6 +13,7 @@ const { validateH3Input, comicH3Prompt, h3RewriteRequest, h3RewriteResult, refer
 const { creativeScriptRequest, castExtractionRequest, parseCreativeScript } = require('./creative-script.cjs')
 const { storyboardRequest, parseStoryboard } = require('./storyboard.cjs')
 const { renderScene } = require('./scene-images.cjs')
+const { createFrameLibrary } = require('./frame-library.cjs')
 const presets = require('./style-presets.json')
 
 const types = {'.html':'text/html; charset=utf-8','.js':'text/javascript; charset=utf-8','.css':'text/css; charset=utf-8','.json':'application/json','.svg':'image/svg+xml','.webp':'image/webp','.png':'image/png','.jpg':'image/jpeg','.jpeg':'image/jpeg','.gif':'image/gif','.mp4':'video/mp4','.webm':'video/webm','.mp3':'audio/mpeg','.wav':'audio/wav','.woff2':'font/woff2','.srt':'text/plain; charset=utf-8'}
@@ -50,6 +51,8 @@ async function startServer({directory,staticDirectory,vault,port=0,ffmpeg,fetchP
     store.put('style-version',{id:id+'-v1',style_id:id,version_no:1,prompt:preset.prompt,reference_url:preset.preview_url,status:'LOCKED'},id)
   }
   for(const job of store.list('job').filter(item=>['PENDING','RUNNING'].includes(item.status)))store.put('job',{...job,status:'FAILED',error_message:'上次任务随应用退出中断。请先检查服务商任务，避免重复生成。'},job.episode_id||null)
+  const frameLibrary = createFrameLibrary(store)
+  frameLibrary.backfill()
   const getProfile=()=>({id:'local-user',creator_id:'LOCAL',user_name:'本机工作区',tenant_id:1,tenant_name:'本机创作空间',is_developer:true,nickname:store.get('local-profile')?.nickname||'本机创作者',avatar_key:store.get('local-profile')?.avatar_key||'creator-avatar-01.webp',stats:{projects:store.list('project').length,characters:store.list('character').length,styles:store.list('style').filter(item=>!item.is_preset).length,generations:store.list('video').length},wallet:{available_cny:'0',frozen_cny:'0',available_credits:'0',frozen_credits:'0'},daily_spending:[]})
   const job = (episodeId,type,action,payload) => {
     const initial=store.put('job',{episode_id:episodeId,job_type:type,status:'PENDING',progress:0,message:'等待处理',payload_json:payload},episodeId||null)
@@ -154,6 +157,18 @@ async function startServer({directory,staticDirectory,vault,port=0,ffmpeg,fetchP
     if (!media.mime_type?.startsWith('image/')) throw failure('请选择角色图片',422)
     return media
   }
+  function sceneVersionForImage(mediaId, shot) {
+    const media = domain.require(mediaId, 'media')
+    if (!media.url || !media.mime_type?.startsWith('image/')) throw failure('请选择场景图片', 422)
+    const versions = store.list('scene-version').filter(version => version.status === 'LOCKED'
+      && version.reference_url === media.url && store.get(version.scene_id))
+    const current = versions.find(version => version.id === shot.scene_version_id) || versions[0]
+    if (current) return current.id
+    const name = String(shot.location || '').trim().slice(0, 120) || media.frame_library?.title || '分镜场景'
+    const scene = store.put('scene', { name, description: '', aliases: [], is_preset: false })
+    const version = domain.version('scene', scene.id, { referenceUrl: media.url, referenceMediaId: media.id })
+    return store.put('scene-version', { ...version, status: 'LOCKED' }, scene.id).id
+  }
   function bindWorkbenchImage(episodeId, segmentId, data) {
     const shot = domain.require(segmentId, 'segment')
     if (shot.episode_id !== episodeId) throw failure('镜头不属于当前剧集', 422)
@@ -182,9 +197,10 @@ async function startServer({directory,staticDirectory,vault,port=0,ffmpeg,fetchP
       }
       const providerMetadata = { ...shot.provider_metadata_json }
       delete providerMetadata.seedance_input_trusted
+      if (media) frameLibrary.add(media, { shot })
       return domain.saveSegment(segmentId, {
         frameUrl, frameReviewStatus: 'PENDING', providerMetadataJson: providerMetadata,
-        videoSettingsJson: { ...videoSettings, ...changes, ...snake(changes) },
+        ...(Object.keys(changes).length ? { videoSettingsJson: { ...videoSettings, ...changes, ...snake(changes) } } : {}),
       })
     }
     const wb = store.get('workbench-' + episodeId) || { id: 'workbench-' + episodeId, revision: 0, data: {} }
@@ -736,6 +752,7 @@ async function startServer({directory,staticDirectory,vault,port=0,ffmpeg,fetchP
       for(const item of backup.media){if(!/^[a-f0-9-]+\.(png|jpe?g|webp|gif|mp4|webm|mp3|wav|json|txt|md|srt)$/.test(item.name)||typeof item.content!=='string')throw failure('备份素材无效，未导入',422)}
       for(const item of backup.media)await fsp.writeFile(path.join(directory,'media',item.name),Buffer.from(item.content,'base64'),{mode:0o600})
       store.transaction(()=>{for(const row of backup.documents)store.put(row.kind,row.body,row.parent||null)})
+      frameLibrary.backfill()
       return {restored:true,documents:backup.documents.length}
     }
     if(p==='/api/local/models'&&method==='POST')return {models:await ai.models(await textConnection(data))}
@@ -828,7 +845,12 @@ async function startServer({directory,staticDirectory,vault,port=0,ffmpeg,fetchP
       if(parts[4]==='ark-asset'&&method==='DELETE')return store.put(kind+'-version',{...version,ark_asset_id:null},parent)
     }
     if(p==='/api/story/media/uploads'&&method==='POST')return upload(data)
-    if(p==='/api/story/assets')return {items:store.list('media'),total:store.list('media').length}
+    if(p==='/api/story/assets'){
+      const category = url.searchParams.get('category')
+      const items = category === 'shot-image' ? frameLibrary.listShotImages()
+        : category === 'frame' ? frameLibrary.list() : store.list('media')
+      return { items, total: items.length }
+    }
     if(parts[2]==='episodes'){
       const id=parts[3],episode=domain.require(id,'episode'),suffix=parts[4]
       if(!suffix)return domain.episode(id)
@@ -947,7 +969,15 @@ async function startServer({directory,staticDirectory,vault,port=0,ffmpeg,fetchP
           return { proposals }
         })
       }
-      if(suffix==='segment-scenes'&&method==='PUT'){for(const segmentId of data.segmentIds||[])domain.saveSegment(segmentId,{sceneVersionId:data.sceneVersionId||null});return domain.episode(id)}
+      if(suffix==='segment-scenes'&&method==='PUT'){
+        const shots = (data.segmentIds || []).map(segmentId => domain.require(segmentId, 'segment'))
+        if (shots.some(shot => shot.episode_id !== id)) throw failure('镜头不属于当前剧集', 422)
+        if (shots.length) store.transaction(() => {
+          const sceneVersionId = data.mediaId ? sceneVersionForImage(data.mediaId, shots[0]) : (data.sceneVersionId || null)
+          for (const shot of shots) domain.saveSegment(shot.id, { sceneVersionId })
+        })
+        return domain.episode(id)
+      }
       if(suffix==='workbench'){
         if(parts.length===5){const current=store.get('workbench-'+id)||{id:'workbench-'+id,episode_id:id,revision:0,data:{}};if(method==='PUT'){if(Number(data.revision)!==current.revision)throw failure('编辑版本已变化，请重新打开项目',409);return store.put('workbench',{...current,revision:current.revision+1,data:data.data},id)}return current}
         if(parts[5]==='history'){
@@ -1034,7 +1064,10 @@ async function startServer({directory,staticDirectory,vault,port=0,ffmpeg,fetchP
       if(!suffix){if(method==='PATCH')return domain.saveSegment(id,data);if(method==='DELETE'){store.delete(id);const remaining=store.list('segment',segment.episode_id).sort((a,b)=>a.segment_index-b.segment_index);remaining.forEach((item,index)=>domain.saveSegment(item.id,{segmentIndex:index+1}));return domain.episode(segment.episode_id)}}
       if(suffix==='copy')return domain.newSegment(segment.episode_id,{afterSegmentId:id},segment)
       if(suffix==='characters'){const ids=new Set(segment.character_ids||[]);if(method==='PUT'){const cast=domain.require(data.projectCharacterId,'cast');if(cast.project_id!==segment.project_id)throw failure('角色不属于当前项目',422);ids.add(data.projectCharacterId)}else ids.delete(parts[5]);return domain.saveSegment(id,{characterIds:[...ids]})}
-      if(suffix==='scene')return domain.saveSegment(id,{sceneVersionId:data.sceneVersionId||null})
+      if(suffix==='scene') {
+        if (data.mediaId) return store.transaction(() => domain.saveSegment(id, { sceneVersionId: sceneVersionForImage(data.mediaId, segment) }))
+        return domain.saveSegment(id,{sceneVersionId:data.sceneVersionId||null})
+      }
       if(suffix==='video-settings')return domain.saveSegment(id,{videoSettingsJson:{...segment.video_settings,...segment.video_settings_json,...data,...snake(data)}})
       if(suffix==='merge'){const items=store.list('segment',segment.episode_id).sort((a,b)=>a.segment_index-b.segment_index),index=items.findIndex(item=>item.id===id),other=items[index+(data.direction==='previous'?-1:1)];if(!other)throw failure('没有可合并的相邻镜头');domain.saveSegment(other.id,{videoPrompt:[other.video_prompt,segment.video_prompt].join('\n'),durationSeconds:Math.min(15,other.duration_seconds+segment.duration_seconds)});store.delete(id);return domain.episode(segment.episode_id)}
       if(suffix==='videos'){
@@ -1070,6 +1103,7 @@ async function startServer({directory,staticDirectory,vault,port=0,ffmpeg,fetchP
         return job(segment.episode_id, 'STORYBOARD_FIRST_FRAME', async () => {
           const opening = rules.length ? '生成分镜的起始画面，取制作规则中适用于这一帧的画面要求。\n' + (prompt || '') : prompt
           const media = await ai.image(appendProductionRules(opening, rules))
+          frameLibrary.add(media, { shot: segment, source: 'generated' })
           domain.saveSegment(id, { frameUrl: media.url })
           return { url: media.url }
         })

@@ -532,14 +532,14 @@ export const storyApi = {
     }),
   removeSegmentCharacter: (segmentId, projectCharacterId) =>
     request(`/api/story/segments/${segmentId}/characters/${projectCharacterId}`, { method: 'DELETE' }),
-  bindSegmentScene: (segmentId, sceneVersionId) =>
+  bindSegmentScene: (segmentId, sceneVersionId, mediaId) =>
     request(`/api/story/segments/${segmentId}/scene`, {
-      method: 'PUT', body: JSON.stringify({ sceneVersionId: sceneVersionId || null }),
+      method: 'PUT', body: JSON.stringify({ sceneVersionId: sceneVersionId || null, mediaId }),
     }),
-  bindEpisodeSegmentScenes: (episodeId, segmentIds, sceneVersionId) =>
+  bindEpisodeSegmentScenes: (episodeId, segmentIds, sceneVersionId, mediaId) =>
     request(`/api/story/episodes/${episodeId}/segment-scenes`, {
       method: 'PUT',
-      body: JSON.stringify({ segmentIds, sceneVersionId: sceneVersionId || null }),
+      body: JSON.stringify({ segmentIds, sceneVersionId: sceneVersionId || null, mediaId }),
     }),
   createSegment: (episodeId, afterSegmentId = '', durationSeconds = null) =>
     request(`/api/story/episodes/${episodeId}/segments`, {

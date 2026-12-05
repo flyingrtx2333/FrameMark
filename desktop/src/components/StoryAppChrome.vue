@@ -331,7 +331,7 @@ watch(() => props.minimal, (value) => {
       <RouterLink to="/" :class="{active:route.name==='home' && route.query.mode!=='quick'}">开始创作</RouterLink>
       <RouterLink to="/?mode=quick" :class="{active:route.name==='home' && route.query.mode==='quick'}">快速生成</RouterLink>
       <RouterLink to="/projects" :class="{active:route.name==='projects'||route.name==='project-detail'}">我的项目</RouterLink>
-      <RouterLink to="/characters" :class="{active:['characters','scenes','styles','music'].includes(route.name)}">资产库</RouterLink>
+      <RouterLink to="/characters" :class="{active:['characters','scenes','frames','styles','music'].includes(route.name)}">资产库</RouterLink>
       <RouterLink to="/history" :class="{active:route.name==='generation-history'}">生成记录</RouterLink>
       <RouterLink to="/learn/camera" :class="{active:route.name==='camera-learning'}">运镜学习</RouterLink>
       <RouterLink to="/production-rules" :class="{active:route.name==='production-rules'}">制作规则库</RouterLink>
