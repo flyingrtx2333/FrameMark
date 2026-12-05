@@ -2,6 +2,7 @@
 import { computed, onBeforeUnmount, onMounted } from 'vue'
 import { RouterView, useRoute, useRouter } from 'vue-router'
 import AiSettingsDialog from '@/components/AiSettingsDialog.vue'
+import CreativeAgent from '@/components/CreativeAgent.vue'
 import { aiSettingsOpen } from '@/composables/aiSettings.js'
 
 const route = useRoute()
@@ -28,5 +29,6 @@ onBeforeUnmount(() => window.removeEventListener('story:unauthorized', handleUna
 
 <template>
   <RouterView />
+  <CreativeAgent />
   <AiSettingsDialog v-if="aiSettingsOpen || legacyAiSettings" @close="closeAiSettings" />
 </template>

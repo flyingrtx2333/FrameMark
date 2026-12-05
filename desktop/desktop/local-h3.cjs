@@ -307,14 +307,14 @@ function createLocalH3() {
       const encodeId = previous.encodeId || randomUUID()
       let graph
       if (!previous.encodeId) {
-        validateH3Input(input.prompt, input.images.length, Boolean(input.video), input.useOriginalPrompt)
+        const prompt = validateH3Input(input.prompt, input.images.length, Boolean(input.video), input.useOriginalPrompt)
         const images = []
         for (const [index, image] of input.images.entries()) {
           images.push(await upload(encode, `${input.id}-image-${index}${image.extension}`, await image.read(), 'input'))
         }
         const video = input.video
           ? await upload(encode, input.id + '-source' + input.video.extension, await input.video.read(), 'input') : null
-        graph = encodingGraph({ prompt: input.prompt, dimensions, cache, images, video })
+        graph = encodingGraph({ prompt, dimensions, cache, images, video })
         checkpoint({ encodeId })
       }
       if (!previous.encodingComplete) {

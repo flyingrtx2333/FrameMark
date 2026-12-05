@@ -15,9 +15,11 @@ export function promptMentionParts(text, references = [], { markPlain = false } 
     return `(?:@|${start})${escaped}${end}`
   })
   const pattern = new RegExp(alternatives.join('|'), 'gu')
+  const quotes = [...source.matchAll(/「[^」\n]*」|『[^』\n]*』|“[^”\n]*”|"[^"\n]*"/gu)]
   const parts = []
   let cursor = 0
   for (const match of source.matchAll(pattern)) {
+    if (quotes.some(quote=>match.index>quote.index && match.index<quote.index+quote[0].length)) continue
     if (match.index > cursor) parts.push({ text: source.slice(cursor, match.index) })
     const value = match[0]
     const explicit = value.startsWith('@')

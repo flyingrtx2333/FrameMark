@@ -1,5 +1,5 @@
 <script setup>
-import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
+import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import WorkbenchIcon from './WorkbenchIcon.vue'
 const props = defineProps({ src: String, poster: String, label: { type: String, default: '视频预览' }, film: Boolean, compact: Boolean, trackFrames: Boolean, timeline: Object })
 const emit = defineEmits(['timeupdate', 'ended', 'error', 'frame', 'seek'])
@@ -12,6 +12,9 @@ const duration = ref(0)
 const aspect = ref(16 / 9)
 const rate = ref(1)
 const menu = ref(false)
+const speedTrigger = ref(null)
+const speedList = ref(null)
+const speedOptions = [0.5, 1, 1.5, 2]
 const failed = ref(false)
 const fullscreenActive = ref(false)
 const fullscreenError = ref(false)
@@ -76,7 +79,33 @@ function loadMetadata() {
   if (pendingSeek !== null) seek(pendingSeek)
 }
 function mute() { muted.value = !muted.value; video.value.muted = muted.value }
-function speed(value) { rate.value = value; video.value.playbackRate = value; menu.value = false }
+async function toggleSpeedMenu() {
+  menu.value = !menu.value
+  if (!menu.value) return
+  await nextTick()
+  speedList.value?.querySelector('[aria-checked="true"]')?.focus()
+}
+function dismissSpeedMenu() {
+  menu.value = false
+  speedTrigger.value?.focus()
+}
+function speed(value) {
+  rate.value = value
+  video.value.playbackRate = value
+  dismissSpeedMenu()
+}
+function speedMenuKeyboard(event) {
+  if (!['ArrowDown', 'ArrowUp', 'Home', 'End'].includes(event.key)) return
+  event.preventDefault()
+  const options = [...speedList.value.querySelectorAll('button')]
+  const index = options.indexOf(document.activeElement)
+  if (event.key === 'Home') options[0].focus()
+  else if (event.key === 'End') options.at(-1).focus()
+  else {
+    const direction = event.key === 'ArrowDown' ? 1 : -1
+    options[(index + direction + options.length) % options.length].focus()
+  }
+}
 function syncFullscreen() {
   fullscreenActive.value = Boolean(root.value && document.fullscreenElement === root.value)
 }
@@ -100,7 +129,7 @@ onBeforeUnmount(() => {
   document.removeEventListener('fullscreenchange', syncFullscreen)
 })
 function keyboard(event) {
-  if (event.key === 'Escape' && menu.value) { event.stopPropagation(); menu.value = false; return }
+  if (event.key === 'Escape' && menu.value) { event.stopPropagation(); dismissSpeedMenu(); return }
   if (['INPUT', 'BUTTON', 'A'].includes(event.target.tagName)) return
   if (event.key === ' ' || event.key === 'k') { event.preventDefault(); toggle() }
   if (event.key === 'ArrowRight') { event.preventDefault(); seekControl(controlTime.value + 5) }
@@ -121,7 +150,26 @@ defineExpose({ seek, play })
     <div class="story-video-player__controls">
       <span class="story-video-player__time">{{ time(controlTime) }} / {{ time(controlDuration) }}{{ controlDuration > 0 && controlDuration < 1 ? ' 秒' : '' }}</span>
       <div class="story-video-player__transport"><button v-if="!compact" type="button" aria-label="后退 5 秒" @click="seekControl(controlTime - 5)"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m11 5-8 7 8 7Zm10 0-8 7 8 7Z" /></svg></button><button type="button" :aria-label="playing ? '暂停' : '播放'" @click="toggle"><svg v-if="playing" viewBox="0 0 24 24" aria-hidden="true"><path d="M7 5v14M17 5v14" fill="none" stroke="currentColor" stroke-width="4" /></svg><WorkbenchIcon v-else name="play" /></button><button v-if="!compact" type="button" aria-label="前进 5 秒" @click="seekControl(controlTime + 5)"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m3 5 8 7-8 7Zm10 0 8 7-8 7Z" /></svg></button></div>
-      <div class="story-video-player__options"><button type="button" :aria-label="muted ? '取消静音' : '静音'" @click="mute"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 9h4l5-5v16l-5-5H4ZM17 8a6 6 0 0 1 0 8" fill="none" stroke="currentColor" stroke-width="1.6" /><path v-if="muted" d="m16 5 5 14" fill="none" stroke="currentColor" stroke-width="1.6" /></svg></button><button type="button" :aria-label="fullscreenActive ? '退出全屏' : '全屏播放'" :title="fullscreenActive ? '退出全屏' : '全屏播放'" @click="fullscreen"><WorkbenchIcon :name="fullscreenActive ? 'shrink' : 'expand'" /></button><div class="story-video-player__menu"><button type="button" aria-label="播放速度" :aria-expanded="menu" @click="menu = !menu">{{ rate === 1 ? '···' : `${rate}×` }}</button><div v-if="menu" role="menu"><button v-for="value in [0.5, 1, 1.5, 2]" :key="value" type="button" role="menuitemradio" :aria-checked="rate === value" @click="speed(value)">{{ value }}×</button></div></div></div>
+      <div class="story-video-player__options">
+        <button type="button" :aria-label="muted ? '取消静音' : '静音'" @click="mute">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 9h4l5-5v16l-5-5H4ZM17 8a6 6 0 0 1 0 8" fill="none" stroke="currentColor" stroke-width="1.6" /><path v-if="muted" d="m16 5 5 14" fill="none" stroke="currentColor" stroke-width="1.6" /></svg>
+        </button>
+        <button type="button" :aria-label="fullscreenActive ? '退出全屏' : '全屏播放'" :title="fullscreenActive ? '退出全屏' : '全屏播放'" @click="fullscreen">
+          <WorkbenchIcon :name="fullscreenActive ? 'shrink' : 'expand'" />
+        </button>
+        <div class="story-video-player__menu" @focusout="menu = menu && $event.currentTarget.contains($event.relatedTarget)">
+          <button ref="speedTrigger" class="story-video-player__speed-trigger" type="button" aria-label="播放速度" aria-haspopup="menu" :aria-expanded="menu" @click="toggleSpeedMenu">
+            <WorkbenchIcon v-if="rate === 1" name="more" />
+            <template v-else>{{ rate }}×</template>
+          </button>
+          <div v-if="menu" ref="speedList" class="story-video-player__speed-list" role="menu" aria-label="播放速度" @keydown="speedMenuKeyboard">
+            <button v-for="value in speedOptions" :key="value" type="button" role="menuitemradio" tabindex="-1" :aria-checked="rate === value" @click="speed(value)">
+              <span>{{ value }}×</span>
+              <svg v-if="rate === value" class="wb-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="m5 12 4.2 4.2L19 6.5" /></svg>
+            </button>
+          </div>
+        </div>
+      </div>
       <input class="story-video-player__seek" type="range" min="0" :max="controlDuration || 0" step="0.01" :value="controlTime" :disabled="!controlDuration" aria-label="视频时间进度" @input="seekControl($event.target.value)" />
     </div>
   </section>

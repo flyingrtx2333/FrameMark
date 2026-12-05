@@ -554,6 +554,13 @@ export const storyApi = {
   }),
   aiWriteSegments: (episodeId, payload) =>
     request(`/api/story/episodes/${episodeId}/segments/ai-write`, { method: 'POST', body: JSON.stringify(payload) }),
+  agentChats: () => request('/api/story/creative-agent'),
+  createAgentChat: () => request('/api/story/creative-agent', { method: 'POST' }),
+  agentChat: (id) => request(`/api/story/creative-agent/${id}`),
+  sendAgentMessage: (id, payload) =>
+    request(`/api/story/creative-agent/${id}/messages`, { method: 'POST', body: JSON.stringify(payload) }),
+  decideAgentAction: (id, actionId, decision, retryToken) =>
+    request(`/api/story/creative-agent/${id}/actions/${actionId}`, { method: 'POST', body: JSON.stringify({ decision, retryToken }) }),
   generateStoryboards: (episodeId) =>
     request(`/api/story/episodes/${episodeId}/storyboards/generate`, { method: 'POST' }),
   regenerateSegment: (segmentId, chain = false, payload = null) =>

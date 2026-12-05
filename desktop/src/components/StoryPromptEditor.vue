@@ -131,7 +131,7 @@ function refreshQuery() {
   selected.value = 0
 }
 
-function restoreCaret(offset) {
+function caretRange(offset) {
   const range = document.createRange()
   let remaining = offset
   for (const node of editor.value.childNodes) {
@@ -141,13 +141,38 @@ function restoreCaret(offset) {
     if (remaining <= length) {
       if (isText || editableMention) range.setStart(isText ? node : node.lastChild, remaining)
       else range.setStartAfter(node)
-      range.collapse(true); const selection = window.getSelection(); selection.removeAllRanges(); selection.addRange(range); return
+      range.collapse(true)
+      return range
     }
     remaining -= length
   }
   range.selectNodeContents(editor.value); range.collapse(false)
-  const selection = window.getSelection(); selection.removeAllRanges(); selection.addRange(range)
+  return range
 }
+
+function selectCaret(range) {
+  const selection = window.getSelection()
+  selection.removeAllRanges()
+  selection.addRange(range)
+}
+
+function restoreCaret(offset) {
+  selectCaret(caretRange(offset))
+}
+
+function revealText(offset) {
+  const field = editor.value
+  if (!field) return
+  const range = caretRange(offset)
+  if (!props.disabled) {
+    field.focus({ preventScroll: true })
+    selectCaret(range)
+  }
+  const top = range.getBoundingClientRect().top
+  field.scrollTop += top - field.getBoundingClientRect().top - 8
+}
+
+defineExpose({ revealText })
 
 function input() {
   if (composing) return

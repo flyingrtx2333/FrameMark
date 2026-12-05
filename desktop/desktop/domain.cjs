@@ -1,4 +1,5 @@
 const { randomUUID } = require('node:crypto')
+const { shotPromptDialogue, shotPromptCharacterIds } = require('./shot-prompt.cjs')
 
 function castNames(cast) {
   return [cast.extracted_name, ...(Array.isArray(cast.aliases) ? cast.aliases : [])].filter(Boolean)
@@ -54,23 +55,36 @@ class Domain {
   cast(value) {
     const version = value.character_version_id && this.store.get(value.character_version_id)
     const character = version && this.store.get(version.character_id)
-    const looks = (value.looks || []).map(look => ({...look,face_url:this.store.get(look.character_version_id)?.face_url || ''}))
+    const looks = (value.looks || []).map(look => {
+      const image = this.store.get(look.character_version_id)
+      return {...look,face_url:image?.face_url || '',full_body_url:image?.full_body_url || ''}
+    })
     return {...value,...(version?{...version,id:value.id,character_version_id:version.id,extracted_name:value.extracted_name,description:value.description || version.description,library_name:character?.name,resolution_status:'MATCHED'}:{resolution_status:'UNRESOLVED'}),looks}
   }
-  segment(value) {
+  shotCharacterIds(value, source, cast) {
+    const excluded = this.store.get('workbench-'+value.episode_id)?.data?.shotAssets?.[value.id]?.excludedCharacters || []
+    return typeof source === 'string'
+      ? shotPromptCharacterIds(source,value,cast,excluded)
+      : (value.character_ids || []).filter(id=>value.manual_character_ids?.includes(id) || !excluded.includes(id))
+  }
+  segment(value, source) {
     const allCast = this.store.list('cast',value.project_id).map(item=>{
       const cast = this.cast(item)
       const look = cast.looks.find(item=>item.id===value.character_look_ids?.[cast.id])
       if (!look) return cast
       return {...cast,character_version_id:look.character_version_id || null,face_media_id:look.face_media_id || null,
-        description:look.description,look_name:look.name,face_url:look.face_url,full_body_url:'',half_body_url:'',contact_sheet_url:'',ark_asset_id:null,ark_asset_ids:[]}
+        description:look.description,look_name:look.name,face_url:look.face_url,full_body_url:look.full_body_url,half_body_url:'',contact_sheet_url:'',ark_asset_id:null,ark_asset_ids:[]}
     })
     const videos = this.store.list('video',value.id)
     const scene = value.scene_version_id && this.store.get(value.scene_version_id)
     const activeVideo = videos.find(item => item.billing_mode === 'LOCAL_H3' && ['QUEUED', 'RUNNING'].includes(item.status))
     const videoSettings = value.video_settings_json || value.video_settings || {}
     const reference = this.store.get(videoSettings.video_reference_asset_id || videoSettings.videoReferenceAssetId)
-    return {...value,characters:(value.character_ids || []).map(id=>allCast.find(item=>item.id===id)).filter(Boolean),scene:scene?{...scene,name:this.store.get(scene.scene_id)?.name}:null,video:videos.find(item=>item.id===value.current_video_id)||null,
+    const characters = this.shotCharacterIds(value,source,allCast).flatMap(id=>{
+      const cast = allCast.find(item=>item.id===id)
+      return cast ? [{...cast,link_source:value.manual_character_ids?.includes(id) ? 'MANUAL' : 'SCRIPT'}] : []
+    })
+    return {...value,characters,scene:scene?{...scene,name:this.store.get(scene.scene_id)?.name}:null,video:videos.find(item=>item.id===value.current_video_id)||null,
       pending_local_video:activeVideo, draft_video_reference:reference?{...reference,media_asset_id:reference.id}:null}
   }
   episode(id) {
@@ -237,7 +251,14 @@ class Domain {
   }
   saveSegment(id,body) {
     const current=this.require(id,'segment')
-    return this.segment(this.store.put('segment',{...current,...snake(body)},current.episode_id))
+    const patch = snake(body)
+    if (typeof patch.video_prompt === 'string' && patch.video_prompt !== current.video_prompt) {
+      const cast = this.store.list('cast',current.project_id)
+      patch.character_ids ??= this.shotCharacterIds(current,patch.video_prompt,cast)
+      patch.dialogue ??= shotPromptDialogue(patch.video_prompt,cast).map(({speaker,line})=>`${speaker}：${line}`).join('\n')
+      patch.optimized_video_prompt = null
+    }
+    return this.segment(this.store.put('segment',{...current,...patch},current.episode_id))
   }
   newSegment(episodeId,body,copy) {
     const episode=this.require(episodeId,'episode'),segments=this.episode(episodeId).segments

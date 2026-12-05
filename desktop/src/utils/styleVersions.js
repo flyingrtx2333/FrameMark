@@ -1,0 +1,13 @@
+export function lockedStyleVersions(styles) {
+  return styles.flatMap((style) => (style.versions || [])
+    .filter((version) => version.status === 'LOCKED')
+    .map((version) => ({
+      ...version,
+      styleName: style.name,
+      styleDescription: style.description || '',
+      reference_url: version.reference_url || style.preview_url,
+      preset_key: version.preset_key || style.preset_key,
+      category: style.preset_category || '',
+      isPreset: Boolean(style.is_preset),
+    })))
+}

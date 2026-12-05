@@ -5,8 +5,20 @@ function endpoint(base, suffix) {
   if (url.username || url.password || url.search || url.hash || (url.protocol !== 'https:' && !(url.protocol === 'http:' && ['127.0.0.1','localhost','[::1]'].includes(url.hostname)))) throw new Error('接口地址需使用 HTTPS，不能包含密钥或查询参数；本机模型可使用 HTTP')
   return base.replace(/\/$/, '') + suffix
 }
+
+async function fetchWithDiagnostics(url, options, label) {
+  try {
+    return await fetch(url, options)
+  } catch (error) {
+    const code = error.cause?.code || error.cause?.errors?.find(item => item.code)?.code
+    const safeCode = typeof code === 'string' && /^[A-Z][A-Z0-9_]*$/.test(code) ? `（${code}）` : ''
+    const timeout = error.name === 'TimeoutError' || ['ETIMEDOUT', 'UND_ERR_CONNECT_TIMEOUT', 'UND_ERR_HEADERS_TIMEOUT', 'UND_ERR_BODY_TIMEOUT'].includes(code)
+    throw new Error(`${label}${timeout ? '超时' : '连接失败'}${safeCode}。`, { cause: error })
+  }
+}
+
 async function providerRequest(url, key, options = {}) {
-  const response = await fetch(url, { ...options, headers: { ...(options.body instanceof FormData ? {} : { 'Content-Type':'application/json' }), ...(key ? { Authorization:`Bearer ${key}` } : {}), ...options.headers }, signal: options.signal || AbortSignal.timeout(180000) })
+  const response = await fetchWithDiagnostics(url, { ...options, headers: { ...(options.body instanceof FormData ? {} : { 'Content-Type':'application/json' }), ...(key ? { Authorization:`Bearer ${key}` } : {}), ...options.headers }, signal: options.signal || AbortSignal.timeout(180000) }, 'AI 接口')
   if (!response.ok) throw new Error(`AI 服务返回 ${response.status}，请检查接口配置和服务额度`)
   return response.json()
 }
@@ -26,6 +38,10 @@ function aiClient(settings, credentials, saveMedia, localImage) {
     return content
   }
   const text = (prompt, json = false) => chat(prompt, json)
+  const vision = async (prompt, url, json = false) => chat([
+    { type: 'text', text: prompt },
+    { type: 'image_url', image_url: { url: await localImage(url) } },
+  ], json, true)
   const testText = draft => chat('只回复 OK', false, false, draft)
   async function models({baseUrl, apiKey}) {
     const result = await providerRequest(endpoint(baseUrl, '/models'), apiKey, { signal:AbortSignal.timeout(15000) })
@@ -63,7 +79,7 @@ function aiClient(settings, credentials, saveMedia, localImage) {
     }
     throw new Error('漫画修图接口未返回图片')
   }
-  async function image(prompt, { size = '1024x1024', reference } = {}) {
+  async function image(prompt, { size = '1024x1024', reference, persist = saveMedia } = {}) {
     const config = settings()
     if (!config.baseUrl || !config.imageModel) throw new Error('请先在「AI 接口」配置图像模型，或直接上传本机图片')
     const secret = await credentials()
@@ -77,13 +93,13 @@ function aiClient(settings, credentials, saveMedia, localImage) {
     const route = reference ? '/images/edits' : '/images/generations'
     const result = await providerRequest(endpoint(config.baseUrl, route), secret.apiKey, { method:'POST', body })
     const item = result.data?.[0]
-    if (item?.b64_json) return saveMedia(Buffer.from(item.b64_json,'base64'), '.png', 'image/png')
-    if (item?.url) return download(item.url)
+    if (item?.b64_json) return persist(Buffer.from(item.b64_json,'base64'), '.png', 'image/png')
+    if (item?.url) return download(item.url, persist)
     throw new Error('图像接口未返回图片')
   }
   async function fetchMedia(url, limit) {
     if (!/^https:\/\//.test(url)) throw new Error('生成结果需要有效的 HTTPS 下载地址')
-    const response = await fetch(url, {signal:AbortSignal.timeout(180000)})
+    const response = await fetchWithDiagnostics(url, {signal:AbortSignal.timeout(180000)}, '生成结果下载')
     if (!response.ok) throw new Error('生成结果下载失败，请在生成记录中重试下载')
     const type = response.headers.get('content-type')?.split(';')[0] || 'application/octet-stream'
     if (Number(response.headers.get('content-length')) > limit) throw new Error('生成结果超过下载大小限制')
@@ -91,9 +107,9 @@ function aiClient(settings, credentials, saveMedia, localImage) {
     for await (const chunk of response.body) { size += chunk.length; if (size > limit) throw new Error('生成结果超过下载大小限制'); chunks.push(chunk) }
     return { bytes: Buffer.concat(chunks), type }
   }
-  async function download(url) {
+  async function download(url, persist = saveMedia) {
     const { bytes, type } = await fetchMedia(url, 512 * 1024 * 1024)
-    return saveMedia(bytes, type.startsWith('video/') ? '.mp4' : type.includes('jpeg') ? '.jpg' : '.png', type)
+    return persist(bytes, type.startsWith('video/') ? '.mp4' : type.includes('jpeg') ? '.jpg' : '.png', type)
   }
   // This is the Ark content-generation tasks protocol, not an invented common video API.
   async function video(prompt, payload, onTask) {
@@ -119,6 +135,6 @@ function aiClient(settings, credentials, saveMedia, localImage) {
     }
     throw new Error('视频任务仍在服务商处理，请使用任务编号 '+task.id+' 查询；没有重复提交任务')
   }
-  return {text,testText,models,image,video,download,comicVision,comicEdit}
+  return {text,vision,testText,models,image,video,download,comicVision,comicEdit}
 }
 module.exports = { aiClient, endpoint }

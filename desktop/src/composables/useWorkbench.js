@@ -1,5 +1,6 @@
 import { computed, reactive, watch } from 'vue'
 import { storyApi } from '@/api/story.js'
+import { shotNumbers } from '../../desktop/shot-numbers.mjs'
 
 export function useWorkbench(context) {
   const state = reactive({
@@ -98,12 +99,9 @@ export function useWorkbench(context) {
   }
   async function createEpisode() { await guard(async () => { const result = await storyApi.createEpisode(projectId(), state.assetName.trim()); state.modal = ''; context.openEpisode(result.id) }) }
   async function copyShot(shot) { await guard(async () => { const result = await storyApi.copySegment(shot.id); await context.reload(); context.selectShot(result.id); state.menu = ''; context.notice('镜头已复制') }) }
+  const shotLabels = computed(() => shotNumbers(context.episode()?.segments || []))
   function shotLabel(shot) {
-    const all = context.episode()?.segments || []
-    const scene = shot.scene_key || shot.scene_order || shot.location
-    const groups = [...new Set(all.map(item => item.scene_key || item.scene_order || item.location))]
-    const siblings = all.filter(item => (item.scene_key || item.scene_order || item.location) === scene)
-    return `${groups.indexOf(scene) + 1}-${siblings.findIndex(item => item.id === shot.id) + 1}`
+    return shotLabels.value.get(shot.id) || `${shot.scene_order || 1}-${shot.segment_index || 1}`
   }
   function openAsset(kind, asset = null) {
     state.assetKind = kind; state.asset = asset; state.assetVariantName = ''; state.assetName = asset?.extracted_name || asset?.name || asset?.location || ''

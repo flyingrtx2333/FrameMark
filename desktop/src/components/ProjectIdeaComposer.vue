@@ -1,5 +1,4 @@
 <script setup>
-import { useDialogFocus } from '@/composables/useDialogFocus.js'
 import StoryCloseIcon from '@/components/StoryCloseIcon.vue'
 import { computed, ref, watch } from 'vue'
 
@@ -18,13 +17,12 @@ const props = defineProps({
   warning: { type: String, default: '' },
   compact: { type: Boolean, default: false },
   scriptImport: Boolean,
-  compactStylePicker: Boolean,
   showControls: { type: Boolean, default: false },
   showVideoControls: { type: Boolean, default: true },
   modelName: { type: String, default: '' },
   models: { type: Array, default: () => [] },
-  stylePresetKey: { type: String, default: '' },
-  styleOptions: { type: Array, default: () => [] },
+  styleName: { type: String, default: '' },
+  stylePickerOpen: Boolean,
   storeCharactersInArk: { type: Boolean, default: true },
   showArkStorageOption: { type: Boolean, default: false },
   aspectRatio: { type: String, default: '9:16' },
@@ -36,7 +34,7 @@ const props = defineProps({
 const emit = defineEmits([
   'update:modelValue',
   'update:modelName',
-  'update:stylePresetKey',
+  'pick-style',
   'update:storeCharactersInArk',
   'update:aspectRatio',
   'update:targetDuration',
@@ -53,28 +51,6 @@ const videoInput = ref(null)
 const dragging = ref(false)
 const customDuration = ref(false)
 const showResourceMenu = ref(false)
-const showStylePicker = ref(false)
-const stylePanel = ref(null)
-const onStyleKeydown = useDialogFocus(stylePanel, { open: () => showStylePicker.value, close: () => { showStylePicker.value = false } })
-const stylePickerKeyword = ref('')
-const stylePickerPosition = ref({})
-function openStylePicker(event) {
-  if (props.compactStylePicker) {
-    const r = event.currentTarget.getBoundingClientRect()
-    const width = Math.min(440, innerWidth - 32)
-    const height = Math.min(360, innerHeight - 32)
-    const top = r.top > height + 16 ? r.top - height - 8 : Math.min(r.bottom + 8, innerHeight - height - 16)
-    stylePickerPosition.value = { position: 'fixed', width: `${width}px`, height: `${height}px`, left: `${Math.max(16, Math.min(r.left, innerWidth - width - 16))}px`, top: `${Math.max(16, top)}px` }
-  }
-  showStylePicker.value = true
-}
-const stylePickerCategory = ref('all')
-const styleCategories = [
-  { value: 'all', label: '全部' },
-  { value: 'real', label: '真人' },
-  { value: '2d', label: '2D' },
-  { value: '3d', label: '3D' },
-]
 const stages = [
   { label: '分析创意', threshold: 0 },
   { label: '剧本与分镜', threshold: 18 },
@@ -107,28 +83,6 @@ const segmentDurationOptions = Array.from({ length: 12 }, (_, index) => index + 
   label: `建议 ${duration} 秒`,
 }))
 const isCustomDuration = computed(() => customDuration.value || !props.durationOptions.includes(Number(props.targetDuration)))
-const selectedStyle = computed(() => props.styleOptions.find((item) => item.value === props.stylePresetKey) || null)
-const filteredStyleOptions = computed(() => {
-  const keyword = stylePickerKeyword.value.trim().toLowerCase()
-  return props.styleOptions.filter((item) => {
-    if (stylePickerCategory.value !== 'all' && item.category !== stylePickerCategory.value) return false
-    if (!keyword) return true
-    return `${item.label || ''} ${item.description || ''} ${item.prompt || ''}`.toLowerCase().includes(keyword)
-  })
-})
-
-function stylePalette(item) {
-  const palette = Array.isArray(item?.palette) && item.palette.length >= 3
-    ? item.palette
-    : ['#28231d', '#a8772d', '#f4ead7']
-  return { '--style-tone-a': palette[0], '--style-tone-b': palette[1], '--style-tone-c': palette[2] }
-}
-
-function selectStylePreset(value) {
-  emit('update:stylePresetKey', value)
-  showStylePicker.value = false
-}
-
 watch(() => props.targetDuration, (duration) => {
   if (!props.durationOptions.includes(Number(duration))) customDuration.value = true
 })
@@ -263,9 +217,9 @@ defineExpose({ focus, scrollIntoView })
             <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m12 3 7 4v10l-7 4-7-4V7l7-4Zm0 0v8m7-4-7 4-7-4m7 4v10" /></svg>
             <StorySelect :model-value="modelName" aria-label="选择编剧模型" :options="modelOptions" @update:model-value="emit('update:modelName', $event)" />
           </label>
-          <button v-if="styleOptions.length" class="creative-control-select style-control creative-style-picker-trigger" type="button" aria-label="选择画面风格" :aria-expanded="showStylePicker" @click="openStylePicker">
+          <button v-if="styleName" class="creative-control-select style-control creative-style-picker-trigger" type="button" aria-label="选择画面风格" aria-haspopup="dialog" :aria-expanded="stylePickerOpen" :disabled="busy" @click="emit('pick-style')">
             <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 19c3.5 0 5-1.5 5-5 0-2 1.2-3.8 3-5.5L18.5 3 21 5.5 15.5 11c-1.7 1.8-3.5 3-5.5 3M5 19c-1.7 0-3-1.3-3-3s1.3-3 3-3 3 1.3 3 3-1.3 3-3 3Z" /></svg>
-            <span>{{ selectedStyle?.label || '选择风格' }}</span><i aria-hidden="true"></i>
+            <span>{{ styleName }}</span><i aria-hidden="true"></i>
           </button>
           <label v-if="showArkStorageOption" class="creative-ark-storage-toggle" :class="{ active: storeCharactersInArk }" title="创建角色后自动入库方舟私域素材">
             <input :checked="storeCharactersInArk" type="checkbox" :disabled="busy" @change="emit('update:storeCharactersInArk', $event.target.checked)" />
@@ -300,28 +254,4 @@ defineExpose({ focus, scrollIntoView })
     </footer>
   </form>
 
-  <Teleport to="body">
-    <div v-if="showStylePicker" class="cost-modal style-picker-modal home-style-picker-modal" :class="{ 'is-compact-style-picker': compactStylePicker }" @keydown="onStyleKeydown">
-      <button class="cost-modal__backdrop" type="button" aria-label="关闭风格选择" @click="showStylePicker = false"></button>
-      <section ref="stylePanel" tabindex="-1" role="dialog" aria-modal="true" aria-labelledby="home-style-picker-title" :style="compactStylePicker ? stylePickerPosition : undefined">
-        <header><span>画面风格</span><button type="button" aria-label="关闭风格选择" @click="showStylePicker = false"><StoryCloseIcon /></button></header>
-        <div class="role-picker-heading">
-          <h2 id="home-style-picker-title">选择预设风格</h2>
-          <label class="role-picker-search"><span aria-hidden="true"></span><input v-model="stylePickerKeyword" type="search" autocomplete="off" placeholder="搜索预设风格" aria-label="搜索预设风格" /></label>
-          <button v-if="compactStylePicker" type="button" aria-label="关闭风格选择" @click="showStylePicker=false"><StoryCloseIcon /></button>
-        </div>
-        <nav class="home-style-picker-categories" aria-label="风格分类">
-          <button v-for="item in styleCategories" :key="item.value" :class="{ active: stylePickerCategory === item.value }" type="button" @click="stylePickerCategory = item.value">{{ item.label }}</button>
-        </nav>
-        <div v-if="filteredStyleOptions.length" class="style-picker-grid home-style-picker-grid">
-          <button v-for="item in filteredStyleOptions" :key="item.value" :class="{ active: stylePresetKey === item.value }" :style="stylePalette(item)" type="button" @click="selectStylePreset(item.value)">
-            <span class="style-picker-image"><img v-if="item.previewUrl" :src="item.previewUrl" :alt="item.label" /><span v-else class="preset-style-mood" aria-hidden="true"><i></i><b></b></span><strong>{{ item.label }}</strong></span>
-            <i>{{ stylePresetKey === item.value ? '已选择' : '选择' }}</i>
-          </button>
-        </div>
-        <div v-else class="role-picker-empty">没有匹配的预设风格</div>
-        <footer class="cost-modal__actions"><button class="cost-modal__cancel" type="button" @click="showStylePicker = false">关闭</button></footer>
-      </section>
-    </div>
-  </Teleport>
 </template>

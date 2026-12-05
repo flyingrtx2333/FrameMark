@@ -15,7 +15,9 @@ import WorkbenchCanvas from '@/components/WorkbenchCanvas.vue'
 import WorkbenchVoice from '@/components/WorkbenchVoice.vue'
 import WorkbenchFilmEditor from '@/components/WorkbenchFilmEditor.vue'
 import StoryboardPreview from '@/components/StoryboardPreview.vue'
+import StylePickerDialog from '@/components/StylePickerDialog.vue'
 import FrameLibraryGrid from '@/components/FrameLibraryGrid.vue'
+import { creativeAgentContext, openCreativeAgent } from '@/composables/creativeAgent.js'
 import { useWorkbench } from '@/composables/useWorkbench.js'
 import { aiSettingsRevision, openAiSettings } from '@/composables/aiSettings.js'
 import { usesArkCharacterAssets, characterImageReferenceCount } from '@/utils/videoCharacterReferences.js'
@@ -23,7 +25,8 @@ import { formatBillingAmount } from '@/utils/billingUnits.js'
 import { copyPlainText } from '@/utils/clipboard.js'
 import { localH3ProgressLabel } from '@/utils/videoProgress.js'
 import { localVideoThumbnailUrl } from '@/utils/videoThumbnail.js'
-import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
+import { lockedStyleVersions } from '@/utils/styleVersions.js'
+import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch, watchEffect } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 
 import { clearStorySession, isCompshareH3Enabled, saveStoryCreatorProfile, storyApi, storyCreatorProfile } from '@/api/story.js'
@@ -91,10 +94,11 @@ const backgroundJobId = ref('')
 const loadingJobKey = computed(() => preparingJob.value ? 'preparing' : activeJob.value?.id || '')
 const showCreativeLoading = computed(() => !error.value && (preparingJob.value || ['PENDING', 'RUNNING'].includes(activeJob.value?.status)) && backgroundJobId.value !== loadingJobKey.value)
 const segmentDrafts = ref({})
+const shotPromptEditor = ref(null)
 const segmentSettings = ref({})
 const savingSegmentId = ref('')
 const savingSegmentDurationId = ref('')
-const DEFAULT_AI_INSTRUCTION = '保持无字幕，画面中不出现任何文字、对白文字、标题、水印、Logo或乱码字符；对白只通过声音表达'
+const DEFAULT_AI_INSTRUCTION = '关闭后期字幕、标题和水印，保留画面中明确指定的招牌、服装字样与标识。对白只通过声音表达。'
 const aiInstruction = ref(DEFAULT_AI_INSTRUCTION)
 const savedAiInstruction = ref(DEFAULT_AI_INSTRUCTION)
 const aiInstructionProjectId = ref('')
@@ -140,15 +144,6 @@ const pollingCoverJobId = ref('')
 const imagePreview = ref(null)
 const styleLibrary = ref([])
 const stylePicker = ref(false)
-const styleSearch = ref('')
-const styleCategory = ref('all')
-const styleCategories = [{key:'mine',label:'我的风格'},{key:'all',label:'全部'},{key:'favorites',label:'收藏'},{key:'real',label:'真人'},{key:'3d',label:'3D'},{key:'2d',label:'2D'}]
-const styleFavoritesKey = computed(() => `story-style-favorites:${creatorProfile.value.tenant_id || ''}:${creatorProfile.value.id || ''}`)
-const styleFavorites = ref([])
-function toggleStyleFavorite(id) {
-  styleFavorites.value = styleFavorites.value.includes(id) ? styleFavorites.value.filter(value => value !== id) : [...styleFavorites.value,id]
-  try { localStorage.setItem(styleFavoritesKey.value,JSON.stringify(styleFavorites.value)) } catch {}
-}
 const bindingStyleVersionId = ref(null)
 const sceneLibrary = ref([])
 const sceneSelections = ref({})
@@ -286,6 +281,37 @@ const shotImageTab = ref('storyboard')
 const shotImageTabLabel = computed(() => ({storyboard:'故事板',frame:'分镜图',position:'站位图'})[shotImageTab.value])
 const shotImageGenerateLabel = computed(() => shotImageTab.value === 'frame' ? 'AI 生成分镜图' : `生成${shotImageTabLabel.value}`)
 const shotImageUrl = computed(() => shotImageTab.value === 'frame' ? currentShot.value?.frame_url : wb.data.images?.[`${shotImageTab.value}:${currentShot.value?.id}`]?.url || '')
+const shotImageUsageLabels = {
+  reference: '参与生成',
+  preview: '仅预览',
+  shared: '同图已引用',
+  first: '视频首帧',
+  last: '视频尾帧',
+}
+const shotImageUsage = computed(() => {
+  const shot = currentShot.value
+  const settings = shot && segmentSettings.value[shot.id]
+  const model = settings && modelForSegment(shot.id)
+  if (!model) return {}
+  if (supportsFrameInputs(settings) && settings.continuityMode === 'STRICT_FIRST_FRAME' && settings.firstFrameUrl) {
+    const role = key => settings.firstFrameKey === key ? 'first'
+      : settings.lastFrameKey === key && settings.lastFrameUrl ? 'last' : 'preview'
+    return { scene: role('scene'), frame: role('current') }
+  }
+  const request = videoRequestSettings(shot, settings)
+  const sceneUrl = shot.scene?.reference_url
+  if (model.provider_key === 'local-h3' && sceneUrl && sceneUrl === shot.frame_url
+    && (request.useSceneReference || request.useCurrentFrame)) {
+    const viaFrame = request.useCurrentFrame
+    return viaFrame ? { scene: 'shared', frame: 'reference' } : { scene: 'reference', frame: 'shared' }
+  }
+  const directUrls = usesCompshareH3Direct(settings) ? directReferenceImageUrls(shot, settings) : null
+  const usage = (enabled, url) => enabled && (!directUrls || directUrls.includes(url)) ? 'reference' : 'preview'
+  return {
+    scene: usage(request.useSceneReference, sceneUrl),
+    frame: usage(request.useCurrentFrame, shot.frame_url),
+  }
+})
 const shotImageBusy = computed(() => wb.busy || jobRunning.value || Boolean(generatingFrameSegmentId.value))
 function createWorkbenchShotImage() {
   if (!currentShot.value) return
@@ -364,23 +390,7 @@ const missingCharacterImages = computed(() => projectCast.value.filter(cast=>cas
     : cast.face_url ? [] : [cast]
 )))
 const currentStyle = computed(() => (episode.value?.styles || []).find((item) => item.id === project.value.active_style_version_id) || null)
-const lockedStyleVersions = computed(() => styleLibrary.value.flatMap((style) =>
-  (style.versions || [])
-    .filter((version) => version.status === 'LOCKED')
-    .map((version) => ({ ...version, styleName: style.name, styleDescription: style.description || '', reference_url: version.reference_url || style.preview_url, category: style.preset_category || '', isPreset: Boolean(style.is_preset) })),
-))
-const filteredStyleVersions = computed(() => {
-  const query = styleSearch.value.trim().toLocaleLowerCase('zh-CN')
-  const items = lockedStyleVersions.value.filter(version => styleCategory.value === 'all' || (styleCategory.value === 'mine' ? !version.isPreset : styleCategory.value === 'favorites' ? styleFavorites.value.includes(version.id) : version.category === styleCategory.value))
-  if (!query) return items
-  return items.filter((version) => [
-    version.styleName,
-    version.styleDescription,
-    version.prompt,
-    styleLabel(version.preset_key),
-    `第 ${version.version_no} 版`,
-  ].some((value) => String(value || '').toLocaleLowerCase('zh-CN').includes(query)))
-})
+const styleVersions = computed(() => lockedStyleVersions(styleLibrary.value))
 const availableScenes = computed(() => sceneLibrary.value.flatMap((scene) =>
   (scene.versions || []).filter(version=>version.status==='LOCKED' && version.reference_url)
     .sort((a,b)=>b.version_no-a.version_no)
@@ -842,6 +852,7 @@ async function load({ showLoading = false } = {}) {
       const defaultCharacterReferences = hasNamedCharacters(segment)
       const defaultSceneReference = Boolean(segment.scene?.reference_url)
       const defaultCustomReference = Boolean(customReference || savedSettings.customReferenceAssetId)
+      const hasCustomReferenceOverride = Object.hasOwn(draftVideoSettings, 'custom_reference_asset_id')
       // 首帧是视频输入素材而非自动默认项：由创作者在分镜卡片上明确决定是否引用。
       const draftUsesCurrentFrame = draftVideoSettings.use_current_frame ?? draftVideoSettings.useCurrentFrame
       return [segment.id, {
@@ -863,11 +874,17 @@ async function load({ showLoading = false } = {}) {
           ? Boolean(draftVideoSettings.use_character_references)
           : (savedSettings.useCharacterReferences ?? defaultCharacterReferences),
         useSceneReference: savedSettings.useSceneReference ?? defaultSceneReference,
-        useCustomReference: segment.video
+        useCustomReference: hasCustomReferenceOverride
+          ? Boolean(draftVideoSettings.custom_reference_asset_id)
+          : segment.video
           ? Boolean(customReference)
           : (savedSettings.useCustomReference ?? defaultCustomReference),
-        customReferenceAssetId: customReference?.media_asset_id || savedSettings.customReferenceAssetId || '',
-        customReferenceUrl: customReference?.url || savedSettings.customReferenceUrl || '',
+        customReferenceAssetId: hasCustomReferenceOverride
+          ? (draftVideoSettings.custom_reference_asset_id || '')
+          : (customReference?.media_asset_id || savedSettings.customReferenceAssetId || ''),
+        customReferenceUrl: hasCustomReferenceOverride
+          ? (draftVideoSettings.custom_reference_url || '')
+          : (customReference?.url || savedSettings.customReferenceUrl || ''),
         useVideoReference: hasVideoReferenceOverride || segment.video
           ? Boolean(videoReference)
           : Boolean(savedSettings.useVideoReference && savedSettings.videoReferenceAssetId),
@@ -1048,6 +1065,7 @@ async function run(action) {
     wb.confirming = false
     preparingJob.value = false
     await pollJob(job)
+    return true
   } catch (requestError) {
     error.value = requestError.message
     if (activeJob.value && !['PENDING', 'RUNNING'].includes(activeJob.value.status)) activeJob.value = null
@@ -1231,15 +1249,11 @@ async function createCastVirtualAsset(cast) {
 
 function openStylePicker() {
   stylePicker.value = true
-  styleSearch.value = ''
-  styleCategory.value = 'all'
-  try { const saved=JSON.parse(localStorage.getItem(styleFavoritesKey.value) || '[]');styleFavorites.value=Array.isArray(saved)?saved:[] } catch { styleFavorites.value=[] }
 }
 
 function closeStylePicker() {
   if (bindingStyleVersionId.value !== null) return
   stylePicker.value = false
-  styleSearch.value = ''
 }
 
 async function bindProjectStyle(versionId) {
@@ -1254,7 +1268,7 @@ async function bindProjectStyle(versionId) {
     const updatedProject = await storyApi.bindProjectStyle(project.value.id, nextVersionId)
     episode.value.project = { ...episode.value.project, ...updatedProject }
     if (nextVersionId) {
-      const selected = lockedStyleVersions.value.find((version) => version.id === nextVersionId)
+      const selected = styleVersions.value.find((version) => version.id === nextVersionId)
       if (selected) {
         const selectedProjectStyle = {
           ...selected,
@@ -1268,7 +1282,6 @@ async function bindProjectStyle(versionId) {
       }
     }
     stylePicker.value = false
-    styleSearch.value = ''
     notice.value = nextVersionId ? '项目风格已更新' : '已取消项目风格'
   } catch (requestError) {
     error.value = requestError.message
@@ -1736,15 +1749,20 @@ function addPromptVideoReference(segment) {
 async function removePromptCustomReference(segment) {
   const settings = segmentSettings.value[segment.id]
   if (!settings) return
-  clearPromptFrameRoleForKey(settings, 'custom')
-  settings.useCustomReference = false
-  settings.customReferenceAssetId = ''
-  settings.customReferenceUrl = ''
   referenceActionMenuSegmentId.value = ''
-  await persistPromptFrameRoles(segment).catch((requestError) => {
+  const next = {
+    useCustomReference: false, customReferenceAssetId: '', customReferenceUrl: '',
+    firstFrameKey: settings.firstFrameKey, firstFrameUrl: settings.firstFrameUrl,
+    lastFrameKey: settings.lastFrameKey, lastFrameUrl: settings.lastFrameUrl, continuityMode: settings.continuityMode,
+  }
+  clearPromptFrameRoleForKey(next, 'custom')
+  try {
+    await storyApi.updateSegmentVideoSettings(segment.id, next)
+    Object.assign(settings, next)
+    notice.value = `分镜 ${segment.segment_index} 已移除参考图片`
+  } catch (requestError) {
     error.value = requestError.message || '参考图片设置保存失败'
-  })
-  notice.value = `分镜 ${segment.segment_index} 已移除参考图片`
+  }
 }
 
 async function removePromptSceneReference(segment) {
@@ -1860,10 +1878,18 @@ function openPromptFramePreview(segment, source, frame = null) {
   }
 }
 
+function promptCharacterImage(segment, character) {
+  if (modelForSegment(segment.id)?.provider_key === 'local-h3') {
+    return character.full_body_url || character.half_body_url || character.face_url || character.contact_sheet_url
+  }
+  return character.face_url
+}
+
 function openPromptCharacterPreview(segment, character) {
-  if (!character.face_url) return
+  const url = promptCharacterImage(segment, character)
+  if (!url) return
   imagePreview.value = {
-    src: character.face_url,
+    src: url,
     title: character.extracted_name,
     meta: `分镜 ${segment.segment_index} 角色参考`,
   }
@@ -1903,7 +1929,7 @@ function promptImageReferenceDescriptors(segment) {
     const custom = settings.useCustomReference && settings.customReferenceAssetId ? [{key:'custom',count:1}] : []
     return segment.comic_source_asset_id
       ? [...frames,...current,...cast,...scene,...custom]
-      : [...frames,...cast,...scene,...current,...custom]
+      : [...frames,...current,...scene,...cast,...custom]
   }
   if (settings.modelName === 'AutoDL-MiniMax-H3' && settings.continuityMode !== 'STRICT_FIRST_FRAME') {
     // Match the backend snapshot: original roles, scene, custom images, then continuity.
@@ -2637,19 +2663,11 @@ async function generateStoryboards() {
   await run(() => storyApi.generateStoryboards(episode.value.id))
 }
 
-async function regenerate(segment, chain = false) {
-  const settings = frameSettings.value[segment.id]
-  if (!settings?.modelName) {
-    error.value = '当前没有可用的图片模型'
-    return
-  }
-  await run(() => storyApi.regenerateSegment(segment.id, chain, settings))
-}
-
 function openFrameConfirmation(segment, chain = false) {
+  if (shotImageBusy.value) return
   const settings = frameSettings.value[segment.id]
   if (!settings?.modelName) {
-    error.value = '当前没有可用的图片模型'
+    error.value = '请先在「AI 接口」配置图像模型'
     return
   }
   error.value = ''
@@ -2657,19 +2675,23 @@ function openFrameConfirmation(segment, chain = false) {
 }
 
 async function confirmFrameGeneration() {
-  if (!frameConfirmation.value) return
+  if (!frameConfirmation.value || jobRunning.value || generatingFrameSegmentId.value) return
   const { segment, chain } = frameConfirmation.value
   frameConfirmation.value = null
   generatingFrameSegmentId.value = segment.id
-  notice.value = `分镜 ${segment.segment_index} 正在生成帧`
   try {
-    await regenerate(segment, chain)
+    const success = await run(() => storyApi.regenerateSegment(segment.id, chain, {
+      ...frameSettings.value[segment.id],
+      sourcePrompt: storyboardPromptText(segment),
+    }))
+    if (!success) return
     const refreshedSegment = segments.value.find((item) => item.id === segment.id)
     if (refreshedSegment?.frame_url && segmentSettings.value[segment.id]) {
+      if (currentShot.value?.id === segment.id) shotImageTab.value = 'frame'
       segmentSettings.value[segment.id].useCurrentFrame = true
       onCurrentFrameChange(segment.id)
       await persistPromptFrameRoles(refreshedSegment)
-      notice.value = `分镜 ${segment.segment_index} 已生成并添加参考帧`
+      notice.value = `分镜 ${segment.segment_index} 的分镜图已生成`
     }
   } catch (requestError) {
     error.value = requestError.message || '生成帧设置保存失败'
@@ -2796,11 +2818,11 @@ async function openVideoConfirmation(segment) {
     error.value = '请先选择视频参考片段'
     return
   }
-  if (wantsCharacterReferences && !availableCharacters.length) {
+  if (!localH3 && wantsCharacterReferences && !availableCharacters.length) {
     error.value = usesArkCharacterAssets(settings.modelName) ? '当前分镜没有可用的角色参考素材，请先完成至少一个角色入库或取消采用角色参考' : '当前分镜缺少角色参考图，请先添加角色图片或取消采用角色素材'
     return
   }
-  if (wantsCharacterReferences && missingAssets.length) {
+  if (!localH3 && wantsCharacterReferences && missingAssets.length) {
     error.value = `${usesArkCharacterAssets(settings.modelName) ? '当前方舟账号未入库' : '缺少角色图'}：${missingAssets.map((item) => item.extracted_name).join('、')}`
     return
   }
@@ -2827,10 +2849,12 @@ async function openVideoConfirmation(segment) {
       segment,
       settings: requestSettings,
       model,
-      assetCount: directCompshare
+      assetCount: localPrompt
+        ? localPrompt.references.filter(item=>item.role==='identity').length
+        : directCompshare
         ? availableCharacters.length
         : availableCharacters.reduce((sum, item) => sum + characterReferenceCount(item, settings.modelName), 0),
-      skippedCharacterNames: missingAssets.map((item) => item.extracted_name),
+      skippedCharacterNames: localPrompt ? [] : missingAssets.map((item) => item.extracted_name),
       sceneReference: usesSceneReference ? segment.scene : null,
       customReference,
       videoReference,
@@ -2914,6 +2938,10 @@ function shotVideoTask(segment) {
   return segment.pending_local_video || segment.video
 }
 
+function shotVideoProcessing(segment) {
+  return ['PENDING', 'SUBMITTING', 'QUEUED', 'RUNNING'].includes(shotVideoTask(segment)?.status)
+}
+
 function videoMotionReference(video) {
   return (video?.reference_assets_json || []).find((item) => (
     item?.purpose === 'motion_reference' && item?.media_type === 'video'
@@ -2970,6 +2998,7 @@ function drawFilmstripFrame(segment, media, time) {
 }
 
 function filmstripImageUrl(segment) {
+  if (shotVideoProcessing(segment)) return ''
   const url = timelinePreview(segment)
   return /^\/(media\/|api\/story\/videos\/)/.test(url) ? url : ''
 }
@@ -3003,13 +3032,23 @@ function finishFilmstripDrag() {
   draggingFilmstripFrame.value = false
 }
 
-function allowFilmstripDrop(segment, event) {
+function allowPromptReferenceDrop(segment, event) {
+  if (event.dataTransfer?.types.includes('Files')) {
+    event.preventDefault()
+    event.dataTransfer.dropEffect = 'copy'
+    return
+  }
   if (!draggingFilmstripFrame.value || !event.dataTransfer?.types.includes(filmstripMime)) return
   event.preventDefault()
   event.dataTransfer.dropEffect = modelForSegment(segment.id)?.provider_key === 'local-h3' ? 'copy' : 'none'
 }
 
-async function dropFilmstripFrame(segment, event) {
+async function dropPromptReference(segment, event) {
+  if (event.dataTransfer?.files.length) {
+    event.preventDefault()
+    dropCustomReferenceOnShot(segment, event)
+    return
+  }
   if (!filmstripDrag || !event.dataTransfer?.types.includes(filmstripMime)) return
   event.preventDefault()
   const {frame, url, ...source} = filmstripDrag
@@ -3048,7 +3087,6 @@ async function dropFilmstripFrame(segment, event) {
     settings.usePreviousTail = false
     settings.continuityMode = 'REFERENCE'
     syncLegacyPreviousFrameFields(settings)
-    if (currentShot.value?.id === segment.id) shotSettingsOpen.value = true
     notice.value = `已添加分镜 ${source.sourceSegmentIndex} 的参考画面`
   } catch (requestError) {
     error.value = requestError.message || '添加分镜参考图失败'
@@ -3733,11 +3771,13 @@ async function uploadCustomReference() {
       project.value.id,
     )
     const settings = segmentSettings.value[uploader.segment.id]
-    settings.customReferenceAssetId = uploaded.id
-    settings.customReferenceUrl = uploaded.url
-    settings.useCustomReference = true
-    settings.continuityMode = 'REFERENCE'
-    if (!supportsFrameInputs(settings)) settings.useCurrentFrame = false
+    const referenceSettings = {
+      customReferenceAssetId: uploaded.id, customReferenceUrl: uploaded.url,
+      useCustomReference: true, continuityMode: 'REFERENCE',
+      useCurrentFrame: supportsFrameInputs(settings) && settings.useCurrentFrame,
+    }
+    await storyApi.updateSegmentVideoSettings(uploader.segment.id, referenceSettings)
+    Object.assign(settings, referenceSettings)
     customReferenceUploader.value = null
     notice.value = `分镜 ${uploader.segment.segment_index} 已上传并启用自定义参考图`
   } catch (requestError) {
@@ -4213,7 +4253,7 @@ function videoGenerationBlockReason(segment) {
   if (savingSegmentDurationId.value === segment.id) return '正在保存分镜时长'
   if (addingFilmstripFrame.value === segment.id) return '正在添加分镜参考图'
   if (episode.value?.comic_enrich && !episode.value.comic_analysis_complete) return '请先完成漫画解析'
-  if (['PENDING', 'SUBMITTING', 'QUEUED', 'RUNNING'].includes(shotVideoTask(segment)?.status)) return '当前视频正在生成'
+  if (shotVideoProcessing(segment)) return '当前视频正在生成'
   const model = modelForSegment(segment.id)
   if (model?.provider_key === 'local-h3' && aiWritingScope.value === segment.id) return '正在优化提示词'
   const selectedDuration = Number(segmentSettings.value[segment.id]?.durationSeconds || segment.duration_seconds)
@@ -4235,7 +4275,7 @@ function videoGenerationBlockReason(segment) {
     previous && segmentSettings.value[segment.id]?.usePreviousTail && !hasSelectedPreviousFrame(segment),
   )
   const namedCharacters = (segment.characters || []).filter((item) => item.role_type !== 'EXTRA')
-  if (settings?.useCharacterReferences && settings.continuityMode !== 'STRICT_FIRST_FRAME' && !settings.firstFrameUrl && namedCharacters.length) {
+  if (model?.provider_key !== 'local-h3' && settings?.useCharacterReferences && settings.continuityMode !== 'STRICT_FIRST_FRAME' && !settings.firstFrameUrl && namedCharacters.length) {
     const missingCharacters = segmentMissingReferenceCharacters(segment)
     if (missingCharacters.length) return `${usesArkCharacterAssets(settings.modelName) ? '当前方舟账号未入库' : '缺少角色图'}：${missingCharacters.map((item) => item.extracted_name).join('、')}`
   }
@@ -4328,7 +4368,7 @@ async function confirmVideoGeneration() {
       })
       : await storyApi.generateVideo(segment.id, {
         ...(localRequest || videoRequestSettings(segment, settings)),
-        ...(localPrompt ? { prompt: localPrompt.prompt, referenceSignature: localPrompt.signature, useOriginalPrompt: true } : {}),
+        ...(localPrompt ? { prompt: localPrompt.prompt, sourcePrompt:localRequest.prompt, referenceSignature: localPrompt.signature, useOriginalPrompt: true } : {}),
         ...(settings.modelName === 'AutoDL-MiniMax-H3' ? {
           referenceAudioUrls: explicitFirstFrame ? [] : [...new Set([...(settings.referenceAudioUrls || []), ...(wb.data.shotAssets?.[segment.id]?.voiceIds || []).map(id => wb.data.voices?.[id]?.url).filter(Boolean)])].slice(0,3),
           ...((wb.data.shotAssets?.[segment.id]?.voiceIds || []).length ? {workflowId:'minimax_h3_image_audio_to_video_v2_15s'} : {}),
@@ -4528,11 +4568,18 @@ async function reextractWorkbench(plan) {
 function restoreWorkbenchPrompt(segment) {
   wb.ask('恢复默认提示词', '将当前编辑内容替换为本镜头已保存的提示词。', async () => { segmentDrafts.value[segment.id].videoPrompt = segment.video_prompt || segment.script_text || '' })
 }
-function insertWorkbenchPresets(items) {
-  if (!currentShot.value) return
-  const draft = segmentDrafts.value[currentShot.value.id]
-  draft.videoPrompt = `${draft.videoPrompt.trim()}\n${items.map(item => `${item[0]}：${item[1]}`).join('\n')}`
-  wb.modal = ''; wb.presetSelection = []
+async function insertWorkbenchPresets(items) {
+  const shotId = currentShot.value?.id
+  const draft = segmentDrafts.value[shotId]
+  if (!draft || !items.length) return
+  const original = (draft.videoPrompt || '').trimEnd()
+  const prefix = original ? `${original}\n` : ''
+  draft.videoPrompt = prefix + items.map(([name, direction]) => `${name}：${direction}`).join('\n')
+  wb.modal = ''
+  wb.presetSelection = []
+  notice.value = `已插入 ${items.length} 项镜头预设`
+  await nextTick()
+  if (currentShot.value?.id === shotId) shotPromptEditor.value?.[0]?.revealText(prefix.length)
 }
 async function toggleWorkbenchModelMenu(event) {
   const trigger = event.currentTarget
@@ -4759,7 +4806,7 @@ function closeStudioOverlay(event) {
   if(customReferenceUploader.value){if(!customReferenceUploader.value.uploading)customReferenceUploader.value=null;return}
   if(frameConfirmation.value){frameConfirmation.value=null;return}
   if(videoConfirmation.value){videoConfirmation.value=null;workbenchBatch.value=[];return}
-  if(stylePicker.value){stylePicker.value=false;return}
+  if(stylePicker.value){closeStylePicker();return}
   if(scenePicker.value||shotFramePicker.value){closeImagePicker();return}
   if(castPicker.value){castPicker.value=null;return}
   if(segmentCharacterPicker.value){segmentCharacterPicker.value=null;return}
@@ -4774,6 +4821,55 @@ function closeWorkbenchMenus(event) {
 }
 onMounted(() => document.addEventListener('pointerdown', closeWorkbenchMenus))
 onBeforeUnmount(() => document.removeEventListener('pointerdown', closeWorkbenchMenus))
+
+watchEffect(() => {
+  const value = episode.value
+  if (!value || value.id !== route.params.episodeId) {
+    creativeAgentContext.value = null
+    return
+  }
+  const shot = activeStep.value === 'shots' ? currentShot.value : null
+  creativeAgentContext.value = {
+    episodeId: value.id, projectId: project.value.id, segmentId: shot?.id || null,
+    scriptDraft: scriptDraft.value, sourcePrompt: shot ? storyboardPromptText(shot) : '',
+    shotLayout: value.segments.map(item => `${item.id}:${item.scene_key || item.scene_order || item.location}`).join('|'),
+    label: [project.value.title, shot && `镜头 ${wb.shotLabel(shot)}`].filter(Boolean).join(' · '),
+  }
+})
+
+async function syncAgentWorkspace(event) {
+  const action = event.detail
+  if (action?.episodeId !== episode.value?.id) return
+  const id = action.episodeId
+  if (action.tool === 'storyboard') {
+    const script = scriptDraft.value !== episode.value.script ? scriptDraft.value : null
+    const drafts = segments.value.filter(segmentDraftChanged).map(item => [item.id, segmentDrafts.value[item.id]])
+    await load()
+    if (route.params.episodeId !== id) return
+    if (script !== null) scriptDraft.value = script
+    for (const [segmentId, draft] of drafts) {
+      if (segmentDrafts.value[segmentId]) segmentDrafts.value[segmentId] = draft
+    }
+    return
+  }
+  const scriptBefore = episode.value.script
+  const segment = segments.value.find(item => item.id === action.segmentId)
+  const promptBefore = segment?.video_prompt
+  try {
+    await refreshEpisodeInPlace()
+    if (route.params.episodeId !== id) return
+    if (action.tool === 'apply_script' && scriptDraft.value === (scriptBefore || '')) scriptDraft.value = episode.value.script
+    if (action.tool === 'apply_shot_prompt' && segment && segmentDrafts.value[segment.id]?.videoPrompt === promptBefore) {
+      segmentDrafts.value[segment.id].videoPrompt = segment.video_prompt
+    }
+    if (action.tool === 'shot_image' && currentShot.value?.id === action.segmentId) shotImageTab.value = 'frame'
+  } catch (reason) { error.value = reason.message }
+}
+onMounted(() => window.addEventListener('story:agent-updated', syncAgentWorkspace))
+onBeforeUnmount(() => {
+  window.removeEventListener('story:agent-updated', syncAgentWorkspace)
+  creativeAgentContext.value = null
+})
 </script>
 
 <template>
@@ -4872,7 +4968,18 @@ onBeforeUnmount(() => document.removeEventListener('pointerdown', closeWorkbench
           <div v-else-if="!videoOptions.models?.length" class="shot-model-notice" role="status"><span>尚未配置视频模型</span><button type="button" class="ai-settings-link" @click="openAiSettings">配置 AI 接口</button></div>
           <div v-if="!episode.generation_gate?.ready" class="shot-gate"><strong>生成帧前还需完成</strong><span v-for="reason in episode.generation_gate?.reasons" :key="reason">{{ reason }}</span></div>
 
-          <section v-if="segments.length" class="workbench-shot-stage"><aside v-if="currentShot" class="workbench-shot-assets"><h2>镜头号 {{ wb.shotLabel(currentShot) }}</h2><section><header><h3>出镜角色</h3><button type="button" aria-label="添加出镜角色" @click="openSegmentCharacterPicker(currentShot)"><WorkbenchIcon name="plus" /></button></header><article v-for="character in currentShot.characters || []" :key="character.id" class="wb-shot-character"><img v-if="character.face_url" :src="character.face_url" alt="" /><b v-else>{{ (character.extracted_name || '角').slice(0,1) }}</b><button class="wb-shot-character-name" type="button" :title="character.extracted_name" @click="openSegmentCharacterPicker(currentShot)"><span>{{ character.extracted_name }}</span><WorkbenchIcon name="chevron" /></button><button class="wb-shot-character-remove" type="button" :aria-label="`移除${character.extracted_name}`" @click="removePromptCharacterReference(currentShot, character)"><WorkbenchIcon name="trash" /></button><button class="wb-shot-character-voice" type="button" @click="wb.openVoice(character)"><WorkbenchIcon name="play" /><span>{{ wb.data.voices?.[character.id]?.name || '选择音色' }}</span></button><button v-if="wb.data.voices?.[character.id]?.url" class="wb-shot-character-audio" type="button" @click="useWorkbenchVoice(currentShot,character)">{{ wb.data.shotAssets?.[currentShot.id]?.voiceIds?.includes(character.id) ? '已引用音频' : '引用音频' }}</button></article><button v-if="!currentShot.characters?.length" type="button" @click="openSegmentCharacterPicker(currentShot)">选择角色</button></section><section :class="{ 'is-empty-binding': !currentShot.scene?.reference_url }"><header><h3>分镜场景</h3><button type="button" aria-label="选择分镜场景" @click="openSegmentScenePicker(currentShot)"><WorkbenchIcon name="plus" /></button></header><template v-if="currentShot.scene?.reference_url"><button class="workbench-scene-image" type="button" @click="openSegmentScenePicker(currentShot)"><img :src="currentShot.scene.reference_url" alt="" /></button><strong>{{ currentShot.location }}</strong><button type="button" @click="openSegmentScenePicker(currentShot)">更换场景</button><button type="button" @click="processShotScene(currentShot)">AI 处理场景</button></template></section><section><header><h3>分镜道具</h3><button type="button" aria-label="添加分镜道具" @click="wb.toggleMenu('props')"><WorkbenchIcon name="plus" /></button></header><div v-if="wb.menu === 'props'" class="wb-prop-picker"><button v-for="item in wb.props" :key="item.id" :class="{ active: wb.propRefs(currentShot).some(value => value.id === item.id) }" type="button" @click="wb.toggleProp(currentShot,item)">{{ item.name }}</button><button type="button" @click="wb.openAsset('prop')">＋ 新建道具</button></div><article v-for="item in wb.propRefs(currentShot)" :key="item.id"><img v-if="item.url" :src="item.url" alt="" /><span>{{ item.name }}</span><button type="button" :aria-label="`移除${item.name}`" @click="wb.toggleProp(currentShot,item)"><StoryCloseIcon /></button></article></section><section class="wb-other-references"><header><h3>其他关联</h3></header><div><button type="button" @click="addPromptReferenceImage(currentShot)"><WorkbenchIcon name="plus" /><span>上传</span></button><button type="button" @click="openFrameConfirmation(currentShot)"><WorkbenchIcon name="plus" /><span>创作</span></button></div></section>
+          <section v-if="segments.length" class="workbench-shot-stage"><aside v-if="currentShot" class="workbench-shot-assets"><h2>镜头号 {{ wb.shotLabel(currentShot) }}</h2><section><header><h3>出镜角色</h3><button type="button" aria-label="添加出镜角色" @click="openSegmentCharacterPicker(currentShot)"><WorkbenchIcon name="plus" /></button></header><article v-for="character in currentShot.characters || []" :key="character.id" class="wb-shot-character"><img v-if="character.face_url" :src="character.face_url" alt="" /><b v-else>{{ (character.extracted_name || '角').slice(0,1) }}</b><button class="wb-shot-character-name" type="button" :title="character.extracted_name" @click="openSegmentCharacterPicker(currentShot)"><span>{{ character.extracted_name }}</span><WorkbenchIcon name="chevron" /></button><button class="wb-shot-character-remove" type="button" :aria-label="`移除${character.extracted_name}`" @click="removePromptCharacterReference(currentShot, character)"><WorkbenchIcon name="trash" /></button><button class="wb-shot-character-voice" type="button" @click="wb.openVoice(character)"><WorkbenchIcon name="play" /><span>{{ wb.data.voices?.[character.id]?.name || '选择音色' }}</span></button><button v-if="wb.data.voices?.[character.id]?.url" class="wb-shot-character-audio" type="button" @click="useWorkbenchVoice(currentShot,character)">{{ wb.data.shotAssets?.[currentShot.id]?.voiceIds?.includes(character.id) ? '已引用音频' : '引用音频' }}</button></article><button v-if="!currentShot.characters?.length" type="button" @click="openSegmentCharacterPicker(currentShot)">选择角色</button></section><section :class="{ 'is-empty-binding': !currentShot.scene?.reference_url }">
+              <header><h3>分镜场景</h3><button type="button" aria-label="选择分镜场景" @click="openSegmentScenePicker(currentShot)"><WorkbenchIcon name="plus" /></button></header>
+              <template v-if="currentShot.scene?.reference_url">
+                <div class="wb-shot-scene-preview">
+                  <button class="workbench-scene-image" type="button" aria-label="更换分镜场景图" @click="openSegmentScenePicker(currentShot)"><img :src="currentShot.scene.reference_url" alt="" /></button>
+                  <span v-if="shotImageUsage.scene" class="wb-shot-image-usage" :data-usage="shotImageUsage.scene">{{ shotImageUsageLabels[shotImageUsage.scene] }}</span>
+                </div>
+                <strong>{{ currentShot.location }}</strong>
+                <button type="button" @click="openSegmentScenePicker(currentShot)">更换场景</button>
+                <button type="button" @click="processShotScene(currentShot)">AI 处理场景</button>
+              </template>
+            </section><section><header><h3>分镜道具</h3><button type="button" aria-label="添加分镜道具" @click="wb.toggleMenu('props')"><WorkbenchIcon name="plus" /></button></header><div v-if="wb.menu === 'props'" class="wb-prop-picker"><button v-for="item in wb.props" :key="item.id" :class="{ active: wb.propRefs(currentShot).some(value => value.id === item.id) }" type="button" @click="wb.toggleProp(currentShot,item)">{{ item.name }}</button><button type="button" @click="wb.openAsset('prop')">＋ 新建道具</button></div><article v-for="item in wb.propRefs(currentShot)" :key="item.id"><img v-if="item.url" :src="item.url" alt="" /><span>{{ item.name }}</span><button type="button" :aria-label="`移除${item.name}`" @click="wb.toggleProp(currentShot,item)"><StoryCloseIcon /></button></article></section><section class="wb-other-references"><header><h3>其他关联</h3></header><div><button type="button" @click="addPromptReferenceImage(currentShot)"><WorkbenchIcon name="plus" /><span>上传</span></button><button type="button" @click="openFrameConfirmation(currentShot)"><WorkbenchIcon name="plus" /><span>创作</span></button></div></section>
             <section class="wb-shot-previz-card">
               <header>
                 <nav aria-label="分镜图片类型">
@@ -4892,6 +4999,8 @@ onBeforeUnmount(() => document.removeEventListener('pointerdown', closeWorkbench
                   @click="imagePreview = { src: shotImageUrl, title: shotImageTabLabel }">
                   <img v-if="shotImageUrl" :src="shotImageUrl" :alt="shotImageTabLabel" />
                 </button>
+                <span v-if="shotImageTab === 'frame' && shotImageUrl && shotImageUsage.frame" class="wb-shot-image-usage"
+                  :data-usage="shotImageUsage.frame">{{ shotImageUsageLabels[shotImageUsage.frame] }}</span>
                 <div class="wb-shot-previz-actions" :class="{ 'is-frame': shotImageTab === 'frame' }">
                   <button v-if="shotImageTab === 'frame'" type="button" aria-label="从库里选择" title="从库里选择"
                     :disabled="shotImageBusy" @click="openShotFrameLibrary(currentShot)"><WorkbenchIcon name="image" /></button>
@@ -4926,8 +5035,8 @@ onBeforeUnmount(() => document.removeEventListener('pointerdown', closeWorkbench
                     class="shot-prompt-composer"
                     :class="{ 'is-generating': aiWritingScope === segment.id, 'is-saving': savingSegmentId === segment.id || addingFilmstripFrame === segment.id, 'is-filmstrip-drop': draggingFilmstripFrame && modelForSegment(segment.id)?.provider_key === 'local-h3' }"
                     :aria-busy="aiWritingScope === segment.id || savingSegmentId === segment.id"
-                    @dragover="allowFilmstripDrop(segment, $event)"
-                    @drop="dropFilmstripFrame(segment, $event)"
+                    @dragover="allowPromptReferenceDrop(segment, $event)"
+                    @drop="dropPromptReference(segment, $event)"
                   >
                     <div class="wb-prompt-tools">
                       <div class="wb-shot-style">
@@ -4960,32 +5069,35 @@ onBeforeUnmount(() => document.removeEventListener('pointerdown', closeWorkbench
                           <em>{{ segment.location }}</em><em>{{ segment.time_of_day }}</em><em>{{ segment.framing }}</em><em>智能多镜头</em>
                         </span>
                       </span>
-                      <StoryPromptEditor v-model="segmentDrafts[segment.id].videoPrompt" :references="promptMentionReferences(segment)" :disabled="jobRunning" placeholder="描述画面，输入 @ 引用素材" @reference="bindPromptMention(segment, $event)" />
+                      <StoryPromptEditor ref="shotPromptEditor" v-model="segmentDrafts[segment.id].videoPrompt" :references="promptMentionReferences(segment)" :disabled="jobRunning" placeholder="描述画面，输入 @ 引用素材" @reference="bindPromptMention(segment, $event)" />
                     </label>
                     <div v-if="segment.comic_dialogue?.length && shotSettingsOpen" class="shot-comic-dialogue">
                       <strong>漫画原对白</strong><p>{{ segment.dialogue }}</p>
                     </div>
-                    <div v-if="(shotSettingsOpen || promptPreviousFrameReferences(segment).some(frame => frame.sourceSegmentId)) && hasPromptReferenceMaterial(segment)" class="prompt-reference-strip" aria-label="已添加的参考素材">
-                      <article v-for="frame in promptPreviousFrameReferences(segment)" :key="`prompt-previous-${frame.id}`" class="prompt-reference-card" :class="{ loading: !frame.url }">
+                    <div v-if="shotSettingsOpen ? hasPromptReferenceMaterial(segment) : (promptPreviousFrameReferences(segment).some(frame => !frame.defaultTail) || segmentSettings[segment.id]?.useCustomReference)" class="prompt-reference-strip" aria-label="参考素材">
+                      <article v-for="frame in promptPreviousFrameReferences(segment).filter(frame => shotSettingsOpen || !frame.defaultTail)" :key="`prompt-previous-${frame.id}`" class="prompt-reference-card" :class="{ loading: !frame.url }">
                         <button class="prompt-reference-card__preview" :disabled="!frame.url" type="button" title="查看之前视频帧" @click="openPromptFramePreview(segment, 'previous', frame)">
                           <img v-if="frame.url" :src="frame.url" alt="之前视频帧" />
                           <i v-else class="prompt-reference-card__spinner" aria-hidden="true"></i>
                           <span><small>{{ promptImageReferenceToken(segment, `previous:${frame.id}`) }}</small><strong>{{ frame.defaultTail ? '上一视频尾帧' : (frame.timeSeconds == null ? continuityFrameSourceLabel(frame) : `${continuityFrameSourceLabel(frame)} ${continuityFrameTimeLabel(frame.timeSeconds)}`) }}</strong></span>
                         </button>
-                        <div v-if="supportsFrameInputs(segmentSettings[segment.id]) && frame.url" class="prompt-frame-role-actions" aria-label="设置视频帧用途">
+                        <div v-if="frame.url && (!frame.defaultTail || supportsFrameInputs(segmentSettings[segment.id]))" class="prompt-frame-role-actions" aria-label="参考图操作">
+                          <button v-if="!frame.defaultTail" class="prompt-reference-assistant" type="button" :aria-label="`用 AI 处理${continuityFrameSourceLabel(frame)}参考图`" title="用 AI 处理参考图" @click="openCreativeAgent({ id: frame.id, url: frame.url, label: continuityFrameSourceLabel(frame) })"><WorkbenchIcon name="sparkles" /></button>
+                          <template v-if="supportsFrameInputs(segmentSettings[segment.id])">
                           <button :class="{ active: frameRoleActive(segment, `previous:${frame.id}`, 'first_frame') }" type="button" title="设为视频首帧" @click.stop="setPromptFrameRole(segment, `previous:${frame.id}`, frame.url, 'first_frame')">首</button>
                           <button :class="{ active: frameRoleActive(segment, `previous:${frame.id}`, 'last_frame') }" :disabled="!frameRoleActive(segment, `previous:${frame.id}`, 'last_frame') && !canSetPromptLastFrame(segment, `previous:${frame.id}`)" type="button" :title="canSetPromptLastFrame(segment, `previous:${frame.id}`) ? '设为视频尾帧' : '请先选择另一张首帧'" @click.stop="setPromptFrameRole(segment, `previous:${frame.id}`, frame.url, 'last_frame')">尾</button>
+                          </template>
                         </div>
                         <button class="prompt-reference-card__remove" :disabled="addingFilmstripFrame === segment.id" type="button" aria-label="移除参考画面" title="移除参考画面" @click="removePromptPreviousFrame(segment, frame)"><StoryCloseIcon /></button>
                       </article>
-                      <article v-for="frame in detachedFrameInputs(segment)" :key="`input:${frame.key}`" class="prompt-reference-card">
+                      <article v-for="frame in (shotSettingsOpen ? detachedFrameInputs(segment) : [])" :key="`input:${frame.key}`" class="prompt-reference-card">
                         <button class="prompt-reference-card__preview" type="button" :title="`查看${frame.label}`" @click="imagePreview = { src: frame.url, title: frame.label, meta: `分镜 ${segment.segment_index}` }">
                           <img :src="frame.url" :alt="frame.label" />
                           <span><small>{{ promptImageReferenceToken(segment, frame.key) }}</small><strong>{{ frame.label }}</strong></span>
                         </button>
                         <button class="prompt-reference-card__remove" type="button" :aria-label="`取消${frame.label}`" @click="setPromptFrameRole(segment, frame.key, frame.url, frame.role)"><StoryCloseIcon /></button>
                       </article>
-                      <article v-if="segmentSettings[segment.id]?.useCurrentFrame || generatingFrameSegmentId === segment.id" class="prompt-reference-card" :class="{ loading: generatingFrameSegmentId === segment.id }">
+                      <article v-if="shotSettingsOpen && (segmentSettings[segment.id]?.useCurrentFrame || generatingFrameSegmentId === segment.id)" class="prompt-reference-card" :class="{ loading: generatingFrameSegmentId === segment.id }">
                         <button class="prompt-reference-card__preview" :disabled="generatingFrameSegmentId === segment.id || !segment.frame_url" type="button" title="查看生成帧" @click="openPromptFramePreview(segment, 'current')">
                           <img v-if="segment.frame_url && generatingFrameSegmentId !== segment.id" :src="segment.frame_url" alt="生成帧" />
                           <i v-else class="prompt-reference-card__spinner" aria-hidden="true"></i>
@@ -5002,13 +5114,16 @@ onBeforeUnmount(() => document.removeEventListener('pointerdown', closeWorkbench
                           <img :src="segmentSettings[segment.id].customReferenceUrl" alt="参考图片" />
                           <span><small>{{ promptImageReferenceToken(segment, 'custom') }}</small><strong>自定义图片</strong></span>
                         </button>
-                        <div v-if="supportsFrameInputs(segmentSettings[segment.id])" class="prompt-frame-role-actions" aria-label="设置参考图片用途">
+                        <div class="prompt-frame-role-actions" aria-label="参考图操作">
+                          <button v-if="segmentSettings[segment.id].customReferenceAssetId" class="prompt-reference-assistant" type="button" aria-label="用 AI 处理自定义参考图" title="用 AI 处理参考图" @click="openCreativeAgent({ id: segmentSettings[segment.id].customReferenceAssetId, url: segmentSettings[segment.id].customReferenceUrl, label: '自定义参考图' })"><WorkbenchIcon name="sparkles" /></button>
+                          <template v-if="supportsFrameInputs(segmentSettings[segment.id])">
                           <button :class="{ active: frameRoleActive(segment, 'custom', 'first_frame') }" type="button" title="设为视频首帧" @click.stop="setPromptFrameRole(segment, 'custom', segmentSettings[segment.id].customReferenceUrl, 'first_frame')">首</button>
                           <button :class="{ active: frameRoleActive(segment, 'custom', 'last_frame') }" :disabled="!frameRoleActive(segment, 'custom', 'last_frame') && !canSetPromptLastFrame(segment, 'custom')" type="button" :title="canSetPromptLastFrame(segment, 'custom') ? '设为视频尾帧' : '请先选择另一张首帧'" @click.stop="setPromptFrameRole(segment, 'custom', segmentSettings[segment.id].customReferenceUrl, 'last_frame')">尾</button>
+                          </template>
                         </div>
                         <button class="prompt-reference-card__remove" type="button" aria-label="移除参考图片" title="移除参考图片" @click="removePromptCustomReference(segment)"><StoryCloseIcon /></button>
                       </article>
-                      <article v-if="segmentSettings[segment.id]?.useSceneReference && segment.scene?.reference_url" class="prompt-reference-card">
+                      <article v-if="shotSettingsOpen && segmentSettings[segment.id]?.useSceneReference && segment.scene?.reference_url" class="prompt-reference-card">
                         <button class="prompt-reference-card__preview" type="button" :title="`查看${segment.scene.name || ''}场景参考图`" @click="openSegmentScenePreview(segment)">
                           <img :src="segment.scene.reference_url" :alt="`${segment.scene.name || '当前场景'}参考图`" />
                           <span><small>{{ promptImageReferenceToken(segment, 'scene') }}</small><strong>{{ segment.scene.name || '当前场景' }}</strong></span>
@@ -5019,15 +5134,15 @@ onBeforeUnmount(() => document.removeEventListener('pointerdown', closeWorkbench
                         </div>
                         <button class="prompt-reference-card__remove" :disabled="bindingSceneId === segment.id" type="button" aria-label="移除参考场景" title="移除参考场景" @click="removePromptSceneReference(segment)"><StoryCloseIcon /></button>
                       </article>
-                      <article v-for="character in promptReferenceCharacters(segment)" :key="`prompt-character-${character.id}`" class="prompt-reference-card">
-                        <button class="prompt-reference-card__preview" :disabled="!character.face_url" type="button" :title="character.face_url ? `查看${character.extracted_name}角色参考图` : `${character.extracted_name}使用方舟可信素材`" @click="openPromptCharacterPreview(segment, character)">
-                          <img v-if="character.face_url" :src="character.face_url" :alt="`${character.extracted_name}角色参考图`" />
+                      <article v-for="character in (shotSettingsOpen ? promptReferenceCharacters(segment) : [])" :key="`prompt-character-${character.id}`" class="prompt-reference-card">
+                        <button class="prompt-reference-card__preview" :disabled="!promptCharacterImage(segment, character)" type="button" :title="promptCharacterImage(segment, character) ? `查看${character.extracted_name}角色参考图` : `${character.extracted_name}使用方舟可信素材`" @click="openPromptCharacterPreview(segment, character)">
+                          <img v-if="promptCharacterImage(segment, character)" :src="promptCharacterImage(segment, character)" :alt="`${character.extracted_name}角色参考图`" />
                           <b v-else class="prompt-reference-card__placeholder">{{ character.extracted_name?.slice(0, 1) || '角' }}</b>
                           <span><small>{{ promptImageReferenceToken(segment, `character:${character.id}`) }}</small><strong>{{ character.extracted_name }}</strong></span>
                         </button>
                         <button v-if="character.link_source === 'MANUAL'" class="prompt-reference-card__remove" :disabled="savingSegmentCharacterId === character.id" type="button" :aria-label="`移除角色${character.extracted_name}`" :title="`移除角色${character.extracted_name}`" @click="removePromptCharacterReference(segment, character)"><StoryCloseIcon /></button>
                       </article>
-                      <article v-if="segmentSettings[segment.id]?.useVideoReference && segmentSettings[segment.id]?.videoReferenceUrl" class="prompt-reference-card">
+                      <article v-if="shotSettingsOpen && segmentSettings[segment.id]?.useVideoReference && segmentSettings[segment.id]?.videoReferenceUrl" class="prompt-reference-card">
                         <button class="prompt-reference-card__preview" type="button" title="预览或更换视频参考" @click="openVideoReferencePicker(segment)">
                           <video :src="segmentSettings[segment.id].videoReferenceUrl" muted playsinline preload="metadata"></video>
                           <span><small>视频 1</small><strong>{{ segmentSettings[segment.id].videoReferenceLabel || '已选片段' }}</strong></span>
@@ -5185,14 +5300,21 @@ onBeforeUnmount(() => document.removeEventListener('pointerdown', closeWorkbench
               <div v-for="(segment, index) in filteredSegments" :key="segment.id" class="wb-filmstrip-cell">
                 <button v-if="index > 0" class="wb-filmstrip-insert" type="button" :aria-label="`在分镜 ${wb.shotLabel(filteredSegments[index - 1])} 后新增`" title="新增分镜" :disabled="jobRunning || Boolean(addingSegmentAfterId)" @click="addSegment(filteredSegments[index - 1])"><WorkbenchIcon name="plus" /></button>
                 <div class="wb-filmstrip-card">
-                  <button class="wb-filmstrip-select" :aria-pressed="currentShot.id === segment.id" :aria-label="`镜头 ${wb.shotLabel(segment)} · ${shotDurationLabel(segment)}`" type="button" @click="selectWorkbenchShot(segment)">
+                  <button class="wb-filmstrip-select" :aria-pressed="currentShot.id === segment.id" :aria-label="`镜头 ${wb.shotLabel(segment)} · ${shotDurationLabel(segment)}`"
+                    :aria-description="shotVideoProcessing(segment) ? statusLabel(shotVideoTask(segment).status) : undefined"
+                    type="button" @click="selectWorkbenchShot(segment)">
                     <span class="wb-filmstrip-thumbnail" :draggable="Boolean(filmstripImageUrl(segment))"
                       :title="filmstripImageUrl(segment) ? '拖到提示词作为参考图' : undefined"
                       @dragstart="startFilmstripDrag(segment, $event)" @dragend="finishFilmstripDrag">
-                      <img v-if="timelinePreview(segment)" :src="timelinePreview(segment)" draggable="false" alt="" loading="lazy" @error="onShotPosterError" />
-                      <WorkbenchIcon v-else name="image" />
-                      <canvas v-if="videoHasPlayableOutput(segment.video)" :key="segment.video.id"
-                        :ref="canvas => setFilmstripCanvas(segment.id, canvas)" hidden aria-hidden="true"></canvas>
+                      <span v-if="shotVideoProcessing(segment)" class="wb-filmstrip-processing">
+                        <i aria-hidden="true"></i>{{ statusLabel(shotVideoTask(segment).status) }}
+                      </span>
+                      <template v-else>
+                        <img v-if="timelinePreview(segment)" :src="timelinePreview(segment)" draggable="false" alt="" loading="lazy" @error="onShotPosterError" />
+                        <WorkbenchIcon v-else name="image" />
+                        <canvas v-if="videoHasPlayableOutput(segment.video)" :key="segment.video.id"
+                          :ref="canvas => setFilmstripCanvas(segment.id, canvas)" hidden aria-hidden="true"></canvas>
+                      </template>
                     </span>
                     <span class="wb-filmstrip-caption"><strong>{{ wb.shotLabel(segment) }}</strong><small>{{ shotDurationLabel(segment) }}</small></span>
                   </button>
@@ -5296,9 +5418,6 @@ onBeforeUnmount(() => document.removeEventListener('pointerdown', closeWorkbench
         <div class="frame-generation-form">
           <label><span>图片模型</span><StorySelect v-model="frameSettings[frameConfirmation.segment.id].modelName" aria-label="选择图片模型" :options="imageOptions.models.map((model) => ({ value: model.model_name, label: model.display_name }))" @change="onImageModelChange(frameConfirmation.segment.id)" /></label>
           <label v-if="hasNamedCharacters(frameConfirmation.segment)" class="audio-switch frame-character-switch"><input :checked="frameSettings[frameConfirmation.segment.id].referenceMode === 'CONSISTENT'" type="checkbox" @change="onFrameCharacterReferenceToggle(frameConfirmation.segment.id, $event.target.checked)" /><span>采用角色参考图</span></label>
-          <p v-if="frameSettings[frameConfirmation.segment.id].referenceMode === 'VIDEO'">不会引用角色图片，人物外观可能发生变化。</p>
-          <p v-else-if="usesArkCharacterAssets(segmentSettings[frameConfirmation.segment.id]?.modelName) && hasNamedCharacters(frameConfirmation.segment) && !segmentAssetsReady(frameConfirmation.segment)">将引用现有角色图生成当前画面；生成视频前仍需完成角色可信素材录入。</p>
-          <p v-else>将按当前分镜提示词与可用参考素材生成画面。</p>
           <p v-if="frameConfirmation.chain" class="frame-chain-note">当前分镜生成成功后，将继续重生成同场景的后续连续帧。</p>
         </div>
         <footer class="cost-modal__actions"><button class="cost-modal__cancel" type="button" @click="frameConfirmation = null">取消</button><button class="cost-modal__confirm" type="button" @click="confirmFrameGeneration">确认生成</button></footer>
@@ -5624,25 +5743,15 @@ onBeforeUnmount(() => document.removeEventListener('pointerdown', closeWorkbench
       </section>
     </div>
 
-    <div v-if="stylePicker" class="cost-modal style-picker-modal">
-      <div class="cost-modal__backdrop" aria-hidden="true"></div>
-      <section role="dialog" aria-modal="true" aria-labelledby="style-picker-title">
-        <h2 id="style-picker-title" class="sr-only">选择风格</h2>
-        <header class="wb-style-picker-toolbar">
-          <nav aria-label="风格分类"><button v-for="category in styleCategories" :key="category.key" :class="{active:styleCategory===category.key}" type="button" @click="styleCategory=category.key">{{ category.label }}</button></nav>
-          <label class="role-picker-search"><span aria-hidden="true"></span><input v-model="styleSearch" type="search" autocomplete="off" placeholder="搜索风格" aria-label="搜索风格" /></label>
-          <button :disabled="bindingStyleVersionId !== null" type="button" aria-label="关闭风格选择" @click="closeStylePicker"><WorkbenchIcon name="close" /></button>
-        </header>
-        <div v-if="filteredStyleVersions.length" class="wb-style-picker-grid">
-          <article v-for="version in filteredStyleVersions" :key="version.id" :class="{active:project.active_style_version_id===version.id}">
-            <button class="wb-style-picker-select" :disabled="bindingStyleVersionId !== null" type="button" :aria-label="`选择${version.styleName}`" @click="bindProjectStyle(version.id)"><img v-if="version.reference_url" :src="version.reference_url" :alt="version.styleName" /><WorkbenchIcon v-else name="image" /><strong>{{ version.styleName }}</strong></button>
-            <button class="wb-style-picker-favorite" type="button" :aria-label="`${styleFavorites.includes(version.id) ? '取消收藏' : '收藏'}${version.styleName}`" :aria-pressed="styleFavorites.includes(version.id)" @click="toggleStyleFavorite(version.id)"><WorkbenchIcon name="star" /></button>
-          </article>
-          <article v-if="project.active_style_version_id"><button class="wb-style-picker-select" :disabled="bindingStyleVersionId !== null" type="button" aria-label="不使用风格" @click="bindProjectStyle('')"><WorkbenchIcon name="close" /><strong>不使用风格</strong></button></article>
-        </div>
-        <div v-else class="role-picker-empty">{{ lockedStyleVersions.length ? '没有找到匹配的风格' : '风格库暂无可用风格' }}</div>
-      </section>
-    </div>
+    <StylePickerDialog
+      v-if="stylePicker"
+      :versions="styleVersions"
+      :selected-id="project.active_style_version_id || ''"
+      :profile="creatorProfile"
+      :busy="bindingStyleVersionId !== null"
+      @select="bindProjectStyle"
+      @close="closeStylePicker"
+    />
 
     <SceneGenerationModal v-if="sceneGenerator" :project-id="project.id" :scene-id="sceneGenerator.sceneId"
       :reference-version-id="sceneGenerator.referenceVersionId" :aspect-ratio="project.aspect_ratio" :initial-name="sceneGenerator.name"

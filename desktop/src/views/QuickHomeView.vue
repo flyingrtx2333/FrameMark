@@ -7,6 +7,7 @@ import { useRoute, useRouter } from 'vue-router'
 import { authApi, clearStorySession, hasStorySession, storyApi, storySession } from '@/api/story.js'
 import AuthOverlay from '@/components/AuthOverlay.vue'
 import ProjectIdeaComposer from '@/components/ProjectIdeaComposer.vue'
+import StylePickerDialog from '@/components/StylePickerDialog.vue'
 import CreativeGenerationPreview from '@/components/CreativeGenerationPreview.vue'
 import StoryAppChrome from '@/components/StoryAppChrome.vue'
 import StorySelect from '@/components/StorySelect.vue'
@@ -17,6 +18,7 @@ import ComicCreationPanel from '@/components/ComicCreationPanel.vue'
 import { aiSettingsRevision } from '@/composables/aiSettings.js'
 import { detectTargetDuration } from '@/utils/creation.js'
 import { localVideoThumbnailUrl } from '@/utils/videoThumbnail.js'
+import { lockedStyleVersions } from '@/utils/styleVersions.js'
 import {
   orderQuickConversationVideos,
   quickConversationRequestAssets,
@@ -90,15 +92,21 @@ const homeEntryReady = ref(false)
 const error = ref('')
 const projectError = ref('')
 const keyword = ref('')
+const appliedProjectSearch = ref('')
 const projectSort=ref('latest')
 const projectStatus=ref('all')
 const projectStatusLabels = { all: '全部项目', working: '制作中', completed: '已完成' }
 const projectStatusKey = project => project.status === 'COMPLETED' ? 'completed' : 'working'
+function compareNewestProject(a, b) {
+  return String(b.updated_at || b.created_at || '').localeCompare(String(a.updated_at || a.created_at || ''))
+}
 const sortedProjects = computed(() => projects.value
   .filter(project => projectStatus.value === 'all' || projectStatusKey(project) === projectStatus.value)
   .sort((a, b) => projectSort.value === 'name'
     ? String(a.title).localeCompare(String(b.title), 'zh-CN')
-    : String(b.updated_at || b.created_at || '').localeCompare(String(a.updated_at || a.created_at || ''))))
+    : compareNewestProject(a, b)))
+const recentProjects = computed(() => [...projects.value].sort(compareNewestProject).slice(0, 4))
+const listedProjects = computed(() => isProjectLibrary.value ? sortedProjects.value : recentProjects.value)
 function projectDate(project){const value=project.updated_at||project.created_at;if(!value)return '';const date=new Date(value);return Number.isNaN(date.getTime())?'':date.toLocaleString('zh-CN',{year:'numeric',month:'2-digit',day:'2-digit',hour:'2-digit',minute:'2-digit',hour12:false})}
 const user = ref(storySession())
 const projects = ref([])
@@ -121,8 +129,16 @@ const scriptModels = [
   { model_name: 'doubao-seed-character-260628', display_name: '豆包 Seed Character' },
 ]
 const creativeModelName = ref(scriptModels[0].model_name)
-const presetStyles = ref([])
-const creativeStylePresetKey = ref('cinematic-realism')
+const styleLibrary = ref([])
+const styleVersions = computed(() => lockedStyleVersions(styleLibrary.value))
+const defaultStyleId = computed(() => (
+  styleVersions.value.find((version) => version.preset_key === 'cinematic-realism')
+  || styleVersions.value.find((version) => version.isPreset)
+)?.id || '')
+const creativeStyleOverride = ref(null)
+const creativeStyleId = computed(() => creativeStyleOverride.value
+  ?? (creativeSourceProject.value?.detail?.active_style_version_id || defaultStyleId.value))
+const stylePickerTarget = ref('')
 const storeCharactersInArk = ref(false)
 const creativeAspectRatio = ref('16:9')
 const creativeDuration = ref(60)
@@ -145,19 +161,13 @@ const quickInspirationPrompts = [
   { label: '沙漠车队', prompt: '无字幕，夕阳下的沙漠公路上，越野车队卷起金色沙尘高速驶过，领航车突然漂移转向峡谷入口，航拍镜头俯冲跟随，宽银幕电影感' },
 ]
 const inspirationPrompts = computed(() => homeMode.value === 'quick' ? quickInspirationPrompts : professionalInspirationPrompts)
-const guestShowcases = [
-  { id: 'showcase-metro', title: '最后一班地铁', genre: '都市悬疑', target_duration_seconds: 60, image: '/story-showcase-metro.webp', summary: '末班车驶入一座不存在的车站。' },
-  { id: 'showcase-room', title: '地下室来客', genre: '黑色喜剧', target_duration_seconds: 30, image: '/story-showcase-basement.webp', summary: '一次勒索意外揭开所有人的另一重身份。' },
-  { id: 'showcase-future', title: '来自未来的顾客', genre: '科幻剧情', target_duration_seconds: 45, image: '/story-showcase-future.webp', summary: '便利店里的每位客人都来自不同年份。' },
-  { id: 'showcase-rain', title: '暴雨之后', genre: '情感短剧', target_duration_seconds: 60, image: '/story-showcase-rain.webp', summary: '一场暴雨让多年未见的人重新相遇。' },
-]
 const createForm = ref({
   title: '',
   summary: '',
   entryMode: 'IMPORT',
   aspectRatio: '9:16',
   targetDurationSeconds: 60,
-  stylePresetKey: 'cinematic-realism',
+  styleVersionId: null,
   idea: '',
 })
 const quickModels = computed(() => quickOptions.value.models || [])
@@ -232,15 +242,17 @@ const resourcePickerItems = computed(() => {
   if (!query) return items
   return items.filter((item) => `${item.title || item.name || ''} ${item.summary || item.description || ''}`.toLowerCase().includes(query))
 })
-const stylePresetOptions = computed(() => presetStyles.value.map((preset) => ({
-  value: preset.key,
-  label: preset.name,
-  category: preset.category,
-  description: preset.description,
-  prompt: preset.prompt,
-  palette: preset.palette,
-  previewUrl: preset.preview_url,
-})))
+const createStyleId = computed(() => createForm.value.styleVersionId ?? defaultStyleId.value)
+function styleName(id) {
+  if (!id && styleVersions.value.length) return '不使用风格'
+  return styleVersions.value.find((version) => version.id === id)?.styleName || '选择风格'
+}
+
+function selectHomeStyle(id) {
+  if (stylePickerTarget.value === 'project') createForm.value.styleVersionId = id
+  else creativeStyleOverride.value = id
+  stylePickerTarget.value = ''
+}
 const canCreate = computed(() => createForm.value.title.trim() && !creating.value)
 const canSaveProject = computed(() => editProjectForm.value.title.trim() && editProjectForm.value.genre.trim() && !savingProject.value)
 const totalSegments = computed(() => projects.value.reduce((sum, item) => sum + Number(item.segment_count || 0), 0))
@@ -285,7 +297,7 @@ function markProjectMediaFailed(url) {
 }
 
 onMounted(async () => {
-  const initialData = Promise.all([load(), loadStylePresets()])
+  const initialData = Promise.all([load(), loadStyleLibrary()])
   if (homeMode.value === 'quick') void loadQuickMode()
   await initialData
   homeEntryReady.value = true
@@ -293,7 +305,8 @@ onMounted(async () => {
 })
 
 watch(
-  () => isProjectLibrary.value && isAuthenticated.value && projects.value.some(project => project.auto_cover?.pending),
+  () => isAuthenticated.value && (isProjectLibrary.value ? projects.value : recentProjects.value)
+    .some(project => project.auto_cover?.pending),
   (pending, _, onCleanup) => {
     if (!pending) return
     let stopped = false
@@ -301,9 +314,9 @@ watch(
     async function refresh() {
       try {
         if (loading.value || projectLoading.value) return
-        const search = keyword.value.trim()
+        const search = appliedProjectSearch.value
         const updated = await storyApi.projects(search)
-        if (!stopped && !projectLoading.value && keyword.value.trim() === search) projects.value = updated
+        if (!stopped && !projectLoading.value && appliedProjectSearch.value === search) projects.value = updated
       } catch {
         // A transient refresh failure can be retried while a cover is pending.
       } finally {
@@ -318,14 +331,11 @@ watch(
   },
 )
 
-async function loadStylePresets() {
+async function loadStyleLibrary() {
   try {
-    presetStyles.value = await storyApi.stylePresets()
-    if (!presetStyles.value.some((preset) => preset.key === creativeStylePresetKey.value)) {
-      creativeStylePresetKey.value = presetStyles.value[0]?.key || ''
-    }
+    styleLibrary.value = await storyApi.styleLibrary()
   } catch {
-    presetStyles.value = []
+    styleLibrary.value = []
   }
 }
 
@@ -384,6 +394,7 @@ async function load() {
     ])
     user.value = profile
     projects.value = projectList
+    appliedProjectSearch.value = ''
     loading.value = false
   } catch (requestError) {
     if (requestError.status === 401) isAuthenticated.value = false
@@ -432,7 +443,7 @@ async function startHomeCreation() {
   error.value = ''
   let created
   try {
-    created = await storyApi.createProject({ title: projectTitleFromPrompt(script), summary: '', entryMode: 'IMPORT', aspectRatio: creativeAspectRatio.value, targetDurationSeconds: creativeDuration.value, stylePresetKey: creativeStylePresetKey.value || null })
+    created = await storyApi.createProject({ title: projectTitleFromPrompt(script), summary: '', entryMode: 'IMPORT', aspectRatio: creativeAspectRatio.value, targetDurationSeconds: creativeDuration.value, styleVersionId: creativeStyleId.value || null })
     window.dispatchEvent(new CustomEvent('story:projects-updated'))
     await storyApi.saveScript(created.id, script)
     await router.push({ name: 'studio', params: { episodeId: created.id }, query: { step: 'script' } })
@@ -1033,7 +1044,7 @@ async function selectProjectResource(project) {
       project.first_episode_id ? storyApi.episode(project.first_episode_id) : Promise.resolve(null),
     ])
     creativeSourceProject.value = { ...project, detail, episode }
-    if (detail?.active_style_version_id) creativeStylePresetKey.value = ''
+    if (detail?.active_style_version_id) creativeStyleOverride.value = null
     closeResourcePicker()
   } catch (requestError) {
     error.value = requestError.message
@@ -1079,7 +1090,6 @@ function removeCreativeResource(key) {
   const [type, id] = String(key || '').split(':')
   if (type === 'project') {
     creativeSourceProject.value = null
-    if (!creativeStylePresetKey.value) creativeStylePresetKey.value = presetStyles.value[0]?.key || ''
   }
   if (type === 'character') creativeCharacters.value = creativeCharacters.value.filter((item) => item.character.id !== id)
   if (type === 'scene') creativeScenes.value = creativeScenes.value.filter((item) => item.scene.id !== id)
@@ -1356,9 +1366,6 @@ async function createProjectFromIdea() {
   creationProgress.value = '正在分析创意与时长'
   let created = null
   try {
-    const sourceStyleVersionId = creativeStylePresetKey.value
-      ? null
-      : (creativeSourceProject.value?.detail?.active_style_version_id || null)
     created = await storyApi.createProject({
       title: projectTitleFromPrompt(idea),
       summary: idea.slice(0, 1000),
@@ -1368,8 +1375,7 @@ async function createProjectFromIdea() {
       aspectRatio: creativeAspectRatio.value,
       targetDurationSeconds: targetDuration,
       segmentDurationSeconds: creativeSegmentDuration.value,
-      styleVersionId: sourceStyleVersionId,
-      stylePresetKey: creativeStylePresetKey.value || null,
+      styleVersionId: creativeStyleId.value || null,
     })
     window.dispatchEvent(new CustomEvent('story:projects-updated'))
     if (creativeAttachments.value.length) {
@@ -1444,7 +1450,9 @@ async function loadProjects() {
   projectLoading.value = true
   projectError.value = ''
   try {
-    projects.value = await storyApi.projects(keyword.value.trim())
+    const search = isProjectLibrary.value ? keyword.value.trim() : ''
+    projects.value = await storyApi.projects(search)
+    appliedProjectSearch.value = search
     failedProjectMedia.value = new Set()
   } catch (requestError) {
     projectError.value = requestError.message
@@ -1452,6 +1460,22 @@ async function loadProjects() {
     projectLoading.value = false
   }
 }
+
+watch([isProjectLibrary, projectLoading], ([library, refreshing]) => {
+  if (!library && !refreshing && appliedProjectSearch.value) {
+    keyword.value = ''
+    appliedProjectSearch.value = ''
+    projects.value = []
+    void loadProjects()
+  }
+})
+
+function refreshRecentProjects() {
+  if (!isProjectLibrary.value) void loadProjects()
+}
+
+onMounted(() => window.addEventListener('story:projects-updated', refreshRecentProjects))
+onBeforeUnmount(() => window.removeEventListener('story:projects-updated', refreshRecentProjects))
 
 function openCreate(draft = null) {
   if (!isAuthenticated.value) {
@@ -1464,12 +1488,12 @@ function openCreate(draft = null) {
     entryMode: draft?.entryMode === 'AI_CREATE' ? 'AI_CREATE' : 'IMPORT',
     aspectRatio: ['9:16', '16:9'].includes(draft?.aspectRatio) ? draft.aspectRatio : '9:16',
     targetDurationSeconds: Number(draft?.targetDurationSeconds) || 60,
-    stylePresetKey: presetStyles.value[0]?.key || 'cinematic-realism',
+    styleVersionId: null,
     idea: String(draft?.idea || '').slice(0, 100000),
   }
   projectError.value = ''
   showCreate.value = true
-  if (!presetStyles.value.length) void loadStylePresets()
+  if (!styleLibrary.value.length) void loadStyleLibrary()
 }
 
 async function createProject() {
@@ -1487,8 +1511,7 @@ async function createProject() {
       title: createForm.value.title.trim(),
       summary: createForm.value.summary.trim(),
       targetDurationSeconds: duration,
-      styleVersionId: null,
-      stylePresetKey: createForm.value.stylePresetKey || null,
+      styleVersionId: createStyleId.value || null,
     })
     window.dispatchEvent(new CustomEvent('story:projects-updated'))
     showCreate.value = false
@@ -1623,23 +1646,6 @@ async function handleAuthenticated(payload) {
   if (redirect && redirect !== '/') await router.push(redirect)
 }
 
-function openProject(project) {
-  if (!isAuthenticated.value) {
-    creativeIdea.value = project.summary || ''
-    openAuth('login', '/')
-    return
-  }
-  router.push({ name: 'project-detail', params: { projectId: project.id } })
-}
-
-async function useShowcase(project) {
-  creativeIdea.value = project.summary || project.title || ''
-  creativeDuration.value = Number(project.target_duration_seconds || 60)
-  await nextTick()
-  creativeInput.value?.scrollIntoView({ behavior: 'smooth', block: 'center' })
-  creativeInput.value?.focus()
-}
-
 async function useInspiration(prompt) {
   if (homeMode.value === 'quick') quickPrompt.value = prompt
   else creativeIdea.value = prompt
@@ -1708,15 +1714,14 @@ function logout() {
               :progress-value="creationProgressValue"
               :target-duration="creativeTargetDuration"
               :script-import="creationEntry === 'script'"
-              compact-style-picker
               :segment-duration="creativeSegmentDuration"
               :duration-detected="Boolean(detectedCreativeDuration)"
               show-controls
               :show-video-controls="false"
               :model-name="creativeModelName"
               :models="scriptModels"
-              :style-preset-key="creativeStylePresetKey"
-              :style-options="stylePresetOptions"
+              :style-name="styleName(creativeStyleId)"
+              :style-picker-open="stylePickerTarget === 'composer'"
               :store-characters-in-ark="storeCharactersInArk"
               :show-ark-storage-option="creationEntry !== 'script'"
               :aspect-ratio="creativeAspectRatio"
@@ -1726,7 +1731,7 @@ function logout() {
               :submit-label="creationEntry === 'script' ? '导入剧本' : '开始创作'"
               :placeholder="entryPlaceholder"
               @update:model-name="creativeModelName = $event"
-              @update:style-preset-key="creativeStylePresetKey = $event"
+              @pick-style="stylePickerTarget = 'composer'"
               @update:store-characters-in-ark="storeCharactersInArk = $event"
               @update:aspect-ratio="creativeAspectRatio = $event"
               @update:target-duration="creativeDuration = $event"
@@ -1940,13 +1945,13 @@ function logout() {
         </div>
       </section>
 
-      <section v-if="isProjectLibrary" class="story-home-projects is-project-library">
+      <section v-if="isAuthenticated" class="story-home-projects" :class="isProjectLibrary ? 'is-project-library' : 'story-recent-projects'" aria-labelledby="home-projects-title">
         <header>
           <div>
-            <h2>{{ isProjectLibrary ? '我的项目' : (isAuthenticated ? '最近项目' : '创作示例') }}</h2>
-            <span v-if="isAuthenticated">{{ projects.length }} 个项目 · {{ generatedVideos }}/{{ totalSegments }} 个分镜视频已生成</span>
+            <h2 id="home-projects-title">{{ isProjectLibrary ? '我的项目' : '最近项目' }}</h2>
+            <span v-if="isProjectLibrary">{{ projects.length }} 个项目 · {{ generatedVideos }}/{{ totalSegments }} 个分镜视频已生成</span>
           </div>
-          <div v-if="isAuthenticated" class="story-home-project-actions">
+          <div v-if="isProjectLibrary" class="story-home-project-actions">
             <form @submit.prevent="loadProjects"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="7" /><path d="m16 16 5 5" /></svg><input v-model="keyword" placeholder="搜索项目名称/简介" /><button type="submit" :disabled="loading || projectLoading">搜索</button></form>
             <StorySelect v-model="projectSort" aria-label="项目排序" :options="[{value:'latest',label:'最新'},{value:'name',label:'名称'}]" />
             <button class="project-refresh" type="button" :disabled="loading || projectLoading" @click="loadProjects">
@@ -1954,25 +1959,29 @@ function logout() {
             </button>
             <button type="button" @click="openCreate"><b>＋</b>新建项目</button>
           </div>
+          <RouterLink v-else class="story-recent-projects__all" :to="{ name: 'projects' }">全部项目</RouterLink>
         </header>
 
-        <nav class="story-project-status" aria-label="项目状态"><button v-for="(label, key) in projectStatusLabels" :key="key" :class="{active:projectStatus===key}" type="button" @click="projectStatus=key">{{ label }}</button></nav>
+        <nav v-if="isProjectLibrary" class="story-project-status" aria-label="项目状态"><button v-for="(label, key) in projectStatusLabels" :key="key" :class="{active:projectStatus===key}" type="button" @click="projectStatus=key">{{ label }}</button></nav>
         <div v-if="projectError && !showCreate && !showEditProject && !showDeleteProject" class="library-error"><span>!</span>{{ projectError }}<button type="button" @click="loadProjects">重试</button></div>
-        <div v-if="isAuthenticated && (loading || projectLoading)" class="home-project-loading" role="status"><i></i><span>正在读取项目</span></div>
-        <div v-else-if="isAuthenticated ? sortedProjects.length : guestShowcases.length" class="story-home-project-grid">
+        <div v-if="loading || projectLoading" class="home-project-loading" role="status"><i></i><span>正在读取项目</span></div>
+        <div v-else-if="listedProjects.length" class="story-home-project-grid">
           <article
-            v-for="(project, index) in (isAuthenticated ? (isProjectLibrary ? sortedProjects : projects.slice(0, 8)) : guestShowcases)"
+            v-for="(project, index) in listedProjects"
             :key="project.id"
             :style="{ '--delay': `${index * 55}ms` }"
-            @click="isAuthenticated ? openProject(project) : useShowcase(project)"
           >
+            <RouterLink class="story-home-project-card__link" :aria-label="project.title" :to="{ name: 'project-detail', params: { projectId: project.id } }" />
             <div class="story-home-project-card__media">
-              <img v-if="!isAuthenticated || projectCoverImage(project)" :src="isAuthenticated ? projectCoverImage(project) : project.image" :alt="`${project.title}封面`" loading="lazy" @error="isAuthenticated && markProjectMediaFailed($event.currentTarget.getAttribute('src'))" />
+              <img v-if="projectCoverImage(project)" :src="projectCoverImage(project)" alt="" loading="lazy" @error="markProjectMediaFailed($event.currentTarget.getAttribute('src'))" />
               <video v-else-if="projectCoverVideo(project)" :src="projectCoverVideo(project)" muted playsinline preload="metadata" @error="markProjectMediaFailed(project.cover_video_url)"></video>
-              <div v-else class="story-home-project-card__fallback"><span>{{ String(index + 1).padStart(2, '0') }}</span></div>
+              <div v-else class="story-home-project-card__fallback" aria-hidden="true">
+                <span v-if="isProjectLibrary">{{ String(index + 1).padStart(2, '0') }}</span>
+                <WorkbenchIcon v-else name="file" />
+              </div>
               <i>{{ project.title }}</i>
-              <b>{{ project.target_duration_seconds }} 秒</b>
-              <div v-if="isAuthenticated" class="story-home-project-card__tools" :class="{ 'is-open': projectMenu === project.id }" data-project-menu @keydown.esc.stop="projectMenu = ''; $event.currentTarget.querySelector('button')?.focus()">
+              <b v-if="isProjectLibrary">{{ project.target_duration_seconds }} 秒</b>
+              <div v-if="isProjectLibrary" class="story-home-project-card__tools" :class="{ 'is-open': projectMenu === project.id }" data-project-menu @keydown.esc.stop="projectMenu = ''; $event.currentTarget.querySelector('button')?.focus()">
                 <button type="button" aria-label="项目操作" aria-haspopup="menu" :aria-expanded="projectMenu === project.id" @click.stop="toggleProjectMenu(project.id, $event)"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12h.01M12 12h.01M19 12h.01" stroke-width="3" /></svg></button>
                 <div v-if="projectMenu === project.id" class="story-project-menu" role="menu" aria-label="项目操作" @keydown="onProjectMenuKeydown">
                   <button type="button" role="menuitem" @click.stop="openEditProject(project, true)"><WorkbenchIcon name="edit" /><span>重命名</span></button>
@@ -1990,13 +1999,14 @@ function logout() {
               <h3>{{ project.title }}</h3>
               <div class="story-project-card-meta">
                 <span>{{ project.episode_count ?? project.episodes?.length ?? 0 }} 集<span v-if="projectDate(project)"> · {{ projectDate(project) }}</span></span>
-                <span v-if="isAuthenticated" class="story-project-card-status" :data-status="projectStatusKey(project)">{{ projectStatusLabels[projectStatusKey(project)] }}</span>
+                <span class="story-project-card-status" :data-status="projectStatusKey(project)">{{ projectStatusLabels[projectStatusKey(project)] }}</span>
               </div>
               <p v-if="project.summary">{{ project.summary }}</p>
             </div>
           </article>
         </div>
-        <section v-else class="home-project-empty"><strong>{{ projects.length || keyword ? '没有匹配的项目' : '还没有项目' }}</strong><button class="primary" type="button" @click="openCreate">新建项目</button></section>
+        <section v-else-if="isProjectLibrary" class="home-project-empty"><strong>{{ projects.length || keyword ? '没有匹配的项目' : '还没有项目' }}</strong><button class="primary" type="button" @click="openCreate">新建项目</button></section>
+        <p v-else-if="!projectError" class="story-recent-projects__empty">还没有项目</p>
       </section>
     </section>
 
@@ -2045,7 +2055,10 @@ function logout() {
         <form @submit.prevent="createProject">
           <label class="wide"><span>项目名称 *</span><input v-model="createForm.title" maxlength="120" placeholder="例如：最后一班地铁" autofocus /></label>
           <label class="wide"><span>项目简介</span><textarea v-model="createForm.summary" maxlength="1000" placeholder="一句话描述故事核心冲突"></textarea></label>
-          <label class="wide"><span>画面风格</span><StorySelect v-model="createForm.stylePresetKey" aria-label="选择画面风格" :options="stylePresetOptions" placeholder="选择预设风格" /></label>
+          <div class="wide create-project-style">
+            <label for="create-project-style">画面风格</label>
+            <button id="create-project-style" type="button" aria-label="选择画面风格" aria-haspopup="dialog" :aria-expanded="stylePickerTarget === 'project'" @click="stylePickerTarget = 'project'">{{ styleName(createStyleId) }}</button>
+          </div>
           <label><span>固定画幅</span><div class="segmented-control"><button v-for="item in ['9:16', '16:9']" :key="item" :class="{ active: createForm.aspectRatio === item }" type="button" @click="createForm.aspectRatio = item">{{ item }}</button></div></label>
           <label><span>目标时长</span><div class="segmented-control"><button v-for="item in [30, 60, 90]" :key="item" :class="{ active: createForm.targetDurationSeconds === item }" type="button" @click="createForm.targetDurationSeconds = item">{{ item }} 秒</button></div></label>
           <label class="wide"><span>自定义时长（5 秒倍数）</span><input v-model.number="createForm.targetDurationSeconds" min="5" max="600" step="5" type="number" /></label>
@@ -2054,6 +2067,15 @@ function logout() {
         </form>
       </section>
     </div>
+
+    <StylePickerDialog
+      v-if="stylePickerTarget"
+      :versions="styleVersions"
+      :selected-id="stylePickerTarget === 'project' ? createStyleId : creativeStyleId"
+      :profile="user"
+      @select="selectHomeStyle"
+      @close="stylePickerTarget = ''"
+    />
 
     <div v-if="showEditProject" class="create-project-layer">
       <div class="create-project-backdrop" aria-hidden="true"></div>

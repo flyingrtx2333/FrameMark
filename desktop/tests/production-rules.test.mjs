@@ -6,8 +6,21 @@ import { tmpdir } from 'node:os'
 import path from 'node:path'
 import { setTimeout as wait } from 'node:timers/promises'
 import { createRequire } from 'node:module'
+import { execFileSync } from 'node:child_process'
 
-const { startServer } = createRequire(import.meta.url)('../desktop/server.cjs')
+const require = createRequire(import.meta.url)
+const { startServer } = require('../desktop/server.cjs')
+const ffmpeg = require('ffmpeg-static')
+
+function testCharacterSheet(background = 255) {
+  const width = 384, height = 256
+  const pixels = Buffer.alloc(width * height * 3, background)
+  for (const x of [44, 172, 300]) {
+    for (let y = 32; y < 224; y++) pixels.fill(x / 2, (y * width + x) * 3, (y * width + x + 40) * 3)
+  }
+  const ppm = Buffer.concat([Buffer.from(`P6\n${width} ${height}\n255\n`), pixels])
+  return execFileSync(ffmpeg, ['-v','error','-i','pipe:0','-frames:v','1','-threads','1','-c:v','png','-f','image2pipe','pipe:1'], {input:ppm}).toString('base64')
+}
 
 const script = '场次1：站台 夜晚\n\n悠斗：雨停了。\n\n澪站在月台上挥手。哥哥拿着两把伞。\n\n澪、哥哥：等一等。'
 const characters = [
@@ -28,6 +41,8 @@ const shots = [
 test('saved production rules, cast and project style are applied to generation', async () => {
   const directory = await mkdtemp(path.join(tmpdir(), 'framemark-rules-'))
   const calls = []
+  const characterSheet = testCharacterSheet()
+  let invalidCharacterSheet
   const provider = createServer(async (req, res) => {
     const chunks = []
     for await (const chunk of req) chunks.push(chunk)
@@ -54,7 +69,8 @@ test('saved production rules, cast and project style are applied to generation',
       }
       res.end(JSON.stringify({ choices: [{ message: { content } }] }))
     } else if (['/images/generations','/images/edits'].includes(req.url)) {
-      res.end(JSON.stringify({ data: [{ b64_json: 'eA==' }] }))
+      const sheet = body.prompt.includes('标准角色设定三视图')
+      res.end(JSON.stringify({ data: [{ b64_json: sheet ? invalidCharacterSheet || characterSheet : 'eA==' }] }))
     } else {
       res.writeHead(400).end('{}')
     }
@@ -62,7 +78,7 @@ test('saved production rules, cast and project style are applied to generation',
   await new Promise(resolve => provider.listen(0, '127.0.0.1', resolve))
   const baseUrl = 'http://127.0.0.1:' + provider.address().port
   let app
-  const open = () => startServer({ directory, staticDirectory: directory })
+  const open = () => startServer({ directory, staticDirectory: directory, ffmpeg })
   const api = async (url, method = 'GET', payload) => {
     const response = await fetch(app.origin + url, {
       method, headers: { Cookie: 'framemark_desktop_session=' + app.secret, 'Content-Type': 'application/json' },
@@ -144,8 +160,21 @@ test('saved production rules, cast and project style are applied to generation',
     assert.equal(calls.at(-1).body.size,'1536x1024')
     assert.match(calls.at(-1).body.prompt,/悠斗/)
     assert.match(calls.at(-1).body.prompt,/左列正面.*90° 侧面.*右列背面.*头脚完整入画/)
+    assert.match(calls.at(-1).body.prompt,/纯白 #FFFFFF/)
     assert.match(calls.at(-1).body.prompt,/日系动画电影.*赛璐璐上色/)
     assert.equal((await api(sequelPath)).cast[0].character_version_id,characterJob.result_json.character_version_id)
+    const character = (await api(sequelPath)).cast[0]
+    assert.ok(character.full_body_url && character.full_body_url !== character.face_url)
+    const front = app.store.list('media').find(media=>media.url===character.full_body_url)
+    const frontResponse = await fetch(app.origin + front.url, { headers:{ Cookie: 'framemark_desktop_session=' + app.secret } })
+    const frontPNG = Buffer.from(await frontResponse.arrayBuffer())
+    assert.ok(frontPNG.readUInt32BE(16) < frontPNG.readUInt32BE(20))
+    invalidCharacterSheet = testCharacterSheet(90)
+    const rejectedSheet = await finish(await api(sequelPath + '/cast/' + cast.id + '/generate-character','POST'))
+    invalidCharacterSheet = undefined
+    assert.equal(rejectedSheet.status,'FAILED')
+    assert.match(rejectedSheet.error_message,/纯白背景/)
+    assert.equal((await api(sequelPath)).cast[0].character_version_id,character.character_version_id)
 
     const oldShot = (await api(sequelPath)).segments[0]
     const created = await finish(await api(sequelPath+'/scripts/generate','POST',{
@@ -205,6 +234,7 @@ test('saved production rules, cast and project style are applied to generation',
     const stored = (await api(sequelPath)).cast.find(person=>person.id===added.id)
     assert.equal(stored.extracted_name,'岬')
     assert.equal(stored.face_url,draftJob.result_json.url)
+    assert.equal(stored.full_body_url,draftJob.result_json.full_body_url)
 
     const withSecond = await api(sequelPath+'/segments','POST',{})
     await api('/api/story/segments/'+withSecond.segments[1].id,'PATCH',{videoPrompt:'悠斗换上浅色风衣。'})
@@ -220,11 +250,29 @@ test('saved production rules, cast and project style are applied to generation',
     assert.equal(calls.at(-1).path,'/images/edits')
     assert.match(calls.at(-1).body.prompt,/悠斗穿浅色风衣/)
     assert.doesNotMatch(calls.at(-1).body.prompt,/悠斗穿黑色校服/)
-    assert.equal(await calls.at(-1).body.image.text(),'x')
+    assert.deepEqual(Buffer.from(await calls.at(-1).body.image.arrayBuffer()),frontPNG)
     const afterLook = await api(sequelPath)
     assert.equal(afterLook.cast.find(item=>item.id===cast.id).character_version_id,characterJob.result_json.character_version_id)
     assert.equal(afterLook.segments[0].characters[0].face_url,'')
     assert.equal(afterLook.segments[1].characters[0].face_url,createdLook.result_json.face_url)
+    assert.ok(afterLook.segments[1].characters[0].full_body_url)
+
+    const referenceAssetId = draftJob.result_json.id
+    const targetShot = afterLook.segments[1]
+    const shotPath = '/api/story/segments/' + targetShot.id
+    const sourcePrompt = '悠斗穿浅色风衣，站在路灯下望向月台。'
+    const referenceFrame = await finish(await api(shotPath + '/regenerate', 'POST', {
+      referenceAssetId, sourcePrompt, instruction: '保留蓝色夜景光线',
+    }))
+    assert.equal(referenceFrame.status, 'DONE', referenceFrame.error_message)
+    assert.equal(calls.at(-1).path, '/images/edits')
+    const sheetResponse = await fetch(app.origin + draftJob.result_json.url, { headers:{ Cookie: 'framemark_desktop_session=' + app.secret } })
+    assert.deepEqual(Buffer.from(await calls.at(-1).body.image.arrayBuffer()),Buffer.from(await sheetResponse.arrayBuffer()))
+    assert.match(calls.at(-1).body.prompt, /站在路灯下.*日系动画电影.*保留蓝色夜景光线/s)
+    const updatedShot = (await api(sequelPath)).segments[1]
+    assert.equal(updatedShot.frame_url, referenceFrame.result_json.url)
+    assert.equal(updatedShot.video_prompt, targetShot.video_prompt)
+    assert.deepEqual(updatedShot.video_settings_json, targetShot.video_settings_json)
   } finally {
     await app?.close()
     await new Promise(resolve => provider.close(resolve))
