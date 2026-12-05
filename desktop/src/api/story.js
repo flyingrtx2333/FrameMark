@@ -549,6 +549,10 @@ export const storyApi = {
       }),
     }),
   deleteSegment: (segmentId) => request(`/api/story/segments/${segmentId}`, { method: 'DELETE' }),
+  reorderSegments: (episodeId, segmentIds, expectedOrder) =>
+    request(`/api/story/episodes/${episodeId}/segments/order`, {
+      method: 'PUT', body: JSON.stringify({ segmentIds, expectedOrder }),
+    }),
   mergeSegment: (segmentId, direction) => request(`/api/story/segments/${segmentId}/merge`, {
     method: 'POST', body: JSON.stringify({ direction }),
   }),
@@ -559,6 +563,7 @@ export const storyApi = {
   agentChat: (id) => request(`/api/story/creative-agent/${id}`),
   sendAgentMessage: (id, payload) =>
     request(`/api/story/creative-agent/${id}/messages`, { method: 'POST', body: JSON.stringify(payload) }),
+  compactAgentChat: (id) => request(`/api/story/creative-agent/${id}/compact`, { method: 'POST' }),
   decideAgentAction: (id, actionId, decision, retryToken) =>
     request(`/api/story/creative-agent/${id}/actions/${actionId}`, { method: 'POST', body: JSON.stringify({ decision, retryToken }) }),
   generateStoryboards: (episodeId) =>
@@ -592,9 +597,9 @@ export const storyApi = {
   }),
   generateVideo: (segmentId, payload) =>
     request(`/api/story/segments/${segmentId}/videos`, { method: 'POST', body: JSON.stringify(payload) }),
-  previewLocalVideoPrompt: (segmentId, payload) =>
+  previewVideoPrompt: (segmentId, payload) =>
     request(`/api/story/segments/${segmentId}/video-prompt-preview`, { method: 'POST', body: JSON.stringify(payload) }),
-  optimizeLocalVideoPrompt: (segmentId, payload) =>
+  optimizeVideoPrompt: (segmentId, payload) =>
     request(`/api/story/segments/${segmentId}/video-prompt-optimize`, { method: 'POST', body: JSON.stringify(payload) }),
   generateCompshareH3Video: (payload) => createCompshareH3Video(payload),
   syncCompshareH3SegmentVideo: (segmentId, task) => syncCompshareH3SegmentVideo(segmentId, task),

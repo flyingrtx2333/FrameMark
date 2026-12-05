@@ -35,6 +35,7 @@ test('comic import queues one video per panel and automatically merges the episo
   const fixture = path.join(workspace, 'fixture.mp4')
   const image = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVQIHWP4z8DwAFgAI/ScLbtAAAAABJRU5ErkJggg==', 'base64')
   const generationInputs = []
+  const completions = []
   const h3 = require('../desktop/local-h3.cjs')
   const originalH3 = h3.createLocalH3
   let app, queue = Promise.resolve()
@@ -51,7 +52,9 @@ test('comic import queues one video per panel and automatically merges the episo
       close() {},
     })
     const { startServer } = require('../desktop/server.cjs')
-    app = await startServer({ directory, staticDirectory: directory, ffmpeg })
+    app = await startServer({ directory, staticDirectory: directory, ffmpeg, onVideoCompleted: result => {
+      completions.push({ ...result, video:app.store.get(result.id), currentVideoId:app.store.get(result.segmentId).current_video_id })
+    } })
     async function api(url, method = 'GET', data) {
       const headers = { Cookie: 'framemark_desktop_session=' + app.secret }
       if (data && !(data instanceof FormData)) headers['Content-Type'] = 'application/json'
@@ -87,6 +90,8 @@ test('comic import queues one video per panel and automatically merges the episo
       await setTimeout(50)
     }
     assert.equal(generationInputs.length, 2)
+    assert.deepEqual(completions.map(result=>result.shotNumber), ['1-1','1-2'])
+    assert.ok(completions.every(result=>result.video.status==='SUCCEEDED' && result.video.output_url && result.id===result.currentVideoId))
     assert.equal(finished.latest_export?.status, 'DONE', finished.latest_export?.error_message)
     assert.equal(finished.project.status, 'COMPLETED')
     const output = finished.latest_export.result_json

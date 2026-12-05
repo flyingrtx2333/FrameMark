@@ -29,7 +29,7 @@ test('local projects, library, shots and backup survive a real database restart'
     await api('/api/story/character-versions/'+character.versions[0].id,'PATCH',{faceUrl:media.url})
     const cast=await api('/api/story/projects/'+episode.project.id+'/cast','POST',{name:'甲',characterVersionId:character.versions[0].id})
     await api('/api/story/segments/'+parsed.segments[0].id+'/characters','PUT',{projectCharacterId:cast.id})
-    const [firstShot, secondShot] = parsed.segments
+    const [firstShot, secondShot, thirdShot] = parsed.segments
     const framePath = '/api/story/episodes/'+episode.id+'/workbench/images/'
     await api(framePath+firstShot.id, 'POST', {kind:'frame',mediaId:media.id})
     const firstScene = await api('/api/story/segments/'+firstShot.id+'/scene', 'PUT', {mediaId:media.id})
@@ -44,6 +44,22 @@ test('local projects, library, shots and backup survive a real database restart'
     assert.equal(sceneImage.media_id, frameImage.media_id)
     assert.equal(sceneImage.url, frameImage.url)
     await api(framePath+secondShot.id, 'POST', {kind:'frame',mediaId:sceneImage.media_id})
+    const firstVideo = app.store.put('video', {segment_id:firstShot.id,status:'SUCCEEDED',output_url:'/media/shot.mp4'}, firstShot.id)
+    app.domain.saveSegment(firstShot.id, {currentVideoId:firstVideo.id})
+    const firstBefore = app.store.get(firstShot.id)
+    const orderPath = '/api/story/episodes/'+episode.id+'/segments/order'
+    const expectedOrder = [firstShot.id, secondShot.id, thirdShot.id]
+    const segmentIds = [secondShot.id, thirdShot.id, firstShot.id]
+    await assert.rejects(() => api(orderPath,'PUT',{segmentIds:[firstShot.id,firstShot.id,thirdShot.id],expectedOrder}), /422/)
+    const reordered = await api(orderPath,'PUT',{segmentIds,expectedOrder})
+    assert.deepEqual(reordered.segments.map(shot => [shot.id,shot.segment_index]), segmentIds.map((id,index) => [id,index+1]))
+    const firstAfter = app.store.get(firstShot.id)
+    assert.deepEqual({...firstAfter,segment_index:firstBefore.segment_index,updated_at:firstBefore.updated_at},firstBefore)
+    assert.equal(reordered.segments[2].video.id,firstVideo.id)
+    assert.equal(reordered.segments[1].scene_order,2)
+    assert.deepEqual(await api(orderPath,'PUT',{segmentIds,expectedOrder}),reordered)
+    await assert.rejects(() => api(orderPath,'PUT',{segmentIds:expectedOrder,expectedOrder}), /409/)
+    assert.equal(app.store.list('revision',episode.id).filter(item=>item.label==='调整分镜顺序前').length,1)
     await api('/api/story/episodes/'+episode.id+'/workbench','PUT',{revision:0,data:{props:[{id:'prop-1',name:'长剑'}]}})
     const projectPath='/api/story/projects/'+episode.project.id
     assert.equal((await api(projectPath,'PATCH',{status:'COMPLETED'})).status,'COMPLETED')
@@ -51,16 +67,17 @@ test('local projects, library, shots and backup survive a real database restart'
     assert.equal((await api('/api/story/projects'))[0].status,'COMPLETED')
     assert.equal((await api(projectPath,'PATCH',{status:'APPROVED'})).status,'APPROVED')
     const reopened=await api('/api/story/episodes/'+episode.id)
-    assert.equal(reopened.script,script);assert.equal(reopened.segments[0].characters[0].face_url,media.url)
-    assert.equal(reopened.segments[1].scene_version_id, sceneImage.id)
-    assert.equal(reopened.segments[1].frame_url, sceneImage.url)
+    assert.deepEqual(reopened.segments.map(shot=>shot.id),segmentIds)
+    assert.equal(reopened.script,script);assert.equal(reopened.segments[2].characters[0].face_url,media.url)
+    assert.equal(reopened.segments[0].scene_version_id, sceneImage.id)
+    assert.equal(reopened.segments[0].frame_url, sceneImage.url)
     assert.equal((await api('/api/story/episodes/'+episode.id+'/workbench')).data.props[0].name,'长剑')
     assert.equal((await fetch(app.origin+media.url,{headers:{Cookie:'framemark_desktop_session='+app.secret,Range:'bytes=0-7'}})).status,206)
     await assert.rejects(()=>api('/api/story/segments/'+parsed.segments[0].id+'/videos','POST',{prompt:'测试'}),/先在 AI 接口/)
     const revision=await api('/api/story/episodes/'+episode.id+'/workbench/history','POST',{scope:'shots',label:'镜头快照'})
     await api('/api/story/segments/'+parsed.segments[0].id,'PATCH',{videoPrompt:'修改后的镜头'})
     await api('/api/story/episodes/'+episode.id+'/workbench/history/'+revision.id+'/restore','POST',{})
-    assert.equal((await api('/api/story/episodes/'+episode.id)).segments[0].video_prompt,parsed.segments[0].video_prompt)
+    assert.equal((await api('/api/story/episodes/'+episode.id)).segments.find(shot=>shot.id===firstShot.id).video_prompt,firstShot.video_prompt)
     const copied=await api('/api/story/segments/'+parsed.segments[0].id+'/copy','POST',{})
     assert.notEqual(copied.id,episode.id);assert.equal(copied.video_prompt,parsed.segments[0].video_prompt)
     assert.equal((await api('/api/story/episodes/'+episode.id)).segments.length,4)

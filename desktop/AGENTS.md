@@ -4,6 +4,10 @@ This directory is the desktop module of the FrameMark repository. The project go
 
 Use the existing Vue UI and styles. Keep all user projects and media local. Never commit credentials, local data, installers or acceptance screenshots. Bind the local server to 127.0.0.1 only; keep Electron nodeIntegration off, contextIsolation and sandbox on. Run npm test and npm run build before a release. macOS and Windows packages require separate runtime verification; do not call a cross-built Windows installer Windows-tested.
 
+## 本机桌面更新
+
+- 本机更新沿用现有「帧章.app」的路径、应用标识和工作区，验收后原位替换。临时构建在临时目录验证，更新成功后清理临时应用副本。
+
 ## 短剧创作文案
 
 - 剧本、分镜、人物设定、提示词及项目说明，只写剧情、画面、动作、情绪、对白和必要制作要求，表述直接、简洁。

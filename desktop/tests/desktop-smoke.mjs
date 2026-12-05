@@ -1,4 +1,5 @@
 import {_electron as electron} from 'playwright-core'
+import assert from 'node:assert/strict'
 import {createRequire} from 'node:module'
 import {fileURLToPath} from 'node:url'
 import {execFile} from 'node:child_process'
@@ -13,8 +14,40 @@ const fixture=path.join(data,'fixture.mp4')
 await promisify(execFile)(require('ffmpeg-static'),['-y','-f','lavfi','-i','color=c=orange:s=320x180:r=30','-f','lavfi','-i','sine=frequency=440:sample_rate=48000','-t','1','-c:v','libx264','-pix_fmt','yuv420p','-c:a','aac',fixture])
 let app,origin,episodeId;const errors=[],failures=[],external=[]
 async function launch(){app=await electron.launch({executablePath:process.env.FRAMEMARK_DESKTOP_EXECUTABLE||require('electron'),args:process.env.FRAMEMARK_DESKTOP_EXECUTABLE?[]:[root],env:{...process.env,FRAMEMARK_DESKTOP_DATA:path.join(data,'workspace'),FRAMEMARK_DESKTOP_USER_DATA:data},timeout:60000});const page=await app.firstWindow();page.setDefaultTimeout(12000);page.on('pageerror',e=>errors.push(e.message));page.on('response',r=>{if(r.url().includes('/api/')&&r.status()>=400)failures.push({path:new URL(r.url()).pathname,status:r.status()})});page.on('request',r=>{if(/^https?:/.test(r.url())&&!r.url().startsWith('http://127.0.0.1:'))external.push(new URL(r.url()).origin)});await page.waitForLoadState('networkidle');origin=new URL(page.url()).origin;return page}
+
+async function verifyAppearance(page) {
+  await page.emulateMedia({colorScheme:null})
+  const applyNativeAppearance = source => app.evaluate(({nativeTheme}, value) => {
+    nativeTheme.themeSource = value
+    return nativeTheme.shouldUseDarkColors ? 'dark' : 'light'
+  }, source)
+  const waitForTheme = theme => page.waitForFunction(value => document.documentElement.dataset.theme === value, theme)
+  const choose = async name => {
+    await page.getByRole('button', {name:'外观', exact:true}).first().click()
+    await page.getByRole('option', {name, exact:true}).click()
+  }
+  try {
+    await waitForTheme(await applyNativeAppearance('system'))
+    await page.evaluate(() => localStorage.setItem('story-color-theme','light'))
+    await applyNativeAppearance('dark')
+    await page.reload()
+    await waitForTheme('dark')
+    await applyNativeAppearance('light')
+    await waitForTheme('light')
+    await choose('深色')
+    await waitForTheme('dark')
+    await page.reload()
+    await waitForTheme('dark')
+    assert.equal(await page.evaluate(() => getComputedStyle(document.documentElement).colorScheme),'dark')
+    await choose('跟随系统')
+    await waitForTheme('light')
+  } finally {
+    await applyNativeAppearance('system')
+  }
+}
+
 try{
- let page=await launch();await page.goto(origin+'/projects');await page.getByRole('button',{name:'新建项目',exact:true}).first().click();await page.getByPlaceholder('例如：最后一班地铁',{exact:true}).fill('桌面流程验收');await page.getByRole('button',{name:'创建项目',exact:true}).click();await page.waitForURL('**/studio/**');episodeId=new URL(page.url()).pathname.split('/').pop();
+ let page=await launch();await verifyAppearance(page);await page.goto(origin+'/projects');await page.getByRole('button',{name:'新建项目',exact:true}).first().click();await page.getByPlaceholder('例如：最后一班地铁',{exact:true}).fill('桌面流程验收');await page.getByRole('button',{name:'创建项目',exact:true}).click();await page.waitForURL('**/studio/**');episodeId=new URL(page.url()).pathname.split('/').pop();
  const editor=page.locator('.script-editor-panel textarea');await editor.fill('场次1：城门 夜\n甲：出发。\n\n乙走进城门。');await page.getByRole('button',{name:'确认并拆分剧本',exact:true}).click();await page.locator('.workbench-assets').waitFor();
  for(const step of ['script','assets','shots','film']){await page.goto(origin+'/studio/'+episodeId+'?step='+step,{waitUntil:'networkidle'});await page.screenshot({path:path.join(evidence,'desktop-'+step+'.png')});if(await page.evaluate(()=>document.documentElement.scrollWidth>innerWidth+1))throw Error('Overflow '+step)}
  await page.goto(origin+'/studio/'+episodeId+'?step=shots',{waitUntil:'networkidle'});await page.getByRole('button',{name:'更多镜头操作',exact:true}).click();await page.getByRole('menuitem',{name:'导入本机视频',exact:true}).click();await page.locator('input[type=file][accept="video/mp4,video/webm"]').setInputFiles(fixture);await page.getByText('本机视频已导入',{exact:true}).waitFor();await page.locator('.shot-video-preview video').waitFor();

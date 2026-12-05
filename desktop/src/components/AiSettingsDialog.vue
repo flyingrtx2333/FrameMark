@@ -31,6 +31,7 @@ const modelFields = [
 const originOf = url => URL.canParse(url) ? new URL(url).origin : ''
 const textOrigin = computed(() => originOf(config.value?.baseUrl))
 const hasSavedTextKey = computed(() => config.value?.hasApiKey && textOrigin.value === savedTextOrigin.value)
+const localVideo = computed(() => ['h3-single','h3-split'].includes(config.value?.videoBackend))
 const imageModel = /^(gpt-image-|chatgpt-image-)/i
 const chatModel = /^(gpt-[456]|chatgpt-|o[134]|ft:)/i
 const nonChatModel = /audio|realtime|transcribe|search|codex|tts|embedding|moderation/i
@@ -53,7 +54,7 @@ let modelRequest = 0
 async function load() {
   const saved = await storyApi.aiSettings()
   savedTextOrigin.value = originOf(saved.baseUrl)
-  config.value = { ...saved, apiKey: '', videoApiKey: '' }
+  config.value = { ...saved, apiKey: '', videoApiKey: '', compshareApiKey: '', autodlApiKey: '' }
 }
 
 async function loadInitialSettings() {
@@ -121,6 +122,8 @@ function save() {
     await storyApi.saveAiSettings(config.value)
     config.value.apiKey = ''
     config.value.videoApiKey = ''
+    config.value.compshareApiKey = ''
+    config.value.autodlApiKey = ''
     aiSettingsRevision.value++
     machineStatusRevision.value++
     await load()
@@ -147,10 +150,12 @@ onMounted(loadInitialSettings)
       <fieldset class="desktop-ai-columns" :disabled="Boolean(action)">
         <section aria-labelledby="settings-video-heading">
           <h2 id="settings-video-heading">视频生成</h2>
-          <label>运行模式
+          <label>默认运行模式
             <select v-model="config.videoBackend">
               <option value="h3-split">本地 ComfyUI · 双机</option>
               <option value="h3-single">本地 ComfyUI · 单机</option>
+              <option value="compshare">优云智算 · MiniMax H3</option>
+              <option value="autodl">AutoDL · MiniMax H3</option>
               <option value="ark">方舟 API</option>
             </select>
           </label>
@@ -159,7 +164,9 @@ onMounted(loadInitialSettings)
             <AiKeyField v-model="config.videoApiKey" kind="video" label="视频 API Key" :saved="config.hasVideoApiKey" />
             <label>视频模型<input v-model="config.videoModel" placeholder="模型名称或 Endpoint ID" /></label>
           </template>
-          <template v-else>
+          <AiKeyField v-else-if="config.videoBackend==='compshare'" v-model="config.compshareApiKey" kind="compshare" label="优云智算 H3 API Key" :saved="config.hasCompshareApiKey" />
+          <AiKeyField v-else-if="config.videoBackend==='autodl'" v-model="config.autodlApiKey" kind="autodl" label="AutoDL API Token" :saved="config.hasAutodlApiKey" />
+          <template v-else-if="localVideo">
             <div v-if="config.videoBackend==='h3-split'" class="desktop-settings-columns desktop-machine-fields">
               <label>编码机 SSH 主机<input v-model.trim="config.h3EncodeHost" required /></label>
               <label>编码机端口<input v-model="config.h3EncodePort" type="number" min="1" max="65535" required /></label>
@@ -201,7 +208,7 @@ onMounted(loadInitialSettings)
       <p v-if="error" class="wb-error" role="alert">{{ error }}</p>
       <p v-else-if="notice" class="studio-local-notice" role="status">{{ notice }}</p>
       <footer class="desktop-ai-footer">
-        <H3MachineStatus :key="machineStatusRevision" />
+        <H3MachineStatus v-if="localVideo" :key="machineStatusRevision" />
         <div class="desktop-settings-actions">
           <button class="primary" :disabled="Boolean(action)" type="submit">{{ action === 'save' ? '正在保存…' : '保存接口设置' }}</button>
         </div>

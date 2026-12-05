@@ -10,7 +10,7 @@ export function promptMentionParts(text, references = [], { markPlain = false } 
   const alternatives = names.map(name => {
     const escaped = name.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
     const end = endsLatinWord.test(name) ? `(?!${latinWord})` : ''
-    if (!markPlain) return `@${escaped}${end}`
+    if (!markPlain || byName.get(name).explicitOnly) return `@${escaped}${end}`
     const start = startsLatinWord.test(name) ? `(?<!${latinWord})` : ''
     return `(?:@|${start})${escaped}${end}`
   })

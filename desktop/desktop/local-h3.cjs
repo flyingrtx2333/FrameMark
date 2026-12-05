@@ -33,7 +33,7 @@ function validLaunchScript(script) {
 }
 
 function validateConfig(config) {
-  if (!['ark', 'h3-single', 'h3-split'].includes(config.videoBackend)) throw new Error('请选择有效的视频生成模式')
+  if (!['ark', 'h3-single', 'h3-split', 'compshare', 'autodl'].includes(config.videoBackend)) throw new Error('请选择有效的视频生成模式')
   if (!isLocal(config)) return
   const { encode, render } = machines(config)
   for (const { host, port } of [encode, render]) {

@@ -47,9 +47,9 @@ test('saved production rules, cast and project style are applied to generation',
     const chunks = []
     for await (const chunk of req) chunks.push(chunk)
     const bytes = Buffer.concat(chunks)
-    const body = req.url === '/images/edits'
-      ? Object.fromEntries(await new Response(bytes,{headers:{'Content-Type':req.headers['content-type']}}).formData())
-      : JSON.parse(bytes)
+    const form = req.url === '/images/edits'
+      ? await new Response(bytes,{headers:{'Content-Type':req.headers['content-type']}}).formData() : null
+    const body = form ? { ...Object.fromEntries(form), images: form.getAll('image[]') } : JSON.parse(bytes)
     calls.push({ path: req.url, body })
     res.setHeader('Content-Type', 'application/json')
     if (req.url === '/chat/completions') {
@@ -186,6 +186,7 @@ test('saved production rules, cast and project style are applied to generation',
     assert.deepEqual(generated.segments[1].characters.map(person=>person.extracted_name).sort(),['哥哥','澪'])
     assert.match(calls.at(-2).body.messages[0].content,/约 30 秒/)
     assert.match(calls.at(-1).body.messages[0].content,/总计 30 秒.*\n.*\n.*景别与机位/)
+    assert.match(calls.at(-1).body.messages[0].content,/"name":"悠斗"[^{}]*"hasReference":true/)
     assert.match(calls.at(-1).body.messages[0].content,/日系动画电影/)
     assert.equal(generated.segments.reduce((total,shot)=>total+shot.duration_seconds,0),30)
     assert.equal(generated.segments.length,3)
@@ -266,13 +267,25 @@ test('saved production rules, cast and project style are applied to generation',
     }))
     assert.equal(referenceFrame.status, 'DONE', referenceFrame.error_message)
     assert.equal(calls.at(-1).path, '/images/edits')
+    const lookImage = targetShot.characters[0].full_body_url
+    const frontResponseForLook = await fetch(app.origin + lookImage, { headers:{ Cookie: 'framemark_desktop_session=' + app.secret } })
     const sheetResponse = await fetch(app.origin + draftJob.result_json.url, { headers:{ Cookie: 'framemark_desktop_session=' + app.secret } })
-    assert.deepEqual(Buffer.from(await calls.at(-1).body.image.arrayBuffer()),Buffer.from(await sheetResponse.arrayBuffer()))
+    const uploaded = await Promise.all(calls.at(-1).body.images.map(async image => Buffer.from(await image.arrayBuffer())))
+    assert.deepEqual(uploaded, [Buffer.from(await frontResponseForLook.arrayBuffer()), Buffer.from(await sheetResponse.arrayBuffer())])
+    assert.deepEqual(referenceFrame.payload_json.character_references, [{ character_id:lead.id,
+      version_id:createdLook.result_json.character_version_id, url:lookImage }])
+    assert.match(calls.at(-1).body.prompt, /第 1 张参考图：悠斗（换装后）/)
+    assert.match(calls.at(-1).body.prompt, /出镜人物：悠斗，换装后\r?\n/)
     assert.match(calls.at(-1).body.prompt, /站在路灯下.*日系动画电影.*保留蓝色夜景光线/s)
     const updatedShot = (await api(sequelPath)).segments[1]
     assert.equal(updatedShot.frame_url, referenceFrame.result_json.url)
     assert.equal(updatedShot.video_prompt, targetShot.video_prompt)
     assert.deepEqual(updatedShot.video_settings_json, targetShot.video_settings_json)
+
+    const withoutCast = await finish(await api(shotPath + '/regenerate', 'POST', { sourcePrompt, referenceMode: 'VIDEO' }))
+    assert.equal(withoutCast.status, 'DONE', withoutCast.error_message)
+    assert.equal(calls.at(-1).path, '/images/generations')
+    assert.deepEqual(withoutCast.payload_json.character_references, [])
   } finally {
     await app?.close()
     await new Promise(resolve => provider.close(resolve))

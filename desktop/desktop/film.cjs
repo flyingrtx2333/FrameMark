@@ -145,4 +145,7 @@ async function videoThumbnail({ filename, output, ffmpeg }) {
     '-vf', 'scale=256:256:force_original_aspect_ratio=decrease:force_divisible_by=2,setsar=1,thumbnail=12',
     '-frames:v', '1', '-threads', '1', '-q:v', '3', '-update', '1', output])
 }
-module.exports={exportFilm,exportStoryboardPreview,writeSubtitles,extractAudio,referenceVideo,videoThumbnail,cancelAll:()=>{for(const child of children)child.kill()}}
+async function videoTailFrame({filename,output,ffmpeg}) {
+  await run(ffmpeg,['-y','-nostdin','-sseof','-0.2','-i',filename,'-map','0:v:0','-an','-update','1','-q:v','2',output])
+}
+module.exports={exportFilm,exportStoryboardPreview,writeSubtitles,extractAudio,referenceVideo,videoThumbnail,videoTailFrame,cancelAll:()=>{for(const child of children)child.kill()}}

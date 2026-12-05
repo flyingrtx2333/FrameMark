@@ -79,18 +79,19 @@ function aiClient(settings, credentials, saveMedia, localImage) {
     }
     throw new Error('漫画修图接口未返回图片')
   }
-  async function image(prompt, { size = '1024x1024', reference, persist = saveMedia } = {}) {
+  async function image(prompt, { size = '1024x1024', reference, references = reference ? [reference] : [], persist = saveMedia } = {}) {
     const config = settings()
     if (!config.baseUrl || !config.imageModel) throw new Error('请先在「AI 接口」配置图像模型，或直接上传本机图片')
     const secret = await credentials()
     const payload = { model:config.imageModel,prompt,n:1,size }
     let body = JSON.stringify(payload)
-    if (reference) {
+    if (references.length) {
       body = new FormData()
       for (const [field,value] of Object.entries(payload)) body.set(field,String(value))
-      body.set('image',new Blob([reference.bytes],{type:reference.mimeType}),reference.filename)
+      const field = references.length > 1 ? 'image[]' : 'image'
+      for (const input of references) body.append(field, new Blob([input.bytes], { type: input.mimeType }), input.filename)
     }
-    const route = reference ? '/images/edits' : '/images/generations'
+    const route = references.length ? '/images/edits' : '/images/generations'
     const result = await providerRequest(endpoint(config.baseUrl, route), secret.apiKey, { method:'POST', body })
     const item = result.data?.[0]
     if (item?.b64_json) return persist(Buffer.from(item.b64_json,'base64'), '.png', 'image/png')

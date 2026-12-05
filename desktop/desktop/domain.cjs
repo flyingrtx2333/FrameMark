@@ -6,6 +6,7 @@ function castNames(cast) {
 }
 
 const snake = object => Object.fromEntries(Object.entries(object || {}).map(([key,value]) => [key.replace(/[A-Z]/g, char => '_'+char.toLowerCase()),value]))
+const shotLayout = shots => JSON.stringify(shots.map(shot=>[shot.id,shot.updated_at]))
 function requireText(value, name, maximum = 100000) {
   if (typeof value !== 'string' || !value.trim() || value.length > maximum) throw Object.assign(new Error(`${name}不能为空，且不能超过 ${maximum} 字`),{status:422})
   return value.trim()
@@ -61,8 +62,11 @@ class Domain {
     })
     return {...value,...(version?{...version,id:value.id,character_version_id:version.id,extracted_name:value.extracted_name,description:value.description || version.description,library_name:character?.name,resolution_status:'MATCHED'}:{resolution_status:'UNRESOLVED'}),looks}
   }
+  excludedShotCharacters(value) {
+    return value.excluded_character_ids ?? this.store.get('workbench-'+value.episode_id)?.data?.shotAssets?.[value.id]?.excludedCharacters ?? []
+  }
   shotCharacterIds(value, source, cast) {
-    const excluded = this.store.get('workbench-'+value.episode_id)?.data?.shotAssets?.[value.id]?.excludedCharacters || []
+    const excluded = this.excludedShotCharacters(value)
     return typeof source === 'string'
       ? shotPromptCharacterIds(source,value,cast,excluded)
       : (value.character_ids || []).filter(id=>value.manual_character_ids?.includes(id) || !excluded.includes(id))
@@ -77,7 +81,8 @@ class Domain {
     })
     const videos = this.store.list('video',value.id)
     const scene = value.scene_version_id && this.store.get(value.scene_version_id)
-    const activeVideo = videos.find(item => item.billing_mode === 'LOCAL_H3' && ['QUEUED', 'RUNNING'].includes(item.status))
+    const activeVideo = videos.find(item => (item.billing_mode === 'LOCAL_H3' || item.cloud_h3_provider)
+      && ['PENDING', 'SUBMITTING', 'QUEUED', 'RUNNING'].includes(item.status))
     const videoSettings = value.video_settings_json || value.video_settings || {}
     const reference = this.store.get(videoSettings.video_reference_asset_id || videoSettings.videoReferenceAssetId)
     const characters = this.shotCharacterIds(value,source,allCast).flatMap(id=>{
@@ -236,6 +241,68 @@ class Domain {
       return {content:script,segment_count:shots.length,method:'AI_STORYBOARD'}
     })
   }
+  insertShots(episodeId, afterSegmentId, drafts, expectedLayout) {
+    return this.store.transaction(() => {
+      const previous = this.episode(episodeId)
+      const anchorIndex = previous.segments.findIndex(shot=>shot.id===afterSegmentId)
+      if (anchorIndex < 0 || shotLayout(previous.segments) !== expectedLayout) {
+        throw Object.assign(new Error('分镜已变化，请重新确认插入位置'),{status:409})
+      }
+      const anchor = this.require(afterSegmentId,'segment')
+      if (!Array.isArray(drafts) || !drafts.length || previous.segments.length+drafts.length>200
+        || drafts.some(item=>!Number.isInteger(item?.duration) || item.duration<1 || item.duration>30)) {
+        throw Object.assign(new Error('新增分镜数量或时长无效'),{status:422})
+      }
+      const cast = this.store.list('cast',previous.project_id)
+      this.store.put('revision',{episode_id:episodeId,scope:'shots',content:previous.script,snapshot:previous,
+        label:'插入分镜前',include_shots:true,workbench:this.store.get('workbench-'+episodeId)},episodeId)
+      const ids = drafts.map(({text,duration},index)=>{
+        text = requireText(text,'分镜提示词',4000)
+        const shot = {
+          episode_id:episodeId,project_id:previous.project_id,segment_index:anchorIndex+index+2,
+          scene_key:anchor.scene_key,scene_order:anchor.scene_order,location:anchor.location,
+          time_of_day:anchor.time_of_day,scene_version_id:anchor.scene_version_id,status:'DRAFT',
+          duration_seconds:duration,video_prompt:text,description:text,
+          dialogue:shotPromptDialogue(text,cast).map(({speaker,line})=>`${speaker}：${line}`).join('\n'),
+        }
+        shot.character_ids = shotPromptCharacterIds(text,shot,cast,[])
+        shot.character_look_ids = Object.fromEntries(Object.entries(anchor.character_look_ids || {})
+          .filter(([id])=>shot.character_ids.includes(id)))
+        return this.store.put('segment',shot,episodeId).id
+      })
+      for (const [index,shot] of previous.segments.entries()) {
+        if (index <= anchorIndex) continue
+        this.store.put('segment',{...this.require(shot.id,'segment'),segment_index:index+1+ids.length},episodeId)
+      }
+      return ids
+    })
+  }
+  reorderSegments(episodeId, { segmentIds, expectedOrder }) {
+    return this.store.transaction(() => {
+      const current = this.require(episodeId, 'episode')
+      const shots = this.store.list('segment', episodeId).sort((a, b) => a.segment_index - b.segment_index)
+      const matchesOrder = ids => Array.isArray(ids) && ids.length === shots.length
+        && shots.every((shot, index) => shot.id === ids[index])
+      if (matchesOrder(segmentIds)) return this.episode(episodeId)
+      if (!matchesOrder(expectedOrder)) {
+        throw Object.assign(new Error('分镜顺序已变化，请重新拖动'), { status: 409 })
+      }
+      const byId = new Map(shots.map(shot => [shot.id, shot]))
+      if (!Array.isArray(segmentIds) || segmentIds.length !== shots.length
+        || new Set(segmentIds).size !== shots.length || segmentIds.some(id => !byId.has(id))) {
+        throw Object.assign(new Error('分镜顺序无效'), { status: 422 })
+      }
+      this.store.put('revision', {
+        episode_id: episodeId, scope: 'shots', label: '调整分镜顺序前', content: current.script,
+        snapshot: this.episode(episodeId), include_shots: true, workbench: this.store.get('workbench-' + episodeId),
+      }, episodeId)
+      for (const [index, id] of segmentIds.entries()) {
+        const shot = byId.get(id)
+        if (shot.segment_index !== index + 1) this.store.put('segment', { ...shot, segment_index: index + 1 }, episodeId)
+      }
+      return this.episode(episodeId)
+    })
+  }
   createLibrary(kind,body,withinTransaction=false) {
     const data=snake(body), name=requireText(body.name,kind==='character'?'角色名称':'素材名称',120)
     const create = () => {
@@ -256,7 +323,6 @@ class Domain {
       const cast = this.store.list('cast',current.project_id)
       patch.character_ids ??= this.shotCharacterIds(current,patch.video_prompt,cast)
       patch.dialogue ??= shotPromptDialogue(patch.video_prompt,cast).map(({speaker,line})=>`${speaker}：${line}`).join('\n')
-      patch.optimized_video_prompt = null
     }
     return this.segment(this.store.put('segment',{...current,...patch},current.episode_id))
   }
@@ -269,4 +335,7 @@ class Domain {
     return copy ? this.segment(fresh) : this.episode(episodeId)
   }
 }
-module.exports = { Domain, splitScript, snake, requireText }
+const characterReferenceUrl = character => character?.full_body_url || character?.half_body_url
+  || character?.face_url || character?.contact_sheet_url || ''
+
+module.exports = { Domain, splitScript, snake, requireText, shotLayout, characterReferenceUrl }

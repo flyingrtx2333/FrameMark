@@ -1,4 +1,5 @@
 const { requireText } = require('./domain.cjs')
+const { shotAppearanceGuidance, shotActionGuidance } = require('./shot-prompt.cjs')
 
 function storyboardRequest({script, cast, scenes, style, directorStyle, targetSeconds, shotCount, preferredSeconds, adaptive}) {
   return [
@@ -7,6 +8,8 @@ function storyboardRequest({script, cast, scenes, style, directorStyle, targetSe
     adaptive ? '根据对白长度、动作和反应调整单镜时长。' : `单镜时长接近 ${preferredSeconds} 秒，按整集时长分配。`,
     '逐镜写明景别与机位、开场构图与人物站位、唯一主要动作及发生顺序、结束画面与本镜音效。相邻镜头衔接人物位置、动作和道具状态。同场共享空间与光线，按需要切换全景、近景、反应或细节。导演风格和项目画风体现在可见构图与光线中。',
     '保留剧本动作顺序、人物身份、服装状态和明确要求出现的可读文字。每句原台词和发声主体原样写在所属镜头的 dialogue 中且只出现一次，视觉字段写说话时的表演。sound 仅写实际音效与底声，无对白镜不要增添人声或配乐。',
+    `按角色或指定造型的 hasReference 判断每镜是否有可用设定图。${shotAppearanceGuidance}`,
+    shotActionGuidance,
     '只返回 JSON 对象 {"shots":[{"sceneNumber":1,"location":"地点","timeOfDay":"时间","seconds":6,"cast":["角色标准名称"],"framing":"景别与机位","camera":"运镜和方向，固定也需明确","opening":"开场可见构图","action":"主体动作、方向及过程","ending":"收尾可见状态","sound":"环境声和具体音效","dialogue":["角色：原台词"]}]}。sceneNumber 从 1 按剧本场次连续递增，同场地点时间一致。cast 仅填角色清单中本镜真正可见角色的标准名称。对白、出镜角色允许空数组。时间不明可留空。延续已有场景的地点名称与时间。',
     JSON.stringify({script,cast,scenes,style,directorStyle}),
   ].join('\n')

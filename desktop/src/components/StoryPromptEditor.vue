@@ -1,9 +1,10 @@
 <script setup>
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { promptMentionParts } from '@/utils/promptMentions.js'
+import StoryCloseIcon from '@/components/StoryCloseIcon.vue'
 
 const props = defineProps({ modelValue: { type: String, default: '' }, references: { type: Array, default: () => [] }, placeholder: String, label: { type: String, default: '分镜脚本' }, disabled: Boolean })
-const emit = defineEmits(['update:modelValue', 'reference'])
+const emit = defineEmits(['update:modelValue', 'reference', 'unlink'])
 const editor = ref(null)
 const query = ref(null)
 const selected = ref(0)
@@ -15,7 +16,7 @@ let lastInput = ''
 let beforeOffset = 0
 const undo = [], redo = []
 const candidates = computed(() => query.value === null ? [] : props.references.filter(item => item.name?.includes(query.value)).slice(0, 8))
-const referenceKinds = { '角': '角色', '景': '场景', '物': '道具' }
+const referenceKinds = { '角': '角色', '景': '场景', '物': '道具', '图': '分镜图' }
 const mentionParts = value => promptMentionParts(value, props.references, { markPlain: true })
 
 function showPreview(chip, reference) {
@@ -48,6 +49,12 @@ function cancelPreviewClose() {
 function hidePreview() {
   cancelPreviewClose()
   preview.value = null
+}
+
+function unlinkCharacter() {
+  if (props.disabled || !preview.value?.bound || preview.value.kind !== '角') return
+  emit('unlink', preview.value)
+  hidePreview()
 }
 
 function schedulePreviewClose() {
@@ -107,7 +114,7 @@ function render() {
       image.contentEditable = 'false'
       chip.append(image)
     }
-    chip.append(document.createTextNode(part.text))
+    chip.append(document.createTextNode(part.reference.label || part.text))
     fragment.append(chip)
   }
   // A terminal break keeps Chromium's Select All range over the final newline.
@@ -184,7 +191,7 @@ function input() {
   emit('update:modelValue', lastInput)
   refreshQuery()
   const expected = query.value === null ? mentionParts(next).filter(part => part.reference).map(part => part.text) : null
-  const displayed = [...editor.value.querySelectorAll('.story-prompt-mention')].map(chip => chip.textContent)
+  const displayed = [...editor.value.querySelectorAll('.story-prompt-mention')].map(chip => chip.dataset.value ?? chip.textContent)
   const needsMentions = expected && (expected.length !== displayed.length || expected.some((text, index) => text !== displayed[index]))
   if (needsMentions || editor.value.querySelector('div,p,br:not([data-terminal-break])')) {
     nextTick(() => { if (focused && !composing) { render(); restoreCaret(offset ?? lastInput.length); refreshQuery() } })
@@ -226,6 +233,12 @@ function beforeInput(event) {
   beforeOffset = caretOffset() ?? lastInput.length
   if (['historyUndo', 'historyRedo'].includes(event.inputType)) { event.preventDefault(); history(event.inputType === 'historyUndo') }
 }
+function preventImageDrop(event) {
+  const data = event.dataTransfer
+  if (data?.types.includes('Files') || data?.types.includes('text/uri-list') || /<img\b/i.test(data?.getData('text/html') || '')) {
+    event.preventDefault()
+  }
+}
 function keydown(event) {
   if ((event.metaKey || event.ctrlKey) && !composing) {
     if (event.key.toLowerCase() === 'z') { event.preventDefault(); history(!event.shiftKey); return }
@@ -243,6 +256,13 @@ function keydown(event) {
 function blur() { focused = false; query.value = null; nextTick(render) }
 watch(() => props.modelValue, value => { if (!focused || value !== lastInput) { if (focused && value !== lastInput) { undo.push({value:lastInput,offset:caretOffset() ?? lastInput.length}); redo.length = 0 } render() } })
 watch(() => props.references, () => { if (!focused) render() }, { deep: true })
+watch(() => JSON.stringify(props.references.filter(item => item.bound).map(item => [item.id, item.label])), () => {
+  if (focused && !composing && query.value === null) {
+    const offset = caretOffset()
+    render()
+    if (offset !== null) restoreCaret(offset)
+  }
+})
 onMounted(() => {
   render()
   window.addEventListener('resize', hidePreview)
@@ -259,7 +279,7 @@ onBeforeUnmount(() => {
 
 <template>
   <div class="story-prompt-editor">
-    <div ref="editor" class="story-prompt-editor__input" role="textbox" :aria-label="label" aria-multiline="true" :aria-disabled="disabled" :contenteditable="!disabled" :data-placeholder="placeholder" spellcheck="false" @focus="focused = true" @blur="blur" @beforeinput="beforeInput" @input="input" @keydown="keydown" @keyup="event => { if (!['ArrowDown','ArrowUp','Enter','Escape'].includes(event.key)) refreshQuery() }" @pointerdown="hidePreview" @click="refreshQuery" @paste.prevent="insertText($event.clipboardData.getData('text/plain'))" @compositionstart="composing = true" @compositionend="composing = false; input()"></div>
+    <div ref="editor" class="story-prompt-editor__input" role="textbox" :aria-label="label" aria-multiline="true" :aria-disabled="disabled" :contenteditable="!disabled" :data-placeholder="placeholder" spellcheck="false" @focus="focused = true" @blur="blur" @beforeinput="beforeInput" @input="input" @keydown="keydown" @keyup="event => { if (!['ArrowDown','ArrowUp','Enter','Escape'].includes(event.key)) refreshQuery() }" @pointerdown="hidePreview" @click="refreshQuery" @paste.prevent="insertText($event.clipboardData.getData('text/plain'))" @drop="preventImageDrop" @compositionstart="composing = true" @compositionend="composing = false; input()"></div>
     <div v-if="candidates.length" class="story-prompt-choices" role="listbox" aria-label="引用素材">
       <button v-for="(item, index) in candidates" :key="item.id" type="button" role="option" :aria-selected="index === selected" :class="{ active: index === selected }" @mousedown.prevent="selectReference(item)"><span>{{ item.kind }}</span><img v-if="item.url" :src="item.url" alt="" /><strong>{{ item.name }}</strong></button>
     </div>
@@ -271,6 +291,8 @@ onBeforeUnmount(() => {
           <span>{{ referenceKinds[preview.kind] }}</span>
           <strong>{{ preview.name }}</strong>
           <small>{{ preview.bound ? '已关联本镜' : '未关联本镜' }}</small>
+          <button v-if="preview.kind === '角' && preview.bound" class="story-prompt-preview__unlink" type="button"
+            :aria-label="`取消关联${preview.name}`" title="取消关联角色" :disabled="disabled" @pointerdown.prevent @click="unlinkCharacter"><StoryCloseIcon /></button>
         </div>
       </div>
     </Teleport>

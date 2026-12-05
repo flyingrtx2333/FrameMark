@@ -156,8 +156,10 @@ onBeforeUnmount(() => {
       @click="toggle"
       @keydown="onKeydown"
     >
-      <span :class="{ placeholder: !selectedOption }">{{ selectedOption?.label || placeholder }}</span>
-      <i aria-hidden="true"></i>
+      <slot name="trigger">
+        <span :class="{ placeholder: !selectedOption }">{{ selectedOption?.label || placeholder }}</span>
+        <i aria-hidden="true"></i>
+      </slot>
     </button>
     <Teleport to="body">
       <Transition name="story-select-menu">

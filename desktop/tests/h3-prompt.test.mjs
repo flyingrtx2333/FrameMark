@@ -30,11 +30,12 @@ test('H3 previews a saved optimization only while its inputs match', async () =>
   const directory = await mkdtemp(join(tmpdir(), 'framemark-optimized-prompt-'))
   let textCalls = 0
   let modelContext
+  let modelPrompt
   const provider = createServer(async (request, response) => {
     const chunks = []
     for await (const chunk of request) chunks.push(chunk)
-    const message = JSON.parse(Buffer.concat(chunks)).messages[0].content
-    modelContext = JSON.parse(message.split('\n').find(line=>line.startsWith('{"source":')))
+    modelPrompt = JSON.parse(Buffer.concat(chunks)).messages[0].content
+    modelContext = JSON.parse(modelPrompt.split('\n').find(line=>line.startsWith('{"source":')))
     textCalls++
     const content = JSON.stringify(modelContext.references.length ? {
       summary:'[reference generation] Animated night street.',
@@ -91,7 +92,8 @@ test('H3 previews a saved optimization only while its inputs match', async () =>
     for (const name of ['电子科大','清华']) {
       const face = randomUUID()+'.png'
       await writeFile(join(directory,'media',face),'fixture')
-      cast.push(app.store.put('cast',{extracted_name:name,project_id:shot.project_id,face_url:'/media/'+face},shot.project_id))
+      cast.push(app.store.put('cast',{extracted_name:name,project_id:shot.project_id,face_url:'/media/'+face,
+        description:'微卷发，圆框眼镜'},shot.project_id))
     }
     const [oldRole,newRole] = cast
     const current = app.store.get(shot.id)
@@ -103,16 +105,40 @@ test('H3 previews a saved optimization only while its inputs match', async () =>
     assert.deepEqual(latestPreview.references.map(item=>item.name),['清华'])
     const latest = await api(shotPath+'/video-prompt-optimize','POST',{...input,...settings})
     assert.deepEqual(modelContext.dialogue,[])
+    assert.deepEqual(modelContext.cast,[{subject:'<Subject 1>'}])
+    assert.match(modelPrompt,/omit repeated descriptions.*Keep staging, expressions, actions, props, explicitly requested visual details/s)
+    assert.match(modelPrompt,/physical camera travel.*brief visible response/)
     assert.match(modelContext.source,/<Subject 1>学生.*「清华大学」/)
     assert.doesNotMatch(latest.prompt,/旧台词|<d>/)
     const optimizedShot = app.store.get(shot.id)
+    const { generation_signature, ...legacyOptimization } = optimizedShot.optimized_video_prompt
     const legacyPrompt = latest.prompt.replace('detailed_description:', 'retention_analysis:\n<Picture 1> partially_preserved.\n\ndetailed_description:')
     app.store.put('segment', {...optimizedShot, optimized_video_prompt: {
-      ...optimizedShot.optimized_video_prompt,
+      ...legacyOptimization,
       prompt:legacyPrompt,
     }}, episode.id)
     assert.deepEqual(await preview(settings), latest)
     assert.equal(textCalls, 2)
+
+    const picture = new FormData()
+    picture.append('file', new Blob(['storyboard'], { type:'image/png' }), 'frame.png')
+    picture.append('kind', 'frame')
+    const uploaded = await fetch(app.origin + '/api/story/media/uploads', {
+      method:'POST', headers:{ Cookie:'framemark_desktop_session='+app.secret }, body:picture,
+    })
+    assert.ok(uploaded.ok)
+    const frame = await uploaded.json()
+    await api(shotPath, 'PATCH', { frameUrl:frame.url })
+    await api(shotPath+'/scene', 'PUT', {mediaId:frame.id})
+    const withoutFrame = await preview({useSceneReference:true, useCurrentFrame:false})
+    assert.deepEqual(withoutFrame.references,[])
+    const sameImageBound = await preview({useSceneReference:true, useCurrentFrame:true})
+    assert.deepEqual(sameImageBound.references.map(({role,url})=>[role,url]),[['composition',frame.url]])
+    const previous = app.store.put('media', { url:newRole.face_url, mime_type:'image/png' })
+    const numbered = await preview({ prompt:'@分镜图\n画面：沿街前进。', useCurrentFrame:true, previousFrameAssetIds:[previous.id] })
+    assert.match(numbered.prompt,/^<Picture 2>\n/)
+    assert.equal(numbered.references[1].url, frame.url)
+    assert.equal(numbered.references[1].role, 'composition')
     const frontImage = randomUUID()+'.png'
     const openingImage = randomUUID()+'.png'
     await writeFile(join(directory,'media',frontImage),'identity')
@@ -126,7 +152,34 @@ test('H3 previews a saved optimization only while its inputs match', async () =>
     const saved = await api(shotPath,'PATCH',{videoPrompt:revised+'\n动作：他抬起双手。'})
     assert.deepEqual(saved.characters.map(item=>item.id),[newRole.id])
     assert.equal(saved.dialogue,'')
-    assert.equal((await preview({prompt:saved.video_prompt,...{useCharacterReferences:true}})).optimized,false)
+    assert.equal((await preview({prompt:saved.video_prompt,useCharacterReferences:true})).outdated,true)
+
+    const draft = '@分镜图\n'+saved.video_prompt
+    const optimizedDraft = await api(shotPath+'/video-prompt-optimize','POST',{
+      ...input, prompt:draft, durationSeconds:6, useCurrentFrame:true, useSceneReference:false,
+      useCharacterReferences:true, persistDraft:true,
+    })
+    await app.close()
+    app = await startServer({directory, staticDirectory:directory})
+    const [reopened] = (await api(episodePath)).segments
+    assert.equal(reopened.video_prompt,draft)
+    assert.equal(reopened.duration_seconds,6)
+    const options = reopened.video_settings_json
+    const reopenedInput = {modelName:options.model_name, durationSeconds:reopened.duration_seconds, prompt:reopened.video_prompt,
+      useCurrentFrame:options.use_current_frame, useSceneReference:options.use_scene_reference,
+      useCharacterReferences:options.use_character_references}
+    const reopenedPreview = await preview({...reopenedInput,instruction:'使用新优化要求时也保留此前确认的结果'})
+    assert.equal(reopenedPreview.optimized,true)
+    assert.equal(reopenedPreview.prompt,optimizedDraft.prompt)
+    assert.deepEqual(reopenedPreview.references,optimizedDraft.references)
+
+    const unbound = await api(shotPath+'/video-settings','PATCH',{useCurrentFrame:false})
+    const outdated = await preview({...reopenedInput,prompt:unbound.video_prompt,useCurrentFrame:false})
+    assert.equal(unbound.video_prompt,saved.video_prompt)
+    assert.equal(outdated.outdated,true)
+    assert.equal(outdated.prompt,saved.video_prompt)
+    assert.equal((await preview(reopenedInput)).prompt,optimizedDraft.prompt)
+    assert.equal(textCalls,3)
   } finally {
     await app?.close()
     await new Promise(resolve => provider.close(resolve))

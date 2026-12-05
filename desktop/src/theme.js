@@ -1,41 +1,25 @@
-import { readonly, ref } from 'vue'
+import { computed, readonly, ref, watchEffect } from 'vue'
 
-const STORAGE_KEY = 'story-color-theme'
-const themes = new Set(['light', 'dark'])
+const STORAGE_KEY = 'story-theme-mode'
+const modes = new Set(['system', 'light', 'dark'])
+const saved = localStorage.getItem(STORAGE_KEY)
+const mode = ref(modes.has(saved) ? saved : 'system')
+const systemQuery = window.matchMedia('(prefers-color-scheme: dark)')
+const systemDark = ref(systemQuery.matches)
+const theme = computed(() => mode.value === 'system' ? (systemDark.value ? 'dark' : 'light') : mode.value)
 
-function preferredTheme() {
-  if (typeof window === 'undefined') return 'light'
-  const saved = window.localStorage.getItem(STORAGE_KEY)
-  return themes.has(saved) ? saved : 'light'
-}
+systemQuery.addEventListener('change', event => { systemDark.value = event.matches })
+watchEffect(() => { document.documentElement.dataset.theme = theme.value })
 
-const currentTheme = ref(preferredTheme())
-
-export function applyStoryTheme(theme = currentTheme.value) {
-  const nextTheme = themes.has(theme) ? theme : 'light'
-  currentTheme.value = nextTheme
-  if (typeof document !== 'undefined') {
-    document.documentElement.dataset.theme = nextTheme
-    document.documentElement.style.colorScheme = nextTheme
-  }
-  return nextTheme
-}
-
-export function setStoryTheme(theme) {
-  const nextTheme = applyStoryTheme(theme)
-  if (typeof window !== 'undefined') window.localStorage.setItem(STORAGE_KEY, nextTheme)
-}
-
-export function toggleStoryTheme() {
-  setStoryTheme(currentTheme.value === 'light' ? 'dark' : 'light')
+function setMode(next) {
+  if (!modes.has(next)) return
+  mode.value = next
+  localStorage.setItem(STORAGE_KEY, next)
 }
 
 export function useStoryTheme() {
   return {
-    theme: readonly(currentTheme),
-    setTheme: setStoryTheme,
-    toggleTheme: toggleStoryTheme,
+    mode: readonly(mode),
+    setMode,
   }
 }
-
-applyStoryTheme()
