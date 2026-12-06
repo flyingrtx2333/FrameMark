@@ -3473,7 +3473,7 @@ function initializeVideoEdit(video) {
     playhead: 0,
     startSeconds: 0,
     endSeconds: Math.min(duration, 1),
-    mode: 'REMOVE_RANGE',
+    mode: 'KEEP_RANGE',
     previewing: false,
     saving: false,
     progress: 0,
