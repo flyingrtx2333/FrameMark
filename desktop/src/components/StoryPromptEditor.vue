@@ -72,63 +72,98 @@ function dismissPreview(event) {
   event.stopPropagation()
 }
 
-function readText(root) {
+function readText(root, isRoot = false) {
   let text = ''
   const children = [...root.childNodes]
-  if (children.length === 1 && children[0].nodeName === 'BR') return ''
+  if (isRoot && children.length === 1 && children[0].nodeName === 'BR' && !children[0].dataset?.terminalBreak) return ''
   for (const [index, node] of children.entries()) {
-    if (node.nodeType === Node.TEXT_NODE) { text += node.textContent; continue }
+    if (node.nodeType === Node.TEXT_NODE) {
+      const previous = children[index - 1]
+      if (index && ['DIV', 'P'].includes(previous?.nodeName) && !text.endsWith('\n')) text += '\n'
+      text += node.textContent
+      continue
+    }
     if (node.nodeType !== Node.ELEMENT_NODE) continue
     if (node.dataset?.terminalBreak && index === children.length - 1) continue
-    if (node.dataset.value !== undefined && node.classList.contains('story-prompt-mention')) { text += node.dataset.value; continue }
+    if (node.dataset.value !== undefined && node.classList.contains('story-prompt-mention')) {
+      const previous = children[index - 1]
+      if (index && ['DIV', 'P'].includes(previous?.nodeName) && !text.endsWith('\n')) text += '\n'
+      text += node.dataset.value
+      continue
+    }
     if (node.nodeName === 'BR') { text += '\n'; continue }
     const block = ['DIV', 'P'].includes(node.nodeName)
     const previous = children[index - 1]
-    if (block && index && (['DIV', 'P'].includes(previous.nodeName) || !text.endsWith('\n'))) text += '\n'
-    // A browser-created empty line contains a placeholder BR, not another line.
-    if (!(block && node.childNodes.length === 1 && node.firstChild.nodeName === 'BR')) text += readText(node)
+    if (block && index && (['DIV', 'P'].includes(previous?.nodeName) || !text.endsWith('\n'))) text += '\n'
+    // A browser-created empty block (<div/p><br></div/p>) holds an empty line, not an extra newline.
+    const emptyBlock = block && node.childNodes.length === 1 && node.firstChild.nodeName === 'BR'
+    if (emptyBlock) {
+      if (index === 0 && (!isRoot || children.length > 1) && !['DIV', 'P'].includes(children[1]?.nodeName)) text += '\n'
+    } else {
+      text += readText(node)
+    }
   }
   return text
 }
-function terminalBreak() { const br = document.createElement('br'); br.dataset.terminalBreak = 'true'; return br }
 
-function render() {
+function makeMentionChip(part) {
+  const chip = document.createElement('span')
+  chip.className = 'story-prompt-mention'
+  chip.dataset.kind = part.reference.kind
+  chip.dataset.bound = String(Boolean(part.reference.bound))
+  chip.addEventListener('pointerenter', event => {
+    if (event.pointerType === 'mouse' && !event.buttons && !draggedMention) showPreview(chip, part.reference)
+  })
+  chip.addEventListener('pointerleave', schedulePreviewClose)
+  if (part.explicit) {
+    chip.contentEditable = 'false'
+    chip.dataset.value = part.text
+    if (part.reference.kind === '图') {
+      chip.draggable = true
+      chip.title = '拖动调整参考分镜图位置'
+    }
+  }
+  if (part.reference.bound && part.reference.url) {
+    const image = document.createElement('img')
+    image.src = part.reference.url
+    image.alt = ''
+    image.draggable = false
+    image.contentEditable = 'false'
+    chip.append(image)
+  }
+  chip.append(document.createTextNode(part.reference.label || part.text))
+  return chip
+}
+
+function render(value = props.modelValue) {
   if (!editor.value || composing) return
   hidePreview()
-  const fragment = document.createDocumentFragment()
-  for (const part of mentionParts(props.modelValue)) {
-    if (!part.reference) { fragment.append(document.createTextNode(part.text)); continue }
-    const chip = document.createElement('span')
-    chip.className = 'story-prompt-mention'
-    chip.dataset.kind = part.reference.kind
-    chip.dataset.bound = String(Boolean(part.reference.bound))
-    chip.addEventListener('pointerenter', event => {
-      if (event.pointerType === 'mouse' && !event.buttons && !draggedMention) showPreview(chip, part.reference)
-    })
-    chip.addEventListener('pointerleave', schedulePreviewClose)
-    if (part.explicit) {
-      chip.contentEditable = 'false'
-      chip.dataset.value = part.text
-      if (part.reference.kind === '图') {
-        chip.draggable = true
-        chip.title = '拖动调整参考分镜图位置'
-      }
-    }
-    if (part.reference.bound && part.reference.url) {
-      const image = document.createElement('img')
-      image.src = part.reference.url
-      image.alt = ''
-      image.draggable = false
-      image.contentEditable = 'false'
-      chip.append(image)
-    }
-    chip.append(document.createTextNode(part.reference.label || part.text))
-    fragment.append(chip)
+  if (!value) {
+    editor.value.replaceChildren()
+    lastInput = ''
+    return
   }
-  // A terminal break keeps Chromium's Select All range over the final newline.
-  if (props.modelValue.endsWith('\n')) fragment.append(terminalBreak())
+  const fragment = document.createDocumentFragment()
+  let line = document.createElement('div')
+  const flushLine = () => {
+    if (!line.childNodes.length) line.append(document.createElement('br'))
+    fragment.append(line)
+    line = document.createElement('div')
+  }
+  for (const part of mentionParts(value)) {
+    if (part.reference) {
+      line.append(makeMentionChip(part))
+      continue
+    }
+    const segments = part.text.split('\n')
+    for (const [index, segment] of segments.entries()) {
+      if (index > 0) flushLine()
+      if (segment) line.append(document.createTextNode(segment))
+    }
+  }
+  flushLine()
   editor.value.replaceChildren(fragment)
-  lastInput = props.modelValue
+  lastInput = value
 }
 
 function textOffset(node, offset) {
@@ -145,27 +180,79 @@ function caretOffset() {
 }
 
 function refreshQuery() {
-  const offset = caretOffset()
-  const match = offset === null ? null : readText(editor.value).slice(0, offset).match(/@([^@\s，。；：、！？]{0,30})$/u)
+  const selection = window.getSelection()
+  const node = selection?.anchorNode
+  if (!node || !editor.value?.contains(node) || node.nodeType !== Node.TEXT_NODE || node.parentElement?.closest?.('[contenteditable="false"]')) {
+    query.value = null
+    selected.value = 0
+    return
+  }
+  const match = node.textContent.slice(0, selection.anchorOffset).match(/@([^@\s，。；：、！？]{0,30})$/u)
   query.value = match ? match[1] : null
   selected.value = 0
 }
 
+function onEditorClick(event) {
+  if (props.disabled) return
+  const chip = event.target?.closest?.('.story-prompt-mention[contenteditable="false"]')
+  if (chip && editor.value?.contains(chip)) {
+    const selection = window.getSelection()
+    if (!selection || selection.isCollapsed) {
+      const rect = chip.getBoundingClientRect()
+      const range = document.createRange()
+      if (event.clientX <= rect.left + rect.width * 0.35) range.setStartBefore(chip)
+      else range.setStartAfter(chip)
+      range.collapse(true)
+      editor.value.focus({ preventScroll: true })
+      selectCaret(range)
+    }
+  }
+  refreshQuery()
+}
+
 function caretRange(offset) {
   const range = document.createRange()
-  let remaining = offset
-  for (const node of editor.value.childNodes) {
-    const isText = node.nodeType === Node.TEXT_NODE
-    const editableMention = !isText && node.classList?.contains('story-prompt-mention') && node.dataset.value === undefined
-    const length = isText || editableMention ? node.textContent.length : node.dataset?.value?.length || 0
-    if (remaining <= length) {
-      if (isText || editableMention) range.setStart(isText ? node : node.lastChild, remaining)
-      else if (remaining === 0 && length) range.setStartBefore(node)
-      else range.setStartAfter(node)
-      range.collapse(true)
+  let remaining = Math.max(0, offset)
+  const children = [...editor.value.childNodes]
+  if (!children.length) {
+    range.setStart(editor.value, 0)
+    range.collapse(true)
+    return range
+  }
+  const placeInNodes = (nodes, container) => {
+    if (container && nodes.length === 1 && nodes[0].nodeName === 'BR') {
+      if (remaining === 0) {
+        range.setStart(container, 0)
+        range.collapse(true)
+        return true
+      }
+      return false
+    }
+    for (const node of nodes) {
+      const isText = node.nodeType === Node.TEXT_NODE
+      const editableMention = !isText && node.classList?.contains('story-prompt-mention') && node.dataset.value === undefined
+      const length = isText || editableMention ? node.textContent.length : node.dataset?.value?.length || 0
+      if (remaining <= length) {
+        if (isText || editableMention) range.setStart(isText ? node : node.lastChild, remaining)
+        else if (remaining === 0 && length) range.setStartBefore(node)
+        else range.setStartAfter(node)
+        range.collapse(true)
+        return true
+      }
+      remaining -= length
+    }
+    return false
+  }
+  for (const [index, node] of children.entries()) {
+    if (node.nodeName === 'DIV' || node.nodeName === 'P') {
+      if (index > 0) {
+        if (remaining === 0) break
+        remaining -= 1
+      }
+      if (placeInNodes([...node.childNodes], node)) return range
+    } else if (placeInNodes([node])) {
       return range
     }
-    remaining -= length
   }
   range.selectNodeContents(editor.value); range.collapse(false)
   return range
@@ -201,24 +288,78 @@ function updateValue(next, previousOffset) {
   emit('update:modelValue', next)
 }
 
-function input() {
-  if (composing) return
-  const offset = caretOffset()
-  const next = readText(editor.value)
-  updateValue(next, beforeOffset)
-  if (lastInput.endsWith('\n') && editor.value.lastChild?.nodeName !== 'BR') editor.value.append(terminalBreak())
-  refreshQuery()
+function needsRender(next = lastInput) {
   const expected = query.value === null ? mentionParts(next).filter(part => part.reference).map(part => part.text) : null
   const displayed = [...editor.value.querySelectorAll('.story-prompt-mention')].map(chip => chip.dataset.value ?? chip.textContent)
   const needsMentions = expected && (expected.length !== displayed.length || expected.some((text, index) => text !== displayed[index]))
-  if (needsMentions || editor.value.querySelector('div,p,br:not([data-terminal-break])')) {
-    nextTick(() => { if (focused && !composing) { render(); restoreCaret(offset ?? lastInput.length); refreshQuery() } })
+  const hasInvalidStructure = next === ''
+    ? editor.value.childNodes.length > 0
+    : [...editor.value.childNodes].some(node => node.nodeName !== 'DIV')
+      || Boolean(editor.value.querySelector(':scope > div div, :scope > div p, :scope > div > br:not(:only-child)'))
+  return Boolean(needsMentions || hasInvalidStructure)
+}
+
+function input(event) {
+  if (event?.inputType && ['insertFromDictation', 'insertReplacementText', 'insertFromPaste'].includes(event.inputType)) {
+    composing = false
+  } else if (event && event.isComposing === false) {
+    composing = false
+  }
+  if (composing) return
+  const offset = caretOffset()
+  const next = readText(editor.value, true)
+  updateValue(next, beforeOffset)
+  refreshQuery()
+  if (needsRender(next)) {
+    nextTick(() => {
+      if (!composing) {
+        const shouldRestore = focused || editor.value?.contains(document.activeElement)
+        render()
+        if (shouldRestore) restoreCaret(offset ?? lastInput.length)
+        refreshQuery()
+      }
+    })
   }
 }
 
+function endComposition(event) {
+  composing = false
+  input(event)
+}
+
+function selectionOffsets() {
+  const selection = window.getSelection()
+  if (!selection?.rangeCount) return null
+  const range = selection.getRangeAt(0)
+  if (!editor.value?.contains(range.startContainer) || !editor.value?.contains(range.endContainer)) return null
+  const start = textOffset(range.startContainer, range.startOffset)
+  const end = range.collapsed ? start : textOffset(range.endContainer, range.endOffset)
+  if (start === null || end === null) return null
+  return { start, end }
+}
+
+function replaceSelection(text) {
+  const current = readText(editor.value, true)
+  const range = selectionOffsets() || { start: current.length, end: current.length }
+  const next = current.slice(0, range.start) + text + current.slice(range.end)
+  updateValue(next, range.start)
+  render(next)
+  if (focused || editor.value?.contains(document.activeElement)) restoreCaret(range.start + text.length)
+  refreshQuery()
+}
+
+function pasteText(event) {
+  const text = event.clipboardData?.getData('text/plain')
+  if (!text) return
+  replaceSelection(text)
+}
 
 function insertText(text) {
-  // Insert text only; our history also survives canonicalizing browser line breaks.
+  if (text.includes('\n')) {
+    replaceSelection(text)
+    return
+  }
+  // Insert inline text directly; multiline text uses deterministic line blocks.
   document.execCommand('insertText', false, text)
   input()
 }
@@ -262,7 +403,7 @@ function beginMentionDrag(event) {
   range.setEndBefore(chip)
   const offset = textOffset(range.endContainer, range.endOffset)
   if (offset === null) return
-  draggedMention = { offset, text: chip.dataset.value, source: readText(editor.value) }
+  draggedMention = { offset, text: chip.dataset.value, source: readText(editor.value, true) }
   event.dataTransfer.setData(mentionDragType, draggedMention.text)
   event.dataTransfer.effectAllowed = 'move'
   query.value = null
@@ -277,7 +418,7 @@ function endMentionDrag() {
 function planMentionDrop(event) {
   const { offset: origin, text, source } = draggedMention
   const field = editor.value
-  if (props.disabled || composing || source !== readText(field)) return null
+  if (props.disabled || composing || source !== readText(field, true)) return null
 
   const range = document.caretRangeFromPoint(event.clientX, event.clientY)
   if (!range || !field.contains(range.startContainer)) return null
@@ -353,10 +494,16 @@ function keydown(event) {
     if (event.key === 'Escape') query.value = null
     else if (event.key === 'Enter') selectReference(candidates.value[selected.value])
     else selected.value = (selected.value + (event.key === 'ArrowDown' ? 1 : -1) + candidates.value.length) % candidates.value.length
-  } else if (event.key === 'Enter') { event.preventDefault(); insertText('\n') }
+  } else if (event.key === 'Enter') { event.preventDefault(); replaceSelection('\n') }
 }
 
-function blur() { focused = false; query.value = null; if (!draggedMention) nextTick(render) }
+function blur() {
+  focused = false
+  composing = false
+  const shouldRender = Boolean(editor.value && (query.value !== null || needsRender(lastInput)))
+  query.value = null
+  if (!draggedMention && shouldRender) nextTick(render)
+}
 watch(() => props.modelValue, value => { if (!focused || value !== lastInput) { if (focused && value !== lastInput) { undo.push({value:lastInput,offset:caretOffset() ?? lastInput.length}); redo.length = 0 } render() } })
 watch(() => props.references, () => { if (!focused) render() }, { deep: true })
 watch(() => JSON.stringify(props.references.filter(item => item.bound).map(item => [item.id, item.label])), () => {
@@ -382,11 +529,11 @@ onBeforeUnmount(() => {
 
 <template>
   <div class="story-prompt-editor">
-    <div ref="editor" class="story-prompt-editor__input" role="textbox" :aria-label="label" aria-multiline="true" :aria-disabled="disabled" :contenteditable="!disabled" :data-placeholder="placeholder" spellcheck="false"
+    <div ref="editor" class="story-prompt-editor__input" role="textbox" :aria-label="label" aria-multiline="true" :aria-disabled="disabled" :contenteditable="!disabled" :tabindex="disabled ? -1 : 0" :data-placeholder="placeholder" spellcheck="false"
       @focus="focused = true" @blur="blur" @beforeinput="beforeInput" @input="input" @keydown="keydown" @keyup="event => { if (!['ArrowDown','ArrowUp','Enter','Escape'].includes(event.key)) refreshQuery() }"
-      @pointerdown="hidePreview" @click="refreshQuery" @paste.prevent="insertText($event.clipboardData.getData('text/plain'))"
+      @pointerdown="hidePreview" @click="onEditorClick" @paste.prevent="pasteText"
       @dragstart="beginMentionDrag" @dragend="endMentionDrag" @dragover="hoverMentionDrop" @dragleave="leaveMentionDrop" @drop="drop"
-      @compositionstart="composing = true" @compositionend="composing = false; input()"></div>
+      @compositionstart="composing = true" @compositionend="endComposition"></div>
     <i v-if="dropCaret" class="story-prompt-drop-caret" :style="dropCaret" aria-hidden="true"></i>
     <div v-if="candidates.length" class="story-prompt-choices" role="listbox" aria-label="引用素材">
       <button v-for="(item, index) in candidates" :key="item.id" type="button" role="option" :aria-selected="index === selected" :class="{ active: index === selected }" @mousedown.prevent="selectReference(item)"><span>{{ item.kind }}</span><img v-if="item.url" :src="item.url" alt="" /><strong>{{ item.name }}</strong></button>

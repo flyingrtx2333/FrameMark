@@ -37,13 +37,12 @@ const creatingFromIdea = ref(false)
 const creatingComic = ref(false)
 const creativeInput = ref(null)
 const creativeIdea = ref('')
-const creationEntry = ref(route.query.mode === 'quick' ? 'quick' : 'script')
+const creationEntry = ref(route.query.mode === 'quick' ? 'quick' : 'idea')
 const homeMode = computed(() => creationEntry.value === 'quick' ? 'quick' : 'professional')
 const importedScript = ref('')
-const scriptUpload = ref(null)
 const scriptFilename = ref('')
-const entryText = computed({ get: () => creationEntry.value === 'script' ? importedScript.value : creativeIdea.value, set: value => { if (creationEntry.value === 'script') importedScript.value = value; else creativeIdea.value = value } })
-const entryPlaceholder = computed(() => creationEntry.value === 'script' ? '粘贴剧本，或拖入 TXT / MD' : creationEntry.value === 'video' ? '添加参考视频，描述你想创作的故事……' : '写下你的故事想法……')
+const scriptAttachment = computed(() => importedScript.value.trim().length >= 2 ? { name: scriptFilename.value || '已导入剧本', chars: importedScript.value.trim().length } : null)
+const entryPlaceholder = '写下你的故事创意或分镜想法，也可点击左下角 ＋ 添加图片、视频或剧本…'
 const quickInput = ref(null)
 const quickPrompt = ref('')
 const quickOptions = ref({ models: [] })
@@ -139,7 +138,6 @@ const creativeStyleOverride = ref(null)
 const creativeStyleId = computed(() => creativeStyleOverride.value
   ?? (creativeSourceProject.value?.detail?.active_style_version_id || defaultStyleId.value))
 const stylePickerTarget = ref('')
-const storeCharactersInArk = ref(false)
 const creativeAspectRatio = ref('16:9')
 const creativeDuration = ref(60)
 const creativeSegmentDuration = ref(8)
@@ -207,7 +205,7 @@ const canGenerateQuickVideo = computed(() => (
 const projectMenu = ref('')
 const renameProjectOnly = ref(false)
 const editProjectForm = ref({ title: '', summary: '', genre: '' })
-const canStartCreation = computed(() => creativeIdea.value.trim().length >= 2 && !creatingFromIdea.value)
+const canStartCreation = computed(() => (creativeIdea.value.trim().length >= 2 || importedScript.value.trim().length >= 2) && !creatingFromIdea.value)
 const detectedCreativeDuration = computed(() => detectTargetDuration(creativeIdea.value))
 const creativeTargetDuration = computed(() => Number(creativeDuration.value) || detectedCreativeDuration.value || 60)
 const creativeResources = computed(() => [
@@ -243,9 +241,15 @@ const resourcePickerItems = computed(() => {
   return items.filter((item) => `${item.title || item.name || ''} ${item.summary || item.description || ''}`.toLowerCase().includes(query))
 })
 const createStyleId = computed(() => createForm.value.styleVersionId ?? defaultStyleId.value)
+function styleVersion(id) {
+  return styleVersions.value.find((version) => version.id === id) || null
+}
 function styleName(id) {
   if (!id && styleVersions.value.length) return '不使用风格'
-  return styleVersions.value.find((version) => version.id === id)?.styleName || '选择风格'
+  return styleVersion(id)?.styleName || '选择风格'
+}
+function styleImage(id) {
+  return id ? styleVersion(id)?.reference_url || '' : ''
 }
 
 function selectHomeStyle(id) {
@@ -405,7 +409,7 @@ async function load() {
 }
 
 function setHomeMode(mode) {
-  selectCreationEntry(mode === 'quick' ? 'quick' : 'script')
+  selectCreationEntry(mode === 'quick' ? 'quick' : 'idea')
 }
 function selectCreationEntry(entry) {
   creationEntry.value = entry
@@ -415,12 +419,24 @@ function openComicProject(episode) {
   window.dispatchEvent(new CustomEvent('story:projects-updated'))
   router.push({ name: 'studio', params: { episodeId: episode.id }, query: { step: 'shots' } })
 }
-watch(() => route.query.mode, mode => selectCreationEntry(mode === 'quick' ? 'quick' : 'script'))
+watch(() => route.query.mode, mode => selectCreationEntry(mode === 'quick' ? 'quick' : 'idea'))
 watch(homeMode, () => {
   error.value = ''
   quickError.value = ''
   if (homeMode.value === 'quick') void loadQuickMode()
 })
+function clearAttachedScript() {
+  importedScript.value = ''
+  scriptFilename.value = ''
+}
+async function handleHomeFiles(files) {
+  const list = Array.from(files || [])
+  if (!list.length) return
+  const scriptFile = list.find(file => /\.(txt|md)$/i.test(file.name))
+  const mediaFiles = list.filter(file => !/\.(txt|md)$/i.test(file.name))
+  if (scriptFile) await readScriptFiles([scriptFile])
+  if (mediaFiles.length) await addCreativeFiles(mediaFiles)
+}
 async function readScriptFiles(files) {
   const file = Array.from(files || [])[0]
   if (!file) return
@@ -435,17 +451,18 @@ async function readScriptFiles(files) {
   } catch { error.value = '无法读取剧本文件，请重新选择。' }
 }
 async function startHomeCreation() {
-  if (creationEntry.value !== 'script') return createProjectFromIdea()
-  if (importedScript.value.trim().length < 2 || creatingFromIdea.value) return
-  if (!isAuthenticated.value) { openAuth('login', '/'); return }
   const script = importedScript.value.trim()
+  if (script.length < 2) return createProjectFromIdea()
+  if (creatingFromIdea.value) return
+  if (!isAuthenticated.value) { openAuth('login', '/'); return }
   creatingFromIdea.value = true
   error.value = ''
   let created
   try {
-    created = await storyApi.createProject({ title: projectTitleFromPrompt(script), summary: '', entryMode: 'IMPORT', aspectRatio: creativeAspectRatio.value, targetDurationSeconds: creativeDuration.value, styleVersionId: creativeStyleId.value || null })
+    created = await storyApi.createProject({ title: projectTitleFromPrompt(script), summary: creativeIdea.value.trim().slice(0, 1000), entryMode: 'IMPORT', aspectRatio: creativeAspectRatio.value, targetDurationSeconds: creativeDuration.value, styleVersionId: creativeStyleId.value || null })
     window.dispatchEvent(new CustomEvent('story:projects-updated'))
     await storyApi.saveScript(created.id, script)
+    clearAttachedScript()
     await router.push({ name: 'studio', params: { episodeId: created.id }, query: { step: 'script' } })
   } catch (requestError) {
     error.value = created ? `项目已创建，剧本保存失败：${requestError.message}` : requestError.message
@@ -1358,7 +1375,6 @@ async function createProjectFromIdea() {
   }
   const idea = creativeIdea.value.trim()
   const targetDuration = creativeTargetDuration.value
-  const shouldStoreInArk = storeCharactersInArk.value
   creatingFromIdea.value = true
   creationPreview.value = { section:'script', script:'', shots:[], characters:[], scenes:[] }
   error.value = ''
@@ -1388,7 +1404,7 @@ async function createProjectFromIdea() {
         )
       }
     }
-    const preparedCharacters = await prepareCreativeCharacterVersions(shouldStoreInArk, created.project.id)
+    const preparedCharacters = await prepareCreativeCharacterVersions(false, created.project.id)
     const preferredSceneMap = new Map()
     ;[...sourceProjectScenes(), ...creativeScenes.value].forEach((item) => preferredSceneMap.set(item.version.id, item))
     const preferredScenes = [...preferredSceneMap.values()]
@@ -1416,7 +1432,7 @@ async function createProjectFromIdea() {
     }))
     creationPreview.value.scenes = scenes.map(plan => ({id:plan.sceneKey, name:plan.name, imageUrl:'', state:'pending'}))
     creationPreview.value.section = creationPreview.value.characters.length ? 'characters' : 'shots'
-    const characterIssues = await createProjectCharacters(episode, shouldStoreInArk)
+    const characterIssues = await createProjectCharacters(episode, false)
     if (scenes.length) creationPreview.value.section = 'scenes'
     const sceneIssues = await createProjectScenes(scenes, creativeAspectRatio.value, preferredScenes, episode.project.id)
     const agentIssues = [...characterIssues, ...sceneIssues]
@@ -1692,28 +1708,24 @@ function logout() {
 
     <section class="story-home-main">
       <section v-if="!isProjectLibrary" class="story-home-hero">
-          <div class="creation-film-background" aria-hidden="true"><div v-for="row in 3" :key="row"><img v-for="(preset,index) in ['cinematic-realism','suspense-noir','anime-cinematic','chinese-period','stylized-3d','urban-realism']" :key="index" :src="`/style-presets/${preset}.webp`" alt="" /></div></div>
-          <div class="creation-slate" :class="{ 'is-generating': creationPreview }">
-            <svg class="creation-slate-clapper" viewBox="0 0 672 36" preserveAspectRatio="none" aria-hidden="true">
-              <defs><pattern id="creation-slate-stripes" width="96" height="36" patternUnits="userSpaceOnUse"><path d="M-24 0H24L60 36H12ZM72 0H120L156 36H108Z" fill="currentColor" /></pattern></defs>
-              <rect x=".5" y=".5" width="671" height="35" rx="5" fill="var(--color-surface)" />
-              <rect x=".5" y=".5" width="671" height="35" rx="5" fill="url(#creation-slate-stripes)" />
-              <rect x=".5" y=".5" width="671" height="35" rx="5" fill="none" stroke="var(--color-border-strong)" />
-            </svg>
-            <nav class="creation-entry-tabs" aria-label="创作入口">
-              <button v-for="item in [{key:'script',label:'有剧本',icon:'file'},{key:'idea',label:'有想法',icon:'sparkles'},{key:'video',label:'有视频',icon:'play'},{key:'comic',label:'漫画转漫剧',icon:'image'},{key:'quick',label:'快速生成',icon:'batch'}]" :key="item.key" type="button" :class="{active:creationEntry===item.key}" :aria-pressed="creationEntry===item.key" :disabled="creatingFromIdea || creatingComic" @click="selectCreationEntry(item.key)"><WorkbenchIcon :name="item.icon" /><span>{{ item.label }}</span></button>
-            </nav>
+          <header v-if="!creationPreview" class="creation-ai-heading">
+            <h1>今天想创作什么短剧？</h1>
+          </header>
+          <div class="creation-slate" :class="{ 'is-generating': creationPreview, 'is-submode': creationEntry === 'comic' || homeMode === 'quick' }">
+            <div v-if="creationEntry === 'comic' || homeMode === 'quick'" class="creation-submode-bar">
+              <span>{{ creationEntry === 'comic' ? '漫画转漫剧' : '快速生成' }}</span>
+              <button type="button" :disabled="creatingComic || quickGenerating" @click="selectCreationEntry('idea')">返回 AI 对话</button>
+            </div>
 
           <ComicCreationPanel v-if="creationEntry === 'comic'" @busy="creatingComic = $event" @created="openComicProject" />
           <div v-show="homeMode === 'professional' && creationEntry !== 'comic'" class="story-home-creator">
             <ProjectIdeaComposer
               ref="creativeInput"
-              v-model="entryText"
+              v-model="creativeIdea"
               :busy="creatingFromIdea"
               :progress-message="creationProgress"
               :progress-value="creationProgressValue"
               :target-duration="creativeTargetDuration"
-              :script-import="creationEntry === 'script'"
               :segment-duration="creativeSegmentDuration"
               :duration-detected="Boolean(detectedCreativeDuration)"
               show-controls
@@ -1721,37 +1733,35 @@ function logout() {
               :model-name="creativeModelName"
               :models="scriptModels"
               :style-name="styleName(creativeStyleId)"
+              :style-image="styleImage(creativeStyleId)"
               :style-picker-open="stylePickerTarget === 'composer'"
-              :store-characters-in-ark="storeCharactersInArk"
-              :show-ark-storage-option="creationEntry !== 'script'"
+              allow-script-import
+              allow-mode-actions
+              :script-attachment="scriptAttachment"
               :aspect-ratio="creativeAspectRatio"
               :attachments="creativeAttachments"
               :resources="creativeResources"
               :max-attachments="12"
-              :submit-label="creationEntry === 'script' ? '导入剧本' : '开始创作'"
+              :submit-label="scriptAttachment ? '导入剧本' : '开始创作'"
               :placeholder="entryPlaceholder"
               @update:model-name="creativeModelName = $event"
               @pick-style="stylePickerTarget = 'composer'"
-              @update:store-characters-in-ark="storeCharactersInArk = $event"
               @update:aspect-ratio="creativeAspectRatio = $event"
               @update:target-duration="creativeDuration = $event"
               @update:segment-duration="creativeSegmentDuration = $event"
-              @files:add="creationEntry === 'script' ? readScriptFiles($event) : addCreativeFiles($event)"
+              @files:add="handleHomeFiles"
               @file:remove="removeCreativeFile"
+              @script:add="readScriptFiles"
+              @script:remove="clearAttachedScript"
               @resource:add="openResourcePicker"
               @resource:remove="removeCreativeResource"
+              @mode:select="selectCreationEntry"
               @submit="startHomeCreation"
             >
               <template v-if="creationPreview" #generation-preview>
                 <CreativeGenerationPreview :preview="creationPreview" />
               </template>
-              <template v-if="creationEntry === 'script'" #input-before>
-                <div class="creation-script-upload">
-                  <input ref="scriptUpload" type="file" accept=".txt,.md,text/plain,text/markdown" @change="readScriptFiles($event.target.files); $event.target.value=''" />
-                  <button type="button" :disabled="creatingFromIdea" @click="scriptUpload?.click()"><span class="creation-script-docs" aria-hidden="true"><WorkbenchIcon name="file" /></span><span>{{ scriptFilename || '导入已有剧本' }}</span></button>
-                </div>
-              </template>
-              <template #submit-icon><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m3 11 18-8-8 18-2-8-8-2Zm8 2L21 3" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round" /></svg></template>
+              <template #submit-icon><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 19V5m0 0-6 6m6-6 6 6" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" /></svg></template>
               <template #footer-tools><div class="creation-home-specs"><StorySelect v-model="creativeAspectRatio" aria-label="首页画幅" :options="[{value:'16:9',label:'16:9'},{value:'9:16',label:'9:16'}]" /><StorySelect v-model="creativeDuration" aria-label="首页目标时长" :options="[30,60,90].map(value=>({value,label:`${value} 秒`}))" /></div></template>
             </ProjectIdeaComposer>
             <p v-if="error" class="quick-message error">{{ error }}</p>
@@ -1935,21 +1945,17 @@ function logout() {
 
 
           </div>
-          <nav class="creation-home-tools" aria-label="创作工具">
-            <button type="button" @click="selectCreationEntry('quick'); quickInput?.focus()"><div><h2>快速生成</h2><span>图片、文字、视频参考</span></div><div class="creation-tool-preview" aria-hidden="true"><img src="/story-showcase-rain.webp" alt="" /><WorkbenchIcon name="sparkles" /><img src="/story-showcase-future.webp" alt="" /></div></button>
-            <RouterLink to="/characters"><div><h2>资产库</h2><span>角色、场景、画面风格</span></div><div class="creation-tool-preview" aria-hidden="true"><img src="/style-presets/chinese-period.webp" alt="" /><WorkbenchIcon name="image" /><img src="/style-presets/urban-realism.webp" alt="" /></div></RouterLink>
-          </nav>
-        <div v-if="homeMode === 'professional' && creationEntry === 'idea'" class="story-home-inspirations">
+        <div v-if="homeMode === 'professional' && creationEntry !== 'comic' && !creationPreview" class="story-home-inspirations">
           <span>灵感示例</span>
           <button v-for="item in inspirationPrompts" :key="item.label" type="button" :title="item.prompt" @click="useInspiration(item.prompt)">{{ item.label }}</button>
         </div>
       </section>
 
-      <section v-if="isAuthenticated" class="story-home-projects" :class="isProjectLibrary ? 'is-project-library' : 'story-recent-projects'" aria-labelledby="home-projects-title">
+      <section v-if="isAuthenticated" class="story-home-projects" :class="isProjectLibrary ? 'is-project-library' : 'story-recent-projects'" :aria-label="isProjectLibrary ? '我的项目' : undefined" :aria-labelledby="isProjectLibrary ? undefined : 'home-projects-title'">
         <header>
-          <div>
-            <h2 id="home-projects-title">{{ isProjectLibrary ? '我的项目' : '最近项目' }}</h2>
-            <span v-if="isProjectLibrary">{{ projects.length }} 个项目 · {{ generatedVideos }}/{{ totalSegments }} 个分镜视频已生成</span>
+          <nav v-if="isProjectLibrary" class="story-project-status" aria-label="项目状态"><button v-for="(label, key) in projectStatusLabels" :key="key" :class="{active:projectStatus===key}" type="button" @click="projectStatus=key">{{ label }}</button></nav>
+          <div v-else>
+            <h2 id="home-projects-title">最近项目</h2>
           </div>
           <div v-if="isProjectLibrary" class="story-home-project-actions">
             <form @submit.prevent="loadProjects"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="7" /><path d="m16 16 5 5" /></svg><input v-model="keyword" placeholder="搜索项目名称/简介" /><button type="submit" :disabled="loading || projectLoading">搜索</button></form>
@@ -1961,8 +1967,6 @@ function logout() {
           </div>
           <RouterLink v-else class="story-recent-projects__all" :to="{ name: 'projects' }">全部项目</RouterLink>
         </header>
-
-        <nav v-if="isProjectLibrary" class="story-project-status" aria-label="项目状态"><button v-for="(label, key) in projectStatusLabels" :key="key" :class="{active:projectStatus===key}" type="button" @click="projectStatus=key">{{ label }}</button></nav>
         <div v-if="projectError && !showCreate && !showEditProject && !showDeleteProject" class="library-error"><span>!</span>{{ projectError }}<button type="button" @click="loadProjects">重试</button></div>
         <div v-if="loading || projectLoading" class="home-project-loading" role="status"><i></i><span>正在读取项目</span></div>
         <div v-else-if="listedProjects.length" class="story-home-project-grid">

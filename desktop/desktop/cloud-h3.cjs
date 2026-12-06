@@ -39,6 +39,19 @@ const inputError = message => Object.assign(new Error(message), { status: 422 })
 const providerFor = key => Object.hasOwn(specs, key) ? specs[key] : undefined
 const cloudProviderForModel = name => Object.values(specs).find(provider => provider.model.model_name === name)
 
+function compshareError(result, key) {
+  const error = result?.error
+  const numericCode = Number(result?.RetCode)
+  const code = Number.isSafeInteger(numericCode) && numericCode !== 0 ? numericCode : null
+  if (result?.type !== 'error' && !error && !code) return null
+  const rawMessage = error?.message ?? (typeof error === 'string' ? error : result.Message)
+  const msg = typeof rawMessage === 'string' ? rawMessage.split(key).join('[已隐藏]')
+    .replace(/data:[^\s"']+/gi, '[素材数据]').replace(/[\r\n\t]+/g, ' ').trim().slice(0, 220) : ''
+  const id = result.request_id ?? result.request_uuid
+  const requestId = typeof id === 'string' && id !== key && /^[\w-]{1,80}$/.test(id) ? `（请求 ${id}）` : ''
+  return `优云${code ? `错误 ${code}` : '拒绝请求'}${msg ? `：${msg}` : ''}${requestId}`
+}
+
 function videoPlan(providerKey, { prompt, resolution, duration, ratio, images, videos, audio, first, last, seed, generateAudio }) {
   const { model } = providerFor(providerKey)
   if (!model.resolutions.includes(resolution) || !model.duration_seconds.includes(duration) || !model.aspect_ratios.includes(ratio)) {
@@ -82,13 +95,15 @@ function createCloudH3(fetchRequest, readAsset) {
       method: payload ? 'POST' : 'GET', headers, body: payload, redirect: 'error', signal: timeout(60000),
     })
     if (!response.ok) {
-      await response.body?.cancel()
+      const detail = providerKey === 'compshare' && idempotencyKey
+        ? compshareError(await response.json().catch(() => null), key) : null
+      if (!response.bodyUsed) await response.body?.cancel()
       const reason = [401,403].includes(response.status) ? '，请检查接口密钥及账户权限' : ''
-      const error = new Error(`${provider.model.display_name} 接口返回 HTTP ${response.status}${reason}`)
+      const error = new Error(detail || `${provider.model.display_name} 接口返回 HTTP ${response.status}${reason}`)
       error.rejected = response.status >= 400 && response.status < 500 && response.status !== 408
       throw error
     }
-    const result = await response.json()
+    const result = await response.json().catch(() => { throw new Error('服务商返回了无法读取的响应') })
     if (providerKey === 'autodl' && result.code !== 'Success') {
       throw Object.assign(new Error('AutoDL 未受理请求，请检查接口密钥、账户和工作流设置'), { rejected: true })
     }
@@ -151,7 +166,11 @@ function createCloudH3(fetchRequest, readAsset) {
   async function submit(providerKey, key, plan, body, id) {
     const result = await request(providerKey, key, providerFor(providerKey).submit + (plan.workflow || ''), body,
       providerKey === 'compshare' ? id : undefined)
-    const taskId = providerKey === 'compshare' ? result.task_id : result.data?.task_id
+    if (providerKey === 'compshare') {
+      const error = compshareError(result, key)
+      if (error) throw Object.assign(new Error(error), { rejected: true })
+    }
+    const taskId = providerKey === 'compshare' ? result?.task_id : result.data?.task_id
     if (!taskId) throw new Error('服务商未返回任务编号')
     return String(taskId)
   }

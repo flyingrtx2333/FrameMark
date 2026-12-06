@@ -40,6 +40,7 @@ const JOB_LABELS = {
   STORYBOARD_FIRST_FRAME: '分镜首帧',
   STORYBOARD_FIRST_FRAMES: '分镜帧生成',
   VIDEO_EXPORT: '视频合并',
+  VIDEO_UPSCALE: '视频超分',
   COMIC_ANALYSIS: '漫画解析',
   EPISODE_COVER: '封面生成',
 }

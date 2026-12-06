@@ -375,4 +375,4 @@ function createLocalH3() {
   return { generate, machineStatus, startRender, schedule, close }
 }
 
-module.exports = { createLocalH3, localConfig, validateConfig, isLocal, model, modelName }
+module.exports = { createLocalH3, localConfig, validateConfig, isLocal, model, modelName, sshArgs }

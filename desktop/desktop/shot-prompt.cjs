@@ -1,6 +1,11 @@
 const quoteParts = /(「[^」\n]*」|『[^』\n]*』|“[^”\n]*”|"[^"\n]*")/u
 const withoutQuotes = source => source.split(quoteParts).filter((_, index) => index % 2 === 0).join(' ')
 const namesFor = character => [character.extracted_name,...(character.aliases || [])].filter(Boolean)
+function characterNameIndex(cast) {
+  const byName = new Map(cast.flatMap(character => namesFor(character).map(name => [name, character])))
+  for (const character of cast) if (character.extracted_name) byName.set(character.extracted_name, character)
+  return byName
+}
 const shotAppearanceGuidance = '角色有本镜可用的设定图时，用角色名或素材引用指代，外貌、发型、常服、校徽和配饰沿用图中设定，省略这些固定特征的重复描写。写清站位、视线、表情、动作和本镜用到的道具。保留剧情或用户明确要求的换装、状态变化及必须入画的字样或细节。没有可用设定图的角色保留必要的外观描述。'
 const shotActionGuidance = '一句写清一个可拍信息。只留下入画主体、动作、摄影机路径、声音与原台词，合并重复的构图、反应和收尾，省略参考素材的使用说明、画外人物解释和重复的静态设定。运镜写从什么景别出发、摄影机往哪走、最后看见什么。画面里已有后排人群时，给他们一个与当前事件相关、看得见的动作。明确要求固定机位、静止或空镜时按原设定。'
 const conciseShotGuidance = [
@@ -31,9 +36,9 @@ function shotPromptDialogue(source, cast) {
 }
 
 function shotPromptCharacterIds(source, segment, cast, excluded = []) {
-  const byName = new Map(cast.flatMap(character=>namesFor(character).map(name=>[name,character.id])))
+  const byName = characterNameIndex(cast)
   const visible = withoutQuotes(source.replace(/^\s*(?:对白|旁白|画外音|声音|音效)\s*[：:].*$/gmu,''))
-  const names = byName.size ? Array.from(visible.matchAll(namesPattern([...byName.keys()])), match=>byName.get(match[0])) : []
+  const names = byName.size ? Array.from(visible.matchAll(namesPattern([...byName.keys()])), match=>byName.get(match[0]).id) : []
   const manual = segment.manual_character_ids || []
   const existing = names.length || /(?:^|[：:\n])\s*(?:无人空镜|场景空镜|空镜)/u.test(visible)
     ? names
@@ -41,10 +46,10 @@ function shotPromptCharacterIds(source, segment, cast, excluded = []) {
   return [...new Set([...existing,...manual])].filter(id=>manual.includes(id) || !excluded.includes(id))
 }
 
-function applyShotAliases(source, aliases) {
+function applyShotAliases(source, aliases, explicitOnly = false) {
   if (!aliases.size) return source
-  const pattern = new RegExp(`@?(?:${namesPattern([...aliases.keys()]).source})`,'gu')
+  const pattern = new RegExp(`${explicitOnly ? '@' : '@?'}(?:${namesPattern([...aliases.keys()]).source})`,'gu')
   return source.split(quoteParts).map((part,index)=>index % 2 ? part : part.replace(pattern,name=>aliases.get(name.replace(/^@/,'')))).join('')
 }
 
-module.exports = { shotPromptDialogue, shotPromptCharacterIds, applyShotAliases, namesFor, shotAppearanceGuidance, shotActionGuidance, conciseShotGuidance }
+module.exports = { shotPromptDialogue, shotPromptCharacterIds, applyShotAliases, namesFor, characterNameIndex, shotAppearanceGuidance, shotActionGuidance, conciseShotGuidance }

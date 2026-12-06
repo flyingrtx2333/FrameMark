@@ -1,10 +1,11 @@
 <script setup>
-import { computed, nextTick, ref, watch } from 'vue'
+import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { storyApi } from '@/api/story.js'
 import { openAiSettings } from '@/composables/aiSettings.js'
 import {
   creativeAgentAttachment, creativeAgentContext, creativeAgentOpen, openCreativeAgent,
+  draggedFilmstripPreview, filmstripReferenceMime,
 } from '@/composables/creativeAgent.js'
 import ImagePreviewModal from '@/components/ImagePreviewModal.vue'
 import StorySelect from '@/components/StorySelect.vue'
@@ -31,6 +32,7 @@ const uploading = ref(false)
 const confirming = ref('')
 const error = ref('')
 const failedSend = ref(null)
+const unreadCount = ref(0)
 const retryableSend = computed(() => failedSend.value?.chatId === (chat.value?.id || null) ? failedSend.value : null)
 const feedback = computed(() => error.value || retryableSend.value?.error || '')
 const preview = ref(null)
@@ -38,11 +40,105 @@ const transcript = ref(null)
 const composer = ref(null)
 const fileInput = ref(null)
 const launcher = ref(null)
+const contextMeter = ref(null)
+const contextPinned = ref(false)
+const ringRadius = 7.5
+const ringCircumference = Number((2 * Math.PI * ringRadius).toFixed(3))
+
+function estimateTokens(value) {
+  const text = typeof value === 'string' ? value : ''
+  if (!text) return 0
+  let cjk = 0
+  let other = 0
+  for (let i = 0; i < text.length; i += 1) {
+    const code = text.charCodeAt(i)
+    if ((code >= 0x2e80 && code <= 0x9fff) || (code >= 0xf900 && code <= 0xfaff)
+      || (code >= 0x3000 && code <= 0x30ff) || (code >= 0xff00 && code <= 0xffef)) {
+      cjk += 1
+    } else {
+      other += 1
+    }
+  }
+  return Math.ceil(cjk * 1.2 + other * 0.35)
+}
+
+const contextMaxTokens = computed(() => chat.value?.contextUsage?.maxTokens || 128000)
+const workspaceEstimatedTokens = computed(() => {
+  const workspace = context.value
+  if (!workspace) return 0
+  const scriptTokens = estimateTokens((workspace.scriptDraft || '').slice(0, 14000))
+  const promptTokens = estimateTokens((workspace.sourcePrompt || '').slice(0, 4000))
+  const layoutTokens = estimateTokens(workspace.shotLayout || '')
+  return scriptTokens + promptTokens + layoutTokens
+})
+const contextUsedTokens = computed(() => {
+  const draftTokens = estimateTokens(entry.value)
+  const stored = chat.value?.contextUsage?.usedTokens || 0
+  if (stored > 0) return stored + draftTokens
+  if (context.value) return 1800 + workspaceEstimatedTokens.value + draftTokens
+  return draftTokens
+})
+const contextSource = computed(() => (chat.value?.contextUsage?.usedTokens || 0) > 0
+  ? (chat.value.contextUsage.source || 'estimated') : 'estimated')
+const contextRawPercent = computed(() => {
+  const max = contextMaxTokens.value
+  if (!max) return 0
+  return Math.min(100, Math.max(0, (contextUsedTokens.value / max) * 100))
+})
+const contextPercentLabel = computed(() => {
+  const value = contextRawPercent.value
+  if (value <= 0) return '0%'
+  if (value < 1) return `${value.toFixed(1)}%`
+  return `${Math.round(value)}%`
+})
+const ringDashOffset = computed(() => {
+  const ratio = contextRawPercent.value <= 0 ? 0 : Math.max(contextRawPercent.value / 100, 0.03)
+  return Number((ringCircumference * (1 - ratio)).toFixed(3))
+})
+const contextToneClass = computed(() => {
+  if (contextRawPercent.value >= 90) return 'is-danger'
+  if (contextRawPercent.value >= 75) return 'is-warning'
+  return ''
+})
+
+function formatTokenCount(tokens) {
+  if (tokens >= 1000) return `${(tokens / 1000).toFixed(tokens >= 10000 ? 0 : 1)}k`
+  return String(tokens)
+}
+
+function toggleContextPopover() {
+  contextPinned.value = !contextPinned.value
+  if (!contextPinned.value && contextMeter.value?.contains(document.activeElement)) {
+    document.activeElement.blur()
+  }
+}
+
+function closeContextOnOutside(event) {
+  if (contextPinned.value && !contextMeter.value?.contains(event.target)) contextPinned.value = false
+}
+
+function handlePanelEscape() {
+  if (contextPinned.value) {
+    contextPinned.value = false
+    if (contextMeter.value?.contains(document.activeElement)) document.activeElement.blur()
+    return
+  }
+  close()
+}
+
+onMounted(() => document.addEventListener('pointerdown', closeContextOnOutside))
+onBeforeUnmount(() => document.removeEventListener('pointerdown', closeContextOnOutside))
 const actions = computed(() => chat.value?.messages.flatMap(item => item.actions || []) || [])
 const hasPending = computed(() => actions.value.some(item => item.status === 'RUNNING'))
 const busy = computed(() => loading.value || sending.value || compacting.value || Boolean(confirming.value))
 const statusLabels = { RUNNING: '处理中', DONE: '已完成', CANCELLED: '已取消', FAILED: '失败' }
+const actionStatusLabel = action => action.status === 'RUNNING' && action.phase && action.phase !== '正在处理'
+  ? action.phase
+  : action.status === 'DONE'
+    ? (action.reviewStatus === 'ACCEPTED' ? '已接受' : action.reviewStatus === 'REJECTED' ? '已拒绝' : action.canReview ? '待确认结果' : '已完成')
+    : statusLabels[action.status] || ''
 const proposals = message => message.actions?.filter(action => action.status === 'PROPOSED') || []
+const pendingReviews = message => message.actions?.filter(action => action.status === 'DONE' && action.canReview && !action.reviewStatus) || []
 
 async function scrollToLatest() {
   await nextTick()
@@ -50,18 +146,36 @@ async function scrollToLatest() {
 }
 
 function applyChat(next, { notify = false, replyTo } = {}) {
+  const previousMessages = new Set((chat.value?.messages || []).map(item => item.id))
+  const previous = new Map(actions.value.map(item => [item.id, item]))
+  let unreadDelta = 0
   if (notify) {
-    const previous = new Map(actions.value.map(item => [item.id, item.status]))
     const requestIndex = replyTo ? next.messages.findIndex(message => message.id === replyTo) : -1
     const submitted = new Set(requestIndex < 0 ? [] : next.messages[requestIndex + 1]?.actions?.map(action => action.id))
     for (const action of next.messages.flatMap(item => item.actions || [])) {
-      if (action.status === 'DONE' && (previous.has(action.id) || submitted.has(action.id)) && previous.get(action.id) !== 'DONE') {
+      const before = previous.get(action.id)
+      const completed = action.status === 'DONE' && before?.status !== 'DONE'
+      const reviewed = action.reviewStatus && action.reviewStatus !== before?.reviewStatus
+      const savedCharacter = action.characterId && action.characterId !== before?.characterId
+      const workspaceChanged = !action.deferredFrameBinding || action.reviewStatus === 'ACCEPTED'
+      if (workspaceChanged && (completed || reviewed || savedCharacter) && (before || submitted.has(action.id))) {
         window.dispatchEvent(new CustomEvent('story:agent-updated', { detail: action }))
         window.dispatchEvent(new CustomEvent('story:projects-updated'))
+      }
+      if (!creativeAgentOpen.value && before?.status === 'RUNNING' && (action.status === 'DONE' || action.status === 'FAILED')) {
+        unreadDelta += 1
+      }
+    }
+    if (!creativeAgentOpen.value) {
+      for (const message of next.messages || []) {
+        if (message.role === 'assistant' && !previousMessages.has(message.id) && !message.actions?.some(item => item.status === 'RUNNING')) {
+          unreadDelta += 1
+        }
       }
     }
   }
   chat.value = next
+  if (unreadDelta > 0) unreadCount.value += unreadDelta
   localStorage.setItem('framemark-creative-agent-chat', next.id)
   chats.value = [{ id: next.id, title: next.title }, ...chats.value.filter(item => item.id !== next.id)]
 }
@@ -105,6 +219,7 @@ function close() {
 function newChat() {
   if (busy.value) return
   entry.value = ''
+  unreadCount.value = 0
   confirmationMode.value = 'manual'
   creativeAgentAttachment.value = null
   void loadChat('')
@@ -158,6 +273,7 @@ async function submitMessage(attempt) {
   } catch (reason) {
     if (consumesDraft && !entry.value) entry.value = request.text
     failedSend.value = { request, attachment, chatId, error: reason.message }
+    if (!creativeAgentOpen.value) unreadCount.value += 1
   } finally {
     sending.value = false
     optimistic.value = null
@@ -195,7 +311,13 @@ async function compactChat() {
   finally { compacting.value = false }
 }
 
-watch(creativeAgentOpen, open => { if (open) void start() })
+watch(creativeAgentOpen, open => {
+  if (open) {
+    unreadCount.value = 0
+    void start()
+  }
+  else contextPinned.value = false
+})
 watch(() => context.value?.shotLayout, async (layout, before) => {
   if (!layout || !before || !creativeAgentOpen.value || !chat.value || busy.value) return
   const current = chat.value
@@ -222,19 +344,58 @@ watch([hasPending, () => chat.value?.id], ([pending, id], _, onCleanup) => {
   onCleanup(() => { stopped = true; window.clearTimeout(timer) })
 })
 
-async function upload(file) {
-  if (!file || uploading.value) return
-  if (!['image/jpeg', 'image/png', 'image/webp'].includes(file.type) || !file.size || file.size > 10 * 1024 * 1024) {
-    error.value = '请选择 10 MB 以内的 PNG、JPG 或 WebP 图片'
-    return
-  }
+async function upload(fileOrPreview) {
+  if (!fileOrPreview || uploading.value) return
   uploading.value = true
   error.value = ''
   try {
+    const file = typeof fileOrPreview === 'function' ? await fileOrPreview() : fileOrPreview
+    if (!['image/jpeg', 'image/png', 'image/webp'].includes(file.type) || !file.size || file.size > 10 * 1024 * 1024) {
+      throw new Error('请选择 10 MB 以内的 PNG、JPG 或 WebP 图片')
+    }
     const media = await storyApi.uploadMedia(file, 'creative_agent_reference', context.value?.projectId)
     creativeAgentAttachment.value = { id: media.id, url: media.url, label: file.name }
   } catch (reason) { error.value = reason.message }
   finally { uploading.value = false }
+}
+
+function allowReferenceDrop(event) {
+  const transfer = event.dataTransfer
+  if (!transfer?.types.some(type => type === 'Files' || type === filmstripReferenceMime)) return
+  event.preventDefault()
+  transfer.dropEffect = uploading.value ? 'none' : 'copy'
+}
+
+async function encodePreviewFrame(canvas) {
+  if (!canvas?.width || !canvas.height) return null
+  const { data } = canvas.getContext('2d').getImageData(0, 0, canvas.width, canvas.height)
+  for (let offset = 0; offset < data.length; offset += 4) {
+    if (data[offset + 3] > 0 && Math.max(data[offset], data[offset + 1], data[offset + 2]) > 8) {
+      return new Promise(resolve => canvas.toBlob(resolve, 'image/jpeg', 0.92))
+    }
+  }
+  return null
+}
+
+function dropReference(event) {
+  const transfer = event.dataTransfer
+  const preview = draggedFilmstripPreview.value
+  if (!preview || transfer?.getData(filmstripReferenceMime) !== preview.id) {
+    void upload(transfer?.files[0])
+    return
+  }
+  void upload(async () => {
+    // A video frame event can leave the canvas black even when the stored thumbnail is usable.
+    let image = await encodePreviewFrame(preview.canvas)
+    if (!image) {
+      if (!preview.url) throw new Error('无法读取镜头预览图')
+      const response = await fetch(preview.url)
+      if (!response.ok) throw new Error('无法读取镜头预览图')
+      image = await response.blob()
+    }
+    const extension = image.type === 'image/jpeg' ? 'jpg' : image.type.split('/')[1]
+    return new File([image], `${preview.label}.${extension}`, { type: image.type })
+  })
 }
 
 function chooseFile(event) {
@@ -243,8 +404,9 @@ function chooseFile(event) {
 }
 
 function paste(event) {
+  const text = event.clipboardData?.getData('text/plain')
   const file = event.clipboardData?.files[0]
-  if (file) { event.preventDefault(); void upload(file) }
+  if (file && !text) { event.preventDefault(); void upload(file) }
 }
 
 function submitOnEnter(event) {
@@ -256,7 +418,7 @@ function submitOnEnter(event) {
 
 function openResult(action) {
   if (!action.episodeId) return
-  const step = action.step || (['character', 'scene', 'cast'].includes(action.tool) ? 'assets' : 'shots')
+  const step = action.step || (['create_character', 'character', 'scene', 'cast'].includes(action.tool) ? 'assets' : 'shots')
   router.push({ name: 'studio', params: { episodeId: action.episodeId },
     query: { step, ...(action.segmentId ? { segment: action.segmentId } : {}) } })
   close()
@@ -267,57 +429,53 @@ function openResult(action) {
   <Teleport to="body">
     <button v-if="!creativeAgentOpen" ref="launcher" class="creative-agent-launcher" type="button" @click="openCreativeAgent()">
       <WorkbenchIcon name="sparkles" />创作 Agent
+      <span v-if="unreadCount" class="creative-agent-launcher-badge" :aria-label="`${unreadCount} 条未读消息`">{{ unreadCount > 99 ? '99+' : unreadCount }}</span>
     </button>
-    <aside v-else class="creative-agent-panel" aria-label="创作 Agent" @keydown.esc.stop="close" @dragover.prevent @drop.prevent="upload($event.dataTransfer.files[0])">
+    <aside v-else class="creative-agent-panel" aria-label="创作 Agent" @keydown.esc.stop="handlePanelEscape" @dragover="allowReferenceDrop" @drop.prevent="dropReference">
       <header class="creative-agent-heading">
         <div class="creative-agent-toolbar">
-          <h2><WorkbenchIcon name="sparkles" />创作 Agent</h2>
-          <button type="button" aria-label="新对话" title="新对话" :disabled="busy" @click="newChat"><WorkbenchIcon name="plus" /></button>
-          <button type="button" aria-label="收起创作 Agent" title="收起" @click="close"><WorkbenchIcon name="close" /></button>
-        </div>
-        <div v-if="chatOptions.length" class="creative-agent-thread">
-          <StorySelect class="creative-agent-history" :model-value="chat?.id || ''" aria-label="切换创作对话" placeholder="新对话"
-            :options="chatOptions" :disabled="busy" @update:model-value="loadChat" />
-        </div>
-        <details class="creative-agent-context">
-          <summary>
-            <span>上下文</span>
-            <small :title="context?.label">{{ context?.label || '未关联项目' }}</small>
-            <WorkbenchIcon name="chevron" />
-          </summary>
-          <div class="creative-agent-context-content">
-            <dl v-if="context">
-              <dt>项目</dt><dd>{{ context.projectTitle }}</dd>
-              <dt>剧集</dt><dd>{{ context.episodeTitle }}</dd>
-              <template v-if="context.shotLabel"><dt>分镜</dt><dd>{{ context.shotLabel }}</dd></template>
-              <template v-if="context.sceneName"><dt>场景</dt><dd>{{ context.sceneName }}</dd></template>
-              <template v-if="context.castNames"><dt>出镜角色</dt><dd>{{ context.castNames }}</dd></template>
-            </dl>
-            <div class="creative-agent-memory" :aria-busy="compacting">
-              <span aria-live="polite">{{ chat?.contextSummary ? `已压缩 ${chat.contextSummary.messageCount} 条消息` : '对话摘要' }}</span>
-              <button type="button" :disabled="busy || uploading || !chat?.compactableMessages"
-                :title="chat?.compactableMessages ? undefined : '保留最近 10 条消息'" @click="compactChat">{{ compacting ? '压缩中…' : '压缩对话' }}</button>
-            </div>
-            <p v-if="chat?.contextSummary">{{ chat.contextSummary.text }}</p>
+          <span class="creative-agent-brand" aria-hidden="true"><WorkbenchIcon name="sparkles" /></span>
+          <StorySelect v-if="chatOptions.length" class="creative-agent-history" :model-value="chat?.id || ''" aria-label="切换创作对话" placeholder="新对话"
+            :options="chatOptions" :menu-min-width="260" :disabled="busy" @update:model-value="loadChat" />
+          <h2 v-else class="creative-agent-title">创作 Agent</h2>
+          <div class="creative-agent-toolbar-actions">
+            <button type="button" aria-label="新对话" title="新对话" :disabled="busy" @click="newChat"><WorkbenchIcon name="edit" /></button>
+            <button type="button" aria-label="收起创作 Agent" title="收起" @click="close"><WorkbenchIcon name="close" /></button>
           </div>
-        </details>
+        </div>
       </header>
       <div ref="transcript" class="creative-agent-transcript" role="log" aria-live="polite">
         <div v-if="!chat?.messages.length && !optimistic" class="creative-agent-welcome">
-          <WorkbenchIcon name="sparkles" /><h2>今天想做什么？</h2>
+          <span class="creative-agent-welcome-badge" aria-hidden="true"><WorkbenchIcon name="sparkles" /></span>
+          <h2>今天想做什么？</h2>
+          <p v-if="context?.label">{{ context.label }}</p>
         </div>
         <article v-for="message in chat?.messages" :key="message.id" class="creative-agent-message" :class="`is-${message.role}`">
           <button v-if="message.attachment" class="creative-agent-attachment-preview" type="button" aria-label="查看参考图" @click="preview = message.attachment">
             <img :src="message.attachment.url" alt="" />
           </button>
           <p>{{ message.text }}</p>
+          <div v-if="message.images?.length" class="creative-agent-message-images" :class="{ 'is-multi': message.images.length > 1 }">
+            <button v-for="(image, index) in message.images" :key="image.url + index" class="creative-agent-message-image" type="button"
+              :aria-label="`查看${image.label || '图片'}`" @click="preview = image">
+              <img :src="image.url" alt="" loading="lazy" />
+              <span v-if="image.label">{{ image.label }}</span>
+            </button>
+          </div>
           <section v-for="action in message.actions" :key="action.id" class="creative-agent-action">
             <header>
               <div><strong>{{ action.label }}</strong><small v-if="action.scope">{{ action.scope }}</small></div>
-              <span v-if="statusLabels[action.status]" class="creative-agent-status" :data-status="action.status">{{ statusLabels[action.status] }}</span>
+              <span v-if="actionStatusLabel(action)" class="creative-agent-status" :data-status="action.status"
+                :data-review="action.reviewStatus || (action.status === 'DONE' && action.canReview ? 'PENDING' : undefined)">{{ actionStatusLabel(action) }}</span>
             </header>
             <details v-if="action.text && (action.status === 'PROPOSED' || action.retryToken)"><summary>查看内容</summary><p>{{ action.text }}</p></details>
+            <small v-if="action.characterId && action.status !== 'DONE'">角色档案已保存</small>
             <p v-if="action.error" class="creative-agent-error">{{ action.error }}</p>
+            <button v-if="action.sourceAsset && !action.asset" class="creative-agent-action-source" type="button"
+              :aria-label="`查看${action.sourceAsset.label || '参考图'}`" @click="preview = action.sourceAsset">
+              <img :src="action.sourceAsset.url" alt="" loading="lazy" />
+              <span>{{ action.sourceAsset.label || '参考图' }}</span>
+            </button>
             <button v-if="action.asset?.mediaType === 'image'" class="creative-agent-result-image" type="button" :aria-label="`查看${action.label}结果`" @click="preview = action.asset">
               <img :src="action.asset.url" alt="" loading="lazy" />
             </button>
@@ -326,16 +484,25 @@ function openResult(action) {
               <button type="button" :disabled="busy" @click="decide([action], 'cancel')">取消</button>
               <button class="primary" type="button" :disabled="busy" @click="decide([action], 'confirm')">{{ confirming === action.id ? '正在提交…' : `确认${action.label}` }}</button>
             </footer>
+            <footer v-else-if="action.status === 'DONE' && action.canReview && !action.reviewStatus" class="creative-agent-review-actions">
+              <button type="button" class="creative-agent-reject" :disabled="busy" @click="decide([action], 'reject')">拒绝</button>
+              <button class="primary" type="button" :disabled="busy" @click="decide([action], 'accept')">接受</button>
+            </footer>
             <footer v-else-if="action.retryToken">
+              <button v-if="action.characterId && action.reviewStatus !== 'REJECTED'" type="button" @click="openResult(action)">打开角色设定</button>
               <button class="primary" type="button" :disabled="busy" @click="decide([action], 'retry')">{{ confirming === action.id ? '正在重试…' : '重试' }}</button>
             </footer>
-            <footer v-else-if="action.status === 'DONE' && (action.episodeId || action.asset?.id)">
+            <footer v-else-if="action.status === 'DONE' && action.reviewStatus !== 'REJECTED' && (action.episodeId || action.asset?.id)">
               <button v-if="action.asset?.mediaType === 'image' && action.asset.id" type="button" @click="openCreativeAgent({ ...action.asset, label: action.label })">引用这张图</button>
               <button v-if="action.episodeId" type="button" @click="openResult(action)">打开工作台</button>
             </footer>
           </section>
           <footer v-if="proposals(message).length > 1 || confirming === message.id" class="creative-agent-confirm-all">
             <button class="primary" type="button" :disabled="busy" @click="decide(proposals(message), 'confirm', message.id)">{{ confirming === message.id ? '正在提交…' : '全部确认' }}</button>
+          </footer>
+          <footer v-else-if="pendingReviews(message).length > 1" class="creative-agent-confirm-all">
+            <button type="button" class="creative-agent-reject" :disabled="busy" @click="decide(pendingReviews(message), 'reject', `reject-${message.id}`)">全部拒绝</button>
+            <button class="primary" type="button" :disabled="busy" @click="decide(pendingReviews(message), 'accept', `accept-${message.id}`)">全部接受</button>
           </footer>
         </article>
         <article v-if="optimistic" class="creative-agent-message is-user">
@@ -357,12 +524,39 @@ function openResult(action) {
           <button type="button" aria-label="移除参考图" @click="creativeAgentAttachment = null"><WorkbenchIcon name="close" /></button>
         </div>
         <textarea ref="composer" v-model="entry" rows="2" maxlength="4000" placeholder="输入创作要求，或拖入参考图…" aria-label="输入创作要求"
-          @paste="paste" @keydown.enter="submitOnEnter"></textarea>
+          @change="entry = $event.target.value" @paste="paste" @keydown.enter="submitOnEnter"></textarea>
         <footer>
           <input ref="fileInput" type="file" accept="image/png,image/jpeg,image/webp" hidden @change="chooseFile" />
           <button type="button" :disabled="uploading" aria-label="添加参考图" title="添加参考图" @click="fileInput?.click()"><WorkbenchIcon name="plus" /></button>
           <StorySelect v-model="confirmationMode" class="creative-agent-confirmation-mode" aria-label="确认方式"
             :options="confirmationModes" :disabled="busy" :menu-min-width="106" @keydown.esc.stop />
+          <div ref="contextMeter" class="creative-agent-context-meter" :class="{ 'is-open': contextPinned }">
+            <div class="creative-agent-context-popover" role="region" aria-label="上下文占用详情">
+              <div class="creative-agent-context-card">
+                <div class="creative-agent-context-head">
+                  <span>上下文</span>
+                  <strong>{{ contextPercentLabel }}</strong>
+                </div>
+                <div class="creative-agent-context-bar" aria-hidden="true">
+                  <span :class="contextToneClass" :style="{ width: `${contextRawPercent}%` }"></span>
+                </div>
+                <p class="creative-agent-context-tokens">{{ formatTokenCount(contextUsedTokens) }} / {{ formatTokenCount(contextMaxTokens) }} tokens<template v-if="contextSource === 'estimated'"> · 估算</template></p>
+                <p v-if="context?.label" class="creative-agent-context-workspace" :title="context.label">{{ context.label }}</p>
+                <div v-if="chat?.messages?.length || chat?.contextSummary" class="creative-agent-context-memory" :aria-busy="compacting">
+                  <span aria-live="polite">{{ chat?.contextSummary ? `已压缩 ${chat.contextSummary.messageCount} 条消息` : '保留最近 10 条' }}</span>
+                  <button type="button" :disabled="busy || uploading || !chat?.compactableMessages" @click="compactChat">{{ compacting ? '压缩中…' : '压缩对话' }}</button>
+                </div>
+              </div>
+            </div>
+            <button type="button" class="creative-agent-context-trigger" :class="contextToneClass"
+              :aria-label="`上下文 ${contextPercentLabel}`" :aria-expanded="contextPinned" @click="toggleContextPopover">
+              <svg viewBox="0 0 20 20" width="18" height="18" aria-hidden="true">
+                <circle class="creative-agent-context-track" cx="10" cy="10" :r="ringRadius" />
+                <circle class="creative-agent-context-progress" cx="10" cy="10" :r="ringRadius"
+                  :stroke-dasharray="ringCircumference" :stroke-dashoffset="ringDashOffset" />
+              </svg>
+            </button>
+          </div>
           <button class="primary creative-agent-send" type="submit" :disabled="busy || uploading || !entry.trim()" aria-label="发送" title="发送"><WorkbenchIcon name="arrowUp" /></button>
         </footer>
       </form>

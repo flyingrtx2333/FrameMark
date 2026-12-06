@@ -1,5 +1,6 @@
 const { randomUUID } = require('node:crypto')
 const { shotPromptDialogue, shotPromptCharacterIds } = require('./shot-prompt.cjs')
+const { characterReferenceUrl } = require('./character-reference.mjs')
 
 function castNames(cast) {
   return [cast.extracted_name, ...(Array.isArray(cast.aliases) ? cast.aliases : [])].filter(Boolean)
@@ -335,7 +336,4 @@ class Domain {
     return copy ? this.segment(fresh) : this.episode(episodeId)
   }
 }
-const characterReferenceUrl = character => character?.full_body_url || character?.half_body_url
-  || character?.face_url || character?.contact_sheet_url || ''
-
 module.exports = { Domain, splitScript, snake, requireText, shotLayout, characterReferenceUrl }

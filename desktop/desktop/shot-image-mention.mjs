@@ -59,3 +59,13 @@ export function formatShotImageMention(text, primaryLabel, extraLabels) {
     return label
   }))
 }
+
+export function formatShotFrameMentions(text, images, first, last) {
+  const labels = new Map()
+  for (const { number, url } of images) {
+    if (url === first) labels.set(number, '首帧画面')
+    else if (last && url === last) labels.set(number, '尾帧画面')
+    else text = removeShotImageMention(text, number)
+  }
+  return formatShotImageMention(text, labels.get(1), labels)
+}

@@ -4,19 +4,54 @@ const {spawn}=require('node:child_process')
 const {randomUUID}=require('node:crypto')
 const children=new Set()
 
-function run(executable,args) {
-  return new Promise((resolve,reject)=>{const child=spawn(executable,args,{windowsHide:true});children.add(child);let tail='';child.stderr.on('data',chunk=>{tail=(tail+chunk).slice(-8000)});child.once('error',()=>{children.delete(child);reject(new Error('本地视频引擎无法启动，请重新安装桌面版'))});child.once('exit',code=>{children.delete(child);code===0?resolve():reject(new Error('本地视频导出失败；原素材与剪辑草稿未修改'))})})
+function run(executable,args,onTime) {
+  return new Promise((resolve,reject)=>{
+    const child=spawn(executable,args,{windowsHide:true})
+    children.add(child)
+    let tail=''
+    child.stderr.on('data',chunk=>{
+      const text=chunk.toString('utf8')
+      tail=(tail+text).slice(-8000)
+      if(onTime){
+        const matches=[...text.matchAll(/time=(\d+):(\d+):(\d+(?:\.\d+)?)/g)]
+        const last=matches.at(-1)
+        if(last)onTime(Number(last[1])*3600+Number(last[2])*60+Number(last[3]))
+      }
+    })
+    child.once('error',()=>{children.delete(child);reject(new Error('本地视频引擎无法启动，请重新安装桌面版'))})
+    child.once('exit',code=>{children.delete(child);code===0?resolve():reject(new Error('本地视频导出失败；原素材与剪辑草稿未修改'))})
+  })
 }
-function hasAudio(executable,filename){return new Promise((resolve,reject)=>{const child=spawn(executable,['-hide_banner','-i',filename],{windowsHide:true});let metadata='';child.stderr.on('data',chunk=>{metadata=(metadata+chunk).slice(-20000)});child.once('error',reject);child.once('exit',()=>resolve(/Stream #.*Audio:/m.test(metadata)))})}
-async function exportFilm({episode,film,store,directory,ffmpeg}) {
+function probeMedia(executable,filename){
+  return new Promise((resolve,reject)=>{
+    const child=spawn(executable,['-hide_banner','-i',filename],{windowsHide:true})
+    let metadata=''
+    child.stderr.on('data',chunk=>{metadata=(metadata+chunk).slice(-20000)})
+    child.once('error',reject)
+    child.once('exit',()=>{
+      const match=metadata.match(/Duration:\s*(\d+):(\d+):(\d+(?:\.\d+)?)/)
+      const duration=match?(Number(match[1])*3600+Number(match[2])*60+Number(match[3])):0
+      resolve({hasAudio:/Stream #.*Audio:/m.test(metadata),duration:Number.isFinite(duration)?Math.round(duration*1000)/1000:0})
+    })
+  })
+}
+function hasAudio(executable,filename){return probeMedia(executable,filename).then(info=>info.hasAudio)}
+async function exportFilm({episode,film,store,directory,ffmpeg,onProgress}) {
   if(!ffmpeg)throw new Error('本地视频引擎未安装')
   if(film?.texts?.length||film?.audio?.length||film?.text)throw new Error('此版本支持片段裁切、排序、倍速与合并；文字和附加音轨请先移除再导出。草稿已保留。')
-  const clips=film?.clips||episode.segments.filter(item=>item.video?.output_url).map(item=>({segmentId:item.id,start:0,end:item.video.duration_seconds||item.duration_seconds,speed:1,volume:1}))
+  const explicitClips=Boolean(film?.clips)
+  const clips=film?.clips||episode.segments.filter(item=>item.video?.output_url).map(item=>({segmentId:item.id,start:0,end:item.video.duration_seconds||item.duration_seconds,speed:1,volume:1,full:true}))
   if(!clips.length)throw new Error('请先导入或生成视频')
   if(clips.length>200)throw new Error('单次最多导出 200 个片段')
   const temporary=path.join(directory,'render-'+randomUUID());await fs.mkdir(temporary,{recursive:true})
   const ratio=film?.ratio||episode.project.aspect_ratio,[width,height]=ratio==='9:16'?[720,1280]:ratio==='1:1'?[720,720]:[1280,720]
-  const paths=[],timeline=[];let duration=0
+  const paths=[],timeline=[],subtitleClips=[];let duration=0,lastProgress=0
+  const report=(progress,message)=>{
+    const next=Math.max(lastProgress,Math.min(99,Math.round(progress)))
+    lastProgress=next
+    onProgress?.({progress:next,message})
+  }
+  report(2,`准备合并 ${clips.length} 个视频片段`)
   try {
     for(const [index,clip] of clips.entries()){
       if(clip.kind&&clip.kind!=='video')throw new Error('此版本的成片导出仅支持视频片段')
@@ -24,31 +59,56 @@ async function exportFilm({episode,film,store,directory,ffmpeg}) {
       const segment=episode.segments.find(item=>item.id===clip.segmentId),asset=clip.mediaId&&store.get(clip.mediaId),url=asset?.url||segment?.video?.output_url
       const media=store.list('media').find(item=>item.url===url)
       if(!media)throw new Error('片段素材不在本机工作区，请重新导入')
-      const start=Math.max(0,Number(clip.start)||0),end=Number(clip.end)||segment?.duration_seconds||5,speed=Math.max(.25,Math.min(4,Number(clip.speed)||1)),length=(end-start)/speed
-      if(!Number.isFinite(length)||length<=0||length>3600)throw new Error('片段时长无效')
-      duration+=length
       const input=path.join(directory,'media',path.basename(media.url)),output=path.join(temporary,`${index}.mp4`)
-      const audio=await hasAudio(ffmpeg,input),tempo=[];let factor=speed
+      const clipLabel=`正在处理片段 ${index+1}/${clips.length}`
+      report(2+(index/clips.length)*86,clipLabel)
+      const probe=await probeMedia(ffmpeg,input)
+      const actualDuration=probe.duration||Number(segment?.video?.duration_seconds||segment?.duration_seconds)||5
+      const start=Math.max(0,Number(clip.start)||0)
+      const storedEnd=Number(segment?.video?.duration_seconds||segment?.duration_seconds||0)
+      const isUntrimmedEnd=clip.full||(!explicitClips)||(storedEnd>0&&Math.abs((Number(clip.end)||0)-storedEnd)<=0.05&&actualDuration>storedEnd)||(Number(clip.end)>=actualDuration-0.05)
+      const effectiveEnd=isUntrimmedEnd?actualDuration:Math.min(actualDuration,Math.max(start+0.04,Number(clip.end)||actualDuration))
+      const speed=Math.max(.25,Math.min(4,Number(clip.speed)||1))
+      const expectedLength=(effectiveEnd-start)/speed
+      if(!Number.isFinite(expectedLength)||expectedLength<=0||expectedLength>3600)throw new Error('片段时长无效')
+      const audio=probe.hasAudio,tempo=[];let factor=speed
       while(factor<.5){tempo.push('atempo=0.5');factor/=.5}while(factor>2){tempo.push('atempo=2');factor/=2}tempo.push('atempo='+factor)
       tempo.push('volume='+(clip.muted?0:Math.max(0,Math.min(2,Number(clip.volume??1)))))
-      // Every normalized clip has an audio stream; silent clips remain composable.
-      await run(ffmpeg,['-y','-nostdin','-ss',String(start),'-t',String(end-start),'-i',input,'-f','lavfi','-i','anullsrc=channel_layout=stereo:sample_rate=48000','-map','0:v:0','-map',audio?'0:a:0':'1:a:0','-vf',`setpts=PTS/${speed},scale=${width}:${height}:force_original_aspect_ratio=decrease,pad=${width}:${height}:(ow-iw)/2:(oh-ih)/2,setsar=1,format=yuv420p`,'-af',tempo.join(','),'-r','30','-t',String(length),'-c:v','libx264','-preset','fast','-crf','20','-c:a','aac','-ar','48000','-movflags','+faststart',output])
+      // Anchor PTS at 0 and pad audio to video EOF so trailing frames are never truncated by metadata duration or A/V drift.
+      const inputArgs=[...(start>0?['-ss',String(start)]:[]),'-i',input,...(!isUntrimmedEnd?['-t',String(effectiveEnd-start)]:[])]
+      const videoFilter=`[0:v:0]setpts=(PTS-STARTPTS)/${speed},scale=${width}:${height}:force_original_aspect_ratio=decrease,pad=${width}:${height}:(ow-iw)/2:(oh-ih)/2,setsar=1,format=yuv420p[v]`
+      const padDuration=(expectedLength+0.5).toFixed(3)
+      const filterComplex=audio?`${videoFilter};[0:a:0]asetpts=PTS-STARTPTS,${tempo.join(',')},apad=whole_dur=${padDuration}[a]`:videoFilter
+      const extraInputs=audio?[]:['-f','lavfi','-i','anullsrc=channel_layout=stereo:sample_rate=48000']
+      const mapArgs=audio?['-map','[v]','-map','[a]']:['-map','[v]','-map','1:a:0']
+      await run(ffmpeg,['-y','-nostdin',...inputArgs,...extraInputs,'-filter_complex',filterComplex,...mapArgs,'-r','30','-shortest','-c:v','libx264','-preset','fast','-crf','20','-c:a','aac','-ar','48000','-movflags','+faststart',output],seconds=>{
+        const fraction=Math.max(0,Math.min(0.96,seconds/Math.max(0.1,expectedLength)))
+        report(2+((index+fraction)/clips.length)*86,clipLabel)
+      })
+      report(2+((index+1)/clips.length)*86,clipLabel)
+      const clippedProbe=await probeMedia(ffmpeg,output)
+      const clippedDuration=clippedProbe.duration||expectedLength
+      duration+=clippedDuration
       paths.push(output)
       timeline.push({
         segment_id: asset ? null : segment?.id ?? null,
-        duration_seconds: length,
+        duration_seconds: clippedDuration,
         label: asset?.name || '',
       })
+      subtitleClips.push({ segmentId: clip.segmentId, start: 0, end: clippedDuration, speed: 1 })
     }
+    report(90,'正在拼接成片')
     const outputName=randomUUID()+'.mp4',output=path.join(directory,'media',outputName),list=path.join(temporary,'clips.txt')
     await fs.writeFile(list,paths.map(filename=>`file '${filename.replace(/'/g,"'\\''")}'`).join('\n'))
     await run(ffmpeg,['-y','-nostdin','-f','concat','-safe','0','-i',list,'-c','copy','-movflags','+faststart',output])
+    const finalProbe=await probeMedia(ffmpeg,output)
     const stat=await fs.stat(output);store.put('media',{url:'/media/'+outputName,name:outputName,mime_type:'video/mp4',size:stat.size})
-    const subtitle=await writeSubtitles({episode,film,store,directory})
-    return {output_url:'/media/'+outputName,duration_seconds:Math.round(duration*100)/100,width,height,timeline,...subtitle}
+    report(96,'正在生成字幕')
+    const subtitle=await writeSubtitles({episode,film:{clips:subtitleClips},store,directory})
+    return {output_url:'/media/'+outputName,duration_seconds:Math.round((finalProbe.duration||duration)*100)/100,width,height,timeline,...subtitle}
   }finally{await fs.rm(temporary,{recursive:true,force:true})}
 }
-async function exportStoryboardPreview({episode,settings,images,subtitles,store,directory,ffmpeg}) {
+async function exportStoryboardPreview({episode,settings,images,subtitles,store,directory,ffmpeg,onProgress}) {
   if (!ffmpeg) throw new Error('本地视频引擎未安装')
   const [width,height] = episode.project.aspect_ratio === '9:16' ? [480,854] : episode.project.aspect_ratio === '1:1' ? [480,480] : [854,480]
   const fps = 24
@@ -78,6 +138,7 @@ async function exportStoryboardPreview({episode,settings,images,subtitles,store,
   const paths = []
   try {
     for (const [index,clip] of clips.entries()) {
+      onProgress?.({ progress: Math.max(2, Math.round((index / Math.max(1, clips.length)) * 88)), message: `正在生成预演 ${index + 1}/${clips.length}` })
       const frames = Math.round(clip.end * fps)
       const picture = (input,length,color) => input
         ? ['-protocol_whitelist','file','-f','image2','-loop','1','-framerate',String(fps),'-t',String(length / fps),'-i',input]
@@ -128,13 +189,18 @@ async function extractAudio({url,store,directory,ffmpeg}){
   await run(ffmpeg,['-y','-nostdin','-i',path.join(directory,'media',path.basename(media.url)),'-t','5','-vn','-c:a','libmp3lame','-b:a','128k',output])
   const stat=await fs.stat(output);return store.put('media',{url:'/media/'+name,name,mime_type:'audio/mpeg',size:stat.size})
 }
-async function referenceVideo({filename,start,duration,directory,ffmpeg}) {
+async function referenceVideo({filename,start=0,duration,directory,ffmpeg,cloud=false}) {
   if (!ffmpeg) throw new Error('本地视频引擎未安装')
   const output = path.join(directory, 'h3-reference-' + randomUUID() + '.mp4')
   try {
-    await run(ffmpeg, ['-y','-nostdin','-ss',String(start),'-i',filename,'-t',String(duration),'-an',
-      '-vf','fps=24,scale=416:416:force_original_aspect_ratio=decrease:force_divisible_by=2',
-      '-c:v','libx264','-preset','fast','-pix_fmt','yuv420p',output])
+    const scale = cloud
+      ? "scale='ceil(iw*clip(min(iw,ih),256,720)/min(iw,ih)/2)*2':'ceil(ih*clip(min(iw,ih),256,720)/min(iw,ih)/2)*2'"
+      : 'scale=416:416:force_original_aspect_ratio=decrease:force_divisible_by=2'
+    await run(ffmpeg, ['-y','-nostdin','-ss',String(start),'-i',filename,
+      ...(duration == null ? [] : ['-t',String(duration)]), '-map','0:v:0',
+      ...(cloud ? ['-map','0:a:0?','-c:a','aac'] : ['-an']),
+      '-vf',`fps=24,${scale},setsar=1`,
+      '-c:v','libx264','-preset','fast','-pix_fmt','yuv420p','-movflags','+faststart',output])
     return await fs.readFile(output)
   } finally {
     await fs.rm(output, { force: true })
@@ -148,4 +214,49 @@ async function videoThumbnail({ filename, output, ffmpeg }) {
 async function videoTailFrame({filename,output,ffmpeg}) {
   await run(ffmpeg,['-y','-nostdin','-sseof','-0.2','-i',filename,'-map','0:v:0','-an','-update','1','-q:v','2',output])
 }
-module.exports={exportFilm,exportStoryboardPreview,writeSubtitles,extractAudio,referenceVideo,videoThumbnail,videoTailFrame,cancelAll:()=>{for(const child of children)child.kill()}}
+async function editVideoClip({ filename, mode, startSeconds, endSeconds, totalDuration, directory, ffmpeg }) {
+  if (!ffmpeg) throw new Error('本地视频引擎未安装')
+  const probe = await probeMedia(ffmpeg, filename)
+  const start = Math.max(0, Number(startSeconds) || 0)
+  const total = Math.max(start + 0.01, probe.duration || Number(totalDuration) || Number(endSeconds) || 1)
+  const end = Math.min(total, Math.max(start + 0.01, Number(endSeconds) || total))
+  const slices = mode === 'KEEP_RANGE'
+    ? [{ start, duration: Math.max(0.05, end - start), toEnd: end >= total - 0.02 }]
+    : [
+        ...(start > 0.02 ? [{ start: 0, duration: start, toEnd: false }] : []),
+        ...(total - end > 0.02 ? [{ start: end, duration: total - end, toEnd: true }] : []),
+      ]
+  if (!slices.length) throw new Error('剪辑后没有可保留的片段')
+  const temporary = await fs.mkdtemp(path.join(directory, 'edit-'))
+  try {
+    const audio = probe.hasAudio
+    const parts = []
+    for (const [index, slice] of slices.entries()) {
+      const partPath = path.join(temporary, `${index}.mp4`)
+      const sliceDur = slice.toEnd ? Math.max(0.1, total - slice.start) : slice.duration
+      const filterComplex = audio
+        ? `[0:v:0]setpts=PTS-STARTPTS[v];[0:a:0]asetpts=PTS-STARTPTS,apad=whole_dur=${(sliceDur + 0.5).toFixed(3)}[a]`
+        : '[0:v:0]setpts=PTS-STARTPTS[v]'
+      await run(ffmpeg, [
+        '-y', '-nostdin', ...(slice.start > 0 ? ['-ss', String(slice.start)] : []), '-i', filename,
+        ...(slice.toEnd ? [] : ['-t', String(slice.duration)]),
+        ...(audio ? ['-filter_complex', filterComplex, '-map', '[v]', '-map', '[a]', '-shortest', '-c:a', 'aac', '-ar', '48000'] : ['-vf', 'setpts=PTS-STARTPTS', '-an']),
+        '-c:v', 'libx264', '-preset', 'fast', '-crf', '18', '-pix_fmt', 'yuv420p', '-movflags', '+faststart',
+        partPath,
+      ])
+      parts.push(partPath)
+    }
+    let output = parts[0]
+    if (parts.length > 1) {
+      const list = path.join(temporary, 'clips.txt')
+      output = path.join(temporary, 'edited.mp4')
+      await fs.writeFile(list, parts.map((_, index) => `file '${index}.mp4'`).join('\n'))
+      await run(ffmpeg, ['-y', '-nostdin', '-f', 'concat', '-safe', '0', '-i', list, '-c', 'copy', '-movflags', '+faststart', output])
+    }
+    const editedProbe = await probeMedia(ffmpeg, output)
+    return { bytes: await fs.readFile(output), durationSeconds: editedProbe.duration || 0 }
+  } finally {
+    await fs.rm(temporary, { recursive: true, force: true })
+  }
+}
+module.exports={exportFilm,exportStoryboardPreview,writeSubtitles,extractAudio,referenceVideo,editVideoClip,probeMedia,videoThumbnail,videoTailFrame,cancelAll:()=>{for(const child of children)child.kill()}}

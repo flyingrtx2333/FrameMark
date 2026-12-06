@@ -1,6 +1,6 @@
 <script setup>
 import StoryCloseIcon from '@/components/StoryCloseIcon.vue'
-import { computed, ref, watch } from 'vue'
+import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 
 import StorySelect from '@/components/StorySelect.vue'
 
@@ -22,32 +22,38 @@ const props = defineProps({
   modelName: { type: String, default: '' },
   models: { type: Array, default: () => [] },
   styleName: { type: String, default: '' },
+  styleImage: { type: String, default: '' },
   stylePickerOpen: Boolean,
-  storeCharactersInArk: { type: Boolean, default: true },
-  showArkStorageOption: { type: Boolean, default: false },
   aspectRatio: { type: String, default: '9:16' },
   durationOptions: { type: Array, default: () => [30, 60, 90] },
   attachments: { type: Array, default: () => [] },
   resources: { type: Array, default: () => [] },
+  scriptAttachment: { type: Object, default: null },
+  allowScriptImport: { type: Boolean, default: false },
+  allowModeActions: { type: Boolean, default: false },
   maxAttachments: { type: Number, default: 4 },
 })
 const emit = defineEmits([
   'update:modelValue',
   'update:modelName',
   'pick-style',
-  'update:storeCharactersInArk',
   'update:aspectRatio',
   'update:targetDuration',
   'update:segmentDuration',
   'files:add',
   'file:remove',
+  'script:add',
+  'script:remove',
   'resource:add',
   'resource:remove',
+  'mode:select',
   'submit',
 ])
 const input = ref(null)
 const fileInput = ref(null)
 const videoInput = ref(null)
+const scriptInput = ref(null)
+const resourceMenuWrap = ref(null)
 const dragging = ref(false)
 const customDuration = ref(false)
 const showResourceMenu = ref(false)
@@ -122,6 +128,18 @@ function onDrop(event) {
   selectFiles(event.dataTransfer?.files)
 }
 
+const canSubmit = computed(() => !props.busy && (props.modelValue.trim().length >= 2 || Number(props.scriptAttachment?.chars || 0) >= 2))
+
+function submitIfReady() {
+  if (canSubmit.value) emit('submit')
+}
+
+function onScriptFileChange(event) {
+  const incoming = Array.from(event.target.files || [])
+  if (incoming.length) emit('script:add', incoming)
+  event.target.value = ''
+}
+
 function selectResource(type) {
   showResourceMenu.value = false
   if (type === 'image') {
@@ -132,8 +150,35 @@ function selectResource(type) {
     videoInput.value?.click()
     return
   }
+  if (type === 'script') {
+    scriptInput.value?.click()
+    return
+  }
+  if (type === 'comic' || type === 'quick') {
+    emit('mode:select', type)
+    return
+  }
   emit('resource:add', type)
 }
+
+function onDocumentPointerDown(event) {
+  if (!showResourceMenu.value) return
+  if (!resourceMenuWrap.value?.contains(event.target)) showResourceMenu.value = false
+}
+
+function onDocumentKeyDown(event) {
+  if (event.key === 'Escape' && showResourceMenu.value) showResourceMenu.value = false
+}
+
+onMounted(() => {
+  document.addEventListener('pointerdown', onDocumentPointerDown)
+  document.addEventListener('keydown', onDocumentKeyDown)
+})
+
+onBeforeUnmount(() => {
+  document.removeEventListener('pointerdown', onDocumentPointerDown)
+  document.removeEventListener('keydown', onDocumentKeyDown)
+})
 
 function focus() {
   input.value?.focus()
@@ -166,12 +211,19 @@ defineExpose({ focus, scrollIntoView })
           maxlength="20000"
           :placeholder="placeholder"
           @input="emit('update:modelValue', $event.target.value)"
+          @keydown.meta.enter.prevent="submitIfReady"
+          @keydown.ctrl.enter.prevent="submitIfReady"
         ></textarea>
         <span class="creative-start-count">{{ modelValue.length }} / 20000</span>
       </div>
       <slot name="generation-preview"></slot>
     </div>
-    <div v-if="showControls && attachments.length" class="creative-attachments" aria-label="已添加参考素材">
+    <div v-if="showControls && (attachments.length || scriptAttachment)" class="creative-attachments" aria-label="已添加参考素材">
+      <article v-if="scriptAttachment" class="creative-script-attachment">
+        <span aria-hidden="true">剧</span>
+        <div><strong>{{ scriptAttachment.name }}</strong><small>剧本 · {{ scriptAttachment.chars }} 字</small></div>
+        <button type="button" :aria-label="`移除 ${scriptAttachment.name}`" @click="emit('script:remove')"><StoryCloseIcon /></button>
+      </article>
       <article v-for="(attachment, index) in attachments" :key="attachment.id || `${attachment.name}-${index}`">
         <video v-if="attachment.mediaType === 'video' && attachment.previewUrl" :src="attachment.previewUrl" muted playsinline preload="metadata"></video>
         <img v-else-if="attachment.previewUrl" :src="attachment.previewUrl" :alt="attachment.name" />
@@ -201,31 +253,35 @@ defineExpose({ focus, scrollIntoView })
         <div class="creative-control-row">
           <input ref="fileInput" class="creative-file-input" type="file" accept="image/jpeg,image/png,image/webp" multiple @change="onFileChange" />
           <input ref="videoInput" class="creative-file-input" type="file" accept="video/mp4" multiple @change="onFileChange" />
-          <div class="creative-resource-menu-wrap">
-            <button class="creative-resource-trigger" type="button" :class="{ active: showResourceMenu }" :disabled="busy" title="添加创作素材" aria-label="添加创作素材" :aria-expanded="showResourceMenu" @click="showResourceMenu = !showResourceMenu">
+          <input ref="scriptInput" class="creative-file-input" type="file" accept=".txt,.md,text/plain,text/markdown" @change="onScriptFileChange" />
+          <div ref="resourceMenuWrap" class="creative-resource-menu-wrap">
+            <button class="creative-resource-trigger" type="button" :class="{ active: showResourceMenu }" :disabled="busy" title="添加创作素材与模式" aria-label="添加创作素材与模式" :aria-expanded="showResourceMenu" @click="showResourceMenu = !showResourceMenu">
               <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14" /></svg>
             </button>
-            <div v-if="showResourceMenu" class="creative-resource-menu">
-              <button type="button" :disabled="attachments.length >= maxAttachments" @click="selectResource('image')"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 5h16v14H4zM7 15l3-3 2 2 2-2 3 3M8 9h.01" /></svg><span>参考图</span></button>
-              <button type="button" :disabled="attachments.length >= maxAttachments" @click="selectResource('video')"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 6h12v12H4zM16 10l4-2v8l-4-2z" /></svg><span>参考视频</span></button>
-              <button type="button" @click="selectResource('project')"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h6l2 2h8v10H4z" /></svg><span>沿用项目</span></button>
-              <button type="button" @click="selectResource('character')"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="8" r="3" /><path d="M6 20c.4-4 2.4-6 6-6s5.6 2 6 6" /></svg><span>添加角色</span></button>
-              <button type="button" @click="selectResource('scene')"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 18l5-6 3 3 3-4 5 7M4 5h16v14H4z" /></svg><span>添加场景</span></button>
+            <div v-if="showResourceMenu" class="creative-resource-menu" role="menu">
+              <button type="button" role="menuitem" :disabled="attachments.length >= maxAttachments" @click="selectResource('image')"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 5h16v14H4zM7 15l3-3 2 2 2-2 3 3M8 9h.01" /></svg><span>添加图片</span></button>
+              <button type="button" role="menuitem" :disabled="attachments.length >= maxAttachments" @click="selectResource('video')"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 6h12v12H4zM16 10l4-2v8l-4-2z" /></svg><span>添加视频</span></button>
+              <button v-if="allowScriptImport" type="button" role="menuitem" @click="selectResource('script')"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M7 3h7l5 5v13H7zM14 3v5h5M10 13h6M10 17h4" /></svg><span>导入剧本</span></button>
+              <i class="creative-resource-divider" role="separator"></i>
+              <button type="button" role="menuitem" @click="selectResource('project')"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h6l2 2h8v10H4z" /></svg><span>沿用项目</span></button>
+              <button type="button" role="menuitem" @click="selectResource('character')"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="8" r="3" /><path d="M6 20c.4-4 2.4-6 6-6s5.6 2 6 6" /></svg><span>添加角色</span></button>
+              <button type="button" role="menuitem" @click="selectResource('scene')"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 18l5-6 3 3 3-4 5 7M4 5h16v14H4z" /></svg><span>添加场景</span></button>
+              <template v-if="allowModeActions">
+                <i class="creative-resource-divider" role="separator"></i>
+                <button type="button" role="menuitem" @click="selectResource('comic')"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="4" y="4" width="7" height="7" rx="1" /><rect x="13" y="4" width="7" height="10" rx="1" /><rect x="4" y="13" width="7" height="7" rx="1" /><rect x="13" y="16" width="7" height="4" rx="1" /></svg><span>漫画转漫剧</span></button>
+                <button type="button" role="menuitem" @click="selectResource('quick')"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m13 3-8 11h6l-1 7 9-12h-6z" /></svg><span>快速生成</span></button>
+              </template>
             </div>
           </div>
           <label class="creative-control-select model-control">
             <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m12 3 7 4v10l-7 4-7-4V7l7-4Zm0 0v8m7-4-7 4-7-4m7 4v10" /></svg>
             <StorySelect :model-value="modelName" aria-label="选择编剧模型" :options="modelOptions" @update:model-value="emit('update:modelName', $event)" />
           </label>
-          <button v-if="styleName" class="creative-control-select style-control creative-style-picker-trigger" type="button" aria-label="选择画面风格" aria-haspopup="dialog" :aria-expanded="stylePickerOpen" :disabled="busy" @click="emit('pick-style')">
-            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 19c3.5 0 5-1.5 5-5 0-2 1.2-3.8 3-5.5L18.5 3 21 5.5 15.5 11c-1.7 1.8-3.5 3-5.5 3M5 19c-1.7 0-3-1.3-3-3s1.3-3 3-3 3 1.3 3 3-1.3 3-3 3Z" /></svg>
-            <span>{{ styleName }}</span><i aria-hidden="true"></i>
+          <button v-if="styleName" class="creative-style-card-trigger" :class="{ 'has-image': Boolean(styleImage) }" type="button" :title="`画面风格：${styleName}`" :aria-label="`选择画面风格（当前：${styleName}）`" aria-haspopup="dialog" :aria-expanded="stylePickerOpen" :disabled="busy" @click="emit('pick-style')">
+            <img v-if="styleImage" :src="styleImage" alt="" />
+            <svg v-else viewBox="0 0 24 24" aria-hidden="true"><path d="M5 19c3.5 0 5-1.5 5-5 0-2 1.2-3.8 3-5.5L18.5 3 21 5.5 15.5 11c-1.7 1.8-3.5 3-5.5 3M5 19c-1.7 0-3-1.3-3-3s1.3-3 3-3 3 1.3 3 3-1.3 3-3 3Z" /></svg>
+            <span>{{ styleName }}</span>
           </button>
-          <label v-if="showArkStorageOption" class="creative-ark-storage-toggle" :class="{ active: storeCharactersInArk }" title="创建角色后自动入库方舟私域素材">
-            <input :checked="storeCharactersInArk" type="checkbox" :disabled="busy" @change="emit('update:storeCharactersInArk', $event.target.checked)" />
-            <span aria-hidden="true"><svg viewBox="0 0 24 24"><path d="m6.5 12.5 3.3 3.3 7.7-8" /></svg></span>
-            <strong>素材入库方舟</strong>
-          </label>
           <label v-if="showVideoControls" class="creative-control-select duration-control">
             <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="8" /><path d="M12 7v5l3 2" /></svg>
             <StorySelect :model-value="isCustomDuration ? '__custom__' : targetDuration" aria-label="选择项目时长" :options="durationSelectOptions" @update:model-value="onDurationChange" />
@@ -247,7 +303,7 @@ defineExpose({ focus, scrollIntoView })
         <slot name="footer-tools"></slot>
       </template>
       <div v-else class="creative-start-spec"><strong>{{ targetDuration }} 秒</strong><span>预计 {{ segmentCount }} 个分镜</span><i>{{ durationDetected ? '已识别时长' : '每段自动 4–15 秒' }}</i></div>
-      <button class="primary" type="submit" :disabled="busy || modelValue.trim().length < 2">
+      <button class="primary" type="submit" :disabled="!canSubmit">
         <slot name="submit-icon"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m12 3 1.35 4.15L17.5 8.5l-4.15 1.35L12 14l-1.35-4.15L6.5 8.5l4.15-1.35L12 3Zm6 10 .8 2.2L21 16l-2.2.8L18 19l-.8-2.2L15 16l2.2-.8L18 13Z" /></svg></slot>
         <span>{{ busy ? `创作中 ${Math.round(progressValue)}%` : submitLabel }}</span>
       </button>

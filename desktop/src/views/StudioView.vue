@@ -2,8 +2,9 @@
 import StoryVideoPlayer from '@/components/StoryVideoPlayer.vue'
 import StoryPromptEditor from '@/components/StoryPromptEditor.vue'
 import { recognizePromptMentions } from '@/utils/promptMentions.js'
-import { formatShotImageMention, hasShotImageMention, normalizeShotImageMention, removeShotImageMention,
+import { formatShotFrameMentions, formatShotImageMention, hasShotImageMention, normalizeShotImageMention, removeShotImageMention,
   shotImageMention, shotImageMentionNameFor } from '../../desktop/shot-image-mention.mjs'
+import { characterReferenceUrl } from '../../desktop/character-reference.mjs'
 import StoryTaskStatus from '@/components/StoryTaskStatus.vue'
 import StoryCloseIcon from '@/components/StoryCloseIcon.vue'
 import StoryLoading from '@/components/StoryLoading.vue'
@@ -19,7 +20,7 @@ import WorkbenchFilmEditor from '@/components/WorkbenchFilmEditor.vue'
 import StoryboardPreview from '@/components/StoryboardPreview.vue'
 import StylePickerDialog from '@/components/StylePickerDialog.vue'
 import FrameLibraryGrid from '@/components/FrameLibraryGrid.vue'
-import { creativeAgentContext, openCreativeAgent } from '@/composables/creativeAgent.js'
+import { creativeAgentContext, draggedFilmstripPreview, filmstripReferenceMime as filmstripMime, openCreativeAgent } from '@/composables/creativeAgent.js'
 import { useWorkbench } from '@/composables/useWorkbench.js'
 import { aiSettingsRevision, openAiSettings } from '@/composables/aiSettings.js'
 import { usesArkCharacterAssets, characterImageReferenceCount } from '@/utils/videoCharacterReferences.js'
@@ -47,11 +48,9 @@ const error = ref('')
 const notice = ref('')
 const failedShotPosters = ref(new Set())
 const filmstripCanvases = new Map()
-const filmstripMime = 'application/x-framemark-filmstrip-frame'
 const filmstripShotMime = 'application/x-framemark-filmstrip-shot'
 const shotImageMime = 'application/x-framemark-shot-image'
 const filmstripDrag = shallowRef(null)
-const draggingFilmstripFrame = computed(() => Boolean(filmstripDrag.value?.reference))
 const filmstripDropIndex = ref(-1)
 const savingFilmstripOrder = ref(false)
 const draggingShotImage = ref(false)
@@ -89,7 +88,6 @@ const activeStep = ref(requestedStep || 'script')
 const scriptMode = ref('IMPORT')
 const scriptDraft = ref('')
 const storyBrief = ref('')
-const creativeRevisionDrafts = ref({ script:'', assets:'' })
 const targetDuration = ref(60)
 const segmentDuration = ref(8)
 const requestedSegmentCount = ref(null)
@@ -130,6 +128,7 @@ const continuityFramePicker = ref(null)
 const continuityFrameVideo = ref(null)
 let continuityFrameSearchTimer = 0
 const videoReferencePicker = ref(null)
+const videoReferenceDialog = ref(null)
 const videoReferencePlayer = ref(null)
 const videoReferenceFileInput = ref(null)
 let videoReferenceSearchTimer = 0
@@ -140,6 +139,11 @@ const videoHistory = ref(null)
 const videoHistoryLoading = ref(false)
 const videoHistoryPlayer = ref(null)
 const videoEdit = ref(null)
+const videoUpscaling = ref(false)
+const videoEditTrack = ref(null)
+const videoEditDragging = ref('')
+const videoEditActiveHandle = ref('end')
+let videoEditDragCleanup = null
 const selectingVideoId = ref('')
 const pollingVideoIds = ref([])
 const persistingCompshareVideoIds = ref([])
@@ -149,7 +153,6 @@ const addingSegmentAfterId = ref('')
 const segmentRemoval = ref(null)
 const segmentMerge = ref(null)
 const exportConfirmation = ref(null)
-const exportConfirmed = ref(false)
 const productionPreview = ref(null)
 const productionPreviewRequestId = ref(0)
 const coverDesigner = ref(null)
@@ -339,10 +342,23 @@ const shotImageUsage = computed(() => {
 })
 const shotImageBusy = computed(() => wb.busy || jobRunning.value || Boolean(generatingFrameSegmentId.value))
 const shotFrameReferenced = computed(() => ['reference','first','last'].includes(shotImageUsage.value.frame))
+const showingShotFrameChoices = computed(() => {
+  const settings = segmentSettings.value[currentShot.value?.id]
+  return supportsFrameInputs(settings) && settings?.continuityMode === 'STRICT_FIRST_FRAME' && Boolean(settings.firstFrameUrl)
+})
+const promptExtraImageCards = computed(() => showingShotFrameChoices.value
+  ? currentShot.value?.shot_images || [] : extraShotImageReferences(currentShot.value))
+const shotSceneReferenced = computed(() => Boolean(currentShot.value?.scene?.reference_url)
+  && ['reference', 'shared', 'first', 'last'].includes(shotImageUsage.value.scene))
+const shotCharacterReferences = computed(() => currentShot.value ? promptReferenceCharacters(currentShot.value) : [])
 const selectedShotImageUsage = computed(() => {
   const image = selectedShotImage.value
   if (!image) return ''
   if (image.number === 1) return shotImageUsage.value.frame || 'preview'
+  if (showingShotFrameChoices.value) {
+    return frameRoleActive(currentShot.value, shotImageKey(image), 'first_frame') ? 'first'
+      : frameRoleActive(currentShot.value, shotImageKey(image), 'last_frame') ? 'last' : 'preview'
+  }
   return extraShotImageReferences(currentShot.value).some(item => item.media_id === image.media_id) ? 'reference' : 'preview'
 })
 function createWorkbenchShotImage() {
@@ -416,11 +432,6 @@ function storyboardPromptText(segment) {
 const storyboardTextItems = computed(() => segments.value.map(storyboardPromptText).filter(Boolean))
 const exportableStoryboardText = computed(() => storyboardTextItems.value.join('\r\n\r\n'))
 const projectCast = computed(() => episode.value?.cast || [])
-const missingCharacterImages = computed(() => projectCast.value.filter(cast=>cast.role_type!=='EXTRA').flatMap(cast=>(
-  cast.looks?.length
-    ? cast.looks.filter(look=>!look.face_url).map(look=>({...cast,lookId:look.id,lookName:look.name}))
-    : cast.face_url ? [] : [cast]
-)))
 const currentStyle = computed(() => (episode.value?.styles || []).find((item) => item.id === project.value.active_style_version_id) || null)
 const styleVersions = computed(() => lockedStyleVersions(styleLibrary.value))
 const availableScenes = computed(() => sceneLibrary.value.flatMap((scene) =>
@@ -743,7 +754,6 @@ async function load({ showLoading = false } = {}) {
       payload.project.episodes = detail.episodes || []
     }
     if (episode.value?.id !== payload.id) {
-      creativeRevisionDrafts.value = { script:payload.script_revision_request || '', assets:payload.cast_revision_request || '' }
       shotImageTab.value = 'frame'
     }
     episode.value = payload
@@ -880,14 +890,9 @@ async function load({ showLoading = false } = {}) {
         draftVideoSettings,
         'video_reference_asset_id',
       )
-      const hasCharacterReferenceOverride = Object.prototype.hasOwnProperty.call(
-        draftVideoSettings,
-        'use_character_references',
-      )
       const videoReference = hasVideoReferenceOverride
         ? segment.draft_video_reference
         : videoMotionReference(segment.video)
-      const defaultCharacterReferences = hasNamedCharacters(segment)
       const defaultSceneReference = Boolean(segment.scene?.reference_url)
       const defaultCustomReference = Boolean(customReference || savedSettings.customReferenceAssetId)
       const hasCustomReferenceOverride = Object.hasOwn(draftVideoSettings, 'custom_reference_asset_id')
@@ -908,9 +913,10 @@ async function load({ showLoading = false } = {}) {
         previousFrameTimeSeconds: latestPreviousFrame?.timeSeconds ?? null,
         previousFrameSourceVideoId: latestPreviousFrame?.sourceVideoId || '',
         previousFrameSourceSegmentIndex: Number(latestPreviousFrame?.sourceSegmentIndex || 0),
-        useCharacterReferences: hasCharacterReferenceOverride
-          ? Boolean(draftVideoSettings.use_character_references)
-          : (savedSettings.useCharacterReferences ?? defaultCharacterReferences),
+        // Roles can be attached after the shot editor opens, including when saving the prompt.
+        useCharacterReferences: draftVideoSettings.use_character_references ?? draftVideoSettings.useCharacterReferences
+          ?? segment.video_settings?.use_character_references ?? segment.video_settings?.useCharacterReferences
+          ?? savedSettings.useCharacterReferences ?? true,
         useSceneReference: savedSettings.useSceneReference ?? draftVideoSettings.use_scene_reference ?? defaultSceneReference,
         useCustomReference: hasCustomReferenceOverride
           ? Boolean(draftVideoSettings.custom_reference_asset_id)
@@ -1149,27 +1155,6 @@ async function generateScript() {
   }))
 }
 
-function confirmCreativeRevision(step) {
-  const adjustment = creativeRevisionDrafts.value[step].trim()
-  if (!adjustment || jobRunning.value) return
-  const id = episode.value.id
-  const isScript = step === 'script'
-  wb.ask(
-    isScript ? '按要求调整剧本' : '按要求更新角色设定',
-    isScript ? '将重写本集剧本与分镜，旧版会存入历史。' : '更新角色和造型。缺失的三视图可在角色卡生成。',
-    async () => {
-      await run(() => isScript ? storyApi.generateScript(id, {
-        brief: originalIdea.value || episode.value.script, adjustment,
-        targetDurationSeconds: Number(targetDuration.value), segmentDurationSeconds: Number(segmentDuration.value),
-      }) : storyApi.reviewScriptCast(id, {adjustment}))
-      if (episode.value?.id !== id || activeJob.value?.status !== 'DONE') return
-      await router.replace({query:{...route.query,step,view:undefined}})
-      const pending = activeJob.value.result_json?.pending_look_count || 0
-      notice.value = isScript ? '剧本和分镜已更新' : pending ? `角色设定已更新，${pending} 套造型待生成` : '角色设定已更新'
-    },
-  )
-}
-
 function confirmCharacterImages(casts) {
   if (!casts.length || jobRunning.value || wb.busy) return
   const id = episode.value.id
@@ -1234,10 +1219,6 @@ function closeCastPicker() {
   if (bindingCastId.value) return
   castPicker.value = null
   castSearch.value = ''
-}
-
-function castVersionImage(version) {
-  return version.full_body_url || version.half_body_url || version.face_url || version.contact_sheet_url || ''
 }
 
 function castHasTrustedAsset(cast) {
@@ -1331,21 +1312,13 @@ async function bindProjectStyle(versionId) {
 async function bindSegmentScene(segment, selectedVersionId = sceneSelections.value[segment.id] || '', mediaId) {
   const previousVersionId = segment.scene_version_id || ''
   const nextVersionId = selectedVersionId || ''
-  if (!mediaId && nextVersionId === previousVersionId) {
-    const settings = segmentSettings.value[segment.id]
-    if (settings && segment.scene?.reference_url) {
-      settings.useSceneReference = true
-      settings.continuityMode = 'REFERENCE'
-      if (!supportsFrameInputs(settings)) settings.useCurrentFrame = false
-    }
-    return true
-  }
+  if (!mediaId && nextVersionId === previousVersionId && segmentSettings.value[segment.id]?.useSceneReference) return true
   error.value = ''
   notice.value = ''
   bindingSceneId.value = segment.id
   const previousScene = segment.scene
   const selectedScene = availableScenes.value.find((scene) => scene.id === nextVersionId) || null
-  if (!mediaId) {
+  if (!mediaId && nextVersionId !== previousVersionId) {
     segment.scene_version_id = nextVersionId || null
     segment.scene = selectedScene
       ? { ...selectedScene, name: selectedScene.sceneName, description: selectedScene.sceneDescription }
@@ -1423,7 +1396,7 @@ function promptMentionReferences(segment, boundOnly = false) {
       url: image.url, kind: '图', bound: Boolean(picture), explicitOnly: true, shotImageNumber: image.number }
   })
   const bound = [
-    ...characters.map(item => ({ id: item.id, name: item.extracted_name, url: projectCharacterImage(item), kind: '角', bound: true })),
+    ...characters.map(item => ({ id: item.id, name: item.extracted_name, url: characterReferenceUrl(item), kind: '角', bound: true })),
     ...(segment.scene ? [{ id: segment.scene_version_id, name: segment.scene.name || segment.location, url: segment.scene.reference_url, kind: '景', bound: true }] : []),
     ...linkedProps.map(item => ({ id: item.id, name: item.name, url: item.url, kind: '物', bound: true })),
     ...imageMentions.filter(item => item.bound),
@@ -1434,7 +1407,7 @@ function promptMentionReferences(segment, boundOnly = false) {
     ...imageMentions.filter(item => !item.bound),
     ...(!segment.frame_url && hasShotImageMention(storyboardPromptText(segment))
       ? [{ id: segment.id, name: shotImageMentionNameFor(1), label: '参考分镜图', kind: '图', explicitOnly: true }] : []),
-    ...projectCast.value.map(item => ({ id: item.id, name: item.extracted_name, url: projectCharacterImage(item), kind: '角' })),
+    ...projectCast.value.map(item => ({ id: item.id, name: item.extracted_name, url: characterReferenceUrl(item), kind: '角' })),
     ...availableScenes.value.map(item => ({ id: item.id, name: item.sceneName, url: item.reference_url, kind: '景' })),
     ...wb.props.map(item => ({ id: item.id, name: item.name, url: item.url, kind: '物' })),
   ].filter((item, index, items) => item.name && items.findIndex(value => value.name === item.name) === index)
@@ -1453,11 +1426,17 @@ async function bindPromptMention(segment, reference) {
   try {
     if (reference.kind === '图') {
       await setShotImageReference(segment, true, reference.shotImageNumber || 1)
-    } else if (reference.kind === '角' && !segmentCharacterLink(segment, reference.id)) {
-      const result = await storyApi.addSegmentCharacter(segment.id, reference.id)
-      segment.characters = result.characters || []
-      segmentSettings.value[segment.id].useCharacterReferences = true
-      await onVideoReferenceChange(segment.id)
+    } else if (reference.kind === '角') {
+      const linked = segmentCharacterLink(segment, reference.id)
+      if (!linked) {
+        const result = await storyApi.addSegmentCharacter(segment.id, reference.id)
+        segment.characters = result.characters || []
+      }
+      const settings = segmentSettings.value[segment.id]
+      if (settings && (!linked || !settings.useCharacterReferences)) {
+        settings.useCharacterReferences = true
+        await onVideoReferenceChange(segment.id)
+      }
     } else if (reference.kind === '景' && segment.scene_version_id !== reference.id) {
       await bindSegmentScene(segment, reference.id)
     } else if (reference.kind === '物' && !wb.propRefs(segment).some(item => item.id === reference.id)) {
@@ -1476,10 +1455,6 @@ function closeSegmentCharacterPicker() {
   if (savingSegmentCharacterId.value) return
   segmentCharacterPicker.value = null
   segmentCharacterSearch.value = ''
-}
-
-function projectCharacterImage(character) {
-  return character.full_body_url || character.half_body_url || character.face_url || character.contact_sheet_url || ''
 }
 
 function segmentCharacterLink(segment, characterId) {
@@ -1799,14 +1774,23 @@ async function removePromptCustomReference(segment) {
 }
 
 async function removePromptSceneReference(segment) {
-  referenceActionMenuSegmentId.value = ''
   const settings = segmentSettings.value[segment.id]
-  clearPromptFrameRoleForKey(settings, 'scene')
-  await persistPromptFrameRoles(segment).catch((requestError) => {
-    error.value = requestError.message || '场景画面设置保存失败'
-  })
-  const applied = await bindSegmentScene(segment, '')
-  if (applied) sceneSelections.value[segment.id] = ''
+  if (!settings || bindingSceneId.value) return
+  referenceActionMenuSegmentId.value = ''
+  bindingSceneId.value = segment.id
+  error.value = ''
+  const next = { useSceneReference: false, ...promptFrameRoleSettings(settings) }
+  clearPromptFrameRoleForKey(next, 'scene')
+  try {
+    const updated = await storyApi.updateSegmentVideoSettings(segment.id, next)
+    segment.video_settings_json = updated.video_settings_json
+    Object.assign(settings, next)
+    notice.value = '已关闭场景参考'
+  } catch (requestError) {
+    error.value = requestError.message || '关闭场景参考失败'
+  } finally {
+    bindingSceneId.value = ''
+  }
 }
 
 function syncLegacyPreviousFrameFields(settings) {
@@ -1997,15 +1981,8 @@ function openPromptFramePreview(segment, source, frame = null) {
   }
 }
 
-function promptCharacterImage(segment, character) {
-  if (modelForSegment(segment.id)?.provider_key === 'local-h3' || usesCloudVideo(segmentSettings.value[segment.id])) {
-    return character.full_body_url || character.half_body_url || character.face_url || character.contact_sheet_url
-  }
-  return character.face_url
-}
-
 function openPromptCharacterPreview(segment, character) {
-  const url = promptCharacterImage(segment, character)
+  const url = characterReferenceUrl(character)
   if (!url) return
   imagePreview.value = {
     src: url,
@@ -2024,7 +2001,6 @@ function hasPromptReferenceMaterial(segment) {
     || generatingFrameSegmentId.value === segment.id
     || (settings?.useCustomReference && settings?.customReferenceUrl)
     || usesSceneImage(segment, settings)
-    || promptReferenceCharacters(segment).length
     || (settings?.useVideoReference && settings?.videoReferenceUrl),
   )
 }
@@ -2040,7 +2016,7 @@ function promptReferenceCharacters(segment, settings = segmentSettings.value[seg
   const canMixFrame = usesCloudVideo(settings) || modelForSegment(segment.id)?.provider_key === 'local-h3'
   if (!settings?.useCharacterReferences || settings.continuityMode === 'STRICT_FIRST_FRAME' || (settings.useCurrentFrame && !canMixFrame)) return []
   if (usesCompshareH3Direct(settings)) return directReferenceCharacters(segment)
-  if (usesCloudVideo(settings)) return (segment.characters || []).filter(item=>item.role_type!=='EXTRA' && promptCharacterImage(segment,item))
+  if (usesCloudVideo(settings)) return (segment.characters || []).filter(item=>item.role_type!=='EXTRA' && characterReferenceUrl(item))
   return segmentReferenceCharacters(segment)
 }
 
@@ -2054,7 +2030,7 @@ function promptImageReferenceDescriptors(segment, settings = segmentSettings.val
     const current = settings.useCurrentFrame ? [{key:'current',url:segment.frame_url}] : []
     const extras = extraShotImageReferences(segment, settings).map(image => ({key:shotImageKey(image),url:image.url}))
     const cast = promptReferenceCharacters(segment, settings)
-      .map(character => ({key:`character:${character.id}`,url:promptCharacterImage(segment, character)}))
+      .map(character => ({key:`character:${character.id}`,url:characterReferenceUrl(character)}))
     const scene = usesSceneImage(segment, settings) ? [{key:'scene',url:segment.scene.reference_url}] : []
     const custom = settings.useCustomReference && settings.customReferenceAssetId ? [{key:'custom',url:settings.customReferenceUrl}] : []
     const ordered = !localH3 ? [...cast,...scene,...custom,...current,...frames,...extras] : segment.comic_source_asset_id
@@ -2101,8 +2077,9 @@ function detachedFrameInputs(segment) {
   const settings = segmentSettings.value[segment.id]
   if (!supportsFrameInputs(settings) || settings.continuityMode !== 'STRICT_FIRST_FRAME') return []
   const visible = new Map(promptPreviousFrameReferences(segment).map((frame) => [`previous:${frame.id}`, frame.url]))
-  if (settings.useCurrentFrame) visible.set('current', segment.frame_url)
-  if (settings.useSceneReference) visible.set('scene', segment.scene?.reference_url)
+  if (settings.useCurrentFrame || showingShotFrameChoices.value) visible.set('current', segment.frame_url)
+  for (const image of promptExtraImageCards.value) visible.set(shotImageKey(image), image.url)
+  if (shotSceneReferenced.value) visible.set('scene', segment.scene?.reference_url)
   if (settings.useCustomReference) visible.set('custom', settings.customReferenceUrl)
   return [
     { key: settings.firstFrameKey, url: settings.firstFrameUrl, role: 'first_frame', label: '首帧画面' },
@@ -2123,11 +2100,11 @@ function promptImageReferenceToken(segment, key) {
 }
 
 function directReferenceCharacters(segment) {
-  return (segment.characters || []).filter((item) => item.role_type !== 'EXTRA' && item.face_url)
+  return (segment.characters || []).filter((item) => item.role_type !== 'EXTRA' && characterReferenceUrl(item))
 }
 
 function directMissingReferenceCharacters(segment) {
-  return (segment.characters || []).filter((item) => item.role_type !== 'EXTRA' && !item.face_url)
+  return (segment.characters || []).filter((item) => item.role_type !== 'EXTRA' && !characterReferenceUrl(item))
 }
 
 function directReferenceImageUrls(segment, settings) {
@@ -2140,7 +2117,7 @@ function directReferenceImageUrls(segment, settings) {
   if (settings.useCurrentFrame) urls.push(segment.frame_url || '')
   if (settings.useCustomReference) urls.push(settings.customReferenceUrl || '')
   if (settings.useSceneReference) urls.push(segment.scene?.reference_url || '')
-  if (settings.useCharacterReferences) urls.push(...directReferenceCharacters(segment).map((item) => item.face_url))
+  if (settings.useCharacterReferences) urls.push(...directReferenceCharacters(segment).map(characterReferenceUrl))
   urls.push(...wb.propRefs(segment).map(item => item.url).filter(Boolean))
   return [...new Set(urls.filter(Boolean))].slice(0, 9)
 }
@@ -2187,7 +2164,7 @@ function directReferenceAssets(segment, settings) {
   if (settings.useCharacterReferences) {
     directReferenceCharacters(segment).forEach((character) => add({
       purpose: 'character',
-      url: character.face_url,
+      url: characterReferenceUrl(character),
       label: character.extracted_name || '角色参考图',
       mediaType: 'image',
       mediaAssetId: character.id || null,
@@ -2375,6 +2352,36 @@ async function confirmSegmentRemoval() {
   }
 }
 
+const exportedMediaBaseName = computed(() => {
+  const projectTitle = String(project.value?.title || '').trim()
+  const episodeTitle = String(episode.value?.title || (episode.value?.episode_no ? `第${episode.value.episode_no}集` : '')).trim()
+  const parts = []
+  if (projectTitle) parts.push(projectTitle)
+  if (episodeTitle && episodeTitle !== projectTitle) parts.push(episodeTitle)
+  else if (episode.value?.episode_no) parts.push(`第${episode.value.episode_no}集`)
+  const clean = parts.join('-').replace(/[<>:"/\\|?*\u0000-\u001f]/g, '_').replace(/\s+/g, ' ').trim().slice(0, 120)
+  return clean || '导出视频'
+})
+
+function exportedDownloadUrl(url, extension = '.mp4') {
+  if (!url) return ''
+  const separator = url.includes('?') ? '&' : '?'
+  return `${url}${separator}filename=${encodeURIComponent(`${exportedMediaBaseName.value}${extension}`)}`
+}
+
+function downloadExportedVideo(outputUrl) {
+  if (!outputUrl) return
+  window.open(exportedDownloadUrl(outputUrl, '.mp4'), '_blank', 'noopener')
+}
+
+function handleFilmExportAction() {
+  if (previewExport.value?.output_url) {
+    downloadExportedVideo(previewExport.value.output_url)
+    return
+  }
+  openExportConfirmation()
+}
+
 function openExportConfirmation() {
   if (!completedVideoSegments.value.length) {
     error.value = '当前没有可导出的已生成视频'
@@ -2382,16 +2389,9 @@ function openExportConfirmation() {
   }
   let elapsedSeconds = 0
   const exportSegments = completedVideoSegments.value.map((segment) => {
-    const durationSeconds = Number(segment.video?.duration_seconds || 0)
-    const startSeconds = elapsedSeconds
-    elapsedSeconds += durationSeconds
-    return {
-      ...segment,
-      exportDurationSeconds: durationSeconds,
-      exportTimecode: `${formatExportTimecode(startSeconds)}–${formatExportTimecode(elapsedSeconds)}`,
-    }
+    elapsedSeconds += Number(segment.video?.duration_seconds || 0)
+    return segment
   })
-  exportConfirmed.value = false
   exportConfirmation.value = {
     segments: exportSegments,
     durationSeconds: elapsedSeconds,
@@ -2469,7 +2469,7 @@ async function pollExportJob(job) {
 }
 
 async function confirmVideoExport() {
-  if (!exportConfirmation.value || !exportConfirmed.value) return
+  if (!exportConfirmation.value) return
   exportConfirmation.value = null
   error.value = ''
   notice.value = ''
@@ -2955,7 +2955,7 @@ async function openVideoConfirmation(segment) {
     ? (cloud ? promptReferenceCharacters(segment) : directCompshare ? directReferenceCharacters(segment) : segmentReferenceCharacters(segment))
     : []
   const missingAssets = wantsCharacterReferences
-    ? (cloud ? namedCharacters.filter(item=>!promptCharacterImage(segment,item)) : directCompshare ? directMissingReferenceCharacters(segment) : segmentMissingReferenceCharacters(segment))
+    ? (cloud ? namedCharacters.filter(item=>!characterReferenceUrl(item)) : directCompshare ? directMissingReferenceCharacters(segment) : segmentMissingReferenceCharacters(segment))
     : []
   const trustedFrame = trustedFrameReady(segment)
   const usesSceneReference = !strictFirstFrame && usesSceneImage(segment, settings)
@@ -3071,13 +3071,6 @@ function videoCustomReference(video) {
   return (video?.reference_assets_json || []).find((item) => item?.purpose === 'custom_reference') || null
 }
 
-function videoUsesCharacterReferences(video) {
-  if (video?.billing_mode === 'LOCAL_H3' && typeof video.request_json?.useCharacterReferences === 'boolean') {
-    return video.request_json.useCharacterReferences
-  }
-  return (video?.reference_assets_json || []).some((item) => item?.asset_id && item?.purpose !== 'continuity_frame')
-}
-
 function videoUsesSceneReference(video) {
   return (video?.reference_assets_json || []).some((item) => item?.purpose === 'scene')
 }
@@ -3155,9 +3148,7 @@ function setFilmstripCanvas(segmentId, canvas) {
   else filmstripCanvases.delete(segmentId)
 }
 
-function drawFilmstripFrame(segment, media, time) {
-  const canvas = filmstripCanvases.get(segment.id)
-  if (!canvas || !media.videoWidth || !media.videoHeight) return
+function drawVideoFrame(canvas, media) {
   const scale = Math.min(1, 960 / Math.max(media.videoWidth, media.videoHeight))
   const width = Math.round(media.videoWidth * scale)
   const height = Math.round(media.videoHeight * scale)
@@ -3166,6 +3157,12 @@ function drawFilmstripFrame(segment, media, time) {
     canvas.height = height
   }
   canvas.getContext('2d').drawImage(media, 0, 0, width, height)
+}
+
+function drawFilmstripFrame(segment, media, time) {
+  const canvas = filmstripCanvases.get(segment.id)
+  if (!canvas || !media.videoWidth || !media.videoHeight) return
+  drawVideoFrame(canvas, media)
   canvas.dataset.time = String(time)
   canvas.hidden = false
 }
@@ -3176,27 +3173,32 @@ function filmstripImageUrl(segment) {
   return /^\/(media\/|api\/story\/videos\/)/.test(url) ? url : ''
 }
 
+function filmstripVideo(segment) {
+  return !shotVideoProcessing(segment) && videoHasPlayableOutput(segment.video) ? segment.video : null
+}
+
 function startFilmstripDrag(segment, event) {
+  const video = filmstripVideo(segment)
   const url = filmstripImageUrl(segment)
   const order = canSortFilmstrip.value ? segments.value.map(shot => shot.id) : null
-  if (!event.dataTransfer || (!url && !order)) {
+  if (!event.dataTransfer || (!video && !url && !order)) {
     event.preventDefault()
     return
   }
   const canvas = filmstripCanvases.get(segment.id)
-  const hasFrame = Boolean(url && canvas && !canvas.hidden)
-  const frame = hasFrame ? new Promise(resolve => {
-    try { canvas.toBlob(resolve, 'image/png') }
-    catch { resolve(null) }
-  }) : null
-  const reference = url ? {
-    frame, url,
+  const reference = video || url ? {
+    video, url,
+    sourceLabel: wb.shotLabel(segment),
     sourceSegmentId:segment.id,
     sourceSegmentIndex:segment.segment_index,
     sourceVideoId:segment.video?.id || '',
-    timeSeconds:hasFrame ? Number(canvas.dataset.time) : null,
+    timeSeconds:video ? Number(canvas?.dataset.time || 0) : null,
   } : null
   filmstripDrag.value = { id: segment.id, order, reference }
+  draggedFilmstripPreview.value = reference ? {
+    id: segment.id, url, label: `镜头 ${reference.sourceLabel}`,
+    canvas: canvas && !canvas.hidden ? canvas : null,
+  } : null
   if (order) event.dataTransfer.setData(filmstripShotMime, segment.id)
   if (reference) event.dataTransfer.setData(filmstripMime, segment.id)
   event.dataTransfer.effectAllowed = order && reference ? 'copyMove' : order ? 'move' : 'copy'
@@ -3204,6 +3206,7 @@ function startFilmstripDrag(segment, event) {
 
 function finishFilmstripDrag() {
   filmstripDrag.value = null
+  draggedFilmstripPreview.value = null
   clearFilmstripDrop()
 }
 
@@ -3307,18 +3310,43 @@ function startShotImageDrag(event) {
   draggingShotImage.value = true
 }
 
+function acceptsFilmstripReference(segment) {
+  const reference = filmstripDrag.value?.reference
+  if (!reference || !segmentSettings.value[segment.id]) return false
+  return reference.video ? !shotImageBusy.value : modelForSegment(segment.id)?.provider_key === 'local-h3'
+}
+
 function allowPromptReferenceDrop(segment, event) {
+  if (event.dataTransfer?.types.includes(filmstripMime)) {
+    event.preventDefault()
+    event.dataTransfer.dropEffect = acceptsFilmstripReference(segment) ? 'copy' : 'none'
+    return
+  }
   if (event.dataTransfer?.types.some(type => ['Files', shotImageMime, 'text/uri-list'].includes(type))) {
     event.preventDefault()
     event.dataTransfer.dropEffect = 'copy'
     return
   }
-  if (!draggingFilmstripFrame.value || !event.dataTransfer?.types.includes(filmstripMime)) return
-  event.preventDefault()
-  event.dataTransfer.dropEffect = modelForSegment(segment.id)?.provider_key === 'local-h3' ? 'copy' : 'none'
 }
 
 async function dropPromptReference(segment, event) {
+  if (event.dataTransfer?.types.includes(filmstripMime)) {
+    event.preventDefault()
+    const reference = acceptsFilmstripReference(segment) ? filmstripDrag.value.reference : null
+    finishFilmstripDrag()
+    if (!reference) return
+    const { video, url, sourceLabel, ...source } = reference
+    if (video) {
+      await openVideoReferencePicker(segment, {
+        source: { id: video.id, source_type: 'VIDEO', url: video.output_url, duration_seconds: video.duration_seconds,
+          label: `镜头 ${sourceLabel}` },
+        time: source.timeSeconds,
+      })
+    } else {
+      await addFilmstripImageReference(segment, url, source)
+    }
+    return
+  }
   if (event.dataTransfer?.types.includes(shotImageMime)) {
     event.preventDefault()
     draggingShotImage.value = false
@@ -3355,12 +3383,11 @@ async function dropPromptReference(segment, event) {
     }
     return
   }
-  if (!filmstripDrag.value?.reference || !event.dataTransfer?.types.includes(filmstripMime)) return
-  event.preventDefault()
-  const {frame, url, ...source} = filmstripDrag.value.reference
-  finishFilmstripDrag()
+}
+
+async function addFilmstripImageReference(segment, url, source) {
   const settings = segmentSettings.value[segment.id]
-  if (!settings || modelForSegment(segment.id)?.provider_key !== 'local-h3' || addingFilmstripFrame.value) return
+  if (addingFilmstripFrame.value) return
   if (videoReferenceCount(segment) >= 9) {
     error.value = '参考图已满 9 张'
     return
@@ -3374,12 +3401,9 @@ async function dropPromptReference(segment, event) {
   addingFilmstripFrame.value = segment.id
   error.value = ''
   try {
-    let image = await frame
-    if (!image) {
-      const response = await fetch(url)
-      if (!response.ok) throw new Error('无法读取分镜画面')
-      image = await response.blob()
-    }
+    const response = await fetch(url)
+    if (!response.ok) throw new Error('无法读取分镜画面')
+    const image = await response.blob()
     const extension = {'image/png':'png','image/jpeg':'jpg','image/webp':'webp'}[image.type]
     if (!extension) throw new Error('无法将此分镜画面用作参考图')
     const file = new File([image], `shot-${source.sourceSegmentIndex}.${extension}`, {type:image.type})
@@ -3432,6 +3456,7 @@ async function openVideoHistory(segment, mode = 'edit') {
 }
 
 function closeVideoHistory() {
+  stopVideoEditDrag()
   videoHistory.value = null
   videoEdit.value = null
 }
@@ -3473,27 +3498,111 @@ function onVideoEditTimeUpdate(event) {
   }
 }
 
-function seekVideoEdit(event) {
+function videoEditPercent(second) {
   const edit = videoEdit.value
-  if (!edit || !videoHistoryPlayer.value) return
-  edit.playhead = Number(event.target.value || 0)
-  edit.previewing = false
-  videoHistoryPlayer.value.currentTime = edit.playhead
+  if (!edit) return 0
+  const duration = Math.max(0.01, Number(edit.duration) || 0.01)
+  return Math.max(0, Math.min(100, (Number(second || 0) / duration) * 100))
 }
 
-function setVideoEditBoundary(boundary) {
+function stopVideoEditDrag() {
+  if (videoEditDragCleanup) {
+    videoEditDragCleanup()
+    videoEditDragCleanup = null
+  }
+  videoEditDragging.value = ''
+}
+
+function applyVideoEditPointer(which, clientX) {
   const edit = videoEdit.value
-  if (!edit) return
-  const second = Math.max(0, Math.min(edit.duration, roundVideoEditSecond(Number(edit.playhead || 0))))
-  if (boundary === 'start') {
-    edit.startSeconds = Math.min(second, edit.duration - 0.01)
-    if (edit.endSeconds <= edit.startSeconds) edit.endSeconds = Math.min(edit.duration, roundVideoEditSecond(edit.startSeconds + 0.01))
+  const track = videoEditTrack.value
+  if (!edit || !track) return
+  const rect = track.getBoundingClientRect()
+  if (!rect.width) return
+  const ratio = Math.max(0, Math.min(1, (clientX - rect.left) / rect.width))
+  const duration = Math.max(0.01, Number(edit.duration) || 1)
+  const minGap = Math.min(0.1, Math.max(0.01, roundVideoEditSecond(duration * 0.03)))
+  let nextSecond = roundVideoEditSecond(ratio * duration)
+  if (which === 'start') {
+    nextSecond = Math.max(0, Math.min(roundVideoEditSecond(edit.endSeconds - minGap), nextSecond))
+    edit.startSeconds = nextSecond
   } else {
-    edit.endSeconds = Math.max(0.01, second)
-    if (edit.startSeconds >= edit.endSeconds) edit.startSeconds = Math.max(0, roundVideoEditSecond(edit.endSeconds - 0.01))
+    nextSecond = Math.min(duration, Math.max(roundVideoEditSecond(edit.startSeconds + minGap), nextSecond))
+    edit.endSeconds = nextSecond
   }
   edit.error = ''
+  edit.previewing = false
+  edit.playhead = nextSecond
+  if (videoHistoryPlayer.value) videoHistoryPlayer.value.currentTime = nextSecond
 }
+
+function startVideoEditDrag(which, event) {
+  const edit = videoEdit.value
+  if (!edit || edit.saving) return
+  stopVideoEditDrag()
+  videoEditDragging.value = which
+  videoEditActiveHandle.value = which
+  applyVideoEditPointer(which, event.clientX)
+  const onMove = (moveEvent) => applyVideoEditPointer(which, moveEvent.clientX)
+  const onUp = () => stopVideoEditDrag()
+  window.addEventListener('pointermove', onMove)
+  window.addEventListener('pointerup', onUp)
+  window.addEventListener('pointercancel', onUp)
+  videoEditDragCleanup = () => {
+    window.removeEventListener('pointermove', onMove)
+    window.removeEventListener('pointerup', onUp)
+    window.removeEventListener('pointercancel', onUp)
+  }
+}
+
+function onVideoEditTrackPointerDown(event) {
+  const edit = videoEdit.value
+  const track = videoEditTrack.value
+  if (!edit || edit.saving || !track) return
+  const rect = track.getBoundingClientRect()
+  if (!rect.width) return
+  const ratio = Math.max(0, Math.min(1, (event.clientX - rect.left) / rect.width))
+  const clicked = ratio * Math.max(0.01, Number(edit.duration) || 1)
+  const distStart = Math.abs(clicked - edit.startSeconds)
+  const distEnd = Math.abs(clicked - edit.endSeconds)
+  const which = distEnd < distStart || (distEnd === distStart && clicked >= edit.endSeconds) ? 'end' : 'start'
+  startVideoEditDrag(which, event)
+}
+
+function nudgeVideoEditHandle(which, event) {
+  const edit = videoEdit.value
+  if (!edit || edit.saving) return
+  const step = event.shiftKey ? 0.5 : 0.1
+  let delta = 0
+  if (event.key === 'ArrowLeft' || event.key === 'ArrowDown') delta = -step
+  else if (event.key === 'ArrowRight' || event.key === 'ArrowUp') delta = step
+  else return
+  event.preventDefault()
+  const duration = Math.max(0.01, Number(edit.duration) || 1)
+  const minGap = Math.min(0.1, Math.max(0.01, roundVideoEditSecond(duration * 0.03)))
+  videoEditActiveHandle.value = which
+  if (which === 'start') {
+    edit.startSeconds = Math.max(0, Math.min(roundVideoEditSecond(edit.endSeconds - minGap), roundVideoEditSecond(edit.startSeconds + delta)))
+    edit.playhead = edit.startSeconds
+  } else {
+    edit.endSeconds = Math.min(duration, Math.max(roundVideoEditSecond(edit.startSeconds + minGap), roundVideoEditSecond(edit.endSeconds + delta)))
+    edit.playhead = edit.endSeconds
+  }
+  edit.error = ''
+  edit.previewing = false
+  if (videoHistoryPlayer.value) videoHistoryPlayer.value.currentTime = edit.playhead
+}
+
+function seekVideoEditTo(second) {
+  const edit = videoEdit.value
+  if (!edit || !videoHistoryPlayer.value) return
+  const clamped = Math.max(0, Math.min(edit.duration, Number(second || 0)))
+  edit.playhead = clamped
+  edit.previewing = false
+  videoHistoryPlayer.value.currentTime = clamped
+}
+
+onBeforeUnmount(stopVideoEditDrag)
 
 function roundVideoEditSecond(value) {
   return Math.round((Number(value) || 0) * 100) / 100
@@ -3501,17 +3610,6 @@ function roundVideoEditSecond(value) {
 
 function formatVideoEditSecond(value) {
   return roundVideoEditSecond(value).toFixed(2).replace(/\.00$/, '').replace(/(\.\d)0$/, '$1')
-}
-
-function normalizeVideoEdit() {
-  const edit = videoEdit.value
-  if (!edit) return
-  edit.startSeconds = Math.max(0, Math.min(edit.duration - 0.01, roundVideoEditSecond(edit.startSeconds)))
-  edit.endSeconds = Math.max(
-    roundVideoEditSecond(edit.startSeconds + 0.01),
-    Math.min(edit.duration, roundVideoEditSecond(edit.endSeconds)),
-  )
-  edit.error = ''
 }
 
 function videoEditSelectedDuration() {
@@ -3543,6 +3641,32 @@ async function previewVideoEditSelection() {
     await player.play()
   } catch {
     edit.previewing = false
+  }
+}
+
+async function submitVideoUpscale() {
+  const history = videoHistory.value
+  if (!history || !videoHasPlayableOutput(history.preview) || videoUpscaling.value) return
+  videoUpscaling.value = true
+  try {
+    let job = await storyApi.upscaleSegmentVideo(history.segment.id, history.preview.id)
+    activeJob.value = job
+    while (['PENDING', 'RUNNING'].includes(job.status)) {
+      await new Promise(resolve => window.setTimeout(resolve, 1200))
+      job = await storyApi.job(job.id)
+      activeJob.value = job
+    }
+    if (job.status !== 'DONE') throw new Error(job.error_message || '视频超分失败')
+    notice.value = '1080P 超分版本已生成'
+    if (videoHistory.value === history) {
+      history.items = await storyApi.segmentVideoHistory(history.segment.id)
+      const output = history.items.find(item => item.id === job.result_json?.video_id)
+      if (output) previewVideoVersion(output)
+    }
+  } catch (requestError) {
+    error.value = requestError.message
+  } finally {
+    videoUpscaling.value = false
   }
 }
 
@@ -3614,7 +3738,6 @@ async function selectVideoVersion(video) {
           sourceSegmentIndex: Number(reference.source_segment_index || 0),
         }))
       syncLegacyPreviousFrameFields(settings)
-      settings.useCharacterReferences = videoUsesCharacterReferences(selected)
       settings.useSceneReference = videoUsesSceneReference(selected)
       const customReference = videoCustomReference(selected)
       settings.useCustomReference = Boolean(customReference)
@@ -3688,16 +3811,22 @@ function promptFrameInput(segment, key, url, role) {
   }
 }
 
-async function persistPromptFrameRoles(segment) {
-  const settings = segmentSettings.value[segment.id]
-  if (!settings) return
-  await storyApi.updateSegmentVideoSettings(segment.id, {
-    useCurrentFrame: settings.useCurrentFrame,
+function promptFrameRoleSettings(settings) {
+  return {
     continuityMode: settings.continuityMode || 'REFERENCE',
     firstFrameKey: settings.firstFrameKey || '',
     firstFrameUrl: settings.firstFrameUrl || '',
     lastFrameKey: settings.lastFrameKey || '',
     lastFrameUrl: settings.lastFrameUrl || '',
+  }
+}
+
+async function persistPromptFrameRoles(segment) {
+  const settings = segmentSettings.value[segment.id]
+  if (!settings) return
+  await storyApi.updateSegmentVideoSettings(segment.id, {
+    ...promptFrameRoleSettings(settings),
+    useCurrentFrame: settings.useCurrentFrame,
   })
 }
 
@@ -4132,23 +4261,30 @@ function normalizeVideoReferenceRange(picker = videoReferencePicker.value) {
   picker.endSeconds = Number(end.toFixed(2))
 }
 
-async function openVideoReferencePicker(segment) {
-  if (!supportsVideoReference(segmentSettings.value[segment.id])) {
+async function openVideoReferencePicker(segment, draggedVideo = null) {
+  if (videoReferencePicker.value?.saving) return
+  if (!draggedVideo && !supportsVideoReference(segmentSettings.value[segment.id])) {
     error.value = '视频参考当前仅支持 MiniMax H3'
     return
   }
   closeVideoReferencePicker()
+  const selectedSource = draggedVideo?.source || null
+  const durationSeconds = Number(selectedSource?.duration_seconds || 0)
   videoReferencePicker.value = {
     segment,
+    dragged: Boolean(draggedVideo),
+    mode: draggedVideo ? 'frame' : 'clip',
+    timeSeconds: draggedVideo?.time || 0,
+    frameReady: false,
     projects: [],
     projectId: String(project.value?.id || ''),
     keyword: '',
     sources: [],
-    selectedSource: null,
-    durationSeconds: 0,
+    selectedSource,
+    durationSeconds,
     startSeconds: 0,
-    endSeconds: 0,
-    loading: true,
+    endSeconds: Math.min(15, durationSeconds),
+    loading: !draggedVideo,
     saving: false,
     dragging: false,
     error: '',
@@ -4157,12 +4293,18 @@ async function openVideoReferencePicker(segment) {
     sourceLoading: false,
     sourceRequestId: 0,
   }
+  const picker = videoReferencePicker.value
+  if (draggedVideo) {
+    await nextTick()
+    if (videoReferencePicker.value === picker) videoReferenceDialog.value?.focus()
+    return
+  }
   try {
     const [projects, sources] = await Promise.all([
       storyApi.projectNavigation(),
       storyApi.referenceVideos(segment.id, { projectId: String(project.value?.id || '') }),
     ])
-    if (!videoReferencePicker.value) return
+    if (videoReferencePicker.value !== picker) return
     const settings = segmentSettings.value[segment.id]
     const selectedSource = sources.find((source) => (
       source.source_type === 'VIDEO' && source.id === settings.videoReferenceSourceVideoId
@@ -4181,9 +4323,9 @@ async function openVideoReferencePicker(segment) {
     normalizeVideoReferenceRange()
     await nextTick()
   } catch (requestError) {
-    if (!videoReferencePicker.value) return
-    videoReferencePicker.value.loading = false
-    videoReferencePicker.value.error = requestError.message
+    if (videoReferencePicker.value !== picker) return
+    picker.loading = false
+    picker.error = requestError.message
   }
 }
 
@@ -4299,7 +4441,7 @@ function chooseVideoReferenceFile() {
 
 function setVideoReferenceFile(file) {
   const picker = videoReferencePicker.value
-  if (!picker || !file) return
+  if (!picker || picker.dragged || picker.saving || !file) return
   if (file.type !== 'video/mp4') {
     picker.error = '请选择 MP4 视频'
     return
@@ -4334,7 +4476,7 @@ function onVideoReferenceFileChange(event) {
 
 function dropVideoReferenceFile(event) {
   const picker = videoReferencePicker.value
-  if (!picker) return
+  if (!picker || picker.dragged || picker.saving) return
   picker.dragging = false
   const file = event.dataTransfer?.files?.[0]
   if (file) setVideoReferenceFile(file)
@@ -4348,11 +4490,43 @@ function onVideoReferenceMetadata(event) {
   if (picker.selectedSource) picker.selectedSource.duration_seconds = duration
   if (!picker.endSeconds) picker.endSeconds = Math.min(15, duration)
   normalizeVideoReferenceRange(picker)
-  event.target.currentTime = picker.startSeconds
+  event.target.currentTime = picker.mode === 'frame'
+    ? Math.min(picker.timeSeconds, Math.max(0, duration - 0.001))
+    : picker.startSeconds
+}
+
+function updateVideoReferenceFrame(event) {
+  const picker = videoReferencePicker.value
+  const player = event.currentTarget
+  if (!picker?.dragged) return
+  picker.frameReady = !player.seeking && player.readyState >= 2 && Boolean(player.videoWidth)
+  if (picker.frameReady) picker.timeSeconds = player.currentTime
+}
+
+function seekVideoReferenceFrame(event) {
+  const picker = videoReferencePicker.value
+  const player = videoReferencePlayer.value
+  if (!picker || !player || player.readyState === 0) return
+  picker.timeSeconds = Number(event.target.value)
+  player.pause()
+  if (player.currentTime !== picker.timeSeconds) {
+    picker.frameReady = false
+    player.currentTime = picker.timeSeconds
+  }
+}
+
+function setVideoReferenceMode(mode) {
+  const picker = videoReferencePicker.value
+  videoReferencePlayer.value?.pause()
+  picker.previewing = false
+  picker.mode = mode
+  picker.error = ''
 }
 
 function updateVideoReferenceRange(boundary, event) {
   const picker = videoReferencePicker.value
+  if (picker.saving) return
+  picker.previewing = false
   if (!picker) return
   picker[boundary] = Number(event.target.value || 0)
   normalizeVideoReferenceRange(picker)
@@ -4367,7 +4541,7 @@ function updateVideoReferenceRange(boundary, event) {
 function previewVideoReferenceClip() {
   const picker = videoReferencePicker.value
   const player = videoReferencePlayer.value
-  if (!picker || !player) return
+  if (!picker || !player || picker.saving) return
   player.currentTime = picker.startSeconds
   picker.previewing = true
   player.play().catch(() => { picker.previewing = false })
@@ -4375,7 +4549,9 @@ function previewVideoReferenceClip() {
 
 function onVideoReferenceTimeUpdate(event) {
   const picker = videoReferencePicker.value
-  if (!picker?.previewing) return
+  if (!picker) return
+  updateVideoReferenceFrame(event)
+  if (!picker.previewing) return
   if (Number(event.target.currentTime || 0) >= picker.endSeconds) {
     event.target.pause()
     event.target.currentTime = picker.startSeconds
@@ -4383,11 +4559,46 @@ function onVideoReferenceTimeUpdate(event) {
   }
 }
 
+async function confirmVideoReferenceFrame() {
+  const picker = videoReferencePicker.value
+  const player = videoReferencePlayer.value
+  if (!picker?.frameReady || picker.saving || shotImageBusy.value || !player || player.seeking) return
+  picker.saving = true
+  picker.error = ''
+  try {
+    player.pause()
+    const target = shotImageTarget(picker.segment, 'frame')
+    const canvas = document.createElement('canvas')
+    drawVideoFrame(canvas, player)
+    const image = await new Promise(resolve => canvas.toBlob(resolve, 'image/png'))
+    if (!image) throw new Error('无法读取当前视频画面')
+    const media = await storyApi.uploadMedia(new File([image], 'video-frame.png', { type: image.type }),
+      'segment_custom_reference', target.projectId)
+    await saveWorkbenchShotFrame(target, media.id)
+    const segment = segments.value.find(item => item.id === target.segmentId)
+    const settings = segmentSettings.value[target.segmentId]
+    if (segment && settings && currentShot.value?.id === target.segmentId) {
+      shotImageTab.value = 'frame'
+      const number = segment.shot_images?.find(image => image.media_id === media.id)?.number ?? 1
+      const supportsExtraImages = usesCloudVideo(settings) || modelForSegment(segment.id)?.provider_key === 'local-h3'
+      if (supportsExtraImages && settings.continuityMode !== 'STRICT_FIRST_FRAME') {
+        await setShotImageReference(segment, true, number)
+      }
+    }
+    if (videoReferencePicker.value === picker) closeVideoReferencePicker()
+  } catch (requestError) {
+    picker.error = requestError.message || '保存分镜图失败'
+  } finally {
+    picker.saving = false
+  }
+}
+
 async function confirmVideoReferenceClip() {
   const picker = videoReferencePicker.value
   if (!picker || picker.saving || !picker.selectedSource) return
+  if (!supportsVideoReference(segmentSettings.value[picker.segment.id])) return
   normalizeVideoReferenceRange(picker)
-  if (picker.endSeconds - picker.startSeconds < 2) {
+  if (Math.round((picker.endSeconds - picker.startSeconds) * 100) < 200) {
     picker.error = '参考片段至少需要 2 秒'
     return
   }
@@ -4414,27 +4625,30 @@ async function confirmVideoReferenceClip() {
       startSeconds: Number(picker.startSeconds),
       endSeconds: Number(picker.endSeconds),
     })
-    await storyApi.updateSegmentVideoSettings(picker.segment.id, {
-      videoReferenceAssetId: clip.id,
-    })
     const settings = segmentSettings.value[picker.segment.id]
-    settings.videoReferenceAssetId = clip.id
-    settings.videoReferenceUrl = clip.url
-    settings.videoReferenceDuration = Number(clip.duration_seconds || 0)
-    settings.videoReferenceLabel = clip.label || '视频参考'
-    settings.videoReferenceSourceVideoId = clip.source_video_id || ''
-    settings.videoReferenceSourceAssetId = clip.source_asset_id || ''
-    settings.useVideoReference = true
-    settings.continuityMode = 'REFERENCE'
-    settings.useCurrentFrame = false
-    clearPromptFrameRoles(settings)
-    await persistPromptFrameRoles(picker.segment)
+    if (!settings || videoReferencePicker.value !== picker) return
+    const changes = {
+      videoReferenceAssetId: clip.id,
+      continuityMode: 'REFERENCE',
+      useCurrentFrame: settings.continuityMode === 'REFERENCE' && settings.useCurrentFrame,
+      firstFrameKey: '', firstFrameUrl: '', lastFrameKey: '', lastFrameUrl: '',
+    }
+    await storyApi.updateSegmentVideoSettings(picker.segment.id, changes)
+    if (videoReferencePicker.value !== picker) return
+    Object.assign(settings, changes, {
+      videoReferenceUrl: clip.url,
+      videoReferenceDuration: Number(clip.duration_seconds || 0),
+      videoReferenceLabel: clip.label || '视频参考',
+      videoReferenceSourceVideoId: clip.source_video_id || '',
+      videoReferenceSourceAssetId: clip.source_asset_id || '',
+      useVideoReference: true,
+    })
     notice.value = `分镜 ${picker.segment.segment_index} 已采用 ${settings.videoReferenceLabel}`
     closeVideoReferencePicker()
   } catch (requestError) {
-    if (!videoReferencePicker.value) return
-    videoReferencePicker.value.error = requestError.message
-    videoReferencePicker.value.saving = false
+    picker.error = requestError.message || '保存参考视频失败'
+  } finally {
+    picker.saving = false
   }
 }
 
@@ -4484,6 +4698,7 @@ async function onVideoReferenceChange(segmentId) {
     await storyApi.updateSegmentVideoSettings(segmentId, {
       useCharacterReferences: selected,
       ...(supportsFrameInputs(settings) ? {
+        continuityMode: settings.continuityMode,
         firstFrameKey: settings.firstFrameKey,
         firstFrameUrl: settings.firstFrameUrl,
         lastFrameKey: settings.lastFrameKey,
@@ -4585,7 +4800,7 @@ function videoGenerationBlockReason(segment) {
   const namedCharacters = (segment.characters || []).filter((item) => item.role_type !== 'EXTRA')
   if (model?.provider_key !== 'local-h3' && settings?.useCharacterReferences && settings.continuityMode !== 'STRICT_FIRST_FRAME' && !settings.firstFrameUrl && namedCharacters.length) {
     const missingCharacters = usesCloudVideo(settings)
-      ? namedCharacters.filter(item=>!promptCharacterImage(segment,item))
+      ? namedCharacters.filter(item=>!characterReferenceUrl(item))
       : segmentMissingReferenceCharacters(segment)
     if (missingCharacters.length) return `${usesArkCharacterAssets(settings.modelName) ? '当前方舟账号未入库' : '缺少角色图'}：${missingCharacters.map((item) => item.extracted_name).join('、')}`
   }
@@ -4633,6 +4848,15 @@ function segmentAssetsReady(segment) {
   return namedCharacters.length > 0 && namedCharacters.every(characterReferenceReady)
 }
 
+function promptWithShotStyle(prompt) {
+  const text = String(prompt || '').trim()
+  const style = currentStyle.value
+  const styleText = [style?.style_name, style?.prompt?.trim() || style?.style_description?.trim()].filter(Boolean).join('。')
+  if (!text || !styleText) return text
+  if (/画面风格\s*[：:]/.test(text) || /(?:^|\n)(?:summary|subject_definitions|integrated_multimodal_description)\s*:/i.test(text)) return text
+  return `${text}\n画面风格：${styleText}`
+}
+
 async function confirmVideoGeneration() {
   if (!videoConfirmation.value) return
   const confirmation = videoConfirmation.value
@@ -4658,12 +4882,13 @@ async function confirmVideoGeneration() {
       : null
     const directImages = directCompshare && !firstFrameUrl ? directReferenceImageUrls(segment, settings) : []
     const directFrameIndex = settings.useCurrentFrame && segment.frame_url ? directImages.indexOf(segment.frame_url) : -1
-    const directFrameLabel = segment.frame_url && (firstFrameUrl === segment.frame_url ? '首帧画面'
-      : lastFrameInput?.url === segment.frame_url ? '尾帧画面' : directFrameIndex >= 0 ? `<Picture ${directFrameIndex + 1}>` : '')
+    const directFrameLabel = directFrameIndex >= 0 ? `<Picture ${directFrameIndex + 1}>` : ''
     let video = directCompshare
       ? await storyApi.generateCompshareH3Video({
         segmentId: segment.id,
-        prompt: formatShotImageMention(storyboardPromptText(segment), directFrameLabel),
+        prompt: promptWithShotStyle(firstFrameUrl
+          ? formatShotFrameMentions(storyboardPromptText(segment), shotImages(segment), firstFrameUrl, settings.lastFrameUrl)
+          : formatShotImageMention(storyboardPromptText(segment), directFrameLabel)),
         resolution: settings.resolution,
         durationSeconds: Number(settings.durationSeconds),
         aspectRatio: project.value.aspect_ratio || '9:16',
@@ -5090,6 +5315,7 @@ async function saveWorkbenchShotFrame({ episodeId, segmentId, expectedUrl }, med
     const saved = updated.video_settings_json || {}
     currentSettings.useCurrentFrame = Boolean(saved.use_current_frame ?? saved.useCurrentFrame)
     currentSettings.shotImageReferenceIds = saved.shot_image_reference_ids ?? saved.shotImageReferenceIds ?? []
+    if (removedImage?.number > 1) clearPromptFrameRoleForKey(currentSettings, shotImageKey(removedImage))
     if (updated.frame_url) {
       if (currentSettings.firstFrameKey === 'current') currentSettings.firstFrameUrl = updated.frame_url
       if (currentSettings.lastFrameKey === 'current') currentSettings.lastFrameUrl = updated.frame_url
@@ -5250,29 +5476,6 @@ onBeforeUnmount(() => {
           <span>{{ comicPreparation.error_message || '漫画解析失败' }}</span><button type="button" @click="retryComicPreparation">重试漫画解析</button>
         </div>
 
-        <details v-if="['script','assets'].includes(activeStep) && (originalIdea || episode.script)" class="wb-creative-revision" open>
-          <summary>创作调整</summary>
-          <div class="wb-creative-revision-fields">
-            <section v-if="originalIdea" aria-label="原始想法">
-              <strong>原始想法</strong>
-              <p>{{ originalIdea }}</p>
-            </section>
-            <form @submit.prevent="confirmCreativeRevision(activeStep)">
-              <label for="creative-revision-input">调整要求</label>
-              <textarea id="creative-revision-input" v-model="creativeRevisionDrafts[activeStep]" maxlength="4000"
-                rows="3" :placeholder="activeStep === 'script' ? '想调整哪些情节、对白或节奏？' : '想补充哪些角色，或调整谁的服装与外貌？'"></textarea>
-              <div>
-                <button v-if="activeStep === 'assets' && missingCharacterImages.length"
-                  type="button" :disabled="jobRunning || wb.busy"
-                  @click="confirmCharacterImages(missingCharacterImages)">生成缺失角色图</button>
-                <button class="primary" type="submit" :disabled="!creativeRevisionDrafts[activeStep].trim() || jobRunning || wb.busy">
-                  {{ activeStep === 'script' ? '调整剧本' : '更新角色设定' }}
-                </button>
-              </div>
-            </form>
-          </div>
-        </details>
-
         <template v-if="activeStep === 'script'">
           <header class="workspace-header workbench-script-heading"><h1>剧本目录</h1><div><h2>{{ scriptOverview ? '剧本总览' : episode.title || `第 ${episode.episode_no} 集` }}</h2><button v-if="!scriptOverview" type="button" @click="wb.openHistory('script')">历史版本</button></div></header>
           <div class="workbench-script-layout"><aside class="workbench-directory"><header><strong>剧本正文</strong><button type="button" @click="wb.newEpisode" aria-label="＋ 新建剧集"><WorkbenchIcon name="plus" /><span>新建剧集</span></button></header><button :class="{active:scriptOverview}" type="button" @click="router.replace({query:{...route.query,view:'overview'}})"><WorkbenchIcon name="file" /><span>剧本总览</span></button><template v-for="item in project.episodes?.length ? project.episodes : [episode]" :key="item.id"><button :class="{active:!scriptOverview && item.id === episode.id}" type="button" @click="item.id===episode.id ? focusScriptScene({location:''}) : router.push({name:'studio',params:{episodeId:item.id},query:{step:'script'}})"><WorkbenchIcon name="file" /><span>{{ item.title || `第${item.episode_no}集` }}</span><small v-if="item.status==='APPROVED' || (item.id===episode.id && segments.length)">已确认</small></button><template v-if="!scriptOverview && item.id===episode.id"><button v-for="group in sceneGroups" :key="group.sceneKey" class="workbench-directory-scene" type="button" @click="focusScriptScene(group)">• 场次 {{ group.sceneOrder }} · {{ group.location }}</button></template></template><button type="button" :aria-expanded="showPlan" @click="showPlan = !showPlan">时长与拆分设置 {{ showPlan ? '−' : '+' }}</button><button v-if="!scriptOverview && segments.length" type="button" :disabled="jobRunning" :aria-pressed="scriptMode === 'AI_CREATE'" @click="scriptMode = scriptMode === 'AI_CREATE' ? 'IMPORT' : 'AI_CREATE'">{{ scriptMode === 'AI_CREATE' ? '返回剧本' : 'AI 创作' }}</button></aside><section class="workbench-script-content"><article v-if="scriptOverview" class="wb-script-overview" aria-label="剧本总览"><p v-if="originalIdea && episode.script" class="wb-script-overview-text">{{ episode.script }}</p><template v-else><p>【剧本】<br />{{ project.title }}</p><p>【剧情概述】<br />{{ project.summary || '暂无剧情概述' }}</p><p>【人物介绍】<br /><template v-for="item in projectCast" :key="item.id">{{ item.extracted_name }}：{{ item.description || roleLabel(item.role_type) }}<br /></template></p></template></article><template v-else>
@@ -5411,7 +5614,7 @@ onBeforeUnmount(() => {
                 <section v-if="segmentDrafts[segment.id]" class="shot-script-column">
                   <div
                     class="shot-prompt-composer"
-                    :class="{ 'is-generating': aiWritingScope === segment.id, 'is-saving': savingSegmentId === segment.id || addingFilmstripFrame === segment.id, 'is-filmstrip-drop': draggingShotImage || (draggingFilmstripFrame && modelForSegment(segment.id)?.provider_key === 'local-h3') }"
+                    :class="{ 'is-generating': aiWritingScope === segment.id, 'is-saving': savingSegmentId === segment.id || addingFilmstripFrame === segment.id, 'is-filmstrip-drop': draggingShotImage || acceptsFilmstripReference(segment) }"
                     :aria-busy="aiWritingScope === segment.id || savingSegmentId === segment.id"
                     @dragover="allowPromptReferenceDrop(segment, $event)"
                     @drop="dropPromptReference(segment, $event)"
@@ -5440,7 +5643,7 @@ onBeforeUnmount(() => {
                         </div>
                       </div>
                     </div>
-                    <label class="shot-video-prompt">
+                    <div class="shot-video-prompt">
                       <span class="shot-video-prompt__header">
                         <strong class="shot-video-prompt__index">分镜 {{ segment.segment_index }}</strong>
                         <span class="shot-video-prompt__meta">
@@ -5449,11 +5652,11 @@ onBeforeUnmount(() => {
                         </span>
                       </span>
                       <StoryPromptEditor ref="shotPromptEditor" v-model="segmentDrafts[segment.id].videoPrompt" :references="promptMentionReferences(segment)" :disabled="jobRunning" placeholder="描述画面，输入 @ 引用素材" @reference="bindPromptMention(segment, $event)" @unlink="removePromptCharacterReference(segment, $event)" />
-                    </label>
+                    </div>
                     <div v-if="segment.comic_dialogue?.length && shotSettingsOpen" class="shot-comic-dialogue">
                       <strong>漫画原对白</strong><p>{{ segment.dialogue }}</p>
                     </div>
-                    <div v-if="extraShotImageReferences(segment).length || (shotSettingsOpen ? hasPromptReferenceMaterial(segment) : (promptPreviousFrameReferences(segment).some(frame => !frame.defaultTail) || segmentSettings[segment.id]?.useCustomReference || shotFrameReferenced))" class="prompt-reference-strip" aria-label="参考素材">
+                    <div v-if="shotSceneReferenced || shotCharacterReferences.length || promptExtraImageCards.length || (showingShotFrameChoices && segment.frame_url) || (shotSettingsOpen ? hasPromptReferenceMaterial(segment) : (promptPreviousFrameReferences(segment).some(frame => !frame.defaultTail) || segmentSettings[segment.id]?.useCustomReference || segmentSettings[segment.id]?.useVideoReference || shotFrameReferenced))" class="prompt-reference-strip" aria-label="参考素材">
                       <article v-for="frame in promptPreviousFrameReferences(segment).filter(frame => shotSettingsOpen || !frame.defaultTail)" :key="`prompt-previous-${frame.id}`" class="prompt-reference-card" :class="{ loading: !frame.url }">
                         <button class="prompt-reference-card__preview" :disabled="!frame.url" type="button" title="查看之前视频帧" @click="openPromptFramePreview(segment, 'previous', frame)">
                           <img v-if="frame.url" :src="frame.url" alt="之前视频帧" />
@@ -5476,7 +5679,7 @@ onBeforeUnmount(() => {
                         </button>
                         <button class="prompt-reference-card__remove" type="button" :aria-label="`取消${frame.label}`" @click="setPromptFrameRole(segment, frame.key, frame.url, frame.role)"><StoryCloseIcon /></button>
                       </article>
-                      <article v-if="shotFrameReferenced || (shotSettingsOpen && (segmentSettings[segment.id]?.useCurrentFrame || generatingFrameSegmentId === segment.id))" class="prompt-reference-card" :class="{ loading: generatingFrameSegmentId === segment.id }">
+                      <article v-if="shotFrameReferenced || (showingShotFrameChoices && segment.frame_url) || (shotSettingsOpen && (segmentSettings[segment.id]?.useCurrentFrame || generatingFrameSegmentId === segment.id))" class="prompt-reference-card" :class="{ loading: generatingFrameSegmentId === segment.id }">
                         <button class="prompt-reference-card__preview" :disabled="generatingFrameSegmentId === segment.id || !segment.frame_url" type="button" title="查看分镜图" @click="openPromptFramePreview(segment, 'current')">
                           <img v-if="segment.frame_url && generatingFrameSegmentId !== segment.id" :src="segment.frame_url" alt="分镜图" draggable="false" />
                           <i v-else class="prompt-reference-card__spinner" aria-hidden="true"></i>
@@ -5486,15 +5689,19 @@ onBeforeUnmount(() => {
                           <button :class="{ active: frameRoleActive(segment, 'current', 'first_frame') }" type="button" title="设为视频首帧" @click.stop="setPromptFrameRole(segment, 'current', segment.frame_url, 'first_frame')">首</button>
                           <button :class="{ active: frameRoleActive(segment, 'current', 'last_frame') }" :disabled="!frameRoleActive(segment, 'current', 'last_frame') && !canSetPromptLastFrame(segment, 'current')" type="button" :title="canSetPromptLastFrame(segment, 'current') ? '设为视频尾帧' : '请先选择另一张首帧'" @click.stop="setPromptFrameRole(segment, 'current', segment.frame_url, 'last_frame')">尾</button>
                         </div>
-                        <button v-if="generatingFrameSegmentId !== segment.id" class="prompt-reference-card__remove" type="button" aria-label="取消引用分镜图" title="取消引用分镜图" :disabled="Boolean(savingShotImageReference)" @click="setShotImageReference(segment, false)"><StoryCloseIcon /></button>
+                        <button v-if="!showingShotFrameChoices && generatingFrameSegmentId !== segment.id" class="prompt-reference-card__remove" type="button" aria-label="取消引用分镜图" title="取消引用分镜图" :disabled="Boolean(savingShotImageReference)" @click="setShotImageReference(segment, false)"><StoryCloseIcon /></button>
                       </article>
-                      <article v-for="image in extraShotImageReferences(segment)" :key="image.media_id" class="prompt-reference-card">
+                      <article v-for="image in promptExtraImageCards" :key="image.media_id" class="prompt-reference-card">
                         <button class="prompt-reference-card__preview" type="button" :title="`查看分镜图 ${image.number}`"
                           @click="imagePreview = { src: image.url, title: `分镜图 ${image.number}` }">
                           <img :src="image.url" alt="" />
                           <span><small>{{ promptImageReferenceToken(segment, shotImageKey(image)) }}</small><strong>分镜图 {{ image.number }}</strong></span>
                         </button>
-                        <button class="prompt-reference-card__remove" type="button" :aria-label="`取消引用分镜图 ${image.number}`"
+                        <div v-if="supportsFrameInputs(segmentSettings[segment.id])" class="prompt-frame-role-actions" :aria-label="`设置分镜图 ${image.number} 的用途`">
+                          <button :class="{ active: frameRoleActive(segment, shotImageKey(image), 'first_frame') }" type="button" title="设为视频首帧" @click.stop="setPromptFrameRole(segment, shotImageKey(image), image.url, 'first_frame')">首</button>
+                          <button :class="{ active: frameRoleActive(segment, shotImageKey(image), 'last_frame') }" :disabled="!frameRoleActive(segment, shotImageKey(image), 'last_frame') && !canSetPromptLastFrame(segment, shotImageKey(image))" type="button" :title="canSetPromptLastFrame(segment, shotImageKey(image)) ? '设为视频尾帧' : '请先选择另一张首帧'" @click.stop="setPromptFrameRole(segment, shotImageKey(image), image.url, 'last_frame')">尾</button>
+                        </div>
+                        <button v-if="!showingShotFrameChoices" class="prompt-reference-card__remove" type="button" :aria-label="`取消引用分镜图 ${image.number}`"
                           :disabled="Boolean(savingShotImageReference)" @click="setShotImageReference(segment, false, image.number)"><StoryCloseIcon /></button>
                       </article>
                       <article v-if="segmentSettings[segment.id]?.useCustomReference && segmentSettings[segment.id]?.customReferenceUrl" class="prompt-reference-card">
@@ -5511,26 +5718,26 @@ onBeforeUnmount(() => {
                         </div>
                         <button class="prompt-reference-card__remove" type="button" aria-label="移除参考图片" title="移除参考图片" @click="removePromptCustomReference(segment)"><StoryCloseIcon /></button>
                       </article>
-                      <article v-if="shotSettingsOpen && usesSceneImage(segment, segmentSettings[segment.id])" class="prompt-reference-card">
+                      <article v-if="shotSceneReferenced" class="prompt-reference-card">
                         <button class="prompt-reference-card__preview" type="button" :title="`查看${segment.scene.name || ''}场景参考图`" @click="openSegmentScenePreview(segment)">
                           <img :src="segment.scene.reference_url" :alt="`${segment.scene.name || '当前场景'}参考图`" />
-                          <span><small>{{ promptImageReferenceToken(segment, 'scene') }}</small><strong>{{ segment.scene.name || '当前场景' }}</strong></span>
+                          <span><small>{{ promptImageReferenceToken(segment, shotImageUsage.scene === 'shared' ? 'current' : 'scene') }}</small><strong>{{ segment.scene.name || '当前场景' }}</strong></span>
                         </button>
                         <div v-if="supportsFrameInputs(segmentSettings[segment.id])" class="prompt-frame-role-actions" aria-label="设置场景图片用途">
                           <button :class="{ active: frameRoleActive(segment, 'scene', 'first_frame') }" type="button" title="设为视频首帧" @click.stop="setPromptFrameRole(segment, 'scene', segment.scene.reference_url, 'first_frame')">首</button>
                           <button :class="{ active: frameRoleActive(segment, 'scene', 'last_frame') }" :disabled="!frameRoleActive(segment, 'scene', 'last_frame') && !canSetPromptLastFrame(segment, 'scene')" type="button" :title="canSetPromptLastFrame(segment, 'scene') ? '设为视频尾帧' : '请先选择另一张首帧'" @click.stop="setPromptFrameRole(segment, 'scene', segment.scene.reference_url, 'last_frame')">尾</button>
                         </div>
-                        <button class="prompt-reference-card__remove" :disabled="bindingSceneId === segment.id" type="button" aria-label="移除参考场景" title="移除参考场景" @click="removePromptSceneReference(segment)"><StoryCloseIcon /></button>
+                        <button class="prompt-reference-card__remove" :disabled="bindingSceneId === segment.id" type="button" aria-label="关闭场景参考" title="关闭场景参考" @click="removePromptSceneReference(segment)"><StoryCloseIcon /></button>
                       </article>
-                      <article v-for="character in (shotSettingsOpen ? promptReferenceCharacters(segment) : [])" :key="`prompt-character-${character.id}`" class="prompt-reference-card">
-                        <button class="prompt-reference-card__preview" :disabled="!promptCharacterImage(segment, character)" type="button" :title="promptCharacterImage(segment, character) ? `查看${character.extracted_name}角色参考图` : `${character.extracted_name}使用方舟可信素材`" @click="openPromptCharacterPreview(segment, character)">
-                          <img v-if="promptCharacterImage(segment, character)" :src="promptCharacterImage(segment, character)" :alt="`${character.extracted_name}角色参考图`" />
+                      <article v-for="character in shotCharacterReferences" :key="`prompt-character-${character.id}`" class="prompt-reference-card is-character">
+                        <button class="prompt-reference-card__preview" :disabled="!characterReferenceUrl(character)" type="button" :title="characterReferenceUrl(character) ? `查看${character.extracted_name}角色参考图` : `${character.extracted_name}使用方舟可信素材`" @click="openPromptCharacterPreview(segment, character)">
+                          <img v-if="characterReferenceUrl(character)" :src="characterReferenceUrl(character)" :alt="`${character.extracted_name}角色参考图`" />
                           <b v-else class="prompt-reference-card__placeholder">{{ character.extracted_name?.slice(0, 1) || '角' }}</b>
                           <span><small>{{ promptImageReferenceToken(segment, `character:${character.id}`) }}</small><strong>{{ character.extracted_name }}</strong></span>
                         </button>
                         <button v-if="character.link_source === 'MANUAL'" class="prompt-reference-card__remove" :disabled="savingSegmentCharacterId === character.id" type="button" :aria-label="`移除角色${character.extracted_name}`" :title="`移除角色${character.extracted_name}`" @click="removePromptCharacterReference(segment, character)"><StoryCloseIcon /></button>
                       </article>
-                      <article v-if="shotSettingsOpen && segmentSettings[segment.id]?.useVideoReference && segmentSettings[segment.id]?.videoReferenceUrl" class="prompt-reference-card">
+                      <article v-if="segmentSettings[segment.id]?.useVideoReference && segmentSettings[segment.id]?.videoReferenceUrl" class="prompt-reference-card">
                         <button class="prompt-reference-card__preview" type="button" title="预览或更换视频参考" @click="openVideoReferencePicker(segment)">
                           <video :src="segmentSettings[segment.id].videoReferenceUrl" muted playsinline preload="metadata"></video>
                           <span><small>视频 1</small><strong>{{ segmentSettings[segment.id].videoReferenceLabel || '已选片段' }}</strong></span>
@@ -5669,10 +5876,10 @@ onBeforeUnmount(() => {
                     <button class="video-history-icon" type="button" aria-label="查看历史版本" title="历史版本" @click="openVideoHistory(segment,'history')">
                       <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 12a9 9 0 1 0 3-6.7L3 8" /><path d="M3 3v5h5M12 7v5l3 2" /></svg>
                     </button>
-                    <button v-if="shotVideoTask(segment)?.billing_mode !== 'LOCAL_H3' && ['QUEUED','SUBMITTED','RUNNING'].includes(shotVideoTask(segment)?.status)" type="button" @click="wb.ask('取消生成','确认取消当前视频生成？', () => wb.cancelVideo(segment))">取消</button><i></i><strong>{{ shotVideoTask(segment) ? statusLabel(shotVideoTask(segment).status) : '等待生成' }}</strong>
+                    <i></i><strong>{{ shotVideoTask(segment) ? statusLabel(shotVideoTask(segment).status) : '等待生成' }}</strong>
                     <span v-if="localH3ProgressLabel(shotVideoTask(segment))">{{ localH3ProgressLabel(shotVideoTask(segment)) }}</span>
                     <span v-if="shotVideoTask(segment)?.error_message">{{ shotVideoTask(segment).error_message }}</span>
-
+                    <button v-if="shotVideoTask(segment)?.billing_mode !== 'LOCAL_H3' && ['QUEUED','SUBMITTED','RUNNING'].includes(shotVideoTask(segment)?.status)" class="video-state__cancel" type="button" @click="wb.ask('取消生成','确认取消当前视频生成？', () => wb.cancelVideo(segment))">取消生成</button>
                   </div>
 
                 </aside>
@@ -5688,8 +5895,8 @@ onBeforeUnmount(() => {
                 <div class="wb-filmstrip-card">
                   <button class="wb-filmstrip-select" :aria-pressed="currentShot.id === segment.id" :aria-label="`镜头 ${wb.shotLabel(segment)} · ${shotDurationLabel(segment)}`"
                     :aria-description="shotVideoProcessing(segment) ? statusLabel(shotVideoTask(segment).status) : undefined"
-                    :draggable="canSortFilmstrip || Boolean(filmstripImageUrl(segment))"
-                    :title="filmstripImageUrl(segment) ? (canSortFilmstrip ? '拖动排序 · 拖到提示词引用画面' : '拖到提示词引用画面') : (canSortFilmstrip ? '拖动排序' : undefined)"
+                    :draggable="canSortFilmstrip || Boolean(filmstripVideo(segment) || filmstripImageUrl(segment))"
+                    :title="(filmstripVideo(segment) || filmstripImageUrl(segment)) ? (canSortFilmstrip ? '拖动排序 · 拖到提示词或创作助手添加参考' : '拖到提示词或创作助手添加参考') : (canSortFilmstrip ? '拖动排序' : undefined)"
                     @dragstart="startFilmstripDrag(segment, $event)" @dragend="finishFilmstripDrag"
                     type="button" @click="selectWorkbenchShot(segment)">
                     <span class="wb-filmstrip-thumbnail">
@@ -5734,14 +5941,14 @@ onBeforeUnmount(() => {
               <nav v-if="previewExport" class="episode-export-downloads" aria-label="成片操作">
                 <button type="button" :aria-label="latestCoverPoster ? '重新生成封面' : '生成封面'" @click="openCoverDesigner">{{ latestCoverPoster ? '更新封面' : '生成封面' }}</button>
                 <button type="button" :disabled="subtitleRunning || exportRunning" :aria-label="completedExport.subtitle_url ? '重新导出台词字幕' : '导出台词字幕'" @click="generateExportSrt">{{ subtitleRunning ? '生成字幕中' : completedExport.subtitle_url ? '更新字幕' : '导出字幕' }}</button>
-                <a v-if="completedExport.subtitle_url" :href="completedExport.subtitle_url" target="_blank" rel="noopener">下载字幕</a>
-                <a v-if="completedExport.subtitle_raw_url" :href="completedExport.subtitle_raw_url" target="_blank" rel="noopener">原始字幕</a>
-                <a :href="completedExport.output_url" target="_blank" rel="noopener">下载视频</a>
+                <a v-if="completedExport.subtitle_url" :href="exportedDownloadUrl(completedExport.subtitle_url, '.srt')" target="_blank" rel="noopener">下载字幕</a>
+                <a v-if="completedExport.subtitle_raw_url" :href="exportedDownloadUrl(completedExport.subtitle_raw_url, '.srt')" target="_blank" rel="noopener">原始字幕</a>
+                <button type="button" :disabled="!completedVideoSegments.length || exportRunning || jobRunning" @click="openExportConfirmation">重新合并</button>
               </nav>
               <nav v-else-if="completedExport" class="episode-export-downloads" aria-label="成片操作">
-                <a :href="completedExport.output_url" target="_blank" rel="noopener">下载已保存视频</a>
+                <a :href="exportedDownloadUrl(completedExport.output_url, '.mp4')" target="_blank" rel="noopener">下载已保存视频</a>
               </nav>
-              <button class="primary" :disabled="!completedVideoSegments.length || exportRunning || jobRunning" type="button" @click="openExportConfirmation">{{ exportRunning ? '正在合并' : '保存至成片' }}</button>
+              <button class="primary" :disabled="(!previewExport && !completedVideoSegments.length) || exportRunning || jobRunning" type="button" @click="handleFilmExportAction">{{ exportRunning ? '正在导出' : '导出视频' }}</button>
             </div>
           </header>
           <div v-if="!previewExport" class="workbench-film-preview">
@@ -5938,26 +6145,36 @@ onBeforeUnmount(() => {
     </div>
 
     <input ref="videoReferenceFileInput" class="visually-hidden" type="file" accept="video/mp4" @change="onVideoReferenceFileChange" />
-    <div v-if="videoReferencePicker" class="cost-modal video-reference-modal">
+    <div v-if="videoReferencePicker" class="cost-modal video-reference-modal" :class="{ 'has-dragged-source': videoReferencePicker.dragged }">
       <div class="cost-modal__backdrop" aria-hidden="true"></div>
-      <section role="dialog" aria-modal="true" aria-labelledby="video-reference-title">
-        <header><span>分镜 {{ videoReferencePicker.segment.segment_index }} · 视频参考</span><button :disabled="videoReferencePicker.saving" type="button" aria-label="关闭视频参考" @click="closeVideoReferencePicker"><StoryCloseIcon /></button></header>
+      <section ref="videoReferenceDialog" tabindex="-1" role="dialog" aria-modal="true" aria-labelledby="video-reference-title">
+        <header><span>{{ videoReferencePicker.dragged ? videoReferencePicker.selectedSource.label : `分镜 ${videoReferencePicker.segment.segment_index} · 视频参考` }}</span><button :disabled="videoReferencePicker.saving" type="button" aria-label="关闭视频参考" @click="closeVideoReferencePicker"><StoryCloseIcon /></button></header>
         <div v-if="videoReferencePicker.loading" class="continuity-frame-loading"><i></i><span>正在读取视频</span></div>
         <div v-else class="video-reference-layout">
           <div class="video-reference-workspace">
-            <h2 id="video-reference-title">选择参考片段</h2>
+            <h2 id="video-reference-title">{{ videoReferencePicker.dragged ? '如何参考这段视频？' : '选择参考片段' }}</h2>
+            <div v-if="videoReferencePicker.dragged" class="video-reference-modes" role="group" aria-label="参考方式">
+              <button :aria-pressed="videoReferencePicker.mode === 'frame'" :disabled="videoReferencePicker.saving" type="button" @click="setVideoReferenceMode('frame')">参考一帧</button>
+              <button :aria-pressed="videoReferencePicker.mode === 'clip'" :disabled="videoReferencePicker.saving || !supportsVideoReference(segmentSettings[videoReferencePicker.segment.id])" :title="supportsVideoReference(segmentSettings[videoReferencePicker.segment.id]) ? undefined : '当前模型不支持视频参考'" type="button" @click="setVideoReferenceMode('clip')">参考视频</button>
+            </div>
             <div
               class="video-reference-player"
               :class="[{ dragging: videoReferencePicker.dragging }, `ratio-${project.aspect_ratio.replace(':','-')}`]"
-              @dragenter.prevent="videoReferencePicker.dragging = true"
-              @dragover.prevent="videoReferencePicker.dragging = true"
+              @dragenter.prevent="videoReferencePicker.dragging = !videoReferencePicker.dragged && !videoReferencePicker.saving"
+              @dragover.prevent="videoReferencePicker.dragging = !videoReferencePicker.dragged && !videoReferencePicker.saving"
               @dragleave.prevent="videoReferencePicker.dragging = false"
               @drop.prevent="dropVideoReferenceFile"
             >
-              <video v-if="videoReferencePicker.selectedSource" :key="videoReferencePicker.selectedSource.id" ref="videoReferencePlayer" :src="videoReferencePicker.selectedSource.url" controls playsinline preload="metadata" @loadedmetadata="onVideoReferenceMetadata" @timeupdate="onVideoReferenceTimeUpdate"></video>
+              <video v-if="videoReferencePicker.selectedSource" :key="videoReferencePicker.selectedSource.id" ref="videoReferencePlayer" :src="videoReferencePicker.selectedSource.url" controls playsinline :preload="videoReferencePicker.dragged ? 'auto' : 'metadata'"
+                @loadedmetadata="onVideoReferenceMetadata" @loadeddata="updateVideoReferenceFrame" @seeking="updateVideoReferenceFrame" @seeked="updateVideoReferenceFrame" @timeupdate="onVideoReferenceTimeUpdate"
+                @error="videoReferencePicker.frameReady = false; videoReferencePicker.error = '无法读取参考视频'"></video>
               <button v-else type="button" @click="chooseVideoReferenceFile"><b aria-hidden="true">+</b><span>上传 MP4</span></button>
             </div>
-            <div v-if="videoReferencePicker.selectedSource" class="video-reference-range">
+            <div v-if="videoReferencePicker.mode === 'frame'" class="video-reference-range">
+              <div><strong>{{ videoReferenceTimeLabel(videoReferencePicker.timeSeconds) }}</strong></div>
+              <label><span>取帧</span><input :value="videoReferencePicker.timeSeconds" :disabled="videoReferencePicker.saving || !videoReferencePicker.durationSeconds" type="range" min="0" :max="Math.max(0, videoReferencePicker.durationSeconds - 0.001)" step="0.001" @input="seekVideoReferenceFrame" /></label>
+            </div>
+            <div v-else-if="videoReferencePicker.selectedSource" class="video-reference-range">
               <div><strong>{{ videoReferenceTimeLabel(videoReferencePicker.startSeconds) }}–{{ videoReferenceTimeLabel(videoReferencePicker.endSeconds) }}</strong><span>{{ (videoReferencePicker.endSeconds - videoReferencePicker.startSeconds).toFixed(1) }} 秒</span></div>
               <label><span>起点</span><input :value="videoReferencePicker.startSeconds" type="range" min="0" :max="Math.max(0, videoReferencePicker.durationSeconds - 2)" step="0.1" @input="updateVideoReferenceRange('startSeconds', $event)" /></label>
               <label><span>终点</span><input :value="videoReferencePicker.endSeconds" type="range" min="0" :max="videoReferencePicker.durationSeconds" step="0.1" @input="updateVideoReferenceRange('endSeconds', $event)" /></label>
@@ -5965,7 +6182,7 @@ onBeforeUnmount(() => {
             </div>
             <p v-if="videoReferencePicker.error" class="video-reference-error">{{ videoReferencePicker.error }}</p>
           </div>
-          <aside class="video-reference-sources">
+          <aside v-if="!videoReferencePicker.dragged" class="video-reference-sources">
             <header>
               <div class="video-reference-source-heading"><span>选择视频</span><button :disabled="videoReferencePicker.saving" type="button" @click="chooseVideoReferenceFile"><b aria-hidden="true">+</b> 上传</button></div>
               <div class="video-reference-filters">
@@ -5983,7 +6200,12 @@ onBeforeUnmount(() => {
             </div>
           </aside>
         </div>
-        <footer class="cost-modal__actions"><button v-if="segmentSettings[videoReferencePicker.segment.id]?.videoReferenceAssetId" class="role-picker-unbind" :disabled="videoReferencePicker.saving" type="button" @click="clearVideoReferenceAndClose(videoReferencePicker.segment.id)">移除参考</button><button class="cost-modal__cancel" :disabled="videoReferencePicker.saving" type="button" @click="closeVideoReferencePicker">取消</button><button class="cost-modal__confirm" :disabled="videoReferencePicker.saving || videoReferencePicker.loading || !videoReferencePicker.selectedSource || videoReferencePicker.endSeconds - videoReferencePicker.startSeconds < 2" type="button" @click="confirmVideoReferenceClip">{{ videoReferencePicker.saving ? '正在保存片段' : '使用该片段' }}</button></footer>
+        <footer class="cost-modal__actions">
+          <button v-if="!videoReferencePicker.dragged && segmentSettings[videoReferencePicker.segment.id]?.videoReferenceAssetId" class="role-picker-unbind" :disabled="videoReferencePicker.saving" type="button" @click="clearVideoReferenceAndClose(videoReferencePicker.segment.id)">移除参考</button>
+          <button class="cost-modal__cancel" :disabled="videoReferencePicker.saving" type="button" @click="closeVideoReferencePicker">取消</button>
+          <button v-if="videoReferencePicker.mode === 'frame'" class="cost-modal__confirm" :disabled="videoReferencePicker.saving || !videoReferencePicker.frameReady || shotImageBusy" type="button" @click="confirmVideoReferenceFrame">{{ videoReferencePicker.saving ? '正在保存画面' : '添加为分镜图' }}</button>
+          <button v-else class="cost-modal__confirm" :disabled="videoReferencePicker.saving || videoReferencePicker.loading || !videoReferencePicker.selectedSource || Math.round((videoReferencePicker.endSeconds - videoReferencePicker.startSeconds) * 100) < 200" type="button" @click="confirmVideoReferenceClip">{{ videoReferencePicker.saving ? '正在保存片段' : '使用该片段' }}</button>
+        </footer>
       </section>
     </div>
 
@@ -6012,13 +6234,10 @@ onBeforeUnmount(() => {
     <div v-if="exportConfirmation" class="cost-modal export-modal">
       <div class="cost-modal__backdrop" aria-hidden="true"></div>
       <section role="dialog" aria-modal="true" aria-labelledby="video-export-title">
-        <header><span>视频导出</span><button type="button" aria-label="关闭视频导出弹窗" @click="exportConfirmation = null"><StoryCloseIcon /></button></header>
-        <h2 id="video-export-title">合并已生成分镜</h2>
+        <header><span>导出视频</span><button type="button" aria-label="关闭视频导出弹窗" @click="exportConfirmation = null"><StoryCloseIcon /></button></header>
+        <h2 id="video-export-title">合并并导出视频</h2>
         <dl><div><dt>包含</dt><dd>{{ exportConfirmation.segments.length }} 个视频片段</dd></div><div><dt>时长</dt><dd>{{ exportConfirmation.durationSeconds }} 秒</dd></div><div v-if="exportConfirmation.skipped"><dt>跳过</dt><dd>{{ exportConfirmation.skipped }} 个未生成分镜</dd></div></dl>
-        <div class="export-segment-list"><span v-for="segment in exportConfirmation.segments" :key="segment.id">{{ String(segment.segment_index).padStart(2, '0') }} · {{ segment.exportTimecode }} · {{ segment.exportDurationSeconds }} 秒</span></div>
-        <p class="export-subtitle-note">已填写的台词会另存为 SRT 字幕</p>
-        <label class="export-confirm-check"><input v-model="exportConfirmed" type="checkbox" /><span>确认按当前顺序合并以上视频</span></label>
-        <footer class="cost-modal__actions"><button class="cost-modal__cancel" type="button" @click="exportConfirmation = null">取消</button><button class="cost-modal__confirm" :disabled="!exportConfirmed" type="button" @click="confirmVideoExport">开始合并</button></footer>
+        <footer class="cost-modal__actions"><button class="cost-modal__cancel" type="button" @click="exportConfirmation = null">取消</button><button class="cost-modal__confirm" type="button" @click="confirmVideoExport">开始导出</button></footer>
       </section>
     </div>
 
@@ -6033,7 +6252,7 @@ onBeforeUnmount(() => {
             <video :key="completedExport.output_url" :src="completedExport.output_url" controls playsinline preload="metadata"></video>
           </div>
           <div class="production-preview-meta"><strong>{{ completedExport.duration_seconds }} 秒</strong><span>{{ completedVideoSegments.length }} 个已生成分镜<span v-if="completedExport.subtitle_status === 'READY'"> · {{ completedExport.subtitle_cue_count }} 条字幕<span v-if="completedExport.subtitle_proofread_status === 'APPLIED'"> · AI 校对 {{ completedExport.subtitle_proofread_change_count || 0 }} 处</span></span><span v-else-if="completedExport.subtitle_status === 'EMPTY'"> · 未识别到对白</span><span v-else-if="completedExport.subtitle_status === 'FAILED'"> · 字幕生成失败，可重试</span></span></div>
-          <footer class="cost-modal__actions"><button class="cost-modal__cancel" type="button" @click="openCoverDesigner">{{ latestCoverPoster ? '重新生成封面' : '生成封面' }}</button><button class="cost-modal__cancel" :disabled="subtitleRunning || exportRunning" type="button" @click="generateExportSrt">{{ subtitleRunning ? '正在生成字幕' : (completedExport.subtitle_url ? '重新导出台词字幕' : '导出台词字幕') }}</button><a v-if="completedExport.subtitle_url" class="cost-modal__cancel" :href="completedExport.subtitle_url" target="_blank" rel="noopener">下载字幕</a><a v-if="completedExport.subtitle_raw_url" class="cost-modal__cancel" :href="completedExport.subtitle_raw_url" target="_blank" rel="noopener">原始字幕</a><a class="cost-modal__confirm" :href="completedExport.output_url" target="_blank" rel="noopener">下载视频</a><button class="cost-modal__cancel" type="button" @click="closeProductionPreview">关闭</button></footer>
+          <footer class="cost-modal__actions"><button class="cost-modal__cancel" type="button" @click="openCoverDesigner">{{ latestCoverPoster ? '重新生成封面' : '生成封面' }}</button><button class="cost-modal__cancel" :disabled="subtitleRunning || exportRunning" type="button" @click="generateExportSrt">{{ subtitleRunning ? '正在生成字幕' : (completedExport.subtitle_url ? '重新导出台词字幕' : '导出台词字幕') }}</button><a v-if="completedExport.subtitle_url" class="cost-modal__cancel" :href="exportedDownloadUrl(completedExport.subtitle_url, '.srt')" target="_blank" rel="noopener">下载字幕</a><a v-if="completedExport.subtitle_raw_url" class="cost-modal__cancel" :href="exportedDownloadUrl(completedExport.subtitle_raw_url, '.srt')" target="_blank" rel="noopener">原始字幕</a><a class="cost-modal__confirm" :href="exportedDownloadUrl(completedExport.output_url, '.mp4')" target="_blank" rel="noopener">下载视频</a><button class="cost-modal__cancel" type="button" @click="closeProductionPreview">关闭</button></footer>
         </template>
         <template v-else-if="productionPreview.status === 'PREPARING'">
           <h2 id="production-preview-title">正在自动合成预览</h2>
@@ -6077,8 +6296,15 @@ onBeforeUnmount(() => {
     <div v-if="videoHistory" class="cost-modal video-history-modal" :class="{'wb-video-history-drawer':videoHistory.mode==='history'}">
       <div class="cost-modal__backdrop" aria-hidden="true"></div>
       <section role="dialog" aria-modal="true" aria-labelledby="video-history-title">
-        <header><span>分镜 {{ videoHistory.segment.segment_index }}</span><button type="button" :aria-label="videoHistory.mode==='history' ? '关闭历史记录' : '关闭播放与剪辑'" @click="closeVideoHistory"><StoryCloseIcon /></button></header>
-        <h2 id="video-history-title">{{ videoHistory.mode==='history' ? '历史记录' : '播放与剪辑' }}</h2>
+        <header>
+          <div class="video-history-heading">
+            <span class="video-history-badge">分镜 {{ videoHistory.segment.segment_index }}</span>
+            <h2 id="video-history-title">{{ videoHistory.mode==='history' ? '历史记录' : '播放与剪辑' }}</h2>
+          </div>
+          <button v-if="videoHasPlayableOutput(videoHistory.preview) && !/^(1080p|[2-8]k)$/i.test(videoHistory.preview.resolution || '')"
+            class="video-history-upscale" type="button" :disabled="videoUpscaling" @click="submitVideoUpscale">{{ videoUpscaling ? '超分中…' : '超分到 1080P' }}</button>
+          <button type="button" :aria-label="videoHistory.mode==='history' ? '关闭历史记录' : '关闭播放与剪辑'" @click="closeVideoHistory"><StoryCloseIcon /></button>
+        </header>
         <div v-if="videoHistoryLoading" class="video-history-empty">正在加载</div>
         <div v-else-if="!videoHistory.items.length" class="video-history-empty">暂无生成记录</div>
         <div v-else class="video-history-layout">
@@ -6088,18 +6314,42 @@ onBeforeUnmount(() => {
           </div>
           <section v-if="videoHistory.mode!=='history' && videoEdit && videoHasPlayableOutput(videoHistory.preview)" class="video-simple-editor">
             <header>
-              <div><span>简易剪辑</span><strong>{{ formatVideoEditSecond(videoEdit.startSeconds) }}–{{ formatVideoEditSecond(videoEdit.endSeconds) }} 秒</strong></div>
-              <em>剪辑后 {{ formatVideoEditSecond(videoEditOutputDuration()) }} 秒 · 原版保留</em>
+              <div class="video-edit-summary">
+                <span>简易剪辑</span>
+                <button class="video-edit-dot-pill is-start" type="button" title="定位到起点" @click="seekVideoEditTo(videoEdit.startSeconds)"><i></i>起点 {{ formatVideoEditSecond(videoEdit.startSeconds) }}s</button>
+                <button class="video-edit-dot-pill is-end" type="button" title="定位到终点" @click="seekVideoEditTo(videoEdit.endSeconds)"><i></i>终点 {{ formatVideoEditSecond(videoEdit.endSeconds) }}s</button>
+              </div>
+              <em>剪辑后 {{ formatVideoEditSecond(videoEditOutputDuration()) }}s / 总长 {{ formatVideoEditSecond(videoEdit.duration) }}s · 原版保留</em>
             </header>
-            <div class="video-edit-seeker">
-              <input :value="videoEdit.playhead" type="range" min="0" :max="videoEdit.duration" step="0.01" aria-label="视频播放位置" @input="seekVideoEdit" />
-              <span>{{ formatVideoEditSecond(videoEdit.playhead) }} / {{ formatVideoEditSecond(videoEdit.duration) }} 秒</span>
-            </div>
-            <div class="video-edit-boundaries">
-              <label><span>起点</span><input v-model.number="videoEdit.startSeconds" type="number" min="0" :max="videoEdit.duration - 0.01" step="0.01" inputmode="decimal" @change="normalizeVideoEdit" /></label>
-              <button type="button" @click="setVideoEditBoundary('start')">设为当前</button>
-              <label><span>终点</span><input v-model.number="videoEdit.endSeconds" type="number" min="0.01" :max="videoEdit.duration" step="0.01" inputmode="decimal" @change="normalizeVideoEdit" /></label>
-              <button type="button" @click="setVideoEditBoundary('end')">设为当前</button>
+            <div ref="videoEditTrack" class="video-edit-timeline" @pointerdown="onVideoEditTrackPointerDown">
+              <div class="video-edit-track">
+                <div
+                  class="video-edit-range"
+                  :class="videoEdit.mode === 'KEEP_RANGE' ? 'is-keep' : 'is-remove'"
+                  :style="{ left: `${videoEditPercent(videoEdit.startSeconds)}%`, width: `${Math.max(0, videoEditPercent(videoEdit.endSeconds) - videoEditPercent(videoEdit.startSeconds))}%` }"
+                ></div>
+                <i class="video-edit-playhead" :style="{ left: `${videoEditPercent(videoEdit.playhead)}%` }" aria-hidden="true"></i>
+              </div>
+              <button
+                type="button"
+                class="video-edit-handle is-start"
+                :class="{ active: videoEditDragging === 'start' }"
+                :style="{ left: `${videoEditPercent(videoEdit.startSeconds)}%`, zIndex: videoEditActiveHandle === 'start' ? 4 : 3 }"
+                :disabled="videoEdit.saving"
+                :aria-label="`拖动起点，当前 ${formatVideoEditSecond(videoEdit.startSeconds)} 秒`"
+                @pointerdown.stop="startVideoEditDrag('start', $event)"
+                @keydown="nudgeVideoEditHandle('start', $event)"
+              ></button>
+              <button
+                type="button"
+                class="video-edit-handle is-end"
+                :class="{ active: videoEditDragging === 'end' }"
+                :style="{ left: `${videoEditPercent(videoEdit.endSeconds)}%`, zIndex: videoEditActiveHandle === 'end' ? 4 : 3 }"
+                :disabled="videoEdit.saving"
+                :aria-label="`拖动终点，当前 ${formatVideoEditSecond(videoEdit.endSeconds)} 秒`"
+                @pointerdown.stop="startVideoEditDrag('end', $event)"
+                @keydown="nudgeVideoEditHandle('end', $event)"
+              ></button>
             </div>
             <div class="video-edit-actions">
               <div class="video-edit-modes">
@@ -6114,7 +6364,7 @@ onBeforeUnmount(() => {
           <div class="video-history-list">
             <article v-for="video in videoHistory.items" :key="video.id" :class="{ active: videoHistory.preview?.id === video.id, current: video.is_current }">
               <button class="video-history-thumb" type="button" @click="previewVideoVersion(video)"><img v-if="segmentVideoPoster(video, videoHistory.segment)" :src="segmentVideoPoster(video, videoHistory.segment)" alt="" /><span v-else>{{ statusLabel(video.status) }}</span></button>
-              <div><strong>第 {{ video.version_no }} 版 <i v-if="video.edit">剪辑版</i></strong><span>{{ video.resolution?.toUpperCase() }} · {{ video.duration_seconds }} 秒 · {{ formatVideoTime(video.created_at) }}</span><em v-if="video.prompt_outdated">与当前提示词不同</em></div>
+              <div><strong>第 {{ video.version_no }} 版 <i v-if="video.edit">剪辑版</i><i v-else-if="video.upscale">超分版</i></strong><span>{{ video.resolution?.toUpperCase() }} · {{ video.duration_seconds }} 秒 · {{ formatVideoTime(video.created_at) }}</span><em v-if="video.prompt_outdated">与当前提示词不同</em></div>
               <button class="video-history-select" :disabled="!videoHasPlayableOutput(video) || selectingVideoId === video.id || (video.is_current && video.status === 'SUCCEEDED')" type="button" @click="selectVideoVersion(video)">{{ video.is_current && video.status === 'SUCCEEDED' ? '当前使用' : (selectingVideoId === video.id ? '切换中' : '设为当前') }}</button>
             </article>
           </div>
@@ -6139,7 +6389,7 @@ onBeforeUnmount(() => {
             type="button"
             @click="toggleSegmentCharacter(character)"
           >
-            <span class="role-picker-image"><img v-if="projectCharacterImage(character)" :src="projectCharacterImage(character)" :alt="character.extracted_name" /><b v-else>{{ character.extracted_name?.slice(0,1) || '角' }}</b></span>
+            <span class="role-picker-image"><img v-if="characterReferenceUrl(character)" :src="characterReferenceUrl(character)" :alt="character.extracted_name" /><b v-else>{{ character.extracted_name?.slice(0,1) || '角' }}</b></span>
             <span class="role-picker-copy"><strong>{{ character.extracted_name }}</strong><small>{{ roleLabel(character.role_type) }} · 第 {{ character.version_no || 1 }} 版</small><em>{{ character.library_description || character.identity_prompt || '暂无角色描述' }}</em></span>
             <i>{{ savingSegmentCharacterId === character.id ? '处理中' : (segmentCharacterLink(segmentCharacterPicker, character.id)?.link_source === 'MANUAL' ? '移除' : (segmentCharacterLink(segmentCharacterPicker, character.id) ? '已在本段' : '添加')) }}</i>
           </button>
@@ -6159,7 +6409,7 @@ onBeforeUnmount(() => {
         </div>
         <div v-if="filteredCastVersions.length" class="role-picker-grid">
           <button v-for="version in filteredCastVersions" :key="version.id" :class="{ active: castPicker.character_version_id === version.id }" :disabled="Boolean(bindingCastId)" type="button" @click="selectCastVersion(version.id)">
-            <span class="role-picker-image"><img v-if="castVersionImage(version)" :src="castVersionImage(version)" :alt="version.characterName" /><b v-else>{{ version.characterName.slice(0,1) }}</b></span>
+            <span class="role-picker-image"><img v-if="characterReferenceUrl(version)" :src="characterReferenceUrl(version)" :alt="version.characterName" /><b v-else>{{ version.characterName.slice(0,1) }}</b></span>
             <span class="role-picker-copy"><strong>{{ version.characterName }}</strong><small>第 {{ version.version_no }} 版 · {{ roleLabel(version.role_type) }}</small><em>{{ version.description || '暂无角色描述' }}</em></span>
             <i>{{ castPicker.character_version_id === version.id ? '当前角色' : '选择' }}</i>
           </button>

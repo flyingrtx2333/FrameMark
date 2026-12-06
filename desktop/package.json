@@ -51,6 +51,12 @@
         "zip"
       ],
       "hardenedRuntime": true,
+      "entitlements": "build/entitlements.mac.plist",
+      "entitlementsInherit": "build/entitlements.mac.plist",
+      "extendInfo": {
+        "NSMicrophoneUsageDescription": "用于支持语音听写与音频录制功能",
+        "NSSpeechRecognitionUsageDescription": "用于支持系统听写与语音输入到编辑框"
+      },
       "icon": "build/icon.icns",
       "identity": "-"
     },

@@ -28,7 +28,7 @@ async function prepareCharacterSheet(ffmpeg, image) {
     const at = index * 3
     const minimum = Math.min(pixels[at], pixels[at + 1], pixels[at + 2])
     const maximum = Math.max(pixels[at], pixels[at + 1], pixels[at + 2])
-    if (minimum < 224 || maximum - minimum > 18) return
+    if (minimum < 204 || maximum - minimum > 28) return
     blank[index] = 1
     queue[last++] = index
   }
@@ -53,21 +53,39 @@ async function prepareCharacterSheet(ffmpeg, image) {
     if (blank[i]) pixels.fill(255, i * 3, i * 3 + 3)
     else columnCounts[i % width] += 1
   }
-  if (last < blank.length * 0.28 || columnCounts[0] > 0 || columnCounts[width - 1] > 0) throw invalid()
-  function gutter(expected) {
-    const radius = width * 0.075
-    let best = -1, distance = Infinity
-    for (let x = Math.ceil(expected - radius); x <= expected + radius; x++) {
-      if (columnCounts[x] || columnCounts[x - 1] || columnCounts[x + 1]) continue
-      if (Math.abs(x - expected) < distance) {
-        best = x
-        distance = Math.abs(x - expected)
+  const edgeLimit = Math.max(4, Math.floor(height * 0.05))
+  if (last < blank.length * 0.24 || columnCounts[0] > edgeLimit || columnCounts[width - 1] > edgeLimit) throw invalid()
+  function gutter(expected, minX, maxX) {
+    const radius = width * 0.14
+    const start = Math.max(Math.ceil(expected - radius), minX, 1)
+    const end = Math.min(Math.floor(expected + radius), maxX, width - 2)
+    let bestZero = -1, zeroDist = Infinity
+    let bestLow = -1, lowScore = Infinity
+    const maxShadowPixels = Math.max(4, Math.floor(height * 0.05))
+    for (let x = start; x <= end; x++) {
+      const distance = Math.abs(x - expected)
+      if (!columnCounts[x] && !columnCounts[x - 1] && !columnCounts[x + 1]) {
+        if (distance < zeroDist) {
+          bestZero = x
+          zeroDist = distance
+        }
+        continue
+      }
+      if (columnCounts[x] <= maxShadowPixels) {
+        const score = columnCounts[x] * 4 + columnCounts[x - 1] + columnCounts[x + 1]
+        if (score < lowScore || (score === lowScore && distance < Math.abs(bestLow - expected))) {
+          bestLow = x
+          lowScore = score
+        }
       }
     }
+    const best = bestZero >= 0 ? bestZero : bestLow
     if (best < 0) throw invalid()
     return best
   }
-  const boundaries = [0, gutter(width / 3), gutter(width * 2 / 3), width]
+  const firstSplit = gutter(width / 3, Math.ceil(width * 0.14), Math.floor(width * 0.56))
+  const secondSplit = gutter(width * 2 / 3, Math.max(Math.ceil(width * 0.44), firstSplit + Math.ceil(width * 0.12)), Math.floor(width * 0.86))
+  const boundaries = [0, firstSplit, secondSplit, width]
   const views = boundaries.slice(0, -1).map((left, column) => {
     const right = boundaries[column + 1]
     const box = { left: right, right: left, top: height, bottom: 0 }
@@ -80,8 +98,7 @@ async function prepareCharacterSheet(ffmpeg, image) {
         box.bottom = Math.max(box.bottom, y)
       }
     }
-    if (box.bottom - box.top < height * 0.52 || box.right - box.left < width * 0.028 ||
-      box.top < 2 || box.bottom >= height - 2) throw invalid()
+    if (box.bottom - box.top < height * 0.36 || box.right - box.left < width * 0.025) throw invalid()
     return box
   })
   const { left, right, top, bottom } = views[0]

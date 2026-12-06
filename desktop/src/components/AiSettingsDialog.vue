@@ -177,6 +177,9 @@ onMounted(loadInitialSettings)
             </div>
             <label>ComfyUI 启动脚本<input v-model.trim="config.h3RestartScript" :required="config.videoBackend==='h3-single'" /></label>
           </template>
+          <h2 class="desktop-upscale-heading">视频超分</h2>
+          <label>单机 SSH 主机<input v-model.trim="config.upscaleHost" placeholder="render-host" /></label>
+          <label>超分模型<input value="Real-ESRGAN 2×" readonly /></label>
         </section>
         <section aria-labelledby="settings-text-image-heading">
           <h2 id="settings-text-image-heading">文本与图像</h2>

@@ -1,4 +1,4 @@
-const { app, BrowserWindow, session, shell, dialog, Menu, net, nativeTheme, Notification } = require('electron')
+const { app, BrowserWindow, session, shell, dialog, Menu, net, nativeTheme, nativeImage, Notification } = require('electron')
 const path = require('node:path')
 const fs = require('node:fs/promises')
 const { startServer } = require('./server.cjs')
@@ -26,25 +26,144 @@ app.setName('帧章')
 app.setPath('userData', process.env.FRAMEMARK_DESKTOP_USER_DATA || path.join(app.getPath('appData'), 'FrameMark'))
 if(process.platform==='win32')app.setAppUserModelId('com.flyingrtx.framemark.desktop')
 let server, window
+let unreadCount = 0
+let badgeGeneration = 0
+let baseDockIconDataUrl = ''
+let baseDockIconImage = null
+const dockIconPath = path.join(__dirname, '..', 'build', 'icon.png')
+const dockBadgeCache = new Map()
+function getBaseDockIconImage() {
+  if (!baseDockIconImage) baseDockIconImage = nativeImage.createFromPath(dockIconPath)
+  return baseDockIconImage
+}
+function isWindowFocused() {
+  return Boolean(window && !window.isDestroyed() && window.isVisible() && !window.isMinimized() && window.isFocused())
+}
+async function getBaseDockIconDataUrl() {
+  if (baseDockIconDataUrl) return baseDockIconDataUrl
+  const bytes = await fs.readFile(dockIconPath)
+  baseDockIconDataUrl = `data:image/png;base64,${bytes.toString('base64')}`
+  return baseDockIconDataUrl
+}
+async function runBadgeCanvas(label, baseUrl) {
+  const script = `(() => new Promise((resolve, reject) => {
+    const img = new Image();
+    img.onload = () => {
+      const size = 256;
+      const canvas = document.createElement('canvas');
+      canvas.width = size;
+      canvas.height = size;
+      const ctx = canvas.getContext('2d');
+      ctx.drawImage(img, 0, 0, size, size);
+      const h = 74;
+      const w = ${JSON.stringify(label)}.length > 2 ? 98 : ${JSON.stringify(label)}.length === 2 ? 84 : 74;
+      const x = size - 8 - w;
+      const y = 8;
+      const r = h / 2;
+      ctx.save();
+      ctx.shadowColor = 'rgba(0, 0, 0, 0.28)';
+      ctx.shadowBlur = 10;
+      ctx.shadowOffsetY = 3;
+      const grad = ctx.createLinearGradient(0, y, 0, y + h);
+      grad.addColorStop(0, '#FF453A');
+      grad.addColorStop(1, '#FF3B30');
+      ctx.fillStyle = grad;
+      ctx.beginPath();
+      ctx.roundRect(x, y, w, h, r);
+      ctx.fill();
+      ctx.restore();
+      ctx.fillStyle = '#FFFFFF';
+      ctx.font = (${JSON.stringify(label)}.length > 2 ? '700 38px ' : '600 44px ') + '-apple-system, BlinkMacSystemFont, sans-serif';
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      ctx.fillText(${JSON.stringify(label)}, x + w / 2, y + h / 2 + 1.5);
+      resolve(canvas.toDataURL('image/png'));
+    };
+    img.onerror = () => reject(new Error('icon load failed'));
+    img.src = ${JSON.stringify(baseUrl)};
+  }))()`
+  if (window && !window.isDestroyed() && !window.webContents.isLoadingMainFrame()) {
+    return window.webContents.executeJavaScript(script)
+  }
+  const helper = new BrowserWindow({
+    show: false, width: 1, height: 1, focusable: false, skipTaskbar: true,
+    webPreferences: { contextIsolation: true, sandbox: true, nodeIntegration: false },
+  })
+  try {
+    await helper.loadURL('data:text/html,<!doctype html><meta charset="utf-8">')
+    return await helper.webContents.executeJavaScript(script)
+  } finally {
+    if (!helper.isDestroyed()) helper.destroy()
+  }
+}
+async function applyDarwinDockBadge(label, token) {
+  try {
+    let icon = dockBadgeCache.get(label)
+    if (!icon) {
+      const baseUrl = await getBaseDockIconDataUrl()
+      const pngUrl = await runBadgeCanvas(label, baseUrl)
+      icon = nativeImage.createFromDataURL(pngUrl)
+      if (!icon.isEmpty()) dockBadgeCache.set(label, icon)
+    }
+    if (token === badgeGeneration && icon && !icon.isEmpty()) {
+      app.dock?.setIcon(icon)
+    }
+  } catch (error) {
+    console.warn('Dock 角标绘制失败', error.message)
+  }
+}
+function updateUnreadBadge(count) {
+  unreadCount = Math.max(0, Number(count) || 0)
+  const token = ++badgeGeneration
+  if (process.platform === 'darwin') {
+    if (unreadCount <= 0) {
+      app.dock?.setIcon(getBaseDockIconImage())
+    } else {
+      const label = unreadCount > 99 ? '99+' : String(unreadCount)
+      void applyDarwinDockBadge(label, token)
+    }
+    return
+  }
+  app.setBadgeCount(unreadCount > 99 ? 99 : unreadCount)
+}
+function clearUnreadBadge() {
+  if (unreadCount) updateUnreadBadge(0)
+}
+function recordUnreadNotification() {
+  if (isWindowFocused()) return false
+  updateUnreadBadge(unreadCount + 1)
+  if (process.platform === 'darwin') app.dock?.bounce('informational')
+  return true
+}
 async function openWindow(destination) {
   if (window) {
     if (window.isMinimized()) window.restore()
     window.show()
     window.focus()
+    clearUnreadBadge()
     if (destination) await window.loadURL(server.origin + destination)
     return
   }
   const backgroundColor = nativeTheme.shouldUseDarkColors ? '#111214' : '#fafafa'
-  const current = new BrowserWindow({ width: 1120, height: 760, minWidth: 900, minHeight: 640, center: true, title: '帧章', backgroundColor, icon:path.join(__dirname,'..','build','icon.png'), show: false, autoHideMenuBar: true, webPreferences: { zoomFactor: 0.9, contextIsolation: true, sandbox: true, nodeIntegration: false, webSecurity: true } })
+  const titleBar = process.platform === 'darwin' ? {
+    titleBarStyle: 'hidden',
+    trafficLightPosition: { x: 18, y: 22 },
+    titleBarOverlay: true,
+  } : {}
+  const current = new BrowserWindow({ width: 1120, height: 760, minWidth: 900, minHeight: 640, center: true, title: '帧章', backgroundColor, icon:path.join(__dirname,'..','build','icon.png'), show: false, autoHideMenuBar: true, ...titleBar, webPreferences: { zoomFactor: 0.9, contextIsolation: true, sandbox: true, nodeIntegration: false, webSecurity: true } })
   window = current
   current.webContents.setWindowOpenHandler(({ url }) => { const target=new URL(url);if(target.origin===server.origin&&target.pathname.startsWith('/media/'))current.webContents.downloadURL(url);else if (/^https?:\/\//.test(url)) shell.openExternal(url); return { action: 'deny' } })
   current.webContents.on('will-navigate', (event, url) => { if (new URL(url).origin !== server.origin) { event.preventDefault(); if (/^https?:\/\//.test(url)) shell.openExternal(url) } })
   current.once('ready-to-show', () => current.show())
+  current.on('focus', clearUnreadBadge)
+  current.on('show', clearUnreadBadge)
+  current.on('restore', clearUnreadBadge)
   current.once('closed', () => { window = null })
   await current.loadURL(server.origin + (destination || '/'))
 }
 
 function notifyVideoCompleted({ id, projectTitle, episodeId, segmentId, shotNumber }) {
+  recordUnreadNotification()
   if (!Notification.isSupported()) return
   const details = [projectTitle, shotNumber && `镜头 ${shotNumber}`].filter(Boolean)
   const notification = new Notification({
@@ -62,10 +181,26 @@ function notifyVideoCompleted({ id, projectTitle, episodeId, segmentId, shotNumb
   notification.show()
 }
 
+function notifyAgentCompleted({ chatId, title, summary, status } = {}) {
+  const recorded = recordUnreadNotification()
+  if (!recorded || !Notification.isSupported()) return
+  const notification = new Notification({
+    id: `agent-${chatId || 'chat'}-${unreadCount}`,
+    title: status === 'FAILED' ? '创作 Agent 处理失败' : '创作 Agent 有新消息',
+    body: summary || title || '创作 Agent 已完成处理',
+  })
+  notification.once('click', () => {
+    openWindow().catch(error => console.warn('无法打开创作 Agent', error.message))
+  })
+  notification.once('failed', (_event, error) => console.warn('系统通知发送失败', error))
+  notification.show()
+}
+
 if (!app.requestSingleInstanceLock()) app.quit()
 else {
   app.whenReady().then(async () => {
     if (process.platform === 'darwin') {
+      app.setAccessibilitySupportEnabled(true)
       if (!app.isPackaged) app.dock.setIcon(path.join(__dirname, '..', 'build', 'icon.png'))
       Menu.setApplicationMenu(Menu.buildFromTemplate([{ role: 'appMenu', label: '帧章' }, { role: 'editMenu' }, { role: 'viewMenu' }, { role: 'windowMenu' }]))
     }
@@ -77,11 +212,11 @@ else {
     try { port=JSON.parse(await fs.readFile(path.join(directory,'server.json'),'utf8')).port || 0 } catch {}
     const ffmpeg=app.isPackaged?path.join(process.resourcesPath,process.platform==='win32'?'ffmpeg.exe':'ffmpeg'):require('ffmpeg-static')
     server = await startServer({ directory, staticDirectory: path.join(__dirname, '..', 'dist'), vault, port, ffmpeg,
-      fetchPublic: (url, options) => net.fetch(url,options), onVideoCompleted:notifyVideoCompleted })
+      fetchPublic: (url, options) => net.fetch(url,options), onVideoCompleted:notifyVideoCompleted, onAgentCompleted:notifyAgentCompleted })
     await fs.writeFile(path.join(directory,'server.json'),JSON.stringify({port:Number(new URL(server.origin).port)}))
     await session.defaultSession.cookies.set({ url: server.origin, name: 'framemark_desktop_session', value: server.secret, httpOnly: true, sameSite: 'strict' })
     session.defaultSession.setPermissionRequestHandler((contents, permission, callback, details) => {
-      const allowed = permission === 'fullscreen'
+      const allowed = ['fullscreen', 'media'].includes(permission)
         && contents === window?.webContents
         && details.isMainFrame
         && URL.canParse(details.requestingUrl)

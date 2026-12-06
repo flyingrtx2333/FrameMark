@@ -6,6 +6,7 @@ function createFrameLibrary(store) {
     const project = store.get(shot?.project_id || episode?.project_id)
     return store.put('media', {
       ...current,
+      shot_image_preview: undefined,
       frame_library: {
         title: shot?.segment_index ? `镜头 ${shot.segment_index} · 分镜图` : '分镜图',
         project_id: project?.id || shot?.project_id || episode?.project_id || null,
@@ -23,7 +24,8 @@ function createFrameLibrary(store) {
       .map(item => [item.url, item]))
     const shots = new Map(store.list('segment').filter(shot => shot.frame_url)
       .map(shot => [shot.frame_url, shot]))
-    const generated = store.list('job').filter(job => job.job_type === 'STORYBOARD_FIRST_FRAME' && job.status === 'DONE')
+    const generated = store.list('job').filter(job => job.job_type === 'STORYBOARD_FIRST_FRAME'
+      && job.status === 'DONE' && !job.payload_json?.deferred_frame_binding)
     const entries = generated.map(job => {
       const url = job.result_json?.url
       return {

@@ -607,10 +607,10 @@ export const storyApi = {
     request(`/api/story/segments/${segmentId}/continuity-frame`, { method: 'POST', body: JSON.stringify(payload) }),
   continuityVideos: (segmentId, { projectId = '', keyword = '' } = {}) => request(
     `/api/story/segments/${segmentId}/continuity-videos?${new URLSearchParams({ project_id: projectId, keyword })}`,
-  ),
+  ).then((data) => (Array.isArray(data) ? data : data?.items || [])),
   referenceVideos: (segmentId, { projectId = '', keyword = '' } = {}) => request(
     `/api/story/segments/${segmentId}/reference-videos?${new URLSearchParams({ project_id: projectId, keyword })}`,
-  ),
+  ).then((data) => (Array.isArray(data) ? data : data?.items || [])),
   selectReferenceVideoClip: (segmentId, payload) =>
     request(`/api/story/segments/${segmentId}/reference-video-clip`, { method: 'POST', body: JSON.stringify(payload) }),
   updateSegmentVideoSettings: (segmentId, payload) =>
@@ -618,6 +618,8 @@ export const storyApi = {
   segmentVideoHistory: (segmentId) => request(`/api/story/segments/${segmentId}/videos`),
   selectSegmentVideo: (segmentId, videoId) =>
     request(`/api/story/segments/${segmentId}/videos/${videoId}/current`, { method: 'PUT' }),
+  upscaleSegmentVideo: (segmentId, videoId) =>
+    request(`/api/story/segments/${segmentId}/videos/${videoId}/upscale`, { method: 'POST' }),
   editSegmentVideo: (segmentId, videoId, payload) =>
     request(`/api/story/segments/${segmentId}/videos/${videoId}/edits`, {
       method: 'POST', body: JSON.stringify(payload),

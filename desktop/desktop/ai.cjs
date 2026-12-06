@@ -23,7 +23,7 @@ async function providerRequest(url, key, options = {}) {
   return response.json()
 }
 function aiClient(settings, credentials, saveMedia, localImage) {
-  async function chat(prompt, json, visual = false, draft) {
+  async function chatCompletion(prompt, json, visual = false, draft) {
     const config = draft || settings()
     const model = visual ? config.comicVisionModel || config.textModel : config.textModel
     if (!config.baseUrl || !model) throw new Error(visual ? '请先在「AI 接口」配置支持图片输入的漫画解析模型' : '请先在「AI 接口」配置文本模型')
@@ -35,10 +35,16 @@ function aiClient(settings, credentials, saveMedia, localImage) {
     })
     const content = result.choices?.[0]?.message?.content
     if (typeof content !== 'string' || !content.trim()) throw new Error('文本接口未返回可用内容')
-    return content
+    return { content, usage: result.usage || null, model }
   }
+  const chat = async (prompt, json, visual = false, draft) => (await chatCompletion(prompt, json, visual, draft)).content
   const text = (prompt, json = false) => chat(prompt, json)
+  const textWithUsage = (prompt, json = false) => chatCompletion(prompt, json)
   const vision = async (prompt, url, json = false) => chat([
+    { type: 'text', text: prompt },
+    { type: 'image_url', image_url: { url: await localImage(url) } },
+  ], json, true)
+  const visionWithUsage = async (prompt, url, json = false) => chatCompletion([
     { type: 'text', text: prompt },
     { type: 'image_url', image_url: { url: await localImage(url) } },
   ], json, true)
@@ -136,6 +142,6 @@ function aiClient(settings, credentials, saveMedia, localImage) {
     }
     throw new Error('视频任务仍在服务商处理，请使用任务编号 '+task.id+' 查询；没有重复提交任务')
   }
-  return {text,vision,testText,models,image,video,download,comicVision,comicEdit}
+  return {text,textWithUsage,vision,visionWithUsage,testText,models,image,video,download,comicVision,comicEdit}
 }
 module.exports = { aiClient, endpoint }
