@@ -18,7 +18,7 @@ const { creativeAgent } = require('./creative-agent.cjs')
 const { createFrameLibrary } = require('./frame-library.cjs')
 const { prepareCharacterSheet } = require('./character-sheet.cjs')
 const { shotPromptDialogue, applyShotAliases, namesFor, shotAppearanceGuidance, shotActionGuidance } = require('./shot-prompt.cjs')
-const { formatShotImageMention, hasShotImageMention, removeLeadingShotImageMention } = require('./shot-image-mention.mjs')
+const { formatShotImageMention, hasShotImageMention, removeShotImageMention, shotImageMentionNameFor } = require('./shot-image-mention.mjs')
 const { shotNumbers } = require('./shot-numbers.mjs')
 const presets = require('./style-presets.json')
 
@@ -237,17 +237,54 @@ async function startServer({directory,staticDirectory,vault,port=0,ffmpeg,fetchP
     const version = domain.version('scene', scene.id, { referenceUrl: media.url, referenceMediaId: media.id })
     return store.put('scene-version', { ...version, status: 'LOCKED' }, scene.id).id
   }
+  function shotImageReferences(shot, requestedIds) {
+    const images = shot?.shot_images || []
+    if (requestedIds !== undefined && (!Array.isArray(requestedIds) ||
+      requestedIds.some(id => !images.some(image => image.media_id === id)))) {
+      throw failure('请选择当前镜头的分镜图', 422)
+    }
+    const savedIds = shot?.video_settings_json?.shot_image_reference_ids ?? shot?.video_settings_json?.shotImageReferenceIds
+      ?? shot?.video_settings?.shot_image_reference_ids ?? shot?.video_settings?.shotImageReferenceIds
+    const ids = new Set(requestedIds ?? (Array.isArray(savedIds) ? savedIds : []))
+    return images.filter(image => ids.has(image.media_id))
+  }
+  function shotImageLabels(images, pictureUrls) {
+    return new Map(images.map(image => [image.number, `<Picture ${pictureUrls.indexOf(image.url) + 1}>`]))
+  }
   function bindWorkbenchImage(episodeId, segmentId, data) {
     const shot = domain.require(segmentId, 'segment')
     if (shot.episode_id !== episodeId) throw failure('镜头不属于当前剧集', 422)
     const kind = data.kind || 'storyboard'
     if (!['frame', 'storyboard', 'position'].includes(kind)) throw failure('不支持此图片类型', 422)
+    const shotImages = shot.shot_images || []
+    if (kind === 'frame' && data.removeImageId !== undefined) {
+      const image = shotImages.find(item => item.media_id === data.removeImageId)
+      if (!image) return domain.segment(shot)
+      const shotImageReferenceIds = shotImageReferences(shot).filter(item => item.media_id !== image.media_id).map(item => item.media_id)
+      return domain.saveSegment(segmentId, {
+        shotImages:shotImages.filter(item => item !== image),
+        videoPrompt:removeShotImageMention(shot.video_prompt || '', image.number),
+        videoSettingsJson:{ ...shot.video_settings, ...shot.video_settings_json, shotImageReferenceIds,
+          shot_image_reference_ids:shotImageReferenceIds },
+      })
+    }
     const media = kind === 'frame' && data.mediaId === null ? null : domain.require(data.mediaId, 'media')
     if (media && !media.mime_type?.startsWith('image/')) throw failure('请选择图片', 422)
     if (kind === 'frame') {
       const previousUrl = shot.frame_url || ''
       if (data.expectedUrl !== undefined && data.expectedUrl !== previousUrl) throw failure('分镜图已变化，请刷新后重试', 409)
       const frameUrl = media?.url || ''
+      if (data.append === true) {
+        if (!frameUrl) throw failure('请选择图片', 422)
+        if (previousUrl === frameUrl || shotImages.some(image => image.url === frameUrl || image.media_id === media.id)) return domain.segment(shot)
+        if (previousUrl || shotImages.length) {
+          const number = Math.max(2, shot.next_shot_image_number || 2, ...shotImages.map(image => image.number + 1))
+          frameLibrary.add(media, { shot })
+          return domain.saveSegment(segmentId, {
+            shotImages:[...shotImages, { number, media_id:media.id, url:frameUrl }], nextShotImageNumber:number + 1,
+          })
+        }
+      }
       const videoSettings = { ...shot.video_settings, ...shot.video_settings_json }
       const changes = {}
       if (!frameUrl || typeof data.useCurrentFrame === 'boolean') changes.useCurrentFrame = Boolean(frameUrl && data.useCurrentFrame)
@@ -268,8 +305,10 @@ async function startServer({directory,staticDirectory,vault,port=0,ffmpeg,fetchP
       const providerMetadata = { ...shot.provider_metadata_json }
       delete providerMetadata.seedance_input_trusted
       if (media) frameLibrary.add(media, { shot })
+      const prompt = !frameUrl ? removeShotImageMention(shot.video_prompt || '') : shot.video_prompt
       return domain.saveSegment(segmentId, {
         frameUrl, frameReviewStatus: 'PENDING', providerMetadataJson: providerMetadata,
+        ...(prompt !== shot.video_prompt && typeof shot.video_prompt === 'string' ? { videoPrompt:prompt } : {}),
         ...(Object.keys(changes).length ? { videoSettingsJson: { ...videoSettings, ...changes, ...snake(changes) } } : {}),
       })
     }
@@ -625,6 +664,7 @@ async function startServer({directory,staticDirectory,vault,port=0,ffmpeg,fetchP
     }
     if (data.referenceAudioUrls?.length) throw failure('本地 H3 暂未接入音频参考', 422)
     const assets = (data.referenceAssetIds || []).map(id => domain.require(id, 'media'))
+    const shotImages = shotImageReferences(segment, data.shotImageReferenceIds)
     const images = new Map()
     function addImage(url, name, purpose, role = 'reference') {
       if (url && !images.has(url)) images.set(url, {url, name, purpose, role})
@@ -656,6 +696,10 @@ async function startServer({directory,staticDirectory,vault,port=0,ffmpeg,fetchP
         addImage(image, cast.extracted_name, '人物身份与服装', 'identity')
       }
       if (segment.comic_source_asset_id && data.useSceneReference) addImage(hydrated.scene?.reference_url, hydrated.scene?.name || '场景图', '空间与场景', 'location')
+      for (const image of shotImages) {
+        addImage(image.url, shotImageMentionNameFor(image.number), '构图与站位', 'composition')
+        images.get(image.url).shot_image_number = image.number
+      }
       if (data.customReferenceAssetId) addImage(domain.require(data.customReferenceAssetId, 'media').url, '自定义参考图', '按分镜说明使用')
       if (data.videoReferenceAssetId) videoUrls.push(domain.require(data.videoReferenceAssetId, 'media').url)
     }
@@ -674,7 +718,8 @@ async function startServer({directory,staticDirectory,vault,port=0,ffmpeg,fetchP
       .update(JSON.stringify([durationSeconds, aspectRatio, references]))
       .digest('hex')
     const frameLabel = data.useCurrentFrame && references.find(item => item.url === segment?.frame_url)?.label
-    return {durationSeconds, aspectRatio, referenceImageUrls, videoUrls, references, signature, frameLabel}
+    const extraLabels = shotImageLabels(shotImages, referenceImageUrls)
+    return {durationSeconds, aspectRatio, referenceImageUrls, videoUrls, references, signature, frameLabel, extraLabels, shotImages}
   }
   async function prepareVideoPrompt(segment, data, optimize = false) {
     const config = localConfig(settings())
@@ -684,11 +729,11 @@ async function startServer({directory,staticDirectory,vault,port=0,ffmpeg,fetchP
     const source = requireText(draft, '视频提示词')
     const request = {...data,sourcePrompt:source}
     const cloud = provider && cloudVideoInput(segment,request,source,provider.model.provider_key)
-    const {durationSeconds, aspectRatio, references, signature, frameLabel} = cloud
+    const {durationSeconds, aspectRatio, references, signature, frameLabel, extraLabels} = cloud
       ? { ...cloud, durationSeconds:cloud.plan.duration, aspectRatio:cloud.plan.ratio }
       : localVideoInput(segment, request, localVideoConfig(config))
     const rewriteReferences = cloud?.plan.first ? [] : references
-    const resolvedSource = cloud?.plan.prompt ?? formatShotImageMention(source, frameLabel)
+    const resolvedSource = cloud?.plan.prompt ?? formatShotImageMention(source, frameLabel, extraLabels)
     const result = {references, signature}
     if (optimize) {
       if (!config.baseUrl || !config.textModel) throw failure('请在「AI 接口」配置文本模型', 422)
@@ -768,6 +813,9 @@ async function startServer({directory,staticDirectory,vault,port=0,ffmpeg,fetchP
         customReferenceUrl:store.get(data.customReferenceAssetId)?.url || '',
         videoReferenceAssetId:data.videoReferenceAssetId || null,
       }
+      if (!cloud?.plan.first && data.shotImageReferenceIds !== undefined) {
+        videoSettings.shotImageReferenceIds = shotImageReferences(latest, data.shotImageReferenceIds).map(image => image.media_id)
+      }
       if (cloud) Object.assign(videoSettings, {
         firstFrameUrl:cloud.plan.first || '', lastFrameUrl:cloud.plan.last || '',
         firstFrameKey:data.firstFrameInput?.sourceKey || '', lastFrameKey:data.lastFrameInput?.sourceKey || '',
@@ -780,11 +828,11 @@ async function startServer({directory,staticDirectory,vault,port=0,ffmpeg,fetchP
     return {...result, prompt, optimized:true, ...(data.persistDraft === true ? { segment: updated } : {}) }
   }
   function generateLocalVideo(segment, data, quick, prompt, config, comicAction, agentRequest = false) {
-    const {durationSeconds, aspectRatio, referenceImageUrls, videoUrls, signature, frameLabel} = localVideoInput(segment, data, config)
+    const {durationSeconds, aspectRatio, referenceImageUrls, videoUrls, signature, frameLabel, extraLabels, shotImages} = localVideoInput(segment, data, config)
     if (data.referenceSignature && data.referenceSignature!==signature) throw failure('视频参考素材已变更，请重新确认提示词',409)
     if (segment && store.list('video', segment.id).some(videoPending)) throw failure('该分镜已有进行中的任务', 409)
     const useOriginalPrompt = Boolean((segment || agentRequest) && !comicAction && data.useOriginalPrompt === true)
-    const providerPrompt = validateH3Input(comicAction ? comicH3Prompt(comicAction, referenceImageUrls.length) : formatShotImageMention(prompt, frameLabel),
+    const providerPrompt = validateH3Input(comicAction ? comicH3Prompt(comicAction, referenceImageUrls.length) : formatShotImageMention(prompt, frameLabel, extraLabels),
       referenceImageUrls.length, Boolean(videoUrls.length), useOriginalPrompt)
     const local_h3_config = Object.fromEntries(Object.entries(config).filter(([key]) => key === 'videoBackend' || key.startsWith('h3')))
     const video = store.put('video', {
@@ -796,6 +844,7 @@ async function startServer({directory,staticDirectory,vault,port=0,ffmpeg,fetchP
       request_json: { aspectRatio, durationSeconds, referenceImageUrls, referenceVideoUrl: videoUrls[0],
         useOriginalPrompt,
         previousFrameAssetIds: data.previousFrameAssetIds || [],
+        ...(shotImages.length ? { shotImageReferenceIds: shotImages.map(image => image.media_id) } : {}),
         useCurrentFrame: Boolean(data.useCurrentFrame), useCharacterReferences: Boolean(data.useCharacterReferences) },
       local_h3_config,
     }, segment?.id || 'quick')
@@ -872,6 +921,11 @@ async function startServer({directory,staticDirectory,vault,port=0,ffmpeg,fetchP
     const assets = (data.referenceAssetIds || []).map(id => domain.require(id,'media'))
     const first = data.firstFrameUrl || data.firstFrameInput?.url
     const last = data.lastFrameUrl || data.lastFrameInput?.url
+    const selectedImages = shotImageReferences(segment, data.shotImageReferenceIds)
+    if (first && data.shotImageReferenceIds !== undefined && selectedImages.length) {
+      throw failure('切换到参考素材生成后才能引用多张分镜图', 422)
+    }
+    const shotImages = first ? [] : selectedImages
     const images = new Map()
     function addImage(url,purpose,metadata={}) {
       if (url && !images.has(url)) images.set(url,{url,media_type:'image',purpose,...metadata})
@@ -908,17 +962,23 @@ async function startServer({directory,staticDirectory,vault,port=0,ffmpeg,fetchP
         if (!tail) throw failure('请先选择上一镜的参考画面',422)
         addImage(tail,'continuity_frame',{source_video_id:previous.current_video_id})
       }
+      for (const image of shotImages) {
+        addImage(image.url, 'shot_image', { media_asset_id:image.media_id, name:shotImageMentionNameFor(image.number) })
+        images.get(image.url).shot_image_number = image.number
+      }
     }
     const frame = segment?.frame_url
-    const frameIndex = data.useCurrentFrame && frame ? [...images.keys()].indexOf(frame) : -1
+    const urls = [...images.keys()]
+    const frameIndex = data.useCurrentFrame && frame ? urls.indexOf(frame) : -1
     const frameLabel = frame && (first === frame ? '首帧画面' : last === frame ? '尾帧画面'
       : frameIndex >= 0 ? `<Picture ${frameIndex + 1}>` : '')
+    const extraLabels = shotImageLabels(shotImages, urls)
     const plan = videoPlan(providerKey,{
-      prompt:requireText(removeRetentionAnalysis(formatShotImageMention(prompt, frameLabel)),'视频提示词'),
+      prompt:requireText(removeRetentionAnalysis(formatShotImageMention(prompt, frameLabel, extraLabels)),'视频提示词'),
       resolution:String(data.resolution || '480p').toLowerCase(),
       duration:Number(data.durationSeconds || segment?.duration_seconds || 5),
       ratio:data.aspectRatio || (segment ? domain.project(segment.project_id).aspect_ratio : '9:16'),
-      images:[...images.keys()],videos:[...new Set(videos)],audio:[...new Set(audio)],
+      images:urls,videos:[...new Set(videos)],audio:[...new Set(audio)],
       first,last,seed:data.seed,generateAudio:data.generateAudio,
     })
     const reference_assets_json = [
@@ -937,6 +997,7 @@ async function startServer({directory,staticDirectory,vault,port=0,ffmpeg,fetchP
     const roles = {
       character:['identity','角色参考图','人物身份与服装'], scene:['location','场景图','空间与场景'],
       current_frame:['composition','当前分镜图','构图与站位'], continuity_frame:['location','分镜参考画面','环境与光线'],
+      shot_image:['composition','分镜图','构图与站位'],
       reference_image:['reference','参考图','按分镜说明使用'], custom_reference:['reference','自定义参考图','按分镜说明使用'],
       motion_reference:['motion','参考视频','动作与节奏'],
       reference_audio:['audio','参考音频','声音与节奏'], frame_input:['frame','','帧画面'],
@@ -947,10 +1008,11 @@ async function startServer({directory,staticDirectory,vault,port=0,ffmpeg,fetchP
       const [role,name,purpose] = roles[item.purpose]
       const label = role === 'frame' ? (item.frame_role === 'first' ? '首帧' : '尾帧')
         : `<${referenceTypes[item.media_type]} ${++counts[item.media_type]}>`
-      return { label, kind:item.media_type, url:item.url, role, name:item.name || item.label || name || label, purpose }
+      return { label, kind:item.media_type, url:item.url, role, name:item.name || item.label || name || label, purpose,
+        ...(item.shot_image_number ? { shot_image_number:item.shot_image_number } : {}) }
     })
     const signature = createHash('sha256').update(JSON.stringify([providerKey,plan.duration,plan.ratio,plan.resolution,references])).digest('hex')
-    return { plan, referenceAssets:reference_assets_json, references, signature }
+    return { plan, referenceAssets:reference_assets_json, references, signature, shotImages }
   }
   function generateCloudVideo(segment, data, quick, prompt, providerKey) {
     const provider = providerFor(providerKey)
@@ -959,14 +1021,15 @@ async function startServer({directory,staticDirectory,vault,port=0,ffmpeg,fetchP
     if (quick && data.autoOptimizePrompt && (!settings().baseUrl || !settings().textModel)) {
       throw failure('开启自动优化需要先配置文本模型，或关闭自动优化',422)
     }
-    const {plan,referenceAssets,signature} = cloudVideoInput(segment,data,prompt,providerKey)
+    const {plan,referenceAssets,signature,shotImages} = cloudVideoInput(segment,data,prompt,providerKey)
     if (data.referenceSignature && data.referenceSignature !== signature) throw failure('视频参考素材已变更，请重新确认提示词',409)
     const video = store.put('video',{
       segment_id:segment?.id || null, episode_id:segment?.episode_id || null, project_id:segment?.project_id || null,
       version_no:quick ? 1 : store.list('video',parent).length+1, status:'PENDING',phase:'prepare',output_url:'',
       cloud_h3_provider:providerKey,billing_mode:'BYOK',prompt:plan.prompt,model_name:provider.model.model_name,
       duration_seconds:plan.duration,aspect_ratio:plan.ratio,resolution:plan.resolution,generate_audio:plan.generateAudio!==false,
-      request_json:plan,reference_assets_json:referenceAssets,auto_optimize_prompt:Boolean(quick && data.autoOptimizePrompt),
+      request_json:shotImages.length ? { ...plan, shotImageReferenceIds:shotImages.map(image => image.media_id) } : plan,
+      reference_assets_json:referenceAssets,auto_optimize_prompt:Boolean(quick && data.autoOptimizePrompt),
     },parent)
     void runCloudVideo(video)
     return video
@@ -985,6 +1048,7 @@ async function startServer({directory,staticDirectory,vault,port=0,ffmpeg,fetchP
     }
     if (data.modelName === h3ModelName) return generateLocalVideo(segment, data, quick, prompt, localVideoConfig(config), undefined, agentRequest)
     if (data.modelName && data.modelName !== config.videoModel) throw failure('请选择已配置的视频模型',422)
+    if (shotImageReferences(segment, data.shotImageReferenceIds).length) throw failure('请选择支持多张分镜图参考的 MiniMax H3 模型', 422)
     if(!settings().videoBaseUrl||!settings().videoModel)throw failure('请先在 AI 接口配置视频模型',409)
     if(data.videoReferenceAssetId||data.referenceQuickVideoIds?.length||Number(data.referenceVideoCount))throw failure('当前方舟接入支持文字与图片参考，视频参考请先移除',422)
     if(data.usePreviousTail||data.previousFrameAssetIds?.length)throw failure('自动衔接尾帧尚未接入本地引擎，请先关闭衔接尾帧；可手动导入参考图片',422)
@@ -1281,8 +1345,10 @@ async function startServer({directory,staticDirectory,vault,port=0,ffmpeg,fetchP
                 hasReference: Boolean(characterReferenceUrl(bound?.looks.find(candidate => candidate.name === look.name))) })) }
           })
           const plan = {script,cast:storyboardCast,scenes,style:projectVisualStyle(episode.project_id),
-            directorStyle:typeof data.directorStyle === 'string' ? data.directorStyle.slice(0,120) : '',targetSeconds,shotCount,preferredSeconds,adaptive:data.adaptive === true}
-          const request = appendProductionRules(storyboardRequest(plan), rulesFor('storyboard',script))
+            directorStyle:typeof data.directorStyle === 'string' ? data.directorStyle.slice(0,120) : '',targetSeconds,shotCount,preferredSeconds,adaptive:data.adaptive === true,
+            ...(storyboardOnly && data.initialOnly === true ? {concise:true,adjustment} : {})}
+          let request = appendProductionRules(storyboardRequest(plan), rulesFor('storyboard',script))
+          if (plan.concise) request += '\n制作规则只帮助表达已指定的内容。保留必要剧情和原台词，省略未指定的表演细节。同一信息只写一次，允许可选字段留空。'
           let shots
           const content = await ai.text(request,true)
           try {
@@ -1451,7 +1517,14 @@ async function startServer({directory,staticDirectory,vault,port=0,ffmpeg,fetchP
       }
       if(suffix==='video-settings') {
         const before = segment.video_prompt || ''
-        const prompt = data.useCurrentFrame === false ? removeLeadingShotImageMention(before) : before
+        let prompt = data.useCurrentFrame === false ? removeShotImageMention(before) : before
+        if (data.shotImageReferenceIds !== undefined) {
+          data.shotImageReferenceIds = shotImageReferences(segment, data.shotImageReferenceIds).map(image => image.media_id)
+          const ids = new Set(data.shotImageReferenceIds)
+          for (const image of shotImageReferences(segment)) {
+            if (!ids.has(image.media_id)) prompt = removeShotImageMention(prompt, image.number)
+          }
+        }
         return domain.saveSegment(id, {
           ...(prompt !== before ? { videoPrompt:prompt } : {}),
           videoSettingsJson:{...segment.video_settings,...segment.video_settings_json,...data,...snake(data)},
@@ -1486,13 +1559,16 @@ async function startServer({directory,staticDirectory,vault,port=0,ffmpeg,fetchP
           source_asset_id: sourceAsset?.id, label: '视频参考' })
       }
       if (['regenerate','regenerate-chain'].includes(suffix) && method === 'POST') {
-        const source = shotSourcePrompt(segment, data.sourcePrompt)
+        const edit = data.referencePurpose === 'edit'
+        const source = edit ? '' : shotSourcePrompt(segment, data.sourcePrompt)
         const instruction = typeof data.instruction === 'string' && data.instruction.trim() ? requireText(data.instruction, '画面要求', 2000) : ''
         const reference = shotReferenceImage(data.referenceAssetId)
+        if (edit && (!reference || !instruction)) throw failure('微调分镜图需要底图和修改内容', 422)
         const hasSelectedCast = Array.isArray(data.characterIds)
         const shot = hasSelectedCast ? domain.segment({ ...segment, character_ids: data.characterIds }) : domain.segment(segment, source)
         const characterReferences = data.referenceMode === 'VIDEO' ? [] : shot.characters.filter(character =>
-          character.role_type !== 'EXTRA' && characterReferenceUrl(character))
+          character.role_type !== 'EXTRA' && characterReferenceUrl(character)
+          && (!edit || hasSelectedCast && data.characterIds.includes(character.id)))
         if (characterReferences.length + Number(Boolean(reference)) > 16) throw failure('分镜图最多支持 16 张参考图', 422)
         const ratio = domain.project(segment.project_id).aspect_ratio
         const size = ratio === '9:16' ? '1024x1536' : ratio === '1:1' ? '1024x1024' : '1536x1024'
@@ -1509,18 +1585,31 @@ async function startServer({directory,staticDirectory,vault,port=0,ffmpeg,fetchP
           characterReferences.length && '参照角色图还原固定外观和服装。以本镜明确要求的道具、状态变化、入画字样和细节为准。',
           hasSelectedCast && `本帧出镜的项目角色：${shot.characters.map(character => character.extracted_name).join('、') || '无'}。其余项目角色留在画外。`,
         ].filter(Boolean).join('\n')
-        const prompt = `${appendProductionRules(opening, rules)}\n\n最终画面只呈现所选瞬间的可见内容，保留场景和衣物本身的文字。去掉分格、动作连环示意、边框、镜头编号、时间码、标题、字幕及制作说明。`
+        const prompt = edit ? [
+          '对第 1 张图做局部编辑。保留底图其余部分的机位、构图、人物站位与姿势、背景、光线和画风。',
+          instruction,
+          ...characterReferences.map((character, index) => `第 ${index + 2} 张图提供新增角色 ${character.extracted_name} 的外貌与服装。`),
+        ].join('\n') : `${appendProductionRules(opening, rules)}\n\n最终画面只呈现所选瞬间的可见内容，保留场景和衣物本身的文字。去掉分格、动作连环示意、边框、镜头编号、时间码、标题、字幕及制作说明。`
+        const append = data.append === true
         const inProgress = store.list('job', segment.episode_id).some(item => item.job_type === 'STORYBOARD_FIRST_FRAME'
-          && item.payload_json?.segment_id === id && ['PENDING', 'RUNNING'].includes(item.status))
+          && item.payload_json?.segment_id === id && ['PENDING', 'RUNNING'].includes(item.status)
+          && (!append || item.payload_json.append !== true))
         if (inProgress) throw failure('当前分镜图正在生成', 409)
         return job(segment.episode_id, 'STORYBOARD_FIRST_FRAME', async () => {
           const references = await Promise.all(characterReferences.map(characterSourceImage))
-          if (reference) references.push(await shotImageInput(reference))
+          if (reference) {
+            const input = await shotImageInput(reference)
+            if (edit) references.unshift(input)
+            else references.push(input)
+          }
           const media = await ai.image(prompt, { size, references })
           frameLibrary.add(media, { shot: segment, source: 'generated' })
-          bindWorkbenchImage(segment.episode_id, id, { kind: 'frame', mediaId: media.id, expectedUrl: segment.frame_url || '' })
+          bindWorkbenchImage(segment.episode_id, id, { kind: 'frame', mediaId: media.id,
+            ...(append ? { append:true } : { expectedUrl: segment.frame_url || '' }) })
           return { id: media.id, url: media.url }
         }, { segment_id: id, reference_asset_id: reference?.id || null,
+          ...(edit ? { reference_purpose:'edit' } : {}),
+          ...(append ? { append:true } : {}),
           character_references: characterReferences.map(character => ({ character_id: character.id,
             version_id: character.character_version_id, url: characterReferenceUrl(character) })) })
       }

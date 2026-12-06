@@ -24,6 +24,7 @@ const paths = {
   shrink: 'M3 8h5V3m8 0v5h5M3 16h5v5m8 0v-5h5',
   trash: 'M3 6h18M9 6V3h6v3M5 6l1 15h12l1-15M10 10v7m4-7v7',
   upload: 'M12 16V3m-5 5 5-5 5 5M4 16v5h16v-5',
+  download: 'M12 3v12m-5-5 5 5 5-5M4 17v4h16v-4',
   image: 'M3 3h18v18H3ZM3 16l6-6 4 4 3-3 5 5M16 7h.01',
   chevron: 'm6 9 6 6 6-6',
 }

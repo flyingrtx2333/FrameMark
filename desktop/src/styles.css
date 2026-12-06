@@ -1333,11 +1333,12 @@ html[data-theme='dark'] .studio-alert.pending { color: #f3e7c9; }
 .wb-video-history-tab { position:fixed; top:50%; right:0; width:34px; height:132px; transform:translateY(-50%); display:flex; flex-direction:column; align-items:center; justify-content:center; gap:10px; padding:10px 0; border-radius:10px 0 0 10px; border:0; background:var(--color-surface-strong); color:var(--color-text-muted); z-index:3; }
 .wb-video-history-tab > span { writing-mode:vertical-rl; font-size:12px; line-height:1.2; }
 .wb-video-history-tab > svg { width:16px; height:16px; fill:none; stroke:currentColor; stroke-width:1.6; stroke-linecap:round; stroke-linejoin:round; }
-.wb-shot-previz-card header nav { display:flex; align-items:center; gap:6px; }
-.wb-shot-previz-card header nav > button { height:24px; min-height:24px; padding:0; border:0; background:transparent; color:var(--color-text-muted); font-size:12px; }
-.wb-shot-previz-card header nav > button + button::before { content:'/'; margin-right:6px; color:var(--color-text-subtle); font-weight:400; }
-.wb-shot-previz-card header nav > button.active { font-weight:600; color:var(--color-text); }
-.wb-shot-previz-card header .wb-menu-wrap > button { width:24px; height:24px; min-height:24px; padding:0; border:0; background:transparent; }
+.wb-shot-image-header-actions { display:flex; align-items:center; gap:4px; }
+.wb-shot-image-header-actions > button { height:24px; min-height:24px; }
+.wb-shot-image-header-actions > button:last-of-type { width:24px; padding:0; border:0; background:transparent; }
+.wb-shot-image-header-actions > .wb-shot-image-add { display:inline-flex; align-items:center; gap:3px; padding:0 6px; font-size:12px; }
+.wb-shot-image-add .wb-icon { width:12px; height:12px; }
+.wb-shot-image-header-actions .wb-menu { min-width:124px; }
 .wb-shot-previz { position:relative; aspect-ratio:16/9; border:1px solid var(--color-border-subtle); border-radius:6px; overflow:hidden; background:repeating-conic-gradient(var(--color-surface-soft) 0 25%,var(--color-surface-strong) 0 50%) 50% / 16px 16px; }
 .wb-shot-previz-preview { display:block; width:100%; height:100%; padding:0; border:0; background:transparent; }
 .wb-shot-previz-preview > img { width:100%; height:100%; object-fit:contain; }
@@ -1355,7 +1356,12 @@ html[data-theme='dark'] .studio-alert.pending { color: #f3e7c9; }
 .wb-shot-previz-actions.is-frame { inset:auto 5px 5px auto; transform:none; gap:4px; }
 .wb-shot-previz-actions.is-frame > button { width:24px; height:24px; min-height:24px; border-radius:6px; }
 .wb-shot-previz-actions.is-frame .wb-icon { width:14px; height:14px; }
-.wb-shot-previz-caption { display:block; margin-top:8px; color:var(--color-text-muted); font-size:12px; }
+.wb-shot-image-strip { display:flex; gap:6px; overflow-x:auto; margin-top:8px; padding-block:2px; }
+.wb-shot-image-strip > button { position:relative; flex:0 0 56px; height:34px; min-height:34px; padding:0; overflow:hidden; border:1px solid var(--color-border-subtle); border-radius:5px; }
+.wb-shot-image-strip > button[aria-pressed='true'] { border-color:var(--color-accent); }
+.wb-shot-image-strip img { display:block; width:100%; height:100%; object-fit:cover; }
+.wb-shot-image-strip span { position:absolute; inset:auto auto 2px 2px; min-width:14px; border-radius:3px; background:#111d; color:#fff; line-height:14px; font-size:11px; }
+.wb-shot-image-strip button[data-reference='true'] span { background:var(--color-accent); color:var(--color-on-accent); }
 .frame-library-heading { grid-template-columns:1fr; margin-bottom:12px; }
 .frame-library-toolbar { display:flex; align-items:center; flex-wrap:wrap; gap:10px; margin-bottom:14px; }
 .frame-library-toolbar input { width:min(100%,260px); height:34px; padding:0 10px; }
@@ -1529,8 +1535,8 @@ body:has(> .creative-agent-panel) .studio-alert {
 .production-workbench .shot-video-preview .story-video-player__speed-trigger { height:24px; min-height:24px; }
 .production-workbench .shot-video-column .video-state { width:100%; min-height:0; aspect-ratio:16/9; border-radius:8px; }
 .production-workbench .wb-video-tools { position:absolute; z-index:2; top:8px; right:8px; display:flex; align-items:center; gap:4px; padding:4px; border-radius:8px; background:color-mix(in srgb,var(--color-media) 84%,transparent); color:#fff; }
-.production-workbench .wb-video-tools > button { display:grid; place-items:center; width:28px; min-width:28px; height:28px; min-height:28px; padding:0; border:0; background:transparent; color:inherit; }
-.production-workbench .wb-video-tools > button:hover:not(:disabled) { background:rgb(255 255 255 / .14); }
+.production-workbench .wb-video-tools > :is(button,a) { display:grid; place-items:center; width:28px; min-width:28px; height:28px; min-height:28px; padding:0; border:0; border-radius:var(--radius-xs); background:transparent; color:inherit; }
+.production-workbench .wb-video-tools > :is(button,a):hover:not(:disabled) { background:rgb(255 255 255 / .14); }
 @media (hover:hover) {
   .shot-video-player:not(:hover):not(:has(:focus-visible)) .wb-video-tools { opacity:0; pointer-events:none; }
 }
@@ -4777,6 +4783,8 @@ button:has(> .story-close-icon) { display:inline-flex; align-items:center; justi
 :is(.story-prompt-mention,.story-prompt-preview)[data-kind='景'] { --mention-color:var(--color-success); }
 :is(.story-prompt-mention,.story-prompt-preview)[data-kind='物'] { --mention-color:var(--color-warning); }
 .story-prompt-mention { display:inline-flex; align-items:center; vertical-align:baseline; gap:3px; padding:0 4px; border-radius:4px; background:color-mix(in srgb,var(--mention-color) 12%,transparent); color:var(--mention-color); line-height:1.4; white-space:nowrap; }
+.story-prompt-editor__input[contenteditable='true'] .story-prompt-mention[draggable='true'] { cursor:grab; }
+.story-prompt-drop-caret { position:absolute; z-index:1; width:2px; border-radius:1px; background:var(--color-accent); pointer-events:none; }
 .story-prompt-mention[data-bound='false'] { background:transparent; outline:1px dashed color-mix(in srgb,var(--mention-color) 65%,transparent); outline-offset:-1px; }
 .story-prompt-mention::before { content:attr(data-kind); flex:none; padding:0 2px; border-radius:2px; background:color-mix(in srgb,var(--mention-color) 14%,transparent); font-size:11px; }
 .story-prompt-mention img { flex:none; width:16px; height:16px; object-fit:cover; border-radius:2px; }

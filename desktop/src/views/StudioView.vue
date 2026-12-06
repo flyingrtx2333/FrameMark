@@ -2,8 +2,8 @@
 import StoryVideoPlayer from '@/components/StoryVideoPlayer.vue'
 import StoryPromptEditor from '@/components/StoryPromptEditor.vue'
 import { recognizePromptMentions } from '@/utils/promptMentions.js'
-import { formatShotImageMention, hasShotImageMention, normalizeShotImageMention, removeLeadingShotImageMention,
-  shotImageMention, shotImageMentionName } from '../../desktop/shot-image-mention.mjs'
+import { formatShotImageMention, hasShotImageMention, normalizeShotImageMention, removeShotImageMention,
+  shotImageMention, shotImageMentionNameFor } from '../../desktop/shot-image-mention.mjs'
 import StoryTaskStatus from '@/components/StoryTaskStatus.vue'
 import StoryCloseIcon from '@/components/StoryCloseIcon.vue'
 import StoryLoading from '@/components/StoryLoading.vue'
@@ -297,10 +297,15 @@ watch([shotStrip, () => currentShot.value?.id], ([track]) => {
 function shotDurationLabel(segment) {
   return `${formatVideoEditSecond(segmentSettings.value[segment.id]?.durationSeconds ?? segment.duration_seconds)} 秒`
 }
-const shotImageTab = ref('storyboard')
-const shotImageTabLabel = computed(() => ({storyboard:'故事板',frame:'分镜图',position:'站位图'})[shotImageTab.value])
+const shotImageTab = ref('frame')
+const selectedShotImageNumber = ref(0)
+const currentShotImages = computed(() => shotImages(currentShot.value))
+const selectedShotImage = computed(() => currentShotImages.value.find(image => image.number === selectedShotImageNumber.value)
+  || currentShotImages.value[0] || null)
+watch(() => currentShot.value?.id, () => { selectedShotImageNumber.value = 0 })
+const shotImageTabLabel = computed(() => shotImageTab.value === 'frame' ? '分镜图' : '站位图')
 const shotImageGenerateLabel = computed(() => shotImageTab.value === 'frame' ? 'AI 生成分镜图' : `生成${shotImageTabLabel.value}`)
-const shotImageUrl = computed(() => shotImageTab.value === 'frame' ? currentShot.value?.frame_url : wb.data.images?.[`${shotImageTab.value}:${currentShot.value?.id}`]?.url || '')
+const shotImageUrl = computed(() => shotImageTab.value === 'frame' ? selectedShotImage.value?.url : wb.data.images?.[`position:${currentShot.value?.id}`]?.url || '')
 const shotImageUsageLabels = {
   reference: '参与生成',
   preview: '仅预览',
@@ -334,6 +339,12 @@ const shotImageUsage = computed(() => {
 })
 const shotImageBusy = computed(() => wb.busy || jobRunning.value || Boolean(generatingFrameSegmentId.value))
 const shotFrameReferenced = computed(() => ['reference','first','last'].includes(shotImageUsage.value.frame))
+const selectedShotImageUsage = computed(() => {
+  const image = selectedShotImage.value
+  if (!image) return ''
+  if (image.number === 1) return shotImageUsage.value.frame || 'preview'
+  return extraShotImageReferences(currentShot.value).some(item => item.media_id === image.media_id) ? 'reference' : 'preview'
+})
 function createWorkbenchShotImage() {
   if (!currentShot.value) return
   if (shotImageTab.value === 'frame') openFrameConfirmation(currentShot.value)
@@ -733,7 +744,7 @@ async function load({ showLoading = false } = {}) {
     }
     if (episode.value?.id !== payload.id) {
       creativeRevisionDrafts.value = { script:payload.script_revision_request || '', assets:payload.cast_revision_request || '' }
-      if (payload.analysis_method === 'COMIC_PANELS') shotImageTab.value = 'frame'
+      shotImageTab.value = 'frame'
     }
     episode.value = payload
     characters.value = library
@@ -930,6 +941,7 @@ async function load({ showLoading = false } = {}) {
         autodlEditor: '',
         useCurrentFrame: Boolean(segment.frame_url && (draftUsesCurrentFrame
           ?? (segment.video ? videoUsesCurrentFrame(segment.video) : savedSettings.useCurrentFrame))),
+        shotImageReferenceIds: draftVideoSettings.shot_image_reference_ids ?? draftVideoSettings.shotImageReferenceIds ?? [],
       }]
     }))
     sceneSelections.value = Object.fromEntries((payload.segments || []).map((segment) => [segment.id, segment.scene_version_id || '']))
@@ -1404,19 +1416,24 @@ function sceneGenerationPrompt(group) {
 function promptMentionReferences(segment, boundOnly = false) {
   const characters = segment.characters || []
   const linkedProps = wb.propRefs(segment)
-  const picture = segment.frame_url && promptImageReferenceToken(segment, 'current').match(/^图片 (\d+)$/)?.[1]
+  const imageMentions = shotImages(segment).map(image => {
+    const picture = promptImageReferenceToken(segment, shotImageKey(image)).match(/^图片 (\d+)$/)?.[1]
+    const name = shotImageMentionNameFor(image.number)
+    return { id: `shot-image:${image.number}`, name, label: picture ? `参考分镜图 ${picture}` : name,
+      url: image.url, kind: '图', bound: Boolean(picture), explicitOnly: true, shotImageNumber: image.number }
+  })
   const bound = [
     ...characters.map(item => ({ id: item.id, name: item.extracted_name, url: projectCharacterImage(item), kind: '角', bound: true })),
     ...(segment.scene ? [{ id: segment.scene_version_id, name: segment.scene.name || segment.location, url: segment.scene.reference_url, kind: '景', bound: true }] : []),
     ...linkedProps.map(item => ({ id: item.id, name: item.name, url: item.url, kind: '物', bound: true })),
-    ...(picture ? [{ id: segment.id, name: shotImageMentionName, label: `参考分镜图 ${picture}`,
-      url: segment.frame_url, kind: '图', bound: true, explicitOnly: true }] : []),
+    ...imageMentions.filter(item => item.bound),
   ]
   if (boundOnly) return bound
   return [
     ...bound,
-    ...(!picture && (segment.frame_url || hasShotImageMention(storyboardPromptText(segment)))
-      ? [{ id: segment.id, name: shotImageMentionName, label: '参考分镜图', url: segment.frame_url, kind: '图', explicitOnly: true }] : []),
+    ...imageMentions.filter(item => !item.bound),
+    ...(!segment.frame_url && hasShotImageMention(storyboardPromptText(segment))
+      ? [{ id: segment.id, name: shotImageMentionNameFor(1), label: '参考分镜图', kind: '图', explicitOnly: true }] : []),
     ...projectCast.value.map(item => ({ id: item.id, name: item.extracted_name, url: projectCharacterImage(item), kind: '角' })),
     ...availableScenes.value.map(item => ({ id: item.id, name: item.sceneName, url: item.reference_url, kind: '景' })),
     ...wb.props.map(item => ({ id: item.id, name: item.name, url: item.url, kind: '物' })),
@@ -1435,7 +1452,7 @@ function recognizeShotReferences(segment) {
 async function bindPromptMention(segment, reference) {
   try {
     if (reference.kind === '图') {
-      await setShotImageReference(segment, true)
+      await setShotImageReference(segment, true, reference.shotImageNumber || 1)
     } else if (reference.kind === '角' && !segmentCharacterLink(segment, reference.id)) {
       const result = await storyApi.addSegmentCharacter(segment.id, reference.id)
       segment.characters = result.characters || []
@@ -1866,7 +1883,62 @@ async function removePromptPreviousFrame(segment, frame = null) {
   }
 }
 
-async function setShotImageReference(segment, enabled) {
+function shotImages(segment) {
+  return [...(segment?.frame_url ? [{ number:1, url:segment.frame_url }] : []), ...(segment?.shot_images || [])]
+}
+
+function shotImageKey(image) {
+  return image.number === 1 ? 'current' : `shot-image:${image.number}`
+}
+
+function extraShotImageReferences(segment, settings = segmentSettings.value[segment?.id]) {
+  if (!segment || !settings || settings.continuityMode === 'STRICT_FIRST_FRAME'
+    || !(usesCloudVideo(settings) || modelForSegment(segment.id)?.provider_key === 'local-h3')) return []
+  return (segment.shot_images || []).filter(image => settings.shotImageReferenceIds?.includes(image.media_id))
+}
+
+async function setExtraShotImageReference(segment, enabled, number) {
+  const settings = segmentSettings.value[segment.id]
+  const image = segment.shot_images?.find(item => item.number === number)
+  if (!settings || !image || shotImageBusy.value || savingShotImageReference.value) return
+  error.value = ''
+  if (enabled && !(usesCloudVideo(settings) || modelForSegment(segment.id)?.provider_key === 'local-h3')) {
+    error.value = '请选用支持多图参考的视频模型'
+    return
+  }
+  if (enabled && settings.continuityMode === 'STRICT_FIRST_FRAME') {
+    error.value = '请切换到参考素材生成后再引用多张分镜图'
+    return
+  }
+  const ids = new Set(settings.shotImageReferenceIds || [])
+  if (enabled) ids.add(image.media_id)
+  else ids.delete(image.media_id)
+  const shotImageReferenceIds = [...ids]
+  if (enabled && videoReferenceCount(segment, { ...settings, shotImageReferenceIds }) > 9) {
+    error.value = '参考图已满 9 张'
+    return
+  }
+  savingShotImageReference.value = segment.id
+  try {
+    const updated = await storyApi.updateSegmentVideoSettings(segment.id, { shotImageReferenceIds })
+    segment.video_settings_json = updated.video_settings_json
+    segment.video_prompt = updated.video_prompt
+    settings.shotImageReferenceIds = shotImageReferenceIds
+    const draft = segmentDrafts.value[segment.id]
+    if (draft && !enabled) draft.videoPrompt = removeShotImageMention(draft.videoPrompt, number)
+    if (draft && enabled && !hasShotImageMention(draft.videoPrompt, number)) {
+      draft.videoPrompt = [`@${shotImageMentionNameFor(number)}`, draft.videoPrompt].filter(Boolean).join('\n')
+    }
+    notice.value = enabled ? `已引用分镜图 ${number}` : `已取消引用分镜图 ${number}`
+  } catch (reason) {
+    error.value = reason.message || '保存分镜图引用失败'
+  } finally {
+    savingShotImageReference.value = ''
+  }
+}
+
+async function setShotImageReference(segment, enabled, number = 1) {
+  if (number !== 1) return setExtraShotImageReference(segment, enabled, number)
   const settings = segmentSettings.value[segment.id]
   if (!settings || !segment.frame_url || shotImageBusy.value || savingShotImageReference.value) return
   error.value = ''
@@ -1898,7 +1970,7 @@ async function setShotImageReference(segment, enabled) {
         const text = normalizeShotImageMention(draft.videoPrompt, wb.shotLabel(segment))
         draft.videoPrompt = hasShotImageMention(text) ? text : [shotImageMention, text].filter(Boolean).join('\n')
       } else {
-        draft.videoPrompt = removeLeadingShotImageMention(draft.videoPrompt)
+        draft.videoPrompt = removeShotImageMention(draft.videoPrompt)
       }
     }
     notice.value = enabled ? '已引用分镜图' : '已取消引用分镜图'
@@ -1948,6 +2020,7 @@ function hasPromptReferenceMaterial(segment) {
     promptPreviousFrameReferences(segment).length
     || detachedFrameInputs(segment).length
     || settings?.useCurrentFrame
+    || extraShotImageReferences(segment, settings).length
     || generatingFrameSegmentId.value === segment.id
     || (settings?.useCustomReference && settings?.customReferenceUrl)
     || usesSceneImage(segment, settings)
@@ -1979,13 +2052,14 @@ function promptImageReferenceDescriptors(segment, settings = segmentSettings.val
       .filter(frame => !localH3 || !frame.defaultTail)
       .map(frame => ({key:`previous:${frame.id}`,url:frame.url}))
     const current = settings.useCurrentFrame ? [{key:'current',url:segment.frame_url}] : []
+    const extras = extraShotImageReferences(segment, settings).map(image => ({key:shotImageKey(image),url:image.url}))
     const cast = promptReferenceCharacters(segment, settings)
       .map(character => ({key:`character:${character.id}`,url:promptCharacterImage(segment, character)}))
     const scene = usesSceneImage(segment, settings) ? [{key:'scene',url:segment.scene.reference_url}] : []
     const custom = settings.useCustomReference && settings.customReferenceAssetId ? [{key:'custom',url:settings.customReferenceUrl}] : []
-    const ordered = !localH3 ? [...cast,...scene,...custom,...current,...frames] : segment.comic_source_asset_id
-      ? [...frames,...current,...cast,...scene,...custom]
-      : [...frames,...current,...scene,...cast,...custom]
+    const ordered = !localH3 ? [...cast,...scene,...custom,...current,...frames,...extras] : segment.comic_source_asset_id
+      ? [...frames,...current,...cast,...scene,...extras,...custom]
+      : [...frames,...current,...scene,...cast,...extras,...custom]
     const pictures = new Map()
     return ordered.filter(item=>item.url).map(({key,url})=>{
       const picture = pictures.get(url)
@@ -2460,6 +2534,7 @@ function aiWriterSegmentContext(segment) {
     usePreviousTail: Boolean(settings.usePreviousTail),
     continuityMode: settings.continuityMode || 'REFERENCE',
     useCurrentFrame: Boolean(settings.useCurrentFrame),
+    shotImageReferenceIds: extraShotImageReferences(segment, settings).map(image => image.media_id),
     useSceneReference: Boolean(settings.useSceneReference),
     useCharacterReferences: Boolean(settings.useCharacterReferences),
     customReferenceAssetId: settings.useCustomReference ? (settings.customReferenceAssetId || null) : null,
@@ -2739,20 +2814,28 @@ function openFrameConfirmation(segment, chain = false) {
 async function confirmFrameGeneration() {
   if (!frameConfirmation.value || jobRunning.value || generatingFrameSegmentId.value) return
   const { segment, chain } = frameConfirmation.value
+  const before = new Set(shotImages(segment).map(image => image.url))
   frameConfirmation.value = null
   generatingFrameSegmentId.value = segment.id
   try {
     const success = await run(() => storyApi.regenerateSegment(segment.id, chain, {
       ...frameSettings.value[segment.id],
+      append: true,
       sourcePrompt: storyboardPromptText(segment),
     }))
     if (!success) return
     const refreshedSegment = segments.value.find((item) => item.id === segment.id)
-    if (refreshedSegment?.frame_url && segmentSettings.value[segment.id]) {
-      if (currentShot.value?.id === segment.id) shotImageTab.value = 'frame'
-      segmentSettings.value[segment.id].useCurrentFrame = true
-      onCurrentFrameChange(segment.id)
-      await persistPromptFrameRoles(refreshedSegment)
+    const image = shotImages(refreshedSegment).findLast(item => !before.has(item.url))
+    if (image && segmentSettings.value[segment.id]) {
+      if (currentShot.value?.id === segment.id) {
+        shotImageTab.value = 'frame'
+        selectedShotImageNumber.value = image.number
+      }
+      if (!before.size && image.number === 1) {
+        segmentSettings.value[segment.id].useCurrentFrame = true
+        onCurrentFrameChange(segment.id)
+        await persistPromptFrameRoles(refreshedSegment)
+      }
       notice.value = `分镜 ${segment.segment_index} 的分镜图已生成`
     }
   } catch (requestError) {
@@ -2803,6 +2886,7 @@ function videoRequestSettings(segment, settings) {
       : (hasSelectedPreviousFrame(segment) ? settings.previousFrames.map(frame => frame.id) : []),
     previousFrameAssetId: !localH3 && hasSelectedPreviousFrame(segment) ? settings.previousFrameAssetId : null,
     useCurrentFrame: settings.useCurrentFrame,
+    shotImageReferenceIds: extraShotImageReferences(segment, settings).map(image => image.media_id),
     useCharacterReferences: settings.useCharacterReferences,
     useSceneReference: settings.useSceneReference,
     customReferenceAssetId: settings.useCustomReference ? settings.customReferenceAssetId : null,
@@ -2907,6 +2991,7 @@ async function openVideoConfirmation(segment) {
     ? [settings.firstFrameKey,settings.lastFrameKey].includes('current') : settings.useCurrentFrame))
   const hasReferenceAssets = wantsCharacterReferences || usesSceneReference || Boolean(customReference) || Boolean(videoReference)
     || ((cloud || directCompshare) && usesShotImage)
+    || extraShotImageReferences(segment, settings).length > 0
     || (localH3 && selectedVideoFrames.length > 0)
   const usesTrustedFrame = !usesPreviousTail && !hasReferenceAssets && settings.useCurrentFrame
     && (localH3 ? Boolean(segment.frame_url) : trustedFrame)
@@ -3014,6 +3099,12 @@ function videoUsesCurrentFrame(video) {
 function videoHasPlayableOutput(video) {
   const providerCompleted = h3ProviderSucceeded(video)
   return Boolean(video?.output_url && (['SUCCEEDED', 'STALE'].includes(video.status) || providerCompleted))
+}
+
+function shotVideoDownloadName(segment) {
+  const version = segment.video.version_no ? `-第${segment.video.version_no}版` : ''
+  const extension = /\.webm(?:[?#]|$)/i.test(segment.video.output_url) ? 'webm' : 'mp4'
+  return `分镜-${wb.shotLabel(segment)}${version}.${extension}`
 }
 
 function shotVideoTask(segment) {
@@ -3207,11 +3298,11 @@ async function dropFilmstripShot(event) {
 }
 
 function startShotImageDrag(event) {
-  if (shotImageTab.value !== 'frame' || !currentShot.value?.frame_url || shotImageBusy.value || !event.dataTransfer) {
+  if (shotImageTab.value !== 'frame' || !selectedShotImage.value?.url || shotImageBusy.value || !event.dataTransfer) {
     event.preventDefault()
     return
   }
-  event.dataTransfer.setData(shotImageMime, currentShot.value.id)
+  event.dataTransfer.setData(shotImageMime, `${currentShot.value.id}:${selectedShotImage.value.number}`)
   event.dataTransfer.effectAllowed = 'copy'
   draggingShotImage.value = true
 }
@@ -3231,7 +3322,8 @@ async function dropPromptReference(segment, event) {
   if (event.dataTransfer?.types.includes(shotImageMime)) {
     event.preventDefault()
     draggingShotImage.value = false
-    if (event.dataTransfer.getData(shotImageMime) === segment.id) await setShotImageReference(segment, true)
+    const [segmentId, number = '1'] = event.dataTransfer.getData(shotImageMime).split(':')
+    if (segmentId === segment.id) await setShotImageReference(segment, true, Number(number))
     return
   }
   if (event.dataTransfer?.files.length) {
@@ -3248,8 +3340,9 @@ async function dropPromptReference(segment, event) {
       error.value = '请拖入帧章里的分镜图或本地图片文件'
       return
     }
-    if (url.pathname === segment.frame_url) {
-      await setShotImageReference(segment, true)
+    const shotImage = shotImages(segment).find(image => image.url === url.pathname)
+    if (shotImage) {
+      await setShotImageReference(segment, true, shotImage.number)
       return
     }
     try {
@@ -4894,10 +4987,10 @@ async function generateWorkbenchBatch(type) {
         if (type === 'frame') {
           const settings = frameSettings.value[segment.id]
           if (!settings?.modelName) throw new Error('当前没有可用的图片模型')
-          await wb.waitJob(await storyApi.regenerateSegment(segment.id,false,settings))
+          await wb.waitJob(await storyApi.regenerateSegment(segment.id,false,{...settings,append:true}))
           continue
         }
-        const job = await storyApi.workbenchMedia(episode.value.id, { operation: 'image', segmentId: segment.id, prompt: `${type === 'position' ? '俯视站位图，标注人物站位关系。' : '电影故事板，多格镜头，连续动作，统一人物和场景。'}${segmentDrafts.value[segment.id].videoPrompt}`, aspectRatio: project.value.aspect_ratio, targetKind: type === 'position' ? 'position' : 'storyboard', target: segment.id, idempotencyKey: crypto.randomUUID(), confirm: true })
+        const job = await storyApi.workbenchMedia(episode.value.id, { operation: 'image', segmentId: segment.id, prompt: `俯视站位图，标注人物站位关系。${segmentDrafts.value[segment.id].videoPrompt}`, aspectRatio: project.value.aspect_ratio, targetKind: 'position', target: segment.id, idempotencyKey: crypto.randomUUID(), confirm: true })
         const result = await wb.waitJob(job)
         await storyApi.bindWorkbenchImage(episode.value.id,segment.id,{kind:type,mediaId:result.id}); await wb.loadDocument()
       }
@@ -4935,7 +5028,10 @@ function openShotFrameLibrary(segment) {
 async function selectShotFrameFromLibrary(item) {
   const target = shotFramePicker.value
   if (!target || selectingLibraryFrame.value) return
-  if (item.url === target.expectedUrl) {
+  const segment = segments.value.find(shot => shot.id === target.segmentId)
+  const existing = shotImages(segment).find(image => image.url === item.url)
+  if (existing) {
+    if (currentShot.value?.id === target.segmentId) selectedShotImageNumber.value = existing.number
     shotFramePicker.value = null
     return
   }
@@ -4943,7 +5039,6 @@ async function selectShotFrameFromLibrary(item) {
   target.error = ''
   try {
     await saveWorkbenchShotFrame(target, item.media_id)
-    notice.value = '已选用库里的分镜图'
     shotFramePicker.value = null
   } catch (reason) { target.error = reason.message }
   finally { selectingLibraryFrame.value = false }
@@ -4972,22 +5067,29 @@ async function uploadWorkbenchShotImage(event) {
 }
 function deleteWorkbenchShotFrame(segment) {
   const target = shotImageTarget(segment, 'frame')
-  wb.ask('删除分镜图', `删除镜头 ${wb.shotLabel(segment)} 的分镜图？`, () => saveWorkbenchShotFrame(target, null), true)
+  const image = selectedShotImage.value
+  if (!image) return
+  wb.ask('删除分镜图', `从镜头 ${wb.shotLabel(segment)} 中移除分镜图 ${image.number}？`, () => saveWorkbenchShotFrame(target, null, image), true)
 }
-async function saveWorkbenchShotFrame({ episodeId, segmentId, expectedUrl }, mediaId) {
+async function saveWorkbenchShotFrame({ episodeId, segmentId, expectedUrl }, mediaId, removedImage = null) {
   const settings = segmentSettings.value[segmentId]
-  const updated = await storyApi.bindWorkbenchImage(episodeId, segmentId, {
-    kind: 'frame', mediaId, expectedUrl, useCurrentFrame: Boolean(settings?.useCurrentFrame),
-  })
+  const changes = removedImage?.number === 1 ? { mediaId: null, expectedUrl }
+    : removedImage ? { removeImageId: removedImage.media_id }
+    : { mediaId, append: true, useCurrentFrame: Boolean(settings?.useCurrentFrame) }
+  const updated = await storyApi.bindWorkbenchImage(episodeId, segmentId, { kind: 'frame', ...changes })
   const segment = segments.value.find(item => item.id === segmentId)
   if (!segment) return
+  segment.shot_images = updated.shot_images
   segment.frame_url = updated.frame_url
   segment.frame_review_status = updated.frame_review_status
   segment.provider_metadata_json = updated.provider_metadata_json
   segment.video_settings_json = updated.video_settings_json
+  segment.video_prompt = updated.video_prompt
   const currentSettings = segmentSettings.value[segmentId]
   if (currentSettings) {
-    currentSettings.useCurrentFrame = updated.video_settings_json.use_current_frame
+    const saved = updated.video_settings_json || {}
+    currentSettings.useCurrentFrame = Boolean(saved.use_current_frame ?? saved.useCurrentFrame)
+    currentSettings.shotImageReferenceIds = saved.shot_image_reference_ids ?? saved.shotImageReferenceIds ?? []
     if (updated.frame_url) {
       if (currentSettings.firstFrameKey === 'current') currentSettings.firstFrameUrl = updated.frame_url
       if (currentSettings.lastFrameKey === 'current') currentSettings.lastFrameUrl = updated.frame_url
@@ -4995,7 +5097,12 @@ async function saveWorkbenchShotFrame({ episodeId, segmentId, expectedUrl }, med
       clearPromptFrameRoleForKey(currentSettings, 'current')
     }
   }
-  notice.value = mediaId ? (expectedUrl ? '分镜图已替换' : '分镜图已上传') : '分镜图已删除'
+  const draft = segmentDrafts.value[segmentId]
+  if (removedImage && draft) draft.videoPrompt = removeShotImageMention(draft.videoPrompt, removedImage.number)
+  if (!removedImage && currentShot.value?.id === segmentId) {
+    selectedShotImageNumber.value = segment.shot_images?.find(image => image.media_id === mediaId)?.number ?? 1
+  }
+  notice.value = mediaId ? '分镜图已添加' : '分镜图已移除'
 }
 const workbenchBatch = ref([])
 function exportWorkbenchDialogue() {
@@ -5098,13 +5205,18 @@ async function syncAgentWorkspace(event) {
     if (action.tool === 'apply_shot_prompt' && segment && segmentDrafts.value[segment.id]?.videoPrompt === promptBefore) {
       segmentDrafts.value[segment.id].videoPrompt = segment.video_prompt
     }
-    if (['apply_shot_prompt', 'shot_image'].includes(action.tool) && segment && hasShotImageMention(segment.video_prompt)) {
+    if (['apply_shot_prompt', 'shot_image'].includes(action.tool) && segment) {
       const settings = segmentSettings.value[segment.id]
-      if (settings && typeof segment.video_settings_json?.use_current_frame === 'boolean') {
-        settings.useCurrentFrame = segment.video_settings_json.use_current_frame
+      const saved = segment.video_settings_json || {}
+      if (settings) {
+        if (typeof saved.use_current_frame === 'boolean') settings.useCurrentFrame = saved.use_current_frame
+        settings.shotImageReferenceIds = saved.shot_image_reference_ids ?? saved.shotImageReferenceIds ?? []
       }
     }
-    if (action.tool === 'shot_image' && currentShot.value?.id === action.segmentId) shotImageTab.value = 'frame'
+    if (action.tool === 'shot_image' && currentShot.value?.id === action.segmentId) {
+      shotImageTab.value = 'frame'
+      selectedShotImageNumber.value = segment?.shot_images?.find(image => image.url === action.asset?.url)?.number ?? 1
+    }
   } catch (reason) { error.value = reason.message }
 }
 onMounted(() => window.addEventListener('story:agent-updated', syncAgentWorkspace))
@@ -5205,7 +5317,7 @@ onBeforeUnmount(() => {
               <button type="button" :disabled="jobRunning" @click="wb.modal = 'reextract'" aria-label="↶ 重新提取分镜脚本"><WorkbenchIcon name="reset" /><span>重新提取分镜脚本</span></button>
               <button type="button" @click="wb.modal = 'import'" aria-label="⇧ 导入分镜脚本"><WorkbenchIcon name="import" /><span>导入分镜脚本</span></button>
               <button type="button" @click="wb.openHistory('shots')" aria-label="◷ 历史版本"><WorkbenchIcon name="history" /><span>历史版本</span></button>
-              <div class="wb-menu-wrap" data-wb-menu><button type="button" :aria-expanded="wb.menu === 'batch'" @click="wb.toggleMenu('batch')" aria-label="☷ 批量生成 ﹀"><WorkbenchIcon name="batch" /><span>批量生成</span><WorkbenchIcon name="chevron" /></button><div v-if="wb.menu === 'batch'" class="wb-menu" role="menu"><button v-for="item in [{key:'video',label:'视频'},{key:'storyboard',label:'故事板'},{key:'frame',label:'分镜图'},{key:'position',label:'站位图'}]" :key="item.key" type="button" role="menuitem" @click="wb.openBatch(item.key)">{{ item.label }}</button></div></div>
+              <div class="wb-menu-wrap" data-wb-menu><button type="button" :aria-expanded="wb.menu === 'batch'" @click="wb.toggleMenu('batch')" aria-label="☷ 批量生成 ﹀"><WorkbenchIcon name="batch" /><span>批量生成</span><WorkbenchIcon name="chevron" /></button><div v-if="wb.menu === 'batch'" class="wb-menu" role="menu"><button v-for="item in [{key:'video',label:'视频'},{key:'frame',label:'分镜图'},{key:'position',label:'站位图'}]" :key="item.key" type="button" role="menuitem" @click="wb.openBatch(item.key)">{{ item.label }}</button></div></div>
             </div>
           </header>
 
@@ -5227,15 +5339,21 @@ onBeforeUnmount(() => {
             </section><section><header><h3>分镜道具</h3><button type="button" aria-label="添加分镜道具" @click="wb.toggleMenu('props')"><WorkbenchIcon name="plus" /></button></header><div v-if="wb.menu === 'props'" class="wb-prop-picker"><button v-for="item in wb.props" :key="item.id" :class="{ active: wb.propRefs(currentShot).some(value => value.id === item.id) }" type="button" @click="wb.toggleProp(currentShot,item)">{{ item.name }}</button><button type="button" @click="wb.openAsset('prop')">＋ 新建道具</button></div><article v-for="item in wb.propRefs(currentShot)" :key="item.id"><img v-if="item.url" :src="item.url" alt="" /><span>{{ item.name }}</span><button type="button" :aria-label="`移除${item.name}`" @click="wb.toggleProp(currentShot,item)"><StoryCloseIcon /></button></article></section><section class="wb-other-references"><header><h3>其他关联</h3></header><div><button type="button" @click="addPromptReferenceImage(currentShot)"><WorkbenchIcon name="plus" /><span>上传</span></button><button type="button" @click="openFrameConfirmation(currentShot)"><WorkbenchIcon name="plus" /><span>创作</span></button></div></section>
             <section class="wb-shot-previz-card">
               <header>
-                <nav aria-label="分镜图片类型">
-                  <button v-for="item in [{key:'storyboard',label:'故事板'},{key:'frame',label:'分镜图'}]" :key="item.key" type="button"
-                    :class="{ active: shotImageTab === item.key }" :aria-label="item.label" :aria-pressed="shotImageTab === item.key"
-                    @click="shotImageTab = item.key">{{ item.label }}</button>
-                </nav>
-                <div class="wb-menu-wrap" data-wb-menu>
-                  <button type="button" aria-label="更多分镜图片" :aria-expanded="wb.menu === 'shot-images'" @click="wb.toggleMenu('shot-images')">···</button>
+                <h3>{{ shotImageTabLabel }}</h3>
+                <div class="wb-menu-wrap wb-shot-image-header-actions" data-wb-menu
+                  @keydown.esc.stop="$event.currentTarget.querySelector('[aria-expanded=true]')?.focus(); wb.menu = ''">
+                  <button v-if="shotImageTab === 'frame'" class="wb-shot-image-add" type="button" aria-label="新增分镜图"
+                    aria-haspopup="menu" :aria-expanded="wb.menu === 'add-shot-image'" :disabled="shotImageBusy"
+                    @click="wb.toggleMenu('add-shot-image')"><WorkbenchIcon name="plus" /><span>新增</span></button>
+                  <div v-if="shotImageTab === 'frame' && wb.menu === 'add-shot-image'" class="wb-menu" role="menu" aria-label="新增分镜图">
+                    <button type="button" role="menuitem" :disabled="shotImageBusy" @click="wb.menu = ''; chooseWorkbenchShotImage(currentShot, 'frame')">上传图片</button>
+                    <button type="button" role="menuitem" :disabled="shotImageBusy" @click="wb.menu = ''; openShotFrameLibrary(currentShot)">从资产库添加</button>
+                  </div>
+                  <button type="button" aria-label="更多分镜图片" aria-haspopup="menu" :aria-expanded="wb.menu === 'shot-images'" @click="wb.toggleMenu('shot-images')">···</button>
                   <div v-if="wb.menu === 'shot-images'" class="wb-menu" role="menu">
-                    <button type="button" role="menuitem" @click="shotImageTab = 'position'; wb.menu = ''">站位图</button>
+                    <button type="button" role="menuitem" @click="shotImageTab = shotImageTab === 'frame' ? 'position' : 'frame'; wb.menu = ''">
+                      {{ shotImageTab === 'frame' ? '站位图' : '返回分镜图' }}
+                    </button>
                   </div>
                 </div>
               </header>
@@ -5247,27 +5365,33 @@ onBeforeUnmount(() => {
                   @click="imagePreview = { src: shotImageUrl, title: shotImageTabLabel }">
                   <img v-if="shotImageUrl" :src="shotImageUrl" :alt="shotImageTabLabel" draggable="false" />
                 </button>
-                <button v-if="shotImageTab === 'frame' && shotImageUrl && shotImageUsage.frame" type="button"
-                  class="wb-shot-image-usage wb-shot-image-reference" :data-usage="shotImageUsage.frame"
-                  :aria-pressed="shotFrameReferenced" aria-label="引用分镜图"
-                  :title="shotFrameReferenced ? '取消引用分镜图' : '引用分镜图'"
+                <button v-if="shotImageTab === 'frame' && selectedShotImage" type="button"
+                  class="wb-shot-image-usage wb-shot-image-reference" :data-usage="selectedShotImageUsage"
+                  :aria-pressed="selectedShotImageUsage !== 'preview'" aria-label="引用分镜图"
+                  :title="selectedShotImageUsage === 'preview' ? '引用分镜图' : '取消引用分镜图'"
                   :disabled="shotImageBusy || Boolean(savingShotImageReference)"
-                  @click="setShotImageReference(currentShot, !shotFrameReferenced)">
-                  {{ shotImageUsage.frame === 'preview' ? '引用分镜图' : shotImageUsageLabels[shotImageUsage.frame] }}
+                  @click="setShotImageReference(currentShot, selectedShotImageUsage === 'preview', selectedShotImage.number)">
+                  {{ selectedShotImageUsage === 'preview' ? '引用分镜图' : shotImageUsageLabels[selectedShotImageUsage] }}
                 </button>
                 <div class="wb-shot-previz-actions" :class="{ 'is-frame': shotImageTab === 'frame' }">
-                  <button v-if="shotImageTab === 'frame'" type="button" aria-label="从库里选择" title="从库里选择"
+                  <button v-if="shotImageTab === 'frame'" type="button" aria-label="从库里添加" title="从库里添加"
                     :disabled="shotImageBusy" @click="openShotFrameLibrary(currentShot)"><WorkbenchIcon name="image" /></button>
                   <button type="button" :aria-label="shotImageGenerateLabel" :title="shotImageGenerateLabel"
                     :disabled="shotImageBusy" @click="createWorkbenchShotImage"><WorkbenchIcon :name="shotImageTab === 'frame' ? 'sparkles' : 'image'" /></button>
-                  <button type="button" :aria-label="`${shotImageUrl ? '替换' : '上传'}${shotImageTabLabel}`"
-                    :title="`${shotImageUrl ? '替换' : '上传'}${shotImageTabLabel}`" :disabled="shotImageBusy"
-                    @click="chooseWorkbenchShotImage(currentShot, shotImageTab)"><WorkbenchIcon :name="shotImageUrl ? 'reset' : 'upload'" /></button>
+                  <button type="button" :aria-label="`上传${shotImageTabLabel}`" :title="`上传${shotImageTabLabel}`"
+                    :disabled="shotImageBusy" @click="chooseWorkbenchShotImage(currentShot, shotImageTab)"><WorkbenchIcon name="upload" /></button>
                   <button v-if="shotImageTab === 'frame'" type="button" aria-label="删除分镜图" title="删除分镜图"
                     :disabled="shotImageBusy || !shotImageUrl" @click="deleteWorkbenchShotFrame(currentShot)"><WorkbenchIcon name="trash" /></button>
                 </div>
               </div>
-              <span v-if="shotImageTab === 'position'" class="wb-shot-previz-caption">站位图</span>
+              <div v-if="shotImageTab === 'frame' && (currentShotImages.length > 1 || selectedShotImage?.number > 1)" class="wb-shot-image-strip" role="group" aria-label="分镜图列表">
+                <button v-for="image in currentShotImages" :key="image.number" type="button"
+                  :aria-label="`查看分镜图 ${image.number}`" :aria-pressed="image.number === selectedShotImage.number"
+                  :data-reference="image.number === 1 ? shotFrameReferenced : extraShotImageReferences(currentShot).some(item => item.media_id === image.media_id)"
+                  @click="selectedShotImageNumber = image.number">
+                  <img :src="image.url" alt="" loading="lazy" draggable="false" /><span>{{ image.number }}</span>
+                </button>
+              </div>
             </section>
             <details class="workbench-ai-settings"><summary>AI 编剧要求</summary><div v-if="segments.length" class="ai-write-bar">
             <label><span>AI 编剧要求</span><input v-model="aiInstruction" maxlength="2000" placeholder="例如：保持无字幕，对白只通过声音表达" /></label>
@@ -5329,7 +5453,7 @@ onBeforeUnmount(() => {
                     <div v-if="segment.comic_dialogue?.length && shotSettingsOpen" class="shot-comic-dialogue">
                       <strong>漫画原对白</strong><p>{{ segment.dialogue }}</p>
                     </div>
-                    <div v-if="shotSettingsOpen ? hasPromptReferenceMaterial(segment) : (promptPreviousFrameReferences(segment).some(frame => !frame.defaultTail) || segmentSettings[segment.id]?.useCustomReference || shotFrameReferenced)" class="prompt-reference-strip" aria-label="参考素材">
+                    <div v-if="extraShotImageReferences(segment).length || (shotSettingsOpen ? hasPromptReferenceMaterial(segment) : (promptPreviousFrameReferences(segment).some(frame => !frame.defaultTail) || segmentSettings[segment.id]?.useCustomReference || shotFrameReferenced))" class="prompt-reference-strip" aria-label="参考素材">
                       <article v-for="frame in promptPreviousFrameReferences(segment).filter(frame => shotSettingsOpen || !frame.defaultTail)" :key="`prompt-previous-${frame.id}`" class="prompt-reference-card" :class="{ loading: !frame.url }">
                         <button class="prompt-reference-card__preview" :disabled="!frame.url" type="button" title="查看之前视频帧" @click="openPromptFramePreview(segment, 'previous', frame)">
                           <img v-if="frame.url" :src="frame.url" alt="之前视频帧" />
@@ -5363,6 +5487,15 @@ onBeforeUnmount(() => {
                           <button :class="{ active: frameRoleActive(segment, 'current', 'last_frame') }" :disabled="!frameRoleActive(segment, 'current', 'last_frame') && !canSetPromptLastFrame(segment, 'current')" type="button" :title="canSetPromptLastFrame(segment, 'current') ? '设为视频尾帧' : '请先选择另一张首帧'" @click.stop="setPromptFrameRole(segment, 'current', segment.frame_url, 'last_frame')">尾</button>
                         </div>
                         <button v-if="generatingFrameSegmentId !== segment.id" class="prompt-reference-card__remove" type="button" aria-label="取消引用分镜图" title="取消引用分镜图" :disabled="Boolean(savingShotImageReference)" @click="setShotImageReference(segment, false)"><StoryCloseIcon /></button>
+                      </article>
+                      <article v-for="image in extraShotImageReferences(segment)" :key="image.media_id" class="prompt-reference-card">
+                        <button class="prompt-reference-card__preview" type="button" :title="`查看分镜图 ${image.number}`"
+                          @click="imagePreview = { src: image.url, title: `分镜图 ${image.number}` }">
+                          <img :src="image.url" alt="" />
+                          <span><small>{{ promptImageReferenceToken(segment, shotImageKey(image)) }}</small><strong>分镜图 {{ image.number }}</strong></span>
+                        </button>
+                        <button class="prompt-reference-card__remove" type="button" :aria-label="`取消引用分镜图 ${image.number}`"
+                          :disabled="Boolean(savingShotImageReference)" @click="setShotImageReference(segment, false, image.number)"><StoryCloseIcon /></button>
                       </article>
                       <article v-if="segmentSettings[segment.id]?.useCustomReference && segmentSettings[segment.id]?.customReferenceUrl" class="prompt-reference-card">
                         <button class="prompt-reference-card__preview" type="button" title="查看参考图片" @click="openCustomReferencePreview(segment)">
@@ -5528,6 +5661,7 @@ onBeforeUnmount(() => {
                         <button type="button" aria-label="提取音频片段" title="提取音频片段" @click="wb.ask('提取音频片段', '提取当前分镜开头最多 5 秒的音频？', () => wb.mediaOperation('extract_audio', segment))"><WorkbenchIcon name="audio" /></button>
                         <button type="button" aria-label="重新生成视频" :title="videoGenerationBlockReason(segment) || '重新生成视频'" :disabled="Boolean(videoGenerationBlockReason(segment))" @click="openVideoConfirmation(segment)"><WorkbenchIcon name="reset" /></button>
                         <button type="button" aria-label="查看历史版本" :title="'历史版本 · 第 ' + segment.video.version_no + ' 版'" @click="openVideoHistory(segment, 'history')"><WorkbenchIcon name="history" /></button>
+                        <a :href="segment.video.output_url" :download="shotVideoDownloadName(segment)" aria-label="下载分镜视频" title="下载分镜视频"><WorkbenchIcon name="download" /></a>
                       </div>
                     </StoryVideoPlayer>
                   </div>
@@ -5649,10 +5783,10 @@ onBeforeUnmount(() => {
     <WorkbenchImageEditor v-if="wb.imageEditor" :source="wb.imageEditor" :busy="wb.busy" :fetch-image="url => storyApi.workbenchImageSource(episode.id,url)" :remove-background="file => storyApi.workbenchRemoveBackground(episode.id,file)" @close="wb.imageEditor = null" @save="saveWorkbenchImage" @ai="workbenchImageAi" />
     <WorkbenchFilmEditor v-if="episode && wb.filmEditor" :wb="wb" :episode="episode" @close="wb.filmEditor = false" @export="exportWorkbenchFilm" @edit="openVideoHistory" />
     <WorkbenchOverlay v-if="wb.fullPrompt && currentShot" title="分镜脚本" kind="fullscreen" @close="wb.fullPrompt = false"><StoryPromptEditor v-model="segmentDrafts[currentShot.id].videoPrompt" class="wb-full-prompt" label="全屏分镜脚本" :references="promptMentionReferences(currentShot)" @reference="bindPromptMention(currentShot, $event)" /><template #footer><button type="button" @click="wb.fullPrompt = false">完成</button><button class="primary" type="button" @click="saveSegment(currentShot)">保存修改</button></template></WorkbenchOverlay>
-    <WorkbenchOverlay v-if="scenePicker || shotFramePicker" title="选择素材" width="820px" :busy="imagePickerBusy" @close="closeImagePicker">
+    <WorkbenchOverlay v-if="scenePicker || shotFramePicker" :title="scenePicker ? '选择素材' : '添加分镜图'" width="820px" :busy="imagePickerBusy" @close="closeImagePicker">
       <p v-if="scenePicker?.error || shotFramePicker?.error" class="wb-error" role="alert">{{ scenePicker?.error || shotFramePicker?.error }}</p>
       <FrameLibraryGrid :picker-category="scenePicker ? 'scene' : 'frame'" :project-id="project.id"
-        :selected-id="scenePicker?.versionId" :selected-url="scenePicker ? selectedLibrarySceneUrl : shotFramePicker.expectedUrl"
+        :selected-id="scenePicker?.versionId" :selected-url="scenePicker ? selectedLibrarySceneUrl : ''"
         :busy="imagePickerBusy" @select="selectLibraryImage" />
       <template #footer>
         <button v-if="scenePicker && (scenePicker.versionId || scenePicker.mixed)" type="button" class="danger"
@@ -5667,7 +5801,7 @@ onBeforeUnmount(() => {
       <div class="cost-modal__backdrop" aria-hidden="true"></div>
       <section role="dialog" aria-modal="true" aria-labelledby="frame-generation-title">
         <header><span>分镜 {{ frameConfirmation.segment.segment_index }}</span><button type="button" aria-label="关闭生成帧弹窗" @click="frameConfirmation = null"><StoryCloseIcon /></button></header>
-        <h2 id="frame-generation-title">{{ frameConfirmation.chain ? '重生成连续帧' : (frameConfirmation.segment.frame_url ? '重新生成分镜图' : '生成分镜图') }}</h2>
+        <h2 id="frame-generation-title">{{ frameConfirmation.chain ? '重生成连续帧' : (shotImages(frameConfirmation.segment).length ? '生成另一张分镜图' : '生成分镜图') }}</h2>
         <div class="frame-generation-form">
           <label><span>图片模型</span><StorySelect v-model="frameSettings[frameConfirmation.segment.id].modelName" aria-label="选择图片模型" :options="imageOptions.models.map((model) => ({ value: model.model_name, label: model.display_name }))" @change="onImageModelChange(frameConfirmation.segment.id)" /></label>
           <label v-if="hasNamedCharacters(frameConfirmation.segment)" class="audio-switch frame-character-switch"><input :checked="frameSettings[frameConfirmation.segment.id].referenceMode === 'CONSISTENT'" type="checkbox" @change="onFrameCharacterReferenceToggle(frameConfirmation.segment.id, $event.target.checked)" /><span>采用角色参考图</span></label>

@@ -2,8 +2,12 @@ export const shotImageMentionName = '分镜图'
 export const shotImageMention = `@${shotImageMentionName}`
 
 const quotes = /(「[^」\n]*」|『[^』\n]*』|“[^”\n]*”|"[^"\n]*")/u
+const mentions = /@分镜图(\d+)?/gu
 const unquoted = (text, transform) => text.split(quotes).map((part, index) => index % 2 ? part : transform(part)).join('')
 const shotNumberKey = number => number.replace(/\s+/g, '').replace(/[-‐‑‒–—−]/g, '-')
+const imageNumber = suffix => Number(suffix || 1)
+
+export const shotImageMentionNameFor = number => number === 1 ? shotImageMentionName : `${shotImageMentionName}${number}`
 
 export function normalizeShotImageMention(text, shotNumber) {
   if (!shotNumber) return text
@@ -13,17 +17,45 @@ export function normalizeShotImageMention(text, shotNumber) {
   ))
 }
 
-export function hasShotImageMention(text) {
-  return text.split(quotes).some((part, index) => index % 2 === 0 && part.includes(shotImageMention))
+export function hasShotImageMention(text, number = 1) {
+  return text.split(quotes).some((part, index) => index % 2 === 0 &&
+    [...part.matchAll(mentions)].some(match => imageNumber(match[1]) === number))
 }
 
-export function removeLeadingShotImageMention(text) {
-  if (text === shotImageMention) return ''
-  return text.startsWith(`${shotImageMention}\n`) ? text.slice(shotImageMention.length).trimStart() : text
+export function shotImageMentionRange(text, offset, mention = shotImageMention) {
+  const end = offset + mention.length
+  const lineStart = offset === 0 ? 0 : text.lastIndexOf('\n', offset - 1) + 1
+  const nextLine = text.indexOf('\n', end)
+  const lineEnd = nextLine < 0 ? text.length : nextLine
+  if (text.slice(lineStart, offset).trim() || text.slice(end, lineEnd).trim()) return { start: offset, end }
+  if (nextLine >= 0) return { start: lineStart, end: nextLine + 1 }
+  const previousBreak = text[lineStart - 2] === '\r' ? 2 : 1
+  return { start: Math.max(0, lineStart - previousBreak), end: lineEnd }
 }
 
-export function formatShotImageMention(text, label) {
-  if (!hasShotImageMention(text)) return text
-  if (!label) throw Object.assign(new Error('请先绑定提示词里的分镜图引用'), { status: 422 })
-  return unquoted(text, part => part.replaceAll(shotImageMention, label))
+export function removeShotImageMention(text, number = 1) {
+  const offsets = []
+  let offset = 0
+  for (const [index, part] of text.split(quotes).entries()) {
+    if (index % 2 === 0) {
+      for (const match of part.matchAll(mentions)) {
+        if (imageNumber(match[1]) === number) offsets.push({ position: offset + match.index, mention: match[0] })
+      }
+    }
+    offset += part.length
+  }
+  for (const { position, mention } of offsets.reverse()) {
+    const { start, end } = shotImageMentionRange(text, position, mention)
+    text = text.slice(0, start) + text.slice(end)
+  }
+  return text
+}
+
+export function formatShotImageMention(text, primaryLabel, extraLabels) {
+  return unquoted(text, part => part.replace(mentions, (_mention, suffix) => {
+    const number = imageNumber(suffix)
+    const label = number === 1 ? primaryLabel : extraLabels?.get(number)
+    if (!label) throw Object.assign(new Error(number === 1 ? '请先绑定提示词里的分镜图引用' : `请先绑定提示词里的分镜图 ${number}`), { status: 422 })
+    return label
+  }))
 }
