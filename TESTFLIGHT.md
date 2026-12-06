@@ -21,7 +21,7 @@
 rtk proxy python3 -B scripts/verify.py --configuration Release
 ```
 
-该命令只运行离线测试、语法/plist 检查与不签名的模拟器构建，不会运行发布脚本。详细日志位于 `build/verification/`。模拟器构建通过不代表分发签名、生产网关或 TestFlight 上传已验证。
+该命令运行语法和 plist 检查，并执行不签名的模拟器构建。详细日志位于 `build/verification/`。
 
 ## 凭据与依赖
 

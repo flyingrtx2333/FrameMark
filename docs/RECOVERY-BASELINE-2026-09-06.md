@@ -40,7 +40,7 @@
 
 ## 本机 Release 组件基线
 
-命令：
+当时使用的命令（对应历史提交）：
 
 ```bash
 rtk proxy python3 -B scripts/performance_baseline.py

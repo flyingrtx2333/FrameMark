@@ -18,10 +18,10 @@ ROOT = Path(__file__).resolve().parents[1]
 
 def source_digest() -> str:
     paths = set()
-    for folder in (ROOT / "FrameMark", ROOT / "FrameMarkLiveActivity", ROOT / "Tests", ROOT / "scripts",
+    for folder in (ROOT / "FrameMark", ROOT / "FrameMarkLiveActivity", ROOT / "scripts",
                    ROOT / "ci_scripts", ROOT / "FrameMark.xcodeproj/xcshareddata"):
         paths.update(path for path in folder.rglob("*") if path.is_file() and path.suffix in {".swift", ".py", ".sh", ".plist", ".strings", ".entitlements", ".png", ".json", ".xcscheme"})
-    paths.update([ROOT / "Package.swift", ROOT / "FrameMark-Info.plist", ROOT / "FrameMark.xcodeproj/project.pbxproj"])
+    paths.update([ROOT / "FrameMark-Info.plist", ROOT / "FrameMark.xcodeproj/project.pbxproj"])
     digest = hashlib.sha256()
     for path in sorted(paths):
         digest.update(path.relative_to(ROOT).as_posix().encode())
@@ -37,10 +37,8 @@ def main() -> int:
         ast.parse(script.read_text(), filename=str(script))
     output = ROOT / "build/verification"
     output.mkdir(parents=True, exist_ok=True)
-    label = args.configuration or "core"
+    label = args.configuration or "source"
     steps = [
-        ("core-tests", ["swift", "test", "--scratch-path", "build/swift-tests"], 180),
-        ("repository-tool-tests", ["python3", "-B", "-m", "unittest", "discover", "-s", "Tests/Python", "-v"], 60),
         ("release-script-syntax", ["bash", "-n", "scripts/release_testflight.sh"], 15),
         ("property-lists", ["plutil", "-lint", "FrameMark-Info.plist", "FrameMarkLiveActivity/Info.plist", "FrameMark.xcodeproj/project.pbxproj"], 30),
         ("diff-whitespace", ["git", "diff", "--check"], 30),

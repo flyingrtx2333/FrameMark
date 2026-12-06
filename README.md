@@ -76,12 +76,9 @@ Apple 登录与生成额度由服务端提供，登录凭据保存在 Keychain�
 rtk proxy python3 -B scripts/verify.py
 rtk proxy python3 -B scripts/verify.py --configuration Debug
 rtk proxy python3 -B scripts/verify.py --configuration Release
-rtk proxy python3 -B scripts/performance_baseline.py  # 独立运行 Release 组件基线
 ```
 
-`Package.swift` 用于在 macOS 上离线测试实际领域、草稿/历史仓库、生成协调器、工作队列、缩略图缓存和系统图像处理代码；网络、Keychain、系统通知与前后台环境由测试适配替换，不代表这些真实系统行为已验证，也不是替代 iOS 工程。验证脚本检查 Swift 测试、Python 仓库工具测试、发布脚本语法、plist 和改动空白，并可构建不签名的 arm64 模拟器版本。结果和日志写入已忽略的 `build/verification/`，同时记录验证前后源码摘要。
-
-核心回归覆盖并发同任务去重、不同任务不丢失、保存失败不误报成功、删除失败保护原视频、删除后迟到结果、旧索引读取、损坏索引保护、项目迁移、提交快照、画幅和服务端结果解析。构建通过不等于真机耗电、帧率、系统后台调度或生产网关端到端验证通过。
+验证脚本检查 Python 源码语法、发布脚本语法、plist 和改动空白。指定配置可构建不签名的 arm64 模拟器版本。结果、日志和验证前后的源码摘要写入 `build/verification/`。
 
 ## 清理与发布
 
@@ -93,8 +90,6 @@ rtk proxy python3 -B scripts/clean_workspace.py --apply  # 只清理白名单内
 默认只处理未跟踪的 `.DS_Store` 和明确列出的空遗留目录。加 `--development-state` 可清理两个已知 Xcode 状态文件名及其变空的目录；Xcode 正在运行时拒绝执行，不关闭应用，也不删除自定义 `.xcscheme`。构建结果、发布归档及用户数据始终保留。不要使用 `git clean -fdx` 代替项目清理。
 
 视觉中间稿独立归档：`rtk proxy python3 -B scripts/archive_design.py` 默认预览，增加 `--apply` 才执行。只处理明确的 VIP v1/v2 文件，先建立并验证含 SHA-256 清单的 ZIP，再移除已验证原件。最终稿和设计参考留在原位。当前归档为 `design/archive/2026-09-06-home-vip-iterations.zip`，说明见同目录 `README.md`。
-
-本轮验证增加了缩图真实像素、取消传播、共享工作限流、缓存键失效、历史快照复用及暂存文件移动检查。Python unittest 覆盖分页与清理/归档安全；这些测试只使用临时目录和模拟响应。详细结果见 `docs/PERFORMANCE-HYGIENE-2026-09-06.md`。
 
 发布说明见 `TESTFLIGHT.md`。发布脚本会修改构建号、提交代码并上传，只有明确要求发布时才执行。当前构建号需从工程读取，线上最高构建号需从 App Store Connect 查询；二者不可混用。
 

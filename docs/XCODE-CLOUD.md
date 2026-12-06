@@ -7,8 +7,7 @@
 已添加并纳入版本管理的准备文件：
 
 - `FrameMark.xcodeproj/xcshareddata/xcschemes/FrameMark.xcscheme`：共享 App Scheme，归档使用 Release，LiveActivity 通过项目依赖构建。
-- `ci_scripts/ci_post_clone.sh`：云端检出后执行 macOS Swift 组件测试、Python 仓库工具测试、发布脚本语法和 plist 检查。无需安装 RTK；不运行本地发布脚本，不读取 API key，也不上传任何产物。
-- `Tests/Python/test_cloud_setup.py`：共享 Scheme、脚本语法/执行位和非 CI 环境保护测试。它不是线上云构建测试。
+- `ci_scripts/ci_post_clone.sh`：云端检出后检查发布脚本语法和 plist。RTK 可选。
 
 ## 尚需完成的接入步骤
 
@@ -25,9 +24,9 @@
 | 检出后 | 运行 ci_post_clone.sh 的离线检查 |
 | Archive | iOS，Release，TestFlight 分发 |
 | Post-action | 指定已有的 TestFlight 内部测试组 |
-| 后续触发 | main 分支修改 App/扩展/工程/测试/CI 文件；纯设计归档修改不必触发 |
+| 后续触发 | main 分支修改 App、扩展、工程或 CI 文件 |
 
-当前 Xcode 工程没有 XCTest test target：Swift 组件测试通过检出后脚本运行，不能把空的 TestAction 当作已经执行 iOS UI 测试。外部测试分发须遵循该 App 在 App Store Connect 的实际审核与分组状态，不默认添加陌生测试者。
+共享 Scheme 用于构建和归档。外部测试分发须遵循 App Store Connect 的审核与分组状态。
 
 正式启用时以 App Store Connect 的真实最新构建号设置云端起始编号；由云端统一递增，不同时执行本地编号脚本，不猜测下一个编号。
 

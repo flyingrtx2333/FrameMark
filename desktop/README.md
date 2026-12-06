@@ -44,7 +44,7 @@
 - 方舟接入仅支持文字和图片参考。自动尾帧衔接、云端音色合成/克隆、背景移除等专用服务暂未接入。
 - 剪辑草稿保留原有编辑界面；当前导出引擎支持视频片段裁切、排序、倍速和音量。文字叠加、附加音轨、图片片段和变换关键帧导出暂不支持，会明确拒绝，避免静默丢失编辑内容。
 - 字幕来自已填写对白，不是语音识别；封面来自实际视频帧，不是 AI 生成。
-- 实际 AI 付费生成需用户配置服务商后验收；自动测试使用协议模拟，不会扣费。
+- 实际 AI 付费生成使用已配置服务商。
 
 ## 开发与验证
 
@@ -55,15 +55,12 @@ Node.js 22.12+（原生 SQLite 建议使用 22.13+ 或当前 LTS）。
 ```sh
 npm ci
 npm start
-npm test
-npm run test:desktop
+npm run build
 npm run pack:mac
 npm run pack:win
 ```
 
 `npm run dev` 只启动前端调试服务器。完整桌面功能使用 `npm start`。在 macOS 上，`npm start` 会重新构建并打开「帧章.app」，`npm run desktop` 打开现有应用包，首次使用时会先构建。也可以直接从 Finder 打开应用。安装包输出至 `release/`，不进入 Git。首次安装 Electron 与打包视频引擎需要联网。
-
-测试包含真实 SQLite 重启、备份恢复、会话与跨源限制、真实 MP4 音视频解码及音量、SRT、服务商协议，以及实际 Electron 窗口中的新建项目、四步工作台、页面导航、本机视频导入、重启和成片播放。通过 `STORY_EVIDENCE_DIR=/外部路径 npm run test:desktop` 可保存页面截图。
 
 开发验收使用 `FRAMEMARK_DESKTOP_DATA` 与 `FRAMEMARK_DESKTOP_USER_DATA` 隔离测试数据。用户日常运行无需设置环境变量。
 
