@@ -457,15 +457,21 @@ async function startHomeCreation() {
   if (!isAuthenticated.value) { openAuth('login', '/'); return }
   creatingFromIdea.value = true
   error.value = ''
-  let created
   try {
-    created = await storyApi.createProject({ title: projectTitleFromPrompt(script), summary: creativeIdea.value.trim().slice(0, 1000), entryMode: 'IMPORT', aspectRatio: creativeAspectRatio.value, targetDurationSeconds: creativeDuration.value, styleVersionId: creativeStyleId.value || null })
+    const created = await storyApi.createProject({
+      title: scriptFilename.value.slice(0, scriptFilename.value.lastIndexOf('.')).slice(0, 120) || '新建短剧',
+      importedScript: script,
+      summary: creativeIdea.value.trim().slice(0, 1000),
+      entryMode: 'IMPORT',
+      aspectRatio: creativeAspectRatio.value,
+      targetDurationSeconds: creativeDuration.value,
+      styleVersionId: creativeStyleId.value || null,
+    })
     window.dispatchEvent(new CustomEvent('story:projects-updated'))
-    await storyApi.saveScript(created.id, script)
     clearAttachedScript()
     await router.push({ name: 'studio', params: { episodeId: created.id }, query: { step: 'script' } })
   } catch (requestError) {
-    error.value = created ? `项目已创建，剧本保存失败：${requestError.message}` : requestError.message
+    error.value = requestError.message
   } finally { creatingFromIdea.value = false }
 }
 
@@ -1212,12 +1218,6 @@ async function prepareCreativeCharacterVersions(shouldStoreInArk, projectId) {
   return [...byCharacter.values()]
 }
 
-function projectTitleFromPrompt(prompt) {
-  const compact = String(prompt || '').replace(/[\r\n]+/g, ' ').replace(/\s+/g, ' ').trim()
-  const title = compact.split(/[，。！？,.!?；;]/)[0].slice(0, 18).trim()
-  return title || '新建短剧项目'
-}
-
 function wait(delay) {
   return new Promise((resolve) => window.setTimeout(resolve, delay))
 }
@@ -1328,8 +1328,8 @@ async function createProjectScenes(plans, aspectRatio, preferredScenes, projectI
   for (let index = 0; index < plans.length; index += 1) {
     const plan = plans[index]
     const preview = creationPreview.value.scenes[index]
-    const start = 66 + (index / Math.max(1, plans.length)) * 29
-    const end = 66 + ((index + 1) / Math.max(1, plans.length)) * 29
+    const start = 77 + (index / Math.max(1, plans.length)) * 19
+    const end = 77 + ((index + 1) / Math.max(1, plans.length)) * 19
     try {
       preview.state = 'running'
       const preferred = preferredSceneForPlan(plan, preferredScenes)
@@ -1381,9 +1381,10 @@ async function createProjectFromIdea() {
   creationProgressValue.value = 4
   creationProgress.value = '正在分析创意与时长'
   let created = null
+  let failedStep = '剧本'
   try {
     created = await storyApi.createProject({
-      title: projectTitleFromPrompt(idea),
+      title: '新建短剧',
       summary: idea.slice(0, 1000),
       genre: '剧情短剧',
       idea,
@@ -1409,30 +1410,41 @@ async function createProjectFromIdea() {
     ;[...sourceProjectScenes(), ...creativeScenes.value].forEach((item) => preferredSceneMap.set(item.version.id, item))
     const preferredScenes = [...preferredSceneMap.values()]
     const creativeBrief = buildCreativeBrief(idea, preparedCharacters, preferredScenes)
-    setCreationProgress(18, '正在生成剧本与分镜')
+    setCreationProgress(18, '正在生成剧本')
     const job = await storyApi.generateScript(created.id, {
       brief: creativeBrief,
+      initialScriptOnly: true,
       targetDurationSeconds: targetDuration,
       segmentDurationSeconds: creativeSegmentDuration.value,
       characterVersionIds: preparedCharacters.map((item) => item.characterVersionId),
     })
     await waitForAgentJob(job, {
-      start: 18, end: 40, fallback: '正在生成剧本与分镜',
+      start: 18, end: 40, fallback: '正在生成剧本',
       onUpdate: (task) => {
         if (task.result_json?.content) creationPreview.value.script = task.result_json.content
       },
     })
     setCreationProgress(41, '正在读取剧本工具输出')
     const episode = await storyApi.episode(created.id)
-    const scenes = projectScenePlans(episode)
+    window.dispatchEvent(new CustomEvent('story:projects-updated'))
     creationPreview.value.script = episode.script
-    creationPreview.value.shots = episode.segments || []
     creationPreview.value.characters = (episode.cast || []).filter(item => item.role_type !== 'EXTRA').map(item => ({
       id:item.id, name:item.extracted_name, imageUrl:item.face_url || '', state:item.face_url ? 'ready' : 'pending',
     }))
-    creationPreview.value.scenes = scenes.map(plan => ({id:plan.sceneKey, name:plan.name, imageUrl:'', state:'pending'}))
     creationPreview.value.section = creationPreview.value.characters.length ? 'characters' : 'shots'
     const characterIssues = await createProjectCharacters(episode, false)
+    failedStep = '分镜'
+    setCreationProgress(65, '正在生成分镜')
+    await waitForAgentJob(await storyApi.generateStoryboard(episode.id, {
+      initialOnly: true,
+      targetDurationSeconds: targetDuration,
+      segmentDurationSeconds: creativeSegmentDuration.value,
+    }), { start:65, end:76, fallback:'正在生成分镜' })
+    const storyboard = await storyApi.episode(episode.id)
+    failedStep = '场景'
+    creationPreview.value.shots = storyboard.segments || []
+    const scenes = projectScenePlans(storyboard)
+    creationPreview.value.scenes = scenes.map(plan => ({id:plan.sceneKey, name:plan.name, imageUrl:'', state:'pending'}))
     if (scenes.length) creationPreview.value.section = 'scenes'
     const sceneIssues = await createProjectScenes(scenes, creativeAspectRatio.value, preferredScenes, episode.project.id)
     const agentIssues = [...characterIssues, ...sceneIssues]
@@ -1448,7 +1460,7 @@ async function createProjectFromIdea() {
     await router.push({ name: 'studio', params: { episodeId: created.id } })
   } catch (requestError) {
     if (created) {
-      error.value = `项目已创建，但剧本生成失败：${requestError.message}`
+      error.value = `项目已创建，${failedStep}生成失败：${requestError.message}`
       await loadProjects()
     } else {
       error.value = requestError.message

@@ -11,14 +11,14 @@ const { inspectBatch, referenceChoices, comicImages } = require('./comic.cjs')
 const { createLocalH3, localConfig, validateConfig, isLocal, model: h3Model, modelName: h3ModelName } = require('./local-h3.cjs')
 const { createCloudH3, providerFor, cloudProviderForModel, videoPlan } = require('./cloud-h3.cjs')
 const { validateH3Input, removeRetentionAnalysis, comicH3Prompt, h3RewriteRequest, h3ActionGuidance, h3RewriteResult, referenceFields, textFields } = require('./h3-prompt.cjs')
-const { creativeScriptRequest, castExtractionRequest, parseCreativeScript } = require('./creative-script.cjs')
+const { creativeScriptRequest, castExtractionRequest, parseCreativeScript, projectTitleGuidance, parseProjectTitle } = require('./creative-script.cjs')
 const { storyboardRequest, parseStoryboard } = require('./storyboard.cjs')
 const { renderScene } = require('./scene-images.cjs')
 const { creativeAgent } = require('./creative-agent.cjs')
 const { createFrameLibrary } = require('./frame-library.cjs')
 const { defaultUpscaleHost, modelName: upscaleModel, upscaleVideo, validUpscaleHost } = require('./video-upscale.cjs')
 const { prepareCharacterSheet } = require('./character-sheet.cjs')
-const { shotPromptDialogue, readStoredShotDialogue, applyShotAliases, namesFor, characterNameIndex, shotAppearanceGuidance, conciseShotGuidance } = require('./shot-prompt.cjs')
+const { shotPromptDialogue, readStoredShotDialogue, applyShotAliases, namesFor, characterNameIndex, conciseShotGuidance } = require('./shot-prompt.cjs')
 const { formatShotFrameMentions, formatShotImageMention, hasShotImageMention, removeShotImageMention, shotImageMentionNameFor } = require('./shot-image-mention.mjs')
 const { shotNumbers } = require('./shot-numbers.mjs')
 const presets = require('./style-presets.json')
@@ -1329,7 +1329,24 @@ async function startServer({directory,staticDirectory,vault,port=0,ffmpeg,fetchP
     if(p==='/api/story/bootstrap')return {activeEpisode:store.list('episode')[0]?domain.episode(store.list('episode')[0].id):null}
     if(p==='/api/story/comic-projects'&&method==='POST')return createComicProject(data)
     if(p==='/api/story/projects'){
-      if(method==='POST')return domain.createProject(data)
+      if (method === 'POST') {
+        const { importedScript, ...project } = data
+        if (importedScript === undefined) return domain.createProject(project)
+        const script = requireText(importedScript,'剧本')
+        let { title } = project
+        if (settings().textModel && settings().baseUrl) {
+          try {
+            const prompt = ['为导入的短剧剧本确定片名，只输出 JSON 对象，包含 title。', projectTitleGuidance, JSON.stringify({script})].join('\n')
+            title = parseProjectTitle(JSON.parse(await ai.text(prompt,true))?.title)
+          } catch {
+            // An imported script can still be opened using the filename as its project title.
+          }
+        }
+        return domain.createProject({...project,title}, created => {
+          domain.saveScript(created.id,{content:script})
+          return domain.episode(created.id)
+        })
+      }
       return store.list('project').filter(item=>!url.searchParams.get('keyword')||item.title.includes(url.searchParams.get('keyword'))).map(item=>domain.project(item.id))
     }
     if(parts[2]==='projects'){
@@ -1433,17 +1450,26 @@ async function startServer({directory,staticDirectory,vault,port=0,ffmpeg,fetchP
         const idea = project.idea || project.summary || ''
         const revisingCast = parts[5] === 'cast'
         const storyboardOnly = parts[5] === 'storyboard'
+        const initialScriptOnly = parts[5] === 'generate' && data.initialScriptOnly === true
         const preferredSeconds = Math.min(15,Math.max(4,Number(data.segmentDurationSeconds)||project.segment_duration_seconds||8))
         const targetSeconds = Math.round(Math.min(600,Math.max(4,Number(data.targetDurationSeconds)||project.target_duration_seconds||60)))
         const shotCount = Math.min(Math.floor(targetSeconds/4),Math.max(Math.ceil(targetSeconds/15),Math.round(Number(data.segmentCount)||targetSeconds/preferredSeconds)))
         const before = store.list('segment',id)
         if (storyboardOnly && data.initialOnly === true && before.length) throw failure('本集已有分镜，请选择插入位置',409)
+        if (initialScriptOnly && (episode.script?.trim() || before.length)) throw failure('本集已有剧本或分镜',409)
+        const referenceVersions = initialScriptOnly && Array.isArray(data.characterVersionIds)
+          ? [...new Set(data.characterVersionIds)].map(versionId => domain.require(versionId,'character-version'))
+            .filter(version => characterReferenceUrl(version)).map(version => ({
+              id: version.id, name: store.get(version.character_id)?.name, description: version.identity_prompt || '',
+            }))
+          : []
         const shotVersion = () => JSON.stringify(store.list('segment',id).map(item=>[item.id,item.updated_at]))
         const previousVersion = shotVersion()
         const storyboardType = storyboardOnly ? 'STORYBOARD_GENERATE' : 'SCRIPT_GENERATE'
         return job(id,revisingCast?'CAST_ANALYSIS':storyboardType,async initial=>{
           let script = episode.script
           let characters
+          let title
           if (revisingCast || analyzing) {
             if (analyzing) script = requireText(data.content||script,'剧本')
             const shots = revisingCast ? before.map(shot=>({number:shot.segment_index,description:shot.description})) : []
@@ -1454,11 +1480,12 @@ async function startServer({directory,staticDirectory,vault,port=0,ffmpeg,fetchP
           } else {
             const request = creativeScriptRequest({
               idea:requireText(data.brief||data.idea||data.instruction||data.content||idea,'创作想法'),
-              currentScript:adjustment ? script : '',adjustment,targetSeconds,cast,
+              currentScript:adjustment ? script : '',adjustment,targetSeconds,cast,nameProject:initialScriptOnly,referenceVersions,
             })
-            const generated = parseCreativeScript(await ai.text(request,true),true)
+            const generated = parseCreativeScript(await ai.text(request,true),true,{ nameProject:initialScriptOnly,referenceVersions })
             script = generated.script
             characters = generated.characters
+            title = generated.title
           }
           const ensureCurrent = () => {
             if (closing || store.get(id)?.updated_at !== episode.updated_at || (!revisingCast && shotVersion() !== previousVersion)) {
@@ -1467,6 +1494,9 @@ async function startServer({directory,staticDirectory,vault,port=0,ffmpeg,fetchP
           }
           ensureCurrent()
           if (revisingCast) return domain.applyCastReview(id,characters,adjustment)
+          if (initialScriptOnly) {
+            return domain.applyInitialScript(id,{ script,characters,title,expectedTitle:project.title,targetSeconds,preferredSeconds })
+          }
           store.put('job',{
             ...store.get(initial.id),progress:storyboardOnly?25:55,message:'正在逐镜编写分镜提示词',
             ...(storyboardType === 'SCRIPT_GENERATE' ? {result_json:{content:script}} : {}),
@@ -1475,9 +1505,13 @@ async function startServer({directory,staticDirectory,vault,port=0,ffmpeg,fetchP
           const boundCast = characterNameIndex(projectCast.map(item => domain.cast(item)))
           const storyboardCast = (characters || cast).map(item => {
             const bound = [item.name, ...(item.aliases || [])].map(name => boundCast.get(name)).find(Boolean)
-            return { ...item, hasReference: Boolean(characterReferenceUrl(bound)),
-              looks: item.looks?.map(look => ({ ...look,
-                hasReference: Boolean(characterReferenceUrl(bound?.looks.find(candidate => candidate.name === look.name))) })) }
+            const hasReference = Boolean(characterReferenceUrl(bound))
+            return { name:item.name, aliases:item.aliases, hasReference,
+              ...(!hasReference ? { description:item.description } : {}),
+              looks: item.looks?.map(look => {
+                const hasLookReference = Boolean(characterReferenceUrl(bound?.looks.find(candidate => candidate.name === look.name)))
+                return { name:look.name, hasReference:hasLookReference, ...(!hasLookReference ? { description:look.description } : {}) }
+              }) }
           })
           const plan = {script,cast:storyboardCast,scenes,style:projectVisualStyle(episode.project_id),
             directorStyle:typeof data.directorStyle === 'string' ? data.directorStyle.slice(0,120) : '',targetSeconds,shotCount,preferredSeconds,adaptive:data.adaptive === true,adjustment}
@@ -1536,7 +1570,7 @@ async function startServer({directory,staticDirectory,vault,port=0,ffmpeg,fetchP
           const referenced = item.characters.filter(character => characterReferenceUrl(character))
             .map(character => character.look_name ? `${character.extracted_name}（${character.look_name}）` : character.extracted_name)
           const prompt = [format + '将以下分镜优化为视频提示词，保留原对白和人物。只输出可直接生成的镜头提示词。', conciseShotGuidance,
-            referenced.length && `本镜已有设定图的角色：${referenced.join('、')}。${shotAppearanceGuidance}`, source,
+            referenced.length && `本镜已有设定图的角色：${referenced.join('、')}。`, source,
           ].filter(Boolean).join('\n')
           return [item.id, appendProductionRules(prompt, rulesFor('storyboard', source, item))]
         })

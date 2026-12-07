@@ -144,7 +144,7 @@ class Domain {
   }
   mergeCast(projectId, characters) {
     const cast = this.store.list('cast',projectId)
-    for (const {name, aliases, description, role, looks = []} of characters) {
+    for (const {name, aliases, description, role, looks = [], referenceVersionId} of characters) {
       const existing = cast.find(item => item.extracted_name === name)
         || cast.find(item => aliases.includes(item.extracted_name) || castNames(item).includes(name))
       const appearance = new Map((existing?.looks || []).map(look=>[look.name,look]))
@@ -157,12 +157,27 @@ class Domain {
         ...existing, project_id:projectId, extracted_name:existing?.extracted_name || name,
         aliases:[...new Set([...castNames(existing || {}),name,...aliases])].filter(alias => alias !== (existing?.extracted_name || name)),
         description:description || existing?.description || '', role_type:role,
+        ...(referenceVersionId ? { character_version_id: referenceVersionId } : {}),
         ...(appearance.size ? {looks:[...appearance.values()]} : {}),
       },projectId)
       if (existing) cast[cast.indexOf(existing)] = saved
       else cast.push(saved)
     }
     return cast
+  }
+  applyInitialScript(episodeId, { script, characters, title, expectedTitle, targetSeconds, preferredSeconds }) {
+    return this.store.transaction(() => {
+      const episode = this.require(episodeId,'episode')
+      const project = this.require(episode.project_id,'project')
+      this.mergeCast(project.id, characters)
+      this.store.put('episode',{...episode,script,status:'APPROVED',analysis_method:'AI_SCRIPT'},project.id)
+      this.store.put('project',{
+        ...project,status:'ANALYZED',active_step:'assets',
+        target_duration_seconds:targetSeconds,segment_duration_seconds:preferredSeconds,
+        ...(title && project.title === expectedTitle ? { title } : {}),
+      })
+      return { content:script, character_count:characters.length }
+    })
   }
   applyCastReview(episodeId, characters, adjustment) {
     const episode = this.require(episodeId,'episode')

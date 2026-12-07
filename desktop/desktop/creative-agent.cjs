@@ -3,6 +3,7 @@ const { requireText, shotLayout, characterReferenceUrl } = require('./domain.cjs
 const { shotNumbers } = require('./shot-numbers.mjs')
 const { normalizeShotImageMention, hasShotImageMention, shotImageMention, shotImageMentionNameFor } = require('./shot-image-mention.mjs')
 const { characterNameIndex, conciseShotGuidance } = require('./shot-prompt.cjs')
+const { projectTitleGuidance } = require('./creative-script.cjs')
 
 const tools = {
   create_project: { label: '新建项目', fields: 'name=项目名，text=项目简介或想法（可空）' },
@@ -598,6 +599,7 @@ function creativeAgent({ store, domain, ai, invoke, job, failure, imageAsset, im
     const prompt = [
       '你是帧章的通用创作 Agent。你可以连续对话、分析附图、写剧本和提示词，也可以调用创作工具。用中文回复。',
       '用户要求实际创建、修改或生成时，选择能完成目标的工具，参数用具体可执行的内容。只问问题、要建议或要文案时直接回答。不要声称已执行。修改类工具返回完整内容。',
+      `create_project 的 name 使用以下命名要求。\n${projectTitleGuidance}`,
       autoConfirm ? '本轮已选择全部确认。回复简述即将提交的操作及目标，不要求用户再确认。' : '有工具操作时，回复提示用户预览并确认。',
       'shot 填界面镜头号，格式为“场次-镜头”。“1-3”指第 1 场第 3 镜；范围用“到”“至”表示，比如“镜头 1-1 到 1-3”。省略目标时使用当前镜头。',
       '续改对话中某次分镜图时，用该操作的 actionId 填 continueActionId，它会定位原来的镜头，即使镜头已重编号或工作区选中了别的镜头。历史里的 formerShot 是操作创建时的镜头号，shot 是它的当前编号。用户明确改了目标时填当前 shot。',
