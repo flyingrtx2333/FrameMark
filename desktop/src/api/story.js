@@ -618,8 +618,10 @@ export const storyApi = {
   segmentVideoHistory: (segmentId) => request(`/api/story/segments/${segmentId}/videos`),
   selectSegmentVideo: (segmentId, videoId) =>
     request(`/api/story/segments/${segmentId}/videos/${videoId}/current`, { method: 'PUT' }),
-  upscaleSegmentVideo: (segmentId, videoId) =>
-    request(`/api/story/segments/${segmentId}/videos/${videoId}/upscale`, { method: 'POST' }),
+  upscaleSegmentVideo: (segmentId, videoId, targetHeight) =>
+    request(`/api/story/segments/${segmentId}/videos/${videoId}/upscale`, {
+      method: 'POST', body: JSON.stringify({ targetHeight }),
+    }),
   editSegmentVideo: (segmentId, videoId, payload) =>
     request(`/api/story/segments/${segmentId}/videos/${videoId}/edits`, {
       method: 'POST', body: JSON.stringify(payload),
@@ -634,8 +636,8 @@ export const storyApi = {
   createVideoExport: (episodeId, film = null) => request(`/api/story/episodes/${episodeId}/exports`, {
     method: 'POST', body: JSON.stringify({ confirmExport: true, generateSrt: true, ...(film ? { film } : {}) }),
   }),
-  createVideoSubtitle: (episodeId) => request(`/api/story/episodes/${episodeId}/subtitles`, {
-    method: 'POST', body: JSON.stringify({ confirmSubtitle: true }),
+  addFilmSubtitles: (episodeId, exportId) => request(`/api/story/episodes/${episodeId}/exports/${exportId}/subtitles`, {
+    method: 'POST',
   }),
   episodeCovers: (episodeId) => request(`/api/story/episodes/${episodeId}/covers`),
   generateEpisodeCover: (episodeId, payload) => request(`/api/story/episodes/${episodeId}/covers`, {

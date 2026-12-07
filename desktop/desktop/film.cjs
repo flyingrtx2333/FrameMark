@@ -1,12 +1,15 @@
 const path=require('node:path')
 const fs=require('node:fs/promises')
-const {spawn}=require('node:child_process')
+const os=require('node:os')
+const {execFile,spawn}=require('node:child_process')
 const {randomUUID}=require('node:crypto')
+const {promisify}=require('node:util')
 const children=new Set()
+const exec=promisify(execFile)
 
-function run(executable,args,onTime) {
+function run(executable,args,onTime,cwd) {
   return new Promise((resolve,reject)=>{
-    const child=spawn(executable,args,{windowsHide:true})
+    const child=spawn(executable,args,{cwd,windowsHide:true})
     children.add(child)
     let tail=''
     child.stderr.on('data',chunk=>{
@@ -45,7 +48,7 @@ async function exportFilm({episode,film,store,directory,ffmpeg,onProgress}) {
   if(clips.length>200)throw new Error('单次最多导出 200 个片段')
   const temporary=path.join(directory,'render-'+randomUUID());await fs.mkdir(temporary,{recursive:true})
   const ratio=film?.ratio||episode.project.aspect_ratio,[width,height]=ratio==='9:16'?[720,1280]:ratio==='1:1'?[720,720]:[1280,720]
-  const paths=[],timeline=[],subtitleClips=[];let duration=0,lastProgress=0
+  const paths=[],timeline=[];let duration=0,lastProgress=0
   const report=(progress,message)=>{
     const next=Math.max(lastProgress,Math.min(99,Math.round(progress)))
     lastProgress=next
@@ -56,7 +59,11 @@ async function exportFilm({episode,film,store,directory,ffmpeg,onProgress}) {
     for(const [index,clip] of clips.entries()){
       if(clip.kind&&clip.kind!=='video')throw new Error('此版本的成片导出仅支持视频片段')
       if(clip.transform&&Object.entries(clip.transform).some(([key,value])=>key==='keyframes'?Object.values(value||{}).some(frames=>frames?.length):['x','y','rotation'].includes(key)?Number(value)!==0:key==='scale'?Number(value)!==100:key==='opacity'?Number(value)!==100:Boolean(value)))throw new Error('此版本暂不支持导出变换或关键帧，请恢复默认变换后导出；草稿已保留')
-      const segment=episode.segments.find(item=>item.id===clip.segmentId),asset=clip.mediaId&&store.get(clip.mediaId),url=asset?.url||segment?.video?.output_url
+      const segment=episode.segments.find(item=>item.id===clip.segmentId),asset=clip.mediaId&&store.get(clip.mediaId)
+      const saved = clip.exportId && store.get(clip.exportId)
+      const savedUrl = saved?.job_type === 'VIDEO_EXPORT' && saved.episode_id === episode.id && saved.status === 'DONE'
+        ? saved.result_json?.output_url : null
+      const url=asset?.url||savedUrl||segment?.video?.output_url
       const media=store.list('media').find(item=>item.url===url)
       if(!media)throw new Error('片段素材不在本机工作区，请重新导入')
       const input=path.join(directory,'media',path.basename(media.url)),output=path.join(temporary,`${index}.mp4`)
@@ -95,7 +102,6 @@ async function exportFilm({episode,film,store,directory,ffmpeg,onProgress}) {
         duration_seconds: clippedDuration,
         label: asset?.name || '',
       })
-      subtitleClips.push({ segmentId: clip.segmentId, start: 0, end: clippedDuration, speed: 1 })
     }
     report(90,'正在拼接成片')
     const outputName=randomUUID()+'.mp4',output=path.join(directory,'media',outputName),list=path.join(temporary,'clips.txt')
@@ -103,9 +109,7 @@ async function exportFilm({episode,film,store,directory,ffmpeg,onProgress}) {
     await run(ffmpeg,['-y','-nostdin','-f','concat','-safe','0','-i',list,'-c','copy','-movflags','+faststart',output])
     const finalProbe=await probeMedia(ffmpeg,output)
     const stat=await fs.stat(output);store.put('media',{url:'/media/'+outputName,name:outputName,mime_type:'video/mp4',size:stat.size})
-    report(96,'正在生成字幕')
-    const subtitle=await writeSubtitles({episode,film:{clips:subtitleClips},store,directory})
-    return {output_url:'/media/'+outputName,duration_seconds:Math.round((finalProbe.duration||duration)*100)/100,width,height,timeline,...subtitle}
+    return {output_url:'/media/'+outputName,duration_seconds:Math.round((finalProbe.duration||duration)*100)/100,width,height,timeline}
   }finally{await fs.rm(temporary,{recursive:true,force:true})}
 }
 async function exportStoryboardPreview({episode,settings,images,subtitles,store,directory,ffmpeg,onProgress}) {
@@ -173,14 +177,102 @@ async function exportStoryboardPreview({episode,settings,images,subtitles,store,
   }
 }
 async function writeSubtitles({episode,film,store,directory}){
-  const clips=film?.clips||episode.segments.filter(item=>item.video?.output_url).map(item=>({segmentId:item.id,start:0,end:item.video.duration_seconds||item.duration_seconds,speed:1})),lines=[]
+  const clips = film?.clips || episode.segments.filter(item=>item.video?.output_url).map(item=>({segmentId:item.id,start:0,end:item.video.duration_seconds||item.duration_seconds,speed:1}))
+  const lines=[]
   const stamp=value=>{const ms=Math.round(value*1000);return `${String(Math.floor(ms/3600000)).padStart(2,'0')}:${String(Math.floor(ms/60000)%60).padStart(2,'0')}:${String(Math.floor(ms/1000)%60).padStart(2,'0')},${String(ms%1000).padStart(3,'0')}`}
   let offset=0
   for(const clip of clips){const segment=episode.segments.find(item=>item.id===clip.segmentId),duration=(Number(clip.end)-Number(clip.start||0))/Number(clip.speed||1),text=segment?.dialogue?.trim();if(text)lines.push(`${lines.length+1}\n${stamp(offset)} --> ${stamp(offset+duration)}\n${text}\n`);offset+=duration}
-  if(!lines.length)return {}
-  const name=randomUUID()+'.srt';await fs.writeFile(path.join(directory,'media',name),lines.join('\n'),'utf8');store.put('media',{url:'/media/'+name,name,mime_type:'application/x-subrip',size:Buffer.byteLength(lines.join('\n'))})
-  return {subtitle_url:'/media/'+name}
+  return lines.length ? saveSubtitles(lines.join('\n'), directory, store) : {}
 }
+
+async function saveSubtitles(text, directory, store) {
+  const name = randomUUID() + '.srt'
+  const url = '/media/' + name
+  await fs.writeFile(path.join(directory, 'media', name), text, { encoding: 'utf8', mode: 0o600 })
+  store.put('media', { url, name, mime_type: 'application/x-subrip', size: Buffer.byteLength(text) })
+  return { subtitle_url: url }
+}
+
+async function recognizeFilmSubtitles({ source, directory, store, ffmpeg, onProgress, signal }) {
+  if (!ffmpeg) throw new Error('本地视频引擎未安装')
+  if (!await hasAudio(ffmpeg, source)) throw new Error('成片没有音轨')
+  const uvName = process.platform === 'win32' ? 'uv.exe' : 'uv'
+  const paths = [
+    process.resourcesPath && path.join(process.resourcesPath, uvName),
+    ...String(process.env.PATH || '').split(path.delimiter).filter(Boolean).map(directory => path.join(directory, uvName)),
+    path.join(os.homedir(), '.local', 'bin', uvName),
+    ...(process.platform === 'darwin' ? ['/opt/homebrew/bin/uv', '/usr/local/bin/uv'] : []),
+  ].filter(Boolean)
+  const available = await Promise.all(paths.map(file => fs.access(file, fs.constants.X_OK).then(() => file, () => null)))
+  const uv = available.find(Boolean)
+  if (!uv) throw new Error('找不到本机语音识别所需的 uv')
+  const temporary = await fs.mkdtemp(path.join(directory, 'speech-'))
+  try {
+    const audio = path.join(temporary, 'audio.wav')
+    const subtitle = path.join(temporary, 'captions.srt')
+    onProgress?.({ progress: 5, message: '正在提取成片音轨' })
+    await run(ffmpeg, [
+      '-y', '-nostdin', '-i', source, '-map', '0:a:0', '-af', 'aresample=async=1:first_pts=0',
+      '-vn', '-ac', '1', '-ar', '16000', '-c:a', 'pcm_s16le', audio,
+    ])
+    onProgress?.({ progress: 15, message: '正在识别音轨对白' })
+    const script = await fs.readFile(path.join(__dirname, 'video-transcribe.py'), 'utf8')
+    try {
+      await exec(uv, [
+        'run', '--no-project', '--python', '3.12', '--with', 'faster-whisper==1.2.1',
+        '--with', 'opencc-python-reimplemented==0.1.7', 'python', '-c', script, audio, subtitle,
+      ], {
+        signal, timeout: 30 * 60 * 1000, windowsHide: true,
+        env: { ...process.env, UV_NO_PROGRESS: '1', PYTHONUTF8: '1', HF_HUB_DISABLE_TELEMETRY: '1' },
+      })
+    } catch (error) {
+      if (signal?.aborted) throw error
+      throw new Error('语音识别失败，请检查本机识别环境和模型下载后重试', { cause: error })
+    }
+    signal?.throwIfAborted()
+    const text = (await fs.readFile(subtitle, 'utf8')).trim()
+    if (!text) throw new Error('成片音轨中未识别到对白')
+    const saved = await saveSubtitles(text + '\n', directory, store)
+    return { ...saved, subtitle_source: 'audio', subtitle_status: 'READY', subtitle_cue_count: text.split('\n\n').length }
+  } finally {
+    await fs.rm(temporary, { recursive: true, force: true })
+  }
+}
+
+async function burnFilmSubtitles({ source, subtitle, duration, directory, store, ffmpeg, onProgress }) {
+  if (!ffmpeg) throw new Error('本地视频引擎未安装')
+  const temporary = await fs.mkdtemp(path.join(directory, 'subtitles-'))
+  try {
+    await fs.copyFile(path.join(directory, 'media', path.basename(subtitle)), path.join(temporary, 'captions.srt'))
+    const font = process.platform === 'win32' ? 'Microsoft YaHei' : 'PingFang SC'
+    const style = `FontName=${font},FontSize=15,Bold=1,Outline=1.5,Shadow=0,MarginV=18,Alignment=2`
+    const output = path.join(temporary, 'output.mp4')
+    onProgress?.({ progress: 1, message: '正在添加字幕' })
+    await run(ffmpeg, [
+      '-y', '-nostdin', '-i', source, '-vf', `subtitles=filename=captions.srt:force_style='${style}'`,
+      '-map', '0:v:0', '-map', '0:a?', '-c:v', 'libx264', '-preset', 'fast', '-crf', '17',
+      '-pix_fmt', 'yuv420p', '-fps_mode', 'passthrough', '-enc_time_base', '-1',
+      '-c:a', 'copy', '-movflags', '+faststart', output,
+    ], seconds => {
+      if (duration > 0) onProgress?.({ progress: Math.min(99, Math.round(seconds / duration * 98) + 1) })
+    }, temporary)
+    const name = randomUUID() + '.mp4'
+    const url = '/media/' + name
+    const { size } = await fs.stat(output)
+    const destination = path.join(directory, 'media', name)
+    await fs.rename(output, destination)
+    try {
+      store.put('media', { url, name, mime_type: 'video/mp4', size })
+    } catch (error) {
+      await fs.rm(destination, { force: true })
+      throw error
+    }
+    return { output_url: url, burned_subtitle_url: subtitle }
+  } finally {
+    await fs.rm(temporary, { recursive: true, force: true })
+  }
+}
+
 async function extractAudio({url,store,directory,ffmpeg}){
   if(!ffmpeg)throw new Error('本地音频引擎未安装')
   const media=store.list('media').find(item=>item.url===url)
@@ -259,4 +351,4 @@ async function editVideoClip({ filename, mode, startSeconds, endSeconds, totalDu
     await fs.rm(temporary, { recursive: true, force: true })
   }
 }
-module.exports={exportFilm,exportStoryboardPreview,writeSubtitles,extractAudio,referenceVideo,editVideoClip,probeMedia,videoThumbnail,videoTailFrame,cancelAll:()=>{for(const child of children)child.kill()}}
+module.exports={exportFilm,exportStoryboardPreview,recognizeFilmSubtitles,burnFilmSubtitles,saveSubtitles,extractAudio,referenceVideo,editVideoClip,probeMedia,videoThumbnail,videoTailFrame,cancelAll:()=>{for(const child of children)child.kill()}}

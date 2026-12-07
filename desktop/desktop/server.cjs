@@ -21,6 +21,7 @@ const { prepareCharacterSheet } = require('./character-sheet.cjs')
 const { shotPromptDialogue, readStoredShotDialogue, applyShotAliases, namesFor, characterNameIndex, conciseShotGuidance } = require('./shot-prompt.cjs')
 const { formatShotFrameMentions, formatShotImageMention, hasShotImageMention, removeShotImageMention, shotImageMentionNameFor } = require('./shot-image-mention.mjs')
 const { shotNumbers } = require('./shot-numbers.mjs')
+const { parseSubRip, serializeSubRip, planSubtitleEdits } = require('./subtitle-cues.cjs')
 const presets = require('./style-presets.json')
 
 const types = {'.html':'text/html; charset=utf-8','.js':'text/javascript; charset=utf-8','.css':'text/css; charset=utf-8','.json':'application/json','.svg':'image/svg+xml','.webp':'image/webp','.png':'image/png','.jpg':'image/jpeg','.jpeg':'image/jpeg','.gif':'image/gif','.mp4':'video/mp4','.webm':'video/webm','.mp3':'audio/mpeg','.wav':'audio/wav','.woff2':'font/woff2','.srt':'text/plain; charset=utf-8'}
@@ -53,6 +54,7 @@ async function startServer({directory,staticDirectory,vault,port=0,ffmpeg,fetchP
   const rulesFor = (stage, prompt, segment) => applicableRules(readProductionRules(store).rules, stage, prompt, segment)
   const h3 = createLocalH3()
   const upscaleController = new AbortController()
+  const speechController = new AbortController()
   const cloudH3 = createCloudH3(fetchCloudVideo, async (url, kind, maxBytes) => {
     const asset = h3Asset(url, kind)
     const size = await fsp.stat(asset.file).then(info => info.size, () => 0)
@@ -124,6 +126,72 @@ async function startServer({directory,staticDirectory,vault,port=0,ffmpeg,fetchP
     })
     return initial
   }
+  function requireFilmExport(episodeId, exportId) {
+    const exported = store.get(exportId)
+    if (!exported || exported.episode_id !== episodeId || exported.job_type !== 'VIDEO_EXPORT'
+      || exported.status !== 'DONE' || !exported.result_json?.output_url) {
+      throw failure('请选择当前剧集已导出的成片',422)
+    }
+    return exported
+  }
+  function filmSubtitleSource(exported) {
+    const sourceId = exported.payload_json?.subtitleSourceId
+    return sourceId ? requireFilmExport(exported.episode_id, sourceId) : exported
+  }
+  function recognizeExportSubtitles(source, onProgress) {
+    const media = h3Asset(source.result_json.output_url, 'video')
+    return require('./film.cjs').recognizeFilmSubtitles({
+      source: media.file, directory, store, ffmpeg, onProgress, signal: speechController.signal,
+    })
+  }
+  const filmExportJobs = episodeId => store.list('job', episodeId).filter(item => item.job_type === 'VIDEO_EXPORT')
+  const completedFilmExport = exports => exports.findLast(item => item.status === 'DONE' && item.result_json?.output_url)
+  const hasSavedFilmSubtitles = result => ['audio', 'edited'].includes(result?.subtitle_source) && result.subtitle_url
+  const filmSubtitleUrl = result => result.burned_subtitle_url || hasSavedFilmSubtitles(result) || null
+
+  async function readFilmSubtitles(episodeId) {
+    const exported = completedFilmExport(filmExportJobs(episodeId))
+    if (!exported) return null
+    const result = exported.result_json
+    const subtitleUrl = filmSubtitleUrl(result)
+    const track = { exportId: exported.id, subtitleUrl, durationSeconds: result.duration_seconds, cues: [] }
+    if (!subtitleUrl) return track
+    if (typeof subtitleUrl !== 'string') return { ...track, error: '成片字幕文件无效' }
+    const file = path.basename(subtitleUrl)
+    if (!file.endsWith('.srt') || subtitleUrl !== '/media/' + file) return { ...track, error: '成片字幕文件无效' }
+    try {
+      const text = await fsp.readFile(path.join(directory, 'media', file), 'utf8')
+      return { ...track, cues: parseSubRip(text) }
+    } catch (error) {
+      return { ...track, error: error.code === 'ENOENT' ? '找不到成片字幕文件' : '无法读取成片字幕' }
+    }
+  }
+
+  async function editFilmSubtitles({ episodeId, exportId, subtitleUrl, edits }) {
+    const track = await readFilmSubtitles(episodeId)
+    const exports = filmExportJobs(episodeId)
+    const current = completedFilmExport(exports)
+    if (!current || current.id !== exportId || track?.exportId !== exportId
+      || track.subtitleUrl !== subtitleUrl || filmSubtitleUrl(current.result_json) !== subtitleUrl) {
+      throw failure('成片或字幕已更新，请重新提出字幕修改', 409)
+    }
+    if (exports.some(item => ['PENDING', 'RUNNING'].includes(item.status))) throw failure('正在导出成片，请稍后重试', 409)
+    if (track.error) throw failure(track.error, 422)
+    const source = filmSubtitleSource(current)
+    const media = h3Asset(source.result_json.output_url, 'video')
+    const { cues } = planSubtitleEdits(track.cues, edits, track.durationSeconds, failure)
+    const { saveSubtitles, burnFilmSubtitles } = require('./film.cjs')
+    return job(episodeId, 'VIDEO_EXPORT', async (_current, update) => {
+      const result = { ...source.result_json, subtitle_source: 'edited', subtitle_cue_count: cues.length }
+      if (!cues.length) return { ...result, subtitle_status: 'EMPTY', subtitle_url: null, burned_subtitle_url: null }
+      const subtitle = await saveSubtitles(serializeSubRip(cues), directory, store)
+      const video = await burnFilmSubtitles({
+        source: media.file, subtitle: subtitle.subtitle_url, duration: track.durationSeconds,
+        directory, store, ffmpeg, onProgress: update,
+      })
+      return { ...result, ...subtitle, ...video, subtitle_status: 'READY' }
+    }, { ...source.payload_json, subtitleSourceId: source.id })
+  }
   async function body(req) {
     const chunks=[];let size=0
     for await(const chunk of req){size+=chunk.length;if(size>512*1024*1024)throw failure('文件不能超过 512MB',413);chunks.push(chunk)}
@@ -193,6 +261,7 @@ async function startServer({directory,staticDirectory,vault,port=0,ffmpeg,fetchP
 
   const agent = creativeAgent({
     store, domain, ai, job, failure, imageAsset: shotReferenceImage, imageInput: shotImageInput,
+    readFilmSubtitles, editFilmSubtitles,
     invoke: (pathname, data, options) => route('POST', { pathname }, data, options),
     projectStyle: projectVisualStyle, videoModels, bindGeneratedFrame,
     generateVideo: (segmentId, data, quick) => generateVideo(segmentId, data, quick, true),
@@ -1648,7 +1717,13 @@ async function startServer({directory,staticDirectory,vault,port=0,ffmpeg,fetchP
           })
         }
         if(parts[5]==='film-assets'){if(method==='POST'){const media=await upload(data);return store.put('film-asset',{...media,episode_id:id,kind:data.file.type.startsWith('image/')?'image':data.file.type.startsWith('audio/')?'audio':'video'},id)}return {items:store.list('film-asset',id)}}
-        if(parts[5]==='film-exports')return {items:store.list('job',id).filter(item=>item.job_type==='VIDEO_EXPORT'&&item.status==='DONE').map(item=>({...item,...item.result_json,url:item.result_json?.output_url}))}
+        if (parts[5] === 'film-exports') {
+          return { items: store.list('job', id).filter(item => item.job_type === 'VIDEO_EXPORT' && item.status === 'DONE').map(item => ({
+            ...item, ...item.result_json, url: item.result_json?.output_url, kind: 'video', exportId: item.id,
+            duration: item.result_json?.duration_seconds,
+            name: `${item.result_json?.burned_subtitle_url ? '带字幕成片' : '成片'} · ${new Date(item.created_at).toLocaleString('zh-CN')}`,
+          })) }
+        }
         if(parts[5]==='images'&&method==='POST')return bindWorkbenchImage(id,parts[6],data)
       }
       if(suffix==='covers'){
@@ -1656,7 +1731,17 @@ async function startServer({directory,staticDirectory,vault,port=0,ffmpeg,fetchP
         if(data.confirmGenerate!==true||!data.imageData?.startsWith('data:image/png;base64,'))throw failure('请选择封面画面',422)
         return job(id,'COVER_POSTER',async()=>{const bytes=Buffer.from(data.imageData.slice('data:image/png;base64,'.length),'base64');if(bytes.length>10*1024*1024)throw failure('封面图片不能超过 10MB');const media=await saveMedia(bytes,'.png','image/png');return store.put('cover',{...media,episode_id:id,title:requireText(data.title,'封面标题',120),frame_time_seconds:Number(data.frameTimeSeconds)||0},id)})
       }
-      if(suffix==='subtitles')return job(id,'VIDEO_SUBTITLE',async()=>{const subtitle=await require('./film.cjs').writeSubtitles({episode:domain.episode(id),store,directory});if(!subtitle.subtitle_url)throw failure('请先在分镜中填写台词');const exported=domain.episode(id).latest_export;if(exported)store.put('job',{...exported,result_json:{...exported.result_json,...subtitle}},id);return subtitle})
+      if (suffix === 'subtitles' && method === 'POST') {
+        const exportId = data.exportId || store.list('job', id).findLast(item =>
+          item.job_type === 'VIDEO_EXPORT' && item.status === 'DONE')?.id
+        const exported = requireFilmExport(id, exportId)
+        const source = filmSubtitleSource(exported)
+        return job(id, 'VIDEO_SUBTITLE', async (_current, update) => {
+          const subtitle = await recognizeExportSubtitles(source, update)
+          store.put('job', { ...exported, result_json: { ...exported.result_json, ...subtitle } }, id)
+          return subtitle
+        })
+      }
       if(suffix==='storyboard-previews'&&method==='POST'){
         const snapshot=domain.episode(id)
         if(!snapshot.segments.length||snapshot.segments.length>200)throw failure('预演需要 1 至 200 个分镜',422)
@@ -1666,9 +1751,42 @@ async function startServer({directory,staticDirectory,vault,port=0,ffmpeg,fetchP
           episode:snapshot,settings:workbench?.storyboardPreview,images:workbench?.images,subtitles:data.subtitles===true,store,directory,ffmpeg,onProgress:patch=>update(patch)
         }))
       }
+      if (suffix === 'exports' && parts[6] === 'subtitles' && method === 'POST') {
+        const exported = requireFilmExport(id, parts[5])
+        const source = filmSubtitleSource(exported)
+        const result = exported.result_json
+        const savedTrack = hasSavedFilmSubtitles(result)
+        if (savedTrack && result.burned_subtitle_url === savedTrack) return exported
+        const exports = filmExportJobs(id)
+        const active = exports.find(item => ['PENDING', 'RUNNING'].includes(item.status))
+        if (active?.payload_json?.subtitleSourceId === source.id) return active
+        if (active) throw failure('正在导出成片，请稍后重试',409)
+        const latest = completedFilmExport(exports)
+        const latestResult = latest?.result_json
+        if (latest?.payload_json?.subtitleSourceId === source.id && hasSavedFilmSubtitles(latestResult)
+          && latestResult.burned_subtitle_url === latestResult.subtitle_url
+          && (!savedTrack || savedTrack === latestResult.subtitle_url)) return latest
+        const media = h3Asset(source.result_json.output_url, 'video')
+        const { burnFilmSubtitles } = require('./film.cjs')
+        return job(id, 'VIDEO_EXPORT', async (_current, update) => {
+          const savedSubtitle = savedTrack && await fsp.access(path.join(directory, 'media', path.basename(savedTrack)))
+            .then(() => true, () => false)
+          const subtitle = savedSubtitle ? {
+            subtitle_url: savedTrack, subtitle_source: result.subtitle_source,
+            subtitle_status: result.subtitle_status, subtitle_cue_count: result.subtitle_cue_count,
+          } : await recognizeExportSubtitles(source, update)
+          const video = await burnFilmSubtitles({
+            source: media.file, subtitle: subtitle.subtitle_url, duration: result.duration_seconds, directory, store, ffmpeg,
+            onProgress: patch => update({ ...patch, progress: 55 + Math.round(patch.progress * 0.44) }),
+          })
+          return { ...source.result_json, ...subtitle, ...video }
+        }, { ...source.payload_json, subtitleSourceId: source.id })
+      }
       if(suffix==='exports'){
         if(data.confirmExport!==true)throw failure('请确认导出',422)
         const snapshot=domain.episode(id)
+        if (snapshot.jobs.some(item => item.job_type === 'VIDEO_EXPORT' && item.payload_json?.subtitleSourceId
+          && ['PENDING', 'RUNNING'].includes(item.status))) throw failure('正在添加字幕，请稍后重试',409)
         const videos=snapshot.segments.filter(shot=>shot.video?.output_url).map(shot=>({video_id:shot.video.id}))
         return job(id,'VIDEO_EXPORT',(_current,update)=>require('./film.cjs').exportFilm({episode:snapshot,film:data.film,store,directory,ffmpeg,onProgress:patch=>update(patch)}),{videos})
       }
@@ -1718,19 +1836,22 @@ async function startServer({directory,staticDirectory,vault,port=0,ffmpeg,fetchP
           return {...video,is_current:true}
         }
         if(parts[6]==='upscale'&&method==='POST'){
+          const { targetHeight = 1080 } = data
+          if (![768, 1080].includes(targetHeight)) throw failure('请选择 768P 或 1080P',422)
           const source = domain.require(parts[5],'video')
           if(source.segment_id!==id) throw failure('视频不属于该镜头',422)
           if(!source.output_url||!['SUCCEEDED','STALE'].includes(source.status)) throw failure('请选择可播放的视频',422)
           const {file} = h3Asset(source.output_url,'video')
           const host = settings().upscaleHost || defaultUpscaleHost
           const active = store.list('job',segment.episode_id).find(item=>item.job_type==='VIDEO_UPSCALE'
-            && ['PENDING','RUNNING'].includes(item.status) && item.payload_json?.videoId===source.id)
+            && ['PENDING','RUNNING'].includes(item.status) && item.payload_json?.videoId===source.id
+            && (item.payload_json.targetHeight ?? 1080) === targetHeight)
           if(active) return active
           return job(segment.episode_id,'VIDEO_UPSCALE',async(_current,update)=>{
             const temp = await fsp.mkdtemp(path.join(directory,'upscale-'))
             try {
-              const output = path.join(temp,'1080p.mp4')
-              const result = await upscaleVideo({host,source:file,output,onProgress:update,signal:upscaleController.signal})
+              const output = path.join(temp,'output.mp4')
+              const result = await upscaleVideo({host,source:file,output,targetHeight,onProgress:update,signal:upscaleController.signal})
               if(closing) return
               const media = await saveMedia(await fsp.readFile(output),'.mp4','video/mp4')
               const saved = store.put('video',{
@@ -1738,14 +1859,14 @@ async function startServer({directory,staticDirectory,vault,port=0,ffmpeg,fetchP
                 status:'SUCCEEDED', output_url:media.url, duration_seconds:source.duration_seconds,
                 version_no:nextVideoVersion(id), prompt:source.prompt,
                 model_name:source.model_name, aspect_ratio:source.aspect_ratio,
-                resolution:'1080p', billing_mode:'LOCAL',
+                resolution:`${targetHeight}p`, billing_mode:'LOCAL',
                 upscale:{source_video_id:source.id, model:upscaleModel, ...result},
               },id)
               return {video_id:saved.id,output_url:media.url,...result}
             } finally {
               await fsp.rm(temp,{recursive:true,force:true})
             }
-          },{videoId:source.id})
+          },{videoId:source.id,targetHeight})
         }
         if(parts[6]==='edits'&&method==='POST'){
           const sourceVideo=domain.require(parts[5],'video')
@@ -2033,6 +2154,6 @@ async function startServer({directory,staticDirectory,vault,port=0,ffmpeg,fetchP
   for (const project of store.list('project').filter(item => item.entry_mode === 'COMIC')) {
     for (const episode of store.list('episode', project.id)) exportComicWhenReady(episode.id)
   }
-  return {origin,secret,store,domain,close:()=>{closing=true;upscaleController.abort();cloudH3.close();h3.close();require('./film.cjs').cancelAll();return new Promise(resolve=>server.close(()=>{store.close();resolve()}))}}
+  return {origin,secret,store,domain,close:()=>{closing=true;upscaleController.abort();speechController.abort();cloudH3.close();h3.close();require('./film.cjs').cancelAll();return new Promise(resolve=>server.close(()=>{store.close();resolve()}))}}
 }
 module.exports={startServer}

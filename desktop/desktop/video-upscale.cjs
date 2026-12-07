@@ -12,7 +12,7 @@ const root = 'D:/ComfyUI-H3'
 const validUpscaleHost = host => typeof host === 'string' && /^[a-z0-9][a-z0-9._-]{0,62}$/i.test(host)
 let queue = Promise.resolve()
 
-function upscaleVideo({ host, source, output, onProgress, signal }) {
+function upscaleVideo({ host, source, output, targetHeight, onProgress, signal }) {
   if (!validUpscaleHost(host)) throw new Error('请在 AI 接口中填写超分机器的 SSH 主机名')
   const task = queue.then(async () => {
     signal?.throwIfAborted()
@@ -33,9 +33,9 @@ function upscaleVideo({ host, source, output, onProgress, signal }) {
       const script = remote + '/video-upscale.py'
       await exec('scp', [...copyOptions, '--', source, `${host}:${input}`], run)
       await exec('scp', [...copyOptions, '--', worker, `${host}:${script}`], run)
-      onProgress?.({ progress: 25, message: '正在执行 1080P 超分' })
+      onProgress?.({ progress: 25, message: `正在执行 ${targetHeight}P 超分` })
       const { stdout } = await shell(
-        `& '${root}/.venv/Scripts/python.exe' '${script}' '${input}' '${remote}/output.mp4' '${root}/ComfyUI/models/upscale_models/${modelName}.pth'; exit $LASTEXITCODE`, run)
+        `& '${root}/.venv/Scripts/python.exe' '${script}' '${input}' '${remote}/output.mp4' '${root}/ComfyUI/models/upscale_models/${modelName}.pth' --target-height ${targetHeight}; exit $LASTEXITCODE`, run)
       const result = JSON.parse(stdout.trim().split(/\r?\n/).at(-1))
       onProgress?.({ progress: 90, message: '正在取回超分视频' })
       await exec('scp', [...copyOptions, '--', `${host}:${remote}/output.mp4`, output], run)

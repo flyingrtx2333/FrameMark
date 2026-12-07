@@ -136,7 +136,7 @@ const videoHistory = ref(null)
 const videoHistoryLoading = ref(false)
 const videoHistoryPlayer = ref(null)
 const videoEdit = ref(null)
-const videoUpscaling = ref(false)
+const videoUpscaleTarget = ref(null)
 const videoEditTrack = ref(null)
 const videoEditDragging = ref('')
 const videoEditActiveHandle = ref('end')
@@ -145,7 +145,8 @@ const selectingVideoId = ref('')
 const pollingVideoIds = ref([])
 const persistingCompshareVideoIds = ref([])
 const pollingExportJobId = ref('')
-const subtitleRunning = ref(false)
+const subtitleBurning = ref(false)
+const subtitleBurnError = ref('')
 const addingSegmentAfterId = ref('')
 const segmentRemoval = ref(null)
 const segmentMerge = ref(null)
@@ -244,6 +245,7 @@ watch(() => route.params.episodeId, (id, previous) => {
   if (!id || id === previous) return
   selectedShotId.value = ''
   sceneFilter.value = ''
+  subtitleBurnError.value = ''
   load({ showLoading: true })
 })
 
@@ -567,6 +569,18 @@ const savedExport = computed(() => isSavedExport(latestExport.value)
   ? latestExport.value
   : episode.value?.jobs?.findLast(job => job.job_type === 'VIDEO_EXPORT' && isSavedExport(job)))
 const completedExport = computed(() => savedExport.value?.result_json || null)
+const canAddFilmSubtitles = computed(() => {
+  const film = completedExport.value
+  return film && (!['audio', 'edited'].includes(film.subtitle_source)
+    || !film.burned_subtitle_url || film.burned_subtitle_url !== film.subtitle_url)
+})
+const addFilmSubtitlesLabel = computed(() => {
+  if (subtitleBurning.value) {
+    const task = activeJob.value
+    return (task?.payload_json?.subtitleSourceId && ['PENDING', 'RUNNING'].includes(task.status) && task.message) || '正在添加字幕…'
+  }
+  return completedExport.value?.burned_subtitle_url ? '重新生成字幕' : '添加字幕'
+})
 const completedExportMatchesCurrentVideos = computed(() => {
   if (!completedExport.value) return false
   const exported = savedExport.value.payload_json?.videos
@@ -577,7 +591,7 @@ const completedExportMatchesCurrentVideos = computed(() => {
 const previewExport = computed(() => completedExportMatchesCurrentVideos.value ? completedExport.value : null)
 const filmExportInfo = computed(() => {
   const output = previewExport.value
-  return output ? `合并成片 · ${formatVideoEditSecond(output.duration_seconds)} 秒 · ${output.width} × ${output.height}` : ''
+  return output ? `${output.burned_subtitle_url ? '带字幕成片' : '合并成片'} · ${formatVideoEditSecond(output.duration_seconds)} 秒 · ${output.width} × ${output.height}` : ''
 })
 const filmPlayer = ref(null)
 const filmTrack = ref(null)
@@ -981,9 +995,6 @@ async function load({ showLoading = false } = {}) {
     if (comicPreparationPending.value) void trackComicPreparation(comicPreparation.value, payload.id)
     if (payload.latest_export && ['PENDING', 'RUNNING'].includes(payload.latest_export.status)) {
       window.setTimeout(() => pollExportJob(payload.latest_export), 0)
-    }
-    if (payload.latest_subtitle && ['PENDING', 'RUNNING'].includes(payload.latest_subtitle.status)) {
-      window.setTimeout(() => pollExportJob(payload.latest_subtitle), 0)
     }
     if (payload.latest_cover_job && ['PENDING', 'RUNNING'].includes(payload.latest_cover_job.status)) {
       window.setTimeout(() => pollCoverJob(payload.latest_cover_job), 0)
@@ -2371,20 +2382,17 @@ const exportedMediaBaseName = computed(() => {
   return clean || '导出视频'
 })
 
-function exportedDownloadUrl(url, extension = '.mp4') {
+function exportedFilmDownloadUrl(output) {
+  const url = output.output_url
   if (!url) return ''
   const separator = url.includes('?') ? '&' : '?'
-  return `${url}${separator}filename=${encodeURIComponent(`${exportedMediaBaseName.value}${extension}`)}`
-}
-
-function downloadExportedVideo(outputUrl) {
-  if (!outputUrl) return
-  window.open(exportedDownloadUrl(outputUrl, '.mp4'), '_blank', 'noopener')
+  const suffix = output.burned_subtitle_url ? '-带字幕.mp4' : '.mp4'
+  return `${url}${separator}filename=${encodeURIComponent(`${exportedMediaBaseName.value}${suffix}`)}`
 }
 
 function handleFilmExportAction() {
   if (previewExport.value?.output_url) {
-    downloadExportedVideo(previewExport.value.output_url)
+    window.open(exportedFilmDownloadUrl(previewExport.value), '_blank', 'noopener')
     return
   }
   openExportConfirmation()
@@ -2452,27 +2460,35 @@ function exportStoryboardText() {
 
 async function pollExportJob(job) {
   if (!job?.id || pollingExportJobId.value === job.id) return
-  const initialSubtitleJob = job.job_type === 'VIDEO_SUBTITLE'
-  if (initialSubtitleJob) subtitleRunning.value = true
+  const episodeId = job.episode_id || episode.value?.id
+  const burnJob = Boolean(job.payload_json?.subtitleSourceId)
+  if (burnJob) subtitleBurning.value = true
   pollingExportJobId.value = job.id
   activeJob.value = job
   try {
-    while (['PENDING', 'RUNNING'].includes(activeJob.value.status)) {
+    let current = job
+    while (['PENDING', 'RUNNING'].includes(current.status)) {
       await new Promise((resolve) => window.setTimeout(resolve, 1500))
-      activeJob.value = await storyApi.job(job.id)
+      if (String(route.params.episodeId) !== episodeId) return
+      current = await storyApi.job(job.id)
+      activeJob.value = current
     }
-    const subtitleJob = activeJob.value.job_type === 'VIDEO_SUBTITLE'
-    if (activeJob.value.status === 'FAILED') {
-      throw new Error(activeJob.value.error_message || (subtitleJob ? '字幕生成失败' : '视频合并失败'))
+    if (String(route.params.episodeId) !== episodeId) return
+    if (current.status === 'FAILED') {
+      throw new Error(current.error_message || (burnJob ? '添加字幕失败' : '视频合并失败'))
     }
-    notice.value = activeJob.value.message || (subtitleJob ? '字幕生成完成' : '视频合并完成')
+    if (!burnJob) notice.value = current.message || '视频合并完成'
     await load()
     activeStep.value = 'film'
+    if (burnJob && !previewExport.value) productionPreview.value = { status: 'READY' }
   } catch (requestError) {
-    error.value = requestError.message
+    if (String(route.params.episodeId) === episodeId) {
+      if (burnJob) subtitleBurnError.value = requestError.message
+      else error.value = requestError.message
+    }
   } finally {
-    pollingExportJobId.value = ''
-    if (initialSubtitleJob) subtitleRunning.value = false
+    if (pollingExportJobId.value === job.id) pollingExportJobId.value = ''
+    if (burnJob) subtitleBurning.value = false
   }
 }
 
@@ -2593,18 +2609,18 @@ async function aiWriteSegments(segment = null) {
   }
 }
 
-async function generateExportSrt() {
-  if (!completedVideoSegments.value.length || subtitleRunning.value || exportRunning.value) return
-  subtitleRunning.value = true
-  error.value = ''
-  notice.value = ''
+async function addFilmSubtitles() {
+  if (!canAddFilmSubtitles.value || subtitleBurning.value || exportRunning.value || jobRunning.value) return
+  const episodeId = episode.value.id
+  subtitleBurnError.value = ''
+  subtitleBurning.value = true
   try {
-    const job = await storyApi.createVideoSubtitle(episode.value.id)
-    await pollExportJob(job)
+    const job = await storyApi.addFilmSubtitles(episodeId, savedExport.value.id)
+    if (String(route.params.episodeId) === episodeId) await pollExportJob(job)
   } catch (requestError) {
-    error.value = requestError.message || '字幕生成失败'
+    if (String(route.params.episodeId) === episodeId) subtitleBurnError.value = requestError.message || '添加字幕失败'
   } finally {
-    subtitleRunning.value = false
+    subtitleBurning.value = false
   }
 }
 
@@ -3656,29 +3672,44 @@ async function previewVideoEditSelection() {
   }
 }
 
-async function submitVideoUpscale() {
+function videoUpscaleTargets(video) {
+  if (!videoHasPlayableOutput(video)) return []
+  const resolution = String(video.resolution || '').trim().toLowerCase()
+  if (resolution.endsWith('k')) return []
+  const sourceHeight = Number.parseInt(resolution, 10) || 0
+  return [768, 1080].filter(target => target > sourceHeight)
+}
+
+async function submitVideoUpscale(targetHeight) {
   const history = videoHistory.value
-  if (!history || !videoHasPlayableOutput(history.preview) || videoUpscaling.value) return
-  videoUpscaling.value = true
+  if (videoUpscaleTarget.value || !videoUpscaleTargets(history?.preview).includes(targetHeight)) return
+  videoUpscaleTarget.value = targetHeight
+  history.upscaleStatus = { message: '正在提交超分…' }
   try {
-    let job = await storyApi.upscaleSegmentVideo(history.segment.id, history.preview.id)
+    let job = await storyApi.upscaleSegmentVideo(history.segment.id, history.preview.id, targetHeight)
     activeJob.value = job
     while (['PENDING', 'RUNNING'].includes(job.status)) {
+      history.upscaleStatus = { message: job.message || '正在超分…' }
       await new Promise(resolve => window.setTimeout(resolve, 1200))
       job = await storyApi.job(job.id)
       activeJob.value = job
     }
     if (job.status !== 'DONE') throw new Error(job.error_message || '视频超分失败')
-    notice.value = '1080P 超分版本已生成'
+    const message = `${targetHeight}P 超分版本已生成`
+    history.upscaleStatus = { message }
     if (videoHistory.value === history) {
       history.items = await storyApi.segmentVideoHistory(history.segment.id)
       const output = history.items.find(item => item.id === job.result_json?.video_id)
       if (output) previewVideoVersion(output)
+    } else {
+      notice.value = message
     }
   } catch (requestError) {
-    error.value = requestError.message
+    const message = requestError.message || '视频超分失败'
+    history.upscaleStatus = { message, failed: true }
+    if (videoHistory.value !== history) error.value = message
   } finally {
-    videoUpscaling.value = false
+    videoUpscaleTarget.value = null
   }
 }
 
@@ -5951,19 +5982,17 @@ onBeforeUnmount(() => {
               <span>{{ completedVideoSegments.length }}/{{ segments.length }} 已完成</span>
               <button type="button" @click="wb.filmEditor = true" aria-label="✂ 剪辑"><WorkbenchIcon name="scissors" /><span>剪辑</span></button>
               <button type="button" @click="exportWorkbenchDialogue">导出台词</button>
-              <nav v-if="previewExport" class="episode-export-downloads" aria-label="成片操作">
-                <button type="button" :aria-label="latestCoverPoster ? '重新生成封面' : '生成封面'" @click="openCoverDesigner">{{ latestCoverPoster ? '更新封面' : '生成封面' }}</button>
-                <button type="button" :disabled="subtitleRunning || exportRunning" :aria-label="completedExport.subtitle_url ? '重新导出台词字幕' : '导出台词字幕'" @click="generateExportSrt">{{ subtitleRunning ? '生成字幕中' : completedExport.subtitle_url ? '更新字幕' : '导出字幕' }}</button>
-                <a v-if="completedExport.subtitle_url" :href="exportedDownloadUrl(completedExport.subtitle_url, '.srt')" target="_blank" rel="noopener">下载字幕</a>
-                <a v-if="completedExport.subtitle_raw_url" :href="exportedDownloadUrl(completedExport.subtitle_raw_url, '.srt')" target="_blank" rel="noopener">原始字幕</a>
-                <button type="button" :disabled="!completedVideoSegments.length || exportRunning || jobRunning" @click="openExportConfirmation">重新合并</button>
+              <nav v-if="completedExport" class="episode-export-downloads" aria-label="成片操作">
+                <button v-if="canAddFilmSubtitles" class="film-add-subtitles" type="button"
+                  :disabled="subtitleBurning || exportRunning || jobRunning" @click="addFilmSubtitles">{{ addFilmSubtitlesLabel }}</button>
+                <button v-if="previewExport" type="button" :aria-label="latestCoverPoster ? '重新生成封面' : '生成封面'" @click="openCoverDesigner">{{ latestCoverPoster ? '更新封面' : '生成封面' }}</button>
+                <button v-if="previewExport" type="button" :disabled="!completedVideoSegments.length || subtitleBurning || exportRunning || jobRunning" @click="openExportConfirmation">重新合并</button>
+                <a v-else :href="exportedFilmDownloadUrl(completedExport)" target="_blank" rel="noopener">下载已保存视频</a>
               </nav>
-              <nav v-else-if="completedExport" class="episode-export-downloads" aria-label="成片操作">
-                <a :href="exportedDownloadUrl(completedExport.output_url, '.mp4')" target="_blank" rel="noopener">下载已保存视频</a>
-              </nav>
-              <button class="primary" :disabled="(!previewExport && !completedVideoSegments.length) || exportRunning || jobRunning" type="button" @click="handleFilmExportAction">{{ exportRunning ? '正在导出' : '导出视频' }}</button>
+              <button class="primary" :disabled="(!previewExport && !completedVideoSegments.length) || subtitleBurning || exportRunning || jobRunning" type="button" @click="handleFilmExportAction">{{ exportRunning && !subtitleBurning ? '正在导出' : previewExport?.burned_subtitle_url ? '下载带字幕视频' : '导出视频' }}</button>
             </div>
           </header>
+          <p v-if="subtitleBurnError && !productionPreview" class="wb-error" role="alert">{{ subtitleBurnError }}</p>
           <div v-if="!previewExport" class="workbench-film-preview">
             <StoryVideoPlayer v-if="currentFilmClip" ref="filmPlayer" :src="currentFilmClip.segment.video.output_url"
               :poster="timelinePreview(currentFilmClip.segment) || undefined"
@@ -6265,7 +6294,14 @@ onBeforeUnmount(() => {
             <video :key="completedExport.output_url" :src="completedExport.output_url" controls playsinline preload="metadata"></video>
           </div>
           <div class="production-preview-meta"><strong>{{ completedExport.duration_seconds }} 秒</strong><span>{{ completedVideoSegments.length }} 个已生成分镜<span v-if="completedExport.subtitle_status === 'READY'"> · {{ completedExport.subtitle_cue_count }} 条字幕<span v-if="completedExport.subtitle_proofread_status === 'APPLIED'"> · AI 校对 {{ completedExport.subtitle_proofread_change_count || 0 }} 处</span></span><span v-else-if="completedExport.subtitle_status === 'EMPTY'"> · 未识别到对白</span><span v-else-if="completedExport.subtitle_status === 'FAILED'"> · 字幕生成失败，可重试</span></span></div>
-          <footer class="cost-modal__actions"><button class="cost-modal__cancel" type="button" @click="openCoverDesigner">{{ latestCoverPoster ? '重新生成封面' : '生成封面' }}</button><button class="cost-modal__cancel" :disabled="subtitleRunning || exportRunning" type="button" @click="generateExportSrt">{{ subtitleRunning ? '正在生成字幕' : (completedExport.subtitle_url ? '重新导出台词字幕' : '导出台词字幕') }}</button><a v-if="completedExport.subtitle_url" class="cost-modal__cancel" :href="exportedDownloadUrl(completedExport.subtitle_url, '.srt')" target="_blank" rel="noopener">下载字幕</a><a v-if="completedExport.subtitle_raw_url" class="cost-modal__cancel" :href="exportedDownloadUrl(completedExport.subtitle_raw_url, '.srt')" target="_blank" rel="noopener">原始字幕</a><a class="cost-modal__confirm" :href="exportedDownloadUrl(completedExport.output_url, '.mp4')" target="_blank" rel="noopener">下载视频</a><button class="cost-modal__cancel" type="button" @click="closeProductionPreview">关闭</button></footer>
+          <p v-if="subtitleBurnError" class="wb-error" role="alert">{{ subtitleBurnError }}</p>
+          <footer class="cost-modal__actions">
+            <button v-if="canAddFilmSubtitles" class="film-add-subtitles cost-modal__cancel" type="button"
+              :disabled="subtitleBurning || exportRunning || jobRunning" @click="addFilmSubtitles">{{ addFilmSubtitlesLabel }}</button>
+            <button class="cost-modal__cancel" type="button" @click="openCoverDesigner">{{ latestCoverPoster ? '重新生成封面' : '生成封面' }}</button>
+            <a class="cost-modal__confirm" :href="exportedFilmDownloadUrl(completedExport)" target="_blank" rel="noopener">{{ completedExport.burned_subtitle_url ? '下载带字幕视频' : '下载视频' }}</a>
+            <button class="cost-modal__cancel" type="button" @click="closeProductionPreview">关闭</button>
+          </footer>
         </template>
         <template v-else-if="productionPreview.status === 'PREPARING'">
           <h2 id="production-preview-title">正在自动合成预览</h2>
@@ -6314,9 +6350,15 @@ onBeforeUnmount(() => {
             <span class="video-history-badge">分镜 {{ videoHistory.segment.segment_index }}</span>
             <h2 id="video-history-title">{{ videoHistory.mode==='history' ? '历史记录' : '播放与剪辑' }}</h2>
           </div>
-          <button v-if="videoHasPlayableOutput(videoHistory.preview) && !/^(1080p|[2-8]k)$/i.test(videoHistory.preview.resolution || '')"
-            class="video-history-upscale" type="button" :disabled="videoUpscaling" @click="submitVideoUpscale">{{ videoUpscaling ? '超分中…' : '超分到 1080P' }}</button>
+          <div class="video-history-upscale-actions">
+            <button v-for="target in videoUpscaleTargets(videoHistory.preview)" :key="target" class="video-history-upscale"
+              type="button" :disabled="videoUpscaleTarget !== null" @click="submitVideoUpscale(target)">
+              {{ videoUpscaleTarget === target ? `${target}P 超分中…` : `超分到 ${target}P` }}
+            </button>
+          </div>
           <button type="button" :aria-label="videoHistory.mode==='history' ? '关闭历史记录' : '关闭播放与剪辑'" @click="closeVideoHistory"><StoryCloseIcon /></button>
+          <p v-if="videoHistory.upscaleStatus" class="video-history-upscale-status"
+            :role="videoHistory.upscaleStatus.failed ? 'alert' : 'status'">{{ videoHistory.upscaleStatus.message }}</p>
         </header>
         <div v-if="videoHistoryLoading" class="video-history-empty">正在加载</div>
         <div v-else-if="!videoHistory.items.length" class="video-history-empty">暂无生成记录</div>

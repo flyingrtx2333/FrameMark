@@ -13,18 +13,22 @@ parser = argparse.ArgumentParser()
 parser.add_argument("source", type=Path)
 parser.add_argument("output", type=Path)
 parser.add_argument("model", type=Path)
+parser.add_argument("--target-height", type=int, choices=(768, 1080), default=1080)
 args = parser.parse_args()
 started = time.perf_counter()
 
 with tempfile.TemporaryDirectory(dir=args.output.parent) as folder, av.open(str(args.source)) as source:
     stream = source.streams.video[0]
     width, height = stream.width, stream.height
-    if min(width, height) >= 1080:
-        raise ValueError("Source short edge must be below 1080 pixels")
+    short_edge = args.target_height
+    if min(width, height) >= short_edge:
+        raise ValueError(f"原视频的短边已达到 {short_edge} 像素")
     landscape = width >= height
     ratio = max(width, height) / min(width, height)
-    long_edge = 1920 if abs(ratio - 16 / 9) < 0.012 else 2 * round(1080 * ratio / 2)
-    size = (long_edge, 1080) if landscape else (1080, long_edge)
+    if abs(ratio - 16 / 9) < 0.012:
+        ratio = 16 / 9
+    long_edge = 2 * round(short_edge * ratio / 2)
+    size = (long_edge, short_edge) if landscape else (short_edge, long_edge)
     model = ModelLoader().load_from_file(args.model).eval().cuda()
     dtype = torch.float16 if model.supports_half else torch.float32
     model.to(dtype=dtype)
