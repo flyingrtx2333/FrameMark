@@ -76,7 +76,7 @@ const referenceUses = {
 }
 
 const h3ActionGuidance = [
-  'Write only what the viewer can see or hear, in short action clauses. Use one short style sentence for summary. Keep camera and action in one compact chronological paragraph for a short single shot. Keep audio concise and place each spoken line only once, inside its dialogue tag.',
+  'Write only what the viewer can see or hear, in short action clauses. Use one short style sentence for summary. Keep camera and action in one compact chronological paragraph for a short single shot. Place each spoken line once, inside its dialogue tag. Describe sound cues and acoustic details once in overall_soundscape, with their timing relative to the visible action or spoken line.',
   'Use images for their assigned visual cues. Let the scripted action and camera lead the timeline. Omit instructions about matching references, repeated opening or closing poses, lists of off-screen exclusions, and production commentary. Keep explicit on-screen lettering and essential creative constraints once.',
   'For a specified camera move, name the direction of physical camera travel, the change in framing, and visible parallax when foreground and background are present. Preserve requested fixed framing. When the shot already includes a crowd, give it a brief visible response in the same action beat, separate from the main performance. Preserve intentionally empty or still scenes.',
 ].join('\n')

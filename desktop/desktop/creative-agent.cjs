@@ -581,7 +581,7 @@ function creativeAgent({ store, domain, ai, invoke, job, failure, imageAsset, im
       context.episode && '角色有无参考图，以目标镜头的 hasReference 为准，新增角色查项目角色清单。中文镜头提示词用 @角色标准名称保留关联，写明本镜有剧情意义的造型变化。',
       context.episode && '用户要新建、单独建档或把别名和造型设为独立角色时，用 create_character，直接填写新的档案名称和具体设定。现有角色有同名别名或造型时仍然新建独立档案。生成新角色的三视图在同一个操作填写 generateSheet=true，执行时自动先保存角色，再为同一角色生成。用户只要建档时填 false。已明确要新建时无需先整理已有角色或要求用户手动建档。',
       context.episode && '从剧本批量提取角色、整理已有角色或为已有角色增加造型用 cast。为已有角色出三视图用 character，name 填角色档案名称；明确指定已有造型时通过 look 填造型名称。没有指明要沿用图片的独立角色用 reference=none。create_character 与 character 的 text 只写人物外貌、服装与体型特征，不写场景或暗处背景，三视图会自动在纯白背景上生成。只预览图片用 image。生成场景图用 scene。',
-      context.episode && `apply_shot_prompt、insert_shots 和有目标镜头的 video 都遵循以下规则。${conciseShotGuidance} 有对白时单独一行写“@角色：原台词”。`,
+      context.episode && `apply_shot_prompt、insert_shots 和有目标镜头的 video 的写法。\n${conciseShotGuidance}`,
       context.episode?.segments.length && 'shot_image 的 text 会直接提交给图像模型。优先采用用户原话，只补足必要的画面信息。明确指定的机位、站位、人物、动作和素材用途按原意写。characters 填实际入画的角色，微调时只填新增角色。',
       context.episode?.segments.length && '已有分镜时，新增或插入镜头用 insert_shots，只提交新增条目。按用户给的位置填 afterShot，例如“在 1-2 与 1-3 之间”填 1-2。时长填 duration。编辑单个现有镜头用 apply_shot_prompt。',
       context.episode?.segments.length && `新增镜头可选秒数：${durations.join('、')}。`,

@@ -108,9 +108,6 @@ const savingSegmentId = ref('')
 const savingSegmentDurationId = ref('')
 const DEFAULT_AI_INSTRUCTION = '关闭后期字幕、标题和水印，保留画面中明确指定的招牌、服装字样与标识。对白只通过声音表达。'
 const aiInstruction = ref(DEFAULT_AI_INSTRUCTION)
-const savedAiInstruction = ref(DEFAULT_AI_INSTRUCTION)
-const aiInstructionProjectId = ref('')
-const savingAiInstruction = ref(false)
 const aiWritingScope = ref('')
 const savingVideoModelId = ref('')
 const recentlyAiWritten = ref([])
@@ -268,6 +265,23 @@ watch(
 )
 
 const project = computed(() => episode.value?.project || {})
+const projectVideoStats = computed(() => {
+  const stats = project.value?.video_generation_stats
+  if (stats) {
+    return {
+      count: Number(stats.count || 0),
+      durationSeconds: Number(stats.duration_seconds || 0),
+    }
+  }
+  const videos = segments.value
+    .map((segment) => segment.video)
+    .filter((video) => video && !video.copied_from_video_id && !video.upscale && !video.edit
+      && video.model_name !== '本机导入' && video.output_url && video.status !== 'FAILED')
+  return {
+    count: videos.length,
+    durationSeconds: Math.round(videos.reduce((sum, video) => sum + (Number(video.duration_seconds) || 0), 0) * 10) / 10,
+  }
+})
 const originalIdea = computed(() => project.value.idea || episode.value?.script_record?.story_brief || '')
 const segments = computed(() => episode.value?.segments || [])
 const storyboardPreviewOpen = ref(false)
@@ -410,7 +424,6 @@ const continuityFrameProjectOptions = computed(() => {
       .map((item) => ({ value: String(item.id), label: item.title })),
   ]
 })
-const aiInstructionDirty = computed(() => aiInstruction.value.trim() !== savedAiInstruction.value)
 const segmentTimeline = computed(() => {
   let elapsedSeconds = 0
   return Object.fromEntries(segments.value.map((segment) => {
@@ -767,12 +780,7 @@ async function load({ showLoading = false } = {}) {
     if (profile?.nickname) saveStoryCreatorProfile(profile)
     scriptDraft.value = payload.script || ''
     storyBrief.value = payload.project?.idea || payload.script_record?.story_brief || payload.project?.summary || ''
-    const persistedAiInstruction = String(payload.project?.ai_writer_instruction ?? DEFAULT_AI_INSTRUCTION).trim()
-    if (aiInstructionProjectId.value !== payload.project?.id || !aiInstructionDirty.value) {
-      aiInstruction.value = persistedAiInstruction
-      savedAiInstruction.value = persistedAiInstruction
-      aiInstructionProjectId.value = payload.project?.id || ''
-    }
+    aiInstruction.value = String(payload.project?.ai_writer_instruction ?? DEFAULT_AI_INSTRUCTION).trim()
     targetDuration.value = Number(payload.project?.target_duration_seconds || 60)
     segmentDuration.value = Number(payload.project?.segment_duration_seconds || 8)
     scriptMode.value = !payload.script?.trim() && payload.project?.entry_mode === 'AI_CREATE' ? 'AI_CREATE' : 'IMPORT'
@@ -2724,25 +2732,15 @@ async function generateEpisodeCover() {
   }
 }
 
-async function saveAiWriterInstruction() {
-  if (!project.value.id || savingAiInstruction.value || !aiInstructionDirty.value) return
-  savingAiInstruction.value = true
-  error.value = ''
-  notice.value = ''
+async function refreshProjectVideoStats() {
+  const id = project.value?.id
+  if (!id) return
   try {
-    const normalizedInstruction = aiInstruction.value.trim()
-    const updatedProject = await storyApi.updateProject(project.value.id, {
-      aiWriterInstruction: normalizedInstruction,
-    })
-    episode.value.project = { ...episode.value.project, ...updatedProject }
-    aiInstruction.value = String(updatedProject.ai_writer_instruction ?? normalizedInstruction).trim()
-    savedAiInstruction.value = aiInstruction.value
-    aiInstructionProjectId.value = project.value.id
-    notice.value = 'AI 编剧要求已保存'
-  } catch (saveError) {
-    error.value = saveError.message || 'AI 编剧要求保存失败'
-  } finally {
-    savingAiInstruction.value = false
+    const detail = await storyApi.project(id)
+    if (project.value?.id === id && detail?.video_generation_stats) {
+      project.value.video_generation_stats = detail.video_generation_stats
+    }
+  } catch {
   }
 }
 
@@ -3373,15 +3371,29 @@ async function dropPromptReference(segment, event) {
       await setShotImageReference(segment, true, shotImage.number)
       return
     }
-    try {
-      const response = await fetch(url.pathname)
-      if (!response.ok) throw new Error('无法读取参考图片')
-      const image = await response.blob()
-      openCustomReferenceUploader(segment, new File([image], url.pathname.split('/').at(-1), {type:image.type}))
-    } catch (reason) {
-      error.value = reason.message || '无法读取参考图片'
-    }
+    await addDroppedMediaShotImage(segment, url.pathname)
     return
+  }
+}
+
+async function addDroppedMediaShotImage(segment, mediaUrl) {
+  if (savingShotImageReference.value) return
+  error.value = ''
+  try {
+    await saveWorkbenchShotFrame(shotImageTarget(segment, 'frame'), null, null, mediaUrl)
+    const added = shotImages(segment).find(image => image.url === mediaUrl)
+    if (!added || shotImageBusy.value) return
+    const settings = segmentSettings.value[segment.id]
+    const canReference = added.number === 1
+      ? !(supportsFrameInputs(settings) && settings?.continuityMode === 'STRICT_FIRST_FRAME' && settings?.firstFrameUrl && settings.firstFrameKey !== 'current' && settings.lastFrameKey !== 'current')
+      : (usesCloudVideo(settings) || modelForSegment(segment.id)?.provider_key === 'local-h3')
+        && settings?.continuityMode !== 'STRICT_FIRST_FRAME'
+    if (canReference && videoReferenceCount(segment, settings) < 9) {
+      await setShotImageReference(segment, true, added.number)
+      notice.value = added.number === 1 ? '已添加并引用分镜图' : `已添加并引用分镜图 ${added.number}`
+    }
+  } catch (reason) {
+    error.value = reason.message || '添加分镜图失败'
   }
 }
 
@@ -4997,6 +5009,7 @@ async function pollVideo(videoId, segmentId) {
     await refreshCreatorProfile().catch(() => {})
     if (video.status === 'SUCCEEDED') {
       notice.value = `分镜 ${segment?.segment_index || ''} 视频生成完成`
+      void refreshProjectVideoStats()
       if (directCompshare && video.story_video_id && segment) {
         void waitForCompsharePersistence(segment, video)
       }
@@ -5055,6 +5068,7 @@ async function waitForCompsharePersistence(segment, video, { notify = true } = {
       if (['SUCCEEDED', 'FAILED', 'STALE'].includes(persisted.status)) {
         segment.video = persisted
         await refreshCreatorProfile().catch(() => {})
+        if (persisted.status === 'SUCCEEDED') void refreshProjectVideoStats()
         if (notify && persisted.status === 'SUCCEEDED' && persisted.last_frame_url) {
           notice.value = `分镜 ${segment.segment_index} 成片与尾帧已保存`
         }
@@ -5296,11 +5310,11 @@ function deleteWorkbenchShotFrame(segment) {
   if (!image) return
   wb.ask('删除分镜图', `从镜头 ${wb.shotLabel(segment)} 中移除分镜图 ${image.number}？`, () => saveWorkbenchShotFrame(target, null, image), true)
 }
-async function saveWorkbenchShotFrame({ episodeId, segmentId, expectedUrl }, mediaId, removedImage = null) {
+async function saveWorkbenchShotFrame({ episodeId, segmentId, expectedUrl }, mediaId, removedImage = null, mediaUrl = '') {
   const settings = segmentSettings.value[segmentId]
   const changes = removedImage?.number === 1 ? { mediaId: null, expectedUrl }
     : removedImage ? { removeImageId: removedImage.media_id }
-    : { mediaId, append: true, useCurrentFrame: Boolean(settings?.useCurrentFrame) }
+    : { ...(mediaId ? { mediaId } : { mediaUrl }), append: true, useCurrentFrame: Boolean(settings?.useCurrentFrame) }
   const updated = await storyApi.bindWorkbenchImage(episodeId, segmentId, { kind: 'frame', ...changes })
   const segment = segments.value.find(item => item.id === segmentId)
   if (!segment) return
@@ -5326,9 +5340,9 @@ async function saveWorkbenchShotFrame({ episodeId, segmentId, expectedUrl }, med
   const draft = segmentDrafts.value[segmentId]
   if (removedImage && draft) draft.videoPrompt = removeShotImageMention(draft.videoPrompt, removedImage.number)
   if (!removedImage && currentShot.value?.id === segmentId) {
-    selectedShotImageNumber.value = segment.shot_images?.find(image => image.media_id === mediaId)?.number ?? 1
+    selectedShotImageNumber.value = segment.shot_images?.find(image => (mediaId ? image.media_id === mediaId : image.url === mediaUrl))?.number ?? 1
   }
-  notice.value = mediaId ? '分镜图已添加' : '分镜图已移除'
+  notice.value = mediaId || mediaUrl ? '分镜图已添加' : '分镜图已移除'
 }
 const workbenchBatch = ref([])
 function exportWorkbenchDialogue() {
@@ -5596,13 +5610,13 @@ onBeforeUnmount(() => {
                 </button>
               </div>
             </section>
-            <details class="workbench-ai-settings"><summary>AI 编剧要求</summary><div v-if="segments.length" class="ai-write-bar">
-            <label><span>AI 编剧要求</span><input v-model="aiInstruction" maxlength="2000" placeholder="例如：保持无字幕，对白只通过声音表达" /></label>
-            <div class="ai-write-actions">
-              <button class="ai-write-save" :class="{ dirty: aiInstructionDirty, saved: !aiInstructionDirty }" :disabled="savingAiInstruction || !aiInstructionDirty" type="button" @click="saveAiWriterInstruction">{{ savingAiInstruction ? '正在保存' : (aiInstructionDirty ? '保存要求' : '已保存') }}</button>
-              <button class="ai-write-generate" :disabled="jobRunning" type="button" @click="aiWriteSegments()">{{ aiWritingScope === 'ALL' ? '正在生成' : 'AI 生成全部' }}</button>
-            </div>
-          </div></details></aside><div class="shot-list">
+            <section class="wb-project-video-stats" aria-label="项目视频统计">
+              <header><h3>项目视频统计</h3></header>
+              <dl>
+                <div><dt>累计生成</dt><dd>{{ projectVideoStats.count }} 次</dd></div>
+                <div><dt>累计时长</dt><dd>{{ formatVideoEditSecond(projectVideoStats.durationSeconds) }} 秒</dd></div>
+              </dl>
+            </section></aside><div class="shot-list">
             <article v-for="segment in visibleShots" :id="`shot-${segment.id}`" :key="segment.id" class="shot-row" :class="[`state-${segment.status.toLowerCase()}`, { 'ai-updated': recentlyAiWritten.includes(segment.id) }]">
               <header v-if="segment.status !== 'APPROVED'" class="shot-row__header">
                 <div class="shot-row__actions">

@@ -216,7 +216,7 @@ else {
     await fs.writeFile(path.join(directory,'server.json'),JSON.stringify({port:Number(new URL(server.origin).port)}))
     await session.defaultSession.cookies.set({ url: server.origin, name: 'framemark_desktop_session', value: server.secret, httpOnly: true, sameSite: 'strict' })
     session.defaultSession.setPermissionRequestHandler((contents, permission, callback, details) => {
-      const allowed = ['fullscreen', 'media'].includes(permission)
+      const allowed = ['fullscreen', 'media', 'clipboard-sanitized-write'].includes(permission)
         && contents === window?.webContents
         && details.isMainFrame
         && URL.canParse(details.requestingUrl)

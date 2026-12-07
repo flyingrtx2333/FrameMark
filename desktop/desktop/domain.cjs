@@ -52,6 +52,19 @@ class Domain {
     }
     project.cast = this.store.list('cast',id).map(item=>this.cast(item))
     project.styles = project.active_style_version_id ? [this.store.get(project.active_style_version_id)].filter(Boolean).map(version=>({...version,style_name:this.store.get(version.style_id)?.name,style_description:this.store.get(version.style_id)?.description})) : []
+    const generatedVideos = this.store.list('video').filter(video =>
+      video.project_id === id
+      && !video.copied_from_video_id
+      && !video.upscale
+      && !video.edit
+      && video.model_name !== '本机导入'
+      && Boolean(video.output_url)
+      && video.status !== 'FAILED'
+    )
+    project.video_generation_stats = {
+      count: generatedVideos.length,
+      duration_seconds: Math.round(generatedVideos.reduce((sum, video) => sum + (Number(video.duration_seconds) || 0), 0) * 10) / 10,
+    }
     return project
   }
   cast(value) {
@@ -332,7 +345,30 @@ class Domain {
     const at=body.afterSegmentId ? segments.findIndex(item=>item.id===body.afterSegmentId)+1 : segments.length
     const fresh={...(copy||{}),id:randomUUID(),episode_id:episodeId,project_id:episode.project_id,segment_index:at+1,scene_key:copy?.scene_key||segments[at-1]?.scene_key||'scene-1',scene_order:copy?.scene_order||segments[at-1]?.scene_order||1,location:copy?.location||segments[at-1]?.location||'',duration_seconds:body.durationSeconds||copy?.duration_seconds||8,video_prompt:copy?.video_prompt||'',description:copy?.description||'',dialogue:copy?.dialogue||'',character_ids:copy?.character_ids||[],current_video_id:null,status:'DRAFT'}
     delete fresh.video;delete fresh.scene;delete fresh.characters
-    this.store.transaction(()=>{segments.slice(at).forEach((item,index)=>this.saveSegment(item.id,{segmentIndex:at+index+2}));this.store.put('segment',fresh,episodeId)})
+    this.store.transaction(() => {
+      segments.slice(at).forEach((item,index) => this.saveSegment(item.id,{segmentIndex:at+index+2}))
+      if (copy) {
+        const versions = this.store.list('video',copy.id)
+          .filter(video => video.output_url && ['SUCCEEDED', 'STALE'].includes(video.status))
+        const current = versions.find(video => video.id === copy.current_video_id) || versions.at(-1)
+        for (const version of versions) {
+          const video = {
+            ...version, id: randomUUID(), segment_id: fresh.id, episode_id: episodeId,
+            project_id: fresh.project_id, copied_from_video_id: version.id,
+          }
+          delete video.provider_task_id
+          delete video.job_id
+          delete video.local_h3_config
+          delete video.local_h3_checkpoints
+          this.store.put('video', video, fresh.id)
+          if (version === current) {
+            fresh.current_video_id = video.id
+            fresh.status = 'READY'
+          }
+        }
+      }
+      this.store.put('segment',fresh,episodeId)
+    })
     return copy ? this.segment(fresh) : this.episode(episodeId)
   }
 }

@@ -7,12 +7,21 @@ function characterNameIndex(cast) {
   return byName
 }
 const shotAppearanceGuidance = '角色有本镜可用的设定图时，用角色名或素材引用指代，外貌、发型、常服、校徽和配饰沿用图中设定，省略这些固定特征的重复描写。写清站位、视线、表情、动作和本镜用到的道具。保留剧情或用户明确要求的换装、状态变化及必须入画的字样或细节。没有可用设定图的角色保留必要的外观描述。'
-const shotActionGuidance = '一句写清一个可拍信息。只留下入画主体、动作、摄影机路径、声音与原台词，合并重复的构图、反应和收尾，省略参考素材的使用说明、画外人物解释和重复的静态设定。运镜写从什么景别出发、摄影机往哪走、最后看见什么。画面里已有后排人群时，给他们一个与当前事件相关、看得见的动作。明确要求固定机位、静止或空镜时按原设定。'
 const conciseShotGuidance = [
-  '镜头提示词用最短的自然句按顺序写清谁做了什么、发生了什么变化。每个动作和结果只写一次。保留原台词、说话人、剧情转折和用户指定的镜头要求。用户要求原样保留的文字照录。',
-  '站位、反应、道具、机位、运镜和声音仅在影响剧情或用户明确要求时写。省略装饰性灯光和环境、已选画风、有参考图的固定造型、重复状态、素材使用说明、推断和防御性旁注。',
-  '原台词照录，语气、重音和停顿只保留剧本或用户指定的内容。改写旧稿时删掉“保留路人的反应”这类未说明具体动作的要求，不改写成“路人有反应”。默认省略可删而不改变剧情和指定镜头的细节，不按固定栏目凑满一镜。',
-].join('')
+  '视频提示词只写画面和音频要求。按发生顺序用自然句把可见动作、必要的机位和切换、同期声写在一起。同一段视频包含实际切换时可用 [镜头1]、[镜头2] 标记；单镜直接写画面。',
+  '用户指定的画面质感、光线、构图、关键道具与画面文字照实保留。角色已有参考图时用角色名指代。每个动作和结果只写一次，省略不影响画面或剧情的描述、重复设定与解释。',
+  '原台词照录，写清发声人物或设备以及声音发生的位置。保留剧本和用户指定的声源、距离、遮挡、混响、音质、配乐或旁白要求。有必要贯穿整段强调时，可用一条简短的音频约束。按内容组织文字，省略空栏目和例行的无对白、无旁白说明。',
+].join('\n')
+
+function readStoredShotDialogue(value) {
+  return (value || '').split('\n').flatMap(text => {
+    const field = text.indexOf('：')
+    if (field < 1) return []
+    const speaker = text.slice(0, field).trim()
+    const line = text.slice(field + 1).trim()
+    return speaker && line ? [{ speaker, line }] : []
+  })
+}
 const namesPattern = names => new RegExp([...new Set(names)].sort((a,b)=>b.length-a.length)
   .map(name=>name.replace(/[.*+?^${}()|[\]\\]/g,'\\$&')).join('|'),'gu')
 
@@ -52,4 +61,4 @@ function applyShotAliases(source, aliases, explicitOnly = false) {
   return source.split(quoteParts).map((part,index)=>index % 2 ? part : part.replace(pattern,name=>aliases.get(name.replace(/^@/,'')))).join('')
 }
 
-module.exports = { shotPromptDialogue, shotPromptCharacterIds, applyShotAliases, namesFor, characterNameIndex, shotAppearanceGuidance, shotActionGuidance, conciseShotGuidance }
+module.exports = { shotPromptDialogue, readStoredShotDialogue, shotPromptCharacterIds, applyShotAliases, namesFor, characterNameIndex, shotAppearanceGuidance, conciseShotGuidance }
