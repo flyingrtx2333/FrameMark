@@ -5471,7 +5471,7 @@ onBeforeUnmount(() => {
     <header class="workbench-topbar">
       <div class="workbench-project"><button type="button" aria-label="返回我的项目" @click="router.push({ name: 'projects' })"><WorkbenchIcon name="back" /></button><strong>{{ project.title || '短剧项目' }}</strong><span v-if="activeStep === 'script'" class="workbench-all-episodes">全部剧集</span><StorySelect v-else :model-value="episode?.id || ''" :options="(project.episodes?.length ? project.episodes : [episode]).filter(Boolean).map(item => ({ value: item.id, label: item.title || `第 ${item.episode_no} 集` }))" aria-label="切换剧集" @update:model-value="router.push({ name: 'studio', params: { episodeId: $event }, query: { step: activeStep } })" /></div>
       <nav class="workbench-steps" aria-label="制作步骤"><button v-for="step in workbenchSteps" :key="step.key" :class="{ active: activeStep === step.key }" :aria-current="activeStep === step.key ? 'step' : undefined" type="button" @click="openWorkbenchStep(step.key)"><svg viewBox="0 0 24 24" aria-hidden="true"><path :d="step.icon" /></svg>{{ step.label }}</button></nav>
-      <div class="workbench-account"><button class="workbench-balance" type="button" @click="router.push('/profile')">本机工作区</button><button class="workbench-recharge" type="button" @click="openAiSettings">AI 接口</button><ThemeToggle /><CreatorAccount compact :tenant-name="creatorProfile.tenant_name" @logout="logout" /></div>
+      <div class="workbench-account"><button class="workbench-recharge" type="button" @click="openAiSettings">AI 接口</button><ThemeToggle /><CreatorAccount compact :tenant-name="creatorProfile.tenant_name" @logout="logout" /></div>
     </header>
 
     <StoryLoading v-if="loading" compact class="studio-loading-character" message="正在加载制作数据" />

@@ -30,7 +30,6 @@ const signedIn = computed(() => props.authenticated && hasStorySession())
       <RouterLink to="/history" :class="{active:route.name==='generation-history'}">生成记录</RouterLink>
     </nav>
     <div class="story-platform-account">
-      <span v-if="signedIn" class="story-platform-balance">本机工作区</span>
       <button v-if="signedIn" type="button" class="story-platform-recharge" @click="openAiSettings">AI 接口</button>
       <ThemeToggle />
       <CreatorAccount v-if="signedIn" compact :tenant-name="tenantName" @logout="emit('logout')" />

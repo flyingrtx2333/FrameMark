@@ -54,7 +54,7 @@ let modelRequest = 0
 async function load() {
   const saved = await storyApi.aiSettings()
   savedTextOrigin.value = originOf(saved.baseUrl)
-  config.value = { ...saved, apiKey: '', videoApiKey: '', compshareApiKey: '', autodlApiKey: '' }
+  config.value = { textReasoningEffort: '', ...saved, apiKey: '', videoApiKey: '', compshareApiKey: '', autodlApiKey: '' }
 }
 
 async function loadInitialSettings() {
@@ -87,8 +87,8 @@ async function run(type, request) {
 }
 
 function textConnection() {
-  const {baseUrl, apiKey, textModel} = config.value
-  return {baseUrl, apiKey, textModel}
+  const {baseUrl, apiKey, textModel, textReasoningEffort} = config.value
+  return {baseUrl, apiKey, textModel, textReasoningEffort}
 }
 
 function resetModelList() {
@@ -99,7 +99,10 @@ function resetModelList() {
 
 function selectModel(key, model) {
   customModels.value[key] = model === manualModel
-  if (model !== manualModel) config.value[key] = model
+  if (model !== manualModel) {
+    if (key === 'textModel' && config.value[key] !== model) config.value.textReasoningEffort = ''
+    config.value[key] = model
+  }
   textFeedback.value = null
 }
 
@@ -183,7 +186,7 @@ onMounted(loadInitialSettings)
         </section>
         <section aria-labelledby="settings-text-image-heading">
           <h2 id="settings-text-image-heading">文本与图像</h2>
-          <label>接口地址<input v-model="config.baseUrl" type="url" placeholder="https://你的接口地址/v1" @input="resetModelList" /></label>
+          <label>接口地址<input v-model="config.baseUrl" type="url" placeholder="https://你的接口地址/v1" @input="config.textReasoningEffort = ''; resetModelList()" /></label>
           <AiKeyField v-model="config.apiKey" kind="text" :saved="hasSavedTextKey" @update:model-value="resetModelList" />
           <div class="desktop-settings-columns desktop-ai-models">
             <div v-for="field in modelFields" :key="field.key">
@@ -197,9 +200,20 @@ onMounted(loadInitialSettings)
                 </select>
               </label>
               <input v-if="customModels[field.key]" v-model.trim="config[field.key]"
-                :aria-label="field.label + '名称'" placeholder="模型名称" @input="textFeedback = null" />
+                :aria-label="field.label + '名称'" placeholder="模型名称"
+                @input="field.key === 'textModel' && (config.textReasoningEffort = ''); textFeedback = null" />
             </div>
           </div>
+          <label>思考程度
+            <select v-model="config.textReasoningEffort" :disabled="!config.textModel?.trim()" @change="textFeedback = null">
+              <option value="">模型默认</option>
+              <option value="low">低</option>
+              <option value="medium">中</option>
+              <option value="high">高</option>
+              <option value="xhigh">很高</option>
+              <option value="max">最高</option>
+            </select>
+          </label>
           <div class="desktop-settings-actions desktop-ai-text-actions">
             <button type="button" :disabled="!config.baseUrl?.trim()" @click="loadModels">{{ action === 'models' ? '正在获取…' : '获取模型' }}</button>
             <button type="button" :disabled="!config.baseUrl?.trim() || !config.textModel?.trim()" @click="confirmTest=true">{{ action === 'test' ? '正在测试…' : '测试文本连接' }}</button>

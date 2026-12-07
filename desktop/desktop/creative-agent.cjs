@@ -16,7 +16,7 @@ const tools = {
   scene: { label: '生成场景图', fields: 'name=场景名，text=空间、光线和画面要求', needs: 'episode' },
   image: { label: '生成图片', fields: 'text=画面要求，ratio=16:9、9:16 或 1:1' },
   add_shot_image: { label: '添加原图', fields: 'shot=用户明确指定的镜头号，省略时用当前选中的镜头；source=要添加的已有图片来源（必填）', needs: 'shot' },
-  shot_image: { label: '生成分镜图', fields: 'shot=保存结果的镜头号，mode=generate 或 edit，save=append 或 replace，source=底图/场景来源对象或 null，editReference=局部修改要用的另一张内容参考图（可空），text=画面要求或要改的内容，characters=项目角色名数组', needs: 'shot' },
+  shot_image: { label: '生成分镜图', fields: 'shot=当前镜头号，或 continueActionId=要续改的历史分镜操作编号，二选一；mode=generate 或 edit，save=append 或 replace，source=底图/参考图来源或 null，editReference=局部内容参考（可空），sceneReference=空间布局参考（可空），text=画面要求或要改的内容，characters=项目角色名数组', needs: 'shot' },
   video: { label: '生成视频', fields: 'shot=界面镜头号（可空），text=可直接生成的视频提示词，duration=秒数（可空）' },
 }
 const activeStates = new Set(['PENDING', 'QUEUED', 'RUNNING', 'SUBMITTED', 'SUBMITTING'])
@@ -247,13 +247,17 @@ function creativeAgent({ store, domain, ai, invoke, job, failure, imageAsset, im
       }
     }
     const isShotImage = raw.tool === 'shot_image'
-    const target = isShotImage ? context.byNumber.get(normalizeShotNumber(raw.shot)) : resolveShot(raw.shot, context)
+    const target = isShotImage && raw.continueActionId
+      ? context.episode?.segments.find(item => item.id === context.continuations.get(raw.continueActionId))
+      : resolveShot(raw.shot, context)
     if (isShotImage && !target) throw failure('请指定当前剧集里保存分镜图的镜头号', 422)
     if ((tool.needs === 'episode' && !episode) || ((tool.needs === 'shot' || raw.shot != null && raw.shot !== '') && !target)) return null
     if (isShotImage && (!['generate','edit'].includes(raw.mode) || raw.save != null && !['append','replace'].includes(raw.save))) {
       throw failure('请明确生成新图或微调底图，以及是否替换原图', 422)
     }
     const shotReference = isShotImage ? resolveShotImageSource(raw.source, raw.mode, context, attachmentId, visualImages) : null
+    const sceneReferenceId = isShotImage && raw.sceneReference != null
+      ? resolveShotImageSource(raw.sceneReference, 'generate', context, attachmentId, visualImages).asset.id : undefined
     let editReferenceId
     if (isShotImage && raw.mode === 'edit' && raw.editReference != null) {
       editReferenceId = resolveShotImageSource(raw.editReference, 'generate', context, attachmentId, visualImages).asset.id
@@ -292,6 +296,7 @@ function creativeAgent({ store, domain, ai, invoke, job, failure, imageAsset, im
       referenceImageNumber: shotReference?.imageNumber,
       attachmentId: generateSheet || ['character', 'scene', 'image', 'shot_image', 'video'].includes(raw.tool) ? referenceAssetId : null,
       editReferenceId,
+      sceneReferenceId,
       generateSheet: generateSheet || undefined,
       castId: ['create_character', 'character'].includes(raw.tool) ? existingCharacter?.id : undefined,
       lookId: look?.id,
@@ -363,13 +368,18 @@ function creativeAgent({ store, domain, ai, invoke, job, failure, imageAsset, im
       : null
     const editMedia = action.editReferenceId && store.get(action.editReferenceId)
     const editReferenceAsset = editMedia?.url ? { id: editMedia.id, url: editMedia.url, label: '内容参考' } : null
+    const sceneMedia = action.sceneReferenceId && store.get(action.sceneReferenceId)
+    const sceneReferenceAsset = sceneMedia?.url ? { id: sceneMedia.id, url: sceneMedia.url, label: '场景参考' } : null
     const deleted = segmentId && layout && !layout.labels.has(segmentId)
     const retryToken = deleted ? undefined : action.task?.id || action.attemptId || id
     const reviewStatus = action.reviewStatus || null
     const canReview = !['create_project', 'add_shot_image'].includes(tool)
     const details = { id, label, scope: layout ? shotScope(action, layout) : scope, text, status, error, episodeId, segmentId, tool,
+      shotNumber: layout ? layout.labels.get(segmentId) : action.shotNumber,
+      originalShotNumber: layout && layout.labels.get(segmentId) !== action.shotNumber ? action.shotNumber : undefined,
       canReview, reviewStatus,
-      ...(sourceAsset ? { sourceAsset } : {}), ...(editReferenceAsset ? { editReferenceAsset } : {}), ...action.result }
+      ...(sourceAsset ? { sourceAsset } : {}), ...(editReferenceAsset ? { editReferenceAsset } : {}),
+      ...(sceneReferenceAsset ? { sceneReferenceAsset } : {}), ...action.result }
     if (deleted && status === 'PROPOSED') return { ...details, status: 'CANCELLED' }
     const failed = message => ({
       ...details, status: 'FAILED', error: message === 'fetch failed' ? '连接 AI 服务失败。' : message,
@@ -405,11 +415,13 @@ function creativeAgent({ store, domain, ai, invoke, job, failure, imageAsset, im
       return layouts.get(episodeId)
     }
     const { text, throughMessageId, messageCount } = summaryContext(chat)
-    const messages = chat.messages.map(message => ({
-      ...message,
-      ...(message.actions ? { actions: message.actions.map(action => visibleAction(action, layoutFor(action.episodeId))) } : {}),
-      text: shotImageReply(message.actions, message.confirmationMode === 'all') || message.text,
-    }))
+    const messages = chat.messages.map(message => {
+      if (!message.actions?.length) return message
+      const actions = message.actions.map(action => visibleAction(action, layoutFor(action.episodeId)))
+      const currentTargets = message.actions.map((action, index) => ({ ...action, shotNumber: actions[index].shotNumber }))
+      const reply = currentTargets.every(action => action.shotNumber) && shotImageReply(currentTargets, message.confirmationMode === 'all')
+      return { ...message, actions, text: reply || message.text }
+    })
     const storedUsage = chat.contextUsage
     let contextUsage
     if (storedUsage && storedUsage.messageCount === chat.messages.length && Number.isFinite(storedUsage.usedTokens)) {
@@ -450,41 +462,48 @@ function creativeAgent({ store, domain, ai, invoke, job, failure, imageAsset, im
       role: message.role, text: limit(message.text, 1600), workspace: message.workspace,
       ...(message.attachment ? { imageId: message.attachment.id, image: '用户附图' } : {}),
       ...(message.images?.length ? { images: message.images.map(image => image.label).filter(Boolean) } : {}),
-      actions: message.actions?.map(action => ({ name: action.label, status: action.status, scope: action.scope,
+      actions: message.actions?.map(action => ({ actionId: action.id, name: action.label, shot: action.shotNumber,
+        formerShot: action.originalShotNumber, status: action.status, scope: action.scope,
         ...(action.reviewStatus ? { review: action.reviewStatus } : {}),
         text: limit(action.text, 700),
-        baseImageId: action.sourceAsset?.id, editReferenceImageId: action.editReferenceAsset?.id, resultImageId: action.asset?.mediaType === 'image' ? action.asset.id : undefined })),
+        baseImageId: action.sourceAsset?.id, editReferenceImageId: action.editReferenceAsset?.id, sceneReferenceImageId: action.sceneReferenceAsset?.id,
+        resultImageId: action.asset?.mediaType === 'image' ? action.asset.id : undefined })),
     }))
   }
 
   function conversationImages(messages, attachment) {
-    const uploads = []
-    let result
-    const seen = new Set(attachment ? [attachment.id] : [])
+    const uploads = new Map()
+    const results = new Map()
+    let shotSource
     for (const message of messages.toReversed()) {
       const upload = message.role === 'user' && message.attachment
-      if (upload?.id && !seen.has(upload.id) && uploads.length < 3) {
+      if (upload?.id && upload.id !== attachment?.id && !uploads.has(upload.id) && uploads.size < 3) {
         const media = store.get(upload.id)
         if (media?.url === upload.url) {
-          seen.add(upload.id)
-          uploads.push({ id: upload.id, url: upload.url, label: `用户历史附图 ${uploads.length + 1}` })
+          uploads.set(upload.id, { id: upload.id, url: upload.url, label: `用户历史附图 ${uploads.size + 1}` })
         }
       }
-      if (!result && message.role === 'assistant') {
+      if (message.role === 'assistant') {
         for (const action of (message.actions || []).toReversed()) {
+          if (action.status === 'CANCELLED') continue
+          const category = action.tool === 'scene' ? '场景图' : '生成图'
+          if (results.has(category) && (shotSource || action.tool !== 'shot_image')) continue
           const visible = visibleAction(action)
-          if (visible.asset?.mediaType === 'image' && visible.asset.id && visible.reviewStatus !== 'REJECTED') {
-            result = { id: visible.asset.id, url: visible.asset.url, label: visible.reviewStatus === 'ACCEPTED' ? '助手生成图（已接受）' : '助手生成图（待接受）' }
-            break
+          if (!shotSource && action.tool === 'shot_image' && visible.sourceAsset) {
+            shotSource = { ...visible.sourceAsset, label: '上次分镜操作的底图或参考图' }
+          }
+          if (!results.has(category) && visible.asset?.mediaType === 'image' && visible.asset.id && visible.reviewStatus !== 'REJECTED') {
+            results.set(category, { ...visible.asset, label: `助手${category}（${[action.name, visible.reviewStatus === 'ACCEPTED' ? '已接受' : '待接受'].filter(Boolean).join(' · ')}）` })
           }
         }
       }
-      if (uploads.length === 3 && result) break
+      if (uploads.size === 3 && results.size === 2 && shotSource) break
     }
-    return [
+    const images = [
       ...(attachment ? [{ id: attachment.id, url: attachment.url, label: '用户本轮附图' }] : []),
-      ...uploads, ...(result && !seen.has(result.id) ? [result] : []),
+      ...uploads.values(), ...results.values(), ...(shotSource ? [shotSource] : []),
     ]
+    return images.filter((image, index) => images.findIndex(other => other.id === image.id) === index)
   }
 
   async function compact(chatId) {
@@ -550,10 +569,17 @@ function creativeAgent({ store, domain, ai, invoke, job, failure, imageAsset, im
   async function planTurn(chat, data, requestId) {
     const text = requireText(data.text, '消息', 4000)
     const autoConfirm = data.confirmationMode === 'all'
-    const context = projectContext(data.context)
-    const attachment = imageAsset(data.attachmentId)
     const recent = chat.messages.slice(-12)
-    const visualImages = conversationImages(recent, attachment)
+    const priorActions = recent.flatMap(message => message.actions || [])
+    const episodeId = data.context?.episodeId || chat.messages.toReversed().flatMap(message => [
+      message.workspace?.episodeId, ...(message.actions || []).map(action => action.episodeId),
+    ]).find(id => id && store.get(id)?.project_id)
+    const context = projectContext({ ...data.context, episodeId })
+    context.continuations = new Map(priorActions.filter(action => action.tool === 'shot_image'
+      && action.episodeId === context.episode?.id && context.labels.has(action.segmentId)
+      && action.status !== 'CANCELLED').map(action => [action.id, action.segmentId]))
+    const attachment = imageAsset(data.attachmentId)
+    const visualImages = conversationImages(chat.messages, attachment)
     const previousImageId = recent.flatMap(message => [
       message.attachment?.id,
       ...(message.images || []).map(image => image.id),
@@ -574,7 +600,7 @@ function creativeAgent({ store, domain, ai, invoke, job, failure, imageAsset, im
       '用户要求实际创建、修改或生成时，选择能完成目标的工具，参数用具体可执行的内容。只问问题、要建议或要文案时直接回答。不要声称已执行。修改类工具返回完整内容。',
       autoConfirm ? '本轮已选择全部确认。回复简述即将提交的操作及目标，不要求用户再确认。' : '有工具操作时，回复提示用户预览并确认。',
       'shot 填界面镜头号，格式为“场次-镜头”。“1-3”指第 1 场第 3 镜；范围用“到”“至”表示，比如“镜头 1-1 到 1-3”。省略目标时使用当前镜头。',
-      '延续旧操作时，先结合最近对话和当前镜头确定结果放在哪一镜，再确定引用哪张图。对话更新了镜头或素材时，以最新明确要求为准。',
+      '续改对话中某次分镜图时，用该操作的 actionId 填 continueActionId，它会定位原来的镜头，即使镜头已重编号或工作区选中了别的镜头。历史里的 formerShot 是操作创建时的镜头号，shot 是它的当前编号。用户明确改了目标时填当前 shot。',
       '将现成图片原样添加或保存到工作区的分镜图，用 add_shot_image。用户没指定镜头时，省略 shot，使用发送时选中的镜头；不要沿用历史镜头。只有用户明确要求生成或修改画面才用 shot_image。修改镜头提示词用 apply_shot_prompt。',
       'add_shot_image 必须用 source 明确选出要添加的原图。可用本轮附图 { "kind":"attachment" }，或按图片编号选择历史附图和助手结果 { "kind":"conversation","imageId":"实际编号" }。已有分镜图可用镜头号和分镜图编号选择。明确要求添加现成图时只提交添加操作。',
       `改写镜头时保留仍适用的素材引用标记。引用目标镜头的分镜图，使用 shotImages 中已有的名称，如 ${shotImageMention} 或 @分镜图2，直接写标记。`,
@@ -585,8 +611,9 @@ function creativeAgent({ store, domain, ai, invoke, job, failure, imageAsset, im
       context.episode?.segments.length && 'shot_image 的 text 会直接提交给图像模型。优先采用用户原话，只补足必要的画面信息。明确指定的机位、站位、人物、动作和素材用途按原意写。characters 填实际入画的角色，微调时只填新增角色。',
       context.episode?.segments.length && '已有分镜时，新增或插入镜头用 insert_shots，只提交新增条目。按用户给的位置填 afterShot，例如“在 1-2 与 1-3 之间”填 1-2。时长填 duration。编辑单个现有镜头用 apply_shot_prompt。',
       context.episode?.segments.length && `新增镜头可选秒数：${durations.join('、')}。`,
-      context.episode?.segments.length && 'shot_image 的 shot 填结果镜头，source 填画面来源。使用已有分镜图填 {"kind":"shot","shot":"1-4","imageNumber":2}，图片编号未指定可省略。场景参考用 source.purpose=scene，只参考站位或构图用 source.purpose=composition。使用本轮附图填 {"kind":"attachment"}。使用历史图片填 {"kind":"conversation","imageId":"所选图片的实际编号"}。无需图片时用 null。',
+      context.episode?.segments.length && 'shot_image 的 source 填画面来源。使用已有分镜图填 {"kind":"shot","shot":"1-4","imageNumber":2}，图片编号未指定可省略。场景参考用 source.purpose=scene，只参考站位或构图用 source.purpose=composition。使用本轮附图填 {"kind":"attachment"}。使用历史图片填 {"kind":"conversation","imageId":"所选图片的实际编号"}。无需图片时用 null。',
       context.episode?.segments.length && '局部修改时，source 是保留机位、构图和画面的底图，editReference 是放进底图指定区域的图，使用与 source 相同的来源格式。比如把微信截图贴进手持手机的特写：手持手机图作底图，微信截图作 editReference，保留屏幕外画面。两张图片必须实际传给工具，不能只把第二张描述成文字。只编辑底图本身时填 editReference=null。',
+      context.episode?.segments.length && '用户要求核对或沿用另一张场景图的空间关系时，检查对应的图片本身，用 sceneReference 传给分镜生成或微调工具。sceneReference 只约束空间结构，当前镜头的方向、取景和照明按本轮要求写。',
       context.episode?.segments.length && '续改一张分镜时沿用此前明确指定的底图和修改范围，除非用户要求换底图。新附图展示的是目标内容或样式时，它是 editReference，不能替换底图。用户说“我刚才发的截图”时从用户附图中找符合用途的那张，与助手生成的结果区分；以图片本身和最近明确指示判断，如果无法确定才展示候选并询问。待接受的结果只有在用户明确要继续改那张时才作底图。',
       context.episode?.segments.length && '在已有底图上做局部调整选 mode=edit，必须提供 source，text 只写底图改动，characters 只填新增角色。用户要另生成一张画面时选 mode=generate，可沿用已有构图、场景和站位作为参考。即使前一轮在微调，本轮选什么仍以用户当前要求为准。默认 save=append，明确要求替换或重做已有分镜图时可用 save=replace。缺少目标、底图或修改要求时提一个简短问题，actions 留空。',
       context.episode?.segments.length && '例如在镜头 1-7 接着说“按 1-4 的图微调”，结果镜头是 1-7，底图是 1-4，输出 {"tool":"shot_image","shot":"1-7","mode":"edit","save":"append","source":{"kind":"shot","shot":"1-4"},"text":"实际需要改的内容"}。用户说“重做 1-3，场景和 1-2 一致”时，shot=1-3，source 指向 1-2，mode=generate。',
@@ -634,8 +661,8 @@ function creativeAgent({ store, domain, ai, invoke, job, failure, imageAsset, im
     const messages = [
       ...latest.messages,
       { id: requestId, role: 'user', text, attachment: attachment && { id: attachment.id, url: attachment.url, name: '参考图' },
-        workspace: context.summary ? { project: context.summary.project, episode: context.summary.episode,
-          shot: context.summary.currentShot?.number } : undefined },
+        workspace: context.summary ? { episodeId: context.episode.id, segmentId: context.shot?.id,
+          project: context.summary.project, episode: context.summary.episode, shot: context.summary.currentShot?.number } : undefined },
       { id: randomUUID(), role: 'assistant', text: reply, ...(images.length ? { images } : {}), actions, ...(autoConfirm ? { confirmationMode: 'all' } : {}) },
     ]
     const promptTokens = Number(apiUsage?.prompt_tokens)
@@ -772,6 +799,7 @@ function creativeAgent({ store, domain, ai, invoke, job, failure, imageAsset, im
         task = await invoke(segmentPath + '/regenerate', {
           sourcePrompt: action.sourcePrompt, instruction: text, referenceAssetId: attachmentId,
           editReferenceAssetId: action.editReferenceId,
+          sceneReferenceAssetId: action.sceneReferenceId,
           useInstructionOnly: true,
           referencePurpose: action.referencePurpose || (action.referenceShotNumber ? 'scene' : undefined),
           characterIds: action.characterIds, append: action.append,

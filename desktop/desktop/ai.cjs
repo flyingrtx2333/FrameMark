@@ -17,9 +17,15 @@ async function fetchWithDiagnostics(url, options, label) {
   }
 }
 
-async function providerRequest(url, key, options = {}) {
+async function providerRequest(url, key, options = {}, textReasoningEffort) {
   const response = await fetchWithDiagnostics(url, { ...options, headers: { ...(options.body instanceof FormData ? {} : { 'Content-Type':'application/json' }), ...(key ? { Authorization:`Bearer ${key}` } : {}), ...options.headers }, signal: options.signal || AbortSignal.timeout(180000) }, 'AI 接口')
-  if (!response.ok) throw new Error(`AI 服务返回 ${response.status}，请检查接口配置和服务额度`)
+  if (!response.ok) {
+    if (textReasoningEffort && [400, 422].includes(response.status)) {
+      const details = await response.json().catch(() => null)
+      if (details?.error?.param === 'reasoning_effort') throw new Error('当前文本接口不支持所选思考程度，可换一档或选择「模型默认」')
+    }
+    throw new Error(`AI 服务返回 ${response.status}，请检查接口配置和服务额度`)
+  }
   return response.json()
 }
 function aiClient(settings, credentials, saveMedia, localImage) {
@@ -27,12 +33,16 @@ function aiClient(settings, credentials, saveMedia, localImage) {
     const config = draft || settings()
     const model = visual ? config.comicVisionModel || config.textModel : config.textModel
     if (!config.baseUrl || !model) throw new Error(visual ? '请先在「AI 接口」配置支持图片输入的漫画解析模型' : '请先在「AI 接口」配置文本模型')
+    const reasoningEffort = model === config.textModel ? config.textReasoningEffort : ''
     const secret = draft || await credentials()
+    const body = { model, messages:[{role:'user',content:prompt}] }
+    if (json) body.response_format = { type:'json_object' }
+    if (reasoningEffort) body.reasoning_effort = reasoningEffort
     const result = await providerRequest(endpoint(config.baseUrl, '/chat/completions'), secret.apiKey, {
       method:'POST',
-      body:JSON.stringify({ model, messages:[{role:'user',content:prompt}], ...(json ? {response_format:{type:'json_object'}} : {}) }),
+      body:JSON.stringify(body),
       signal:draft ? AbortSignal.timeout(30000) : undefined,
-    })
+    }, reasoningEffort)
     const content = result.choices?.[0]?.message?.content
     if (typeof content !== 'string' || !content.trim()) throw new Error('文本接口未返回可用内容')
     return { content, usage: result.usage || null, model }

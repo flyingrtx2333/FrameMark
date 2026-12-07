@@ -480,8 +480,8 @@ function openResult(action) {
             <details v-if="action.text && (action.status === 'PROPOSED' || action.retryToken)"><summary>查看内容</summary><p>{{ action.text }}</p></details>
             <small v-if="action.characterId && action.status !== 'DONE'">角色档案已保存</small>
             <p v-if="action.error" class="creative-agent-error">{{ action.error }}</p>
-            <div v-if="action.editReferenceAsset || action.sourceAsset && !action.asset" class="creative-agent-action-inputs">
-              <button v-for="image in [action.sourceAsset, action.editReferenceAsset].filter(Boolean)" :key="image.id"
+            <div v-if="action.editReferenceAsset || action.sceneReferenceAsset || action.sourceAsset && !action.asset" class="creative-agent-action-inputs">
+              <button v-for="image in [action.sourceAsset, action.editReferenceAsset, action.sceneReferenceAsset].filter(Boolean)" :key="image.label"
                 class="creative-agent-action-source" type="button" :aria-label="`查看${image.label}`" @click="preview = image">
                 <img :src="image.url" alt="" loading="lazy" />
                 <span>{{ image.label }}</span>

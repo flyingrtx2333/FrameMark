@@ -27,6 +27,12 @@ const types = {'.html':'text/html; charset=utf-8','.js':'text/javascript; charse
 const failure = (message,status=400) => Object.assign(new Error(message),{status})
 const equal = (a,b) => {const left=Buffer.from(a||''),right=Buffer.from(b||'');return left.length===right.length&&timingSafeEqual(left,right)}
 const sameProvider = (left,right) => URL.canParse(left) && URL.canParse(right) && new URL(left).origin === new URL(right).origin
+const textReasoningEfforts = new Set(['', 'low', 'medium', 'high', 'xhigh', 'max'])
+
+function validateTextReasoningEffort(value) {
+  if (!textReasoningEfforts.has(value)) throw failure('请选择有效的思考程度', 422)
+  return value
+}
 
 async function startServer({directory,staticDirectory,vault,port=0,ffmpeg,fetchPublic,fetchCloudVideo=fetch,cloudPollMs=5000,onVideoCompleted,onAgentCompleted}) {
   const store = new Store(directory), domain = new Domain(store),secret=randomBytes(32).toString('hex')
@@ -37,9 +43,12 @@ async function startServer({directory,staticDirectory,vault,port=0,ffmpeg,fetchP
     const saved = settings()
     const baseUrl = String(data.baseUrl ?? saved.baseUrl ?? '').trim()
     if (!baseUrl) throw failure('请填写接口地址', 422)
+    const textModel = String(data.textModel ?? saved.textModel ?? '').trim()
+    const sameTextModel = baseUrl === saved.baseUrl && textModel === saved.textModel
     const apiKey = String(data.apiKey || '').trim()
       || (sameProvider(baseUrl, saved.baseUrl) ? (await vault.load()).apiKey : '')
-    return { baseUrl, apiKey, textModel:String(data.textModel ?? saved.textModel ?? '').trim() }
+    const textReasoningEffort = validateTextReasoningEffort(data.textReasoningEffort ?? (sameTextModel ? saved.textReasoningEffort : '') ?? '')
+    return { baseUrl, apiKey, textModel, textReasoningEffort }
   }
   const rulesFor = (stage, prompt, segment) => applicableRules(readProductionRules(store).rules, stage, prompt, segment)
   const h3 = createLocalH3()
@@ -1237,6 +1246,8 @@ async function startServer({directory,staticDirectory,vault,port=0,ffmpeg,fetchP
         const allowed=['baseUrl','textModel','imageModel','comicVisionModel','comicEditModel','videoBaseUrl','videoModel','videoBackend','h3RenderHost','h3RenderPort','h3EncodeHost','h3EncodePort','h3RestartScript','upscaleHost']
         for(const field of ['baseUrl','videoBaseUrl'])if(data[field]){try{require('./ai.cjs').endpoint(data[field],'')}catch(error){throw failure(error.message,422)}}
         const next = localConfig({ ...settings(), ...Object.fromEntries(allowed.filter(key => key in data).map(key => [key, String(data[key] ?? '').trim()])) })
+        const sameTextModel = next.baseUrl === settings().baseUrl && next.textModel === settings().textModel
+        next.textReasoningEffort = validateTextReasoningEffort(data.textReasoningEffort ?? (sameTextModel ? next.textReasoningEffort : '') ?? '')
         try { validateConfig(next) } catch (error) { throw failure(error.message, 422) }
         if (next.upscaleHost && !validUpscaleHost(next.upscaleHost)) throw failure('请输入有效的超分 SSH 主机名',422)
         next.h3LocalBackend = isLocal(next) ? next.videoBackend : localVideoConfig().videoBackend
@@ -1295,7 +1306,11 @@ async function startServer({directory,staticDirectory,vault,port=0,ffmpeg,fetchP
       return {restored:true,documents:backup.documents.length}
     }
     if(p==='/api/local/models'&&method==='POST')return {models:await ai.models(await textConnection(data))}
-    if(p==='/api/local/test'&&method==='POST'){await ai.testText(await textConnection(data));return {ok:true}}
+    if(p==='/api/local/test'&&method==='POST'){
+      const connection = await textConnection(data)
+      await ai.testText(connection).catch(error => { throw failure(error.message, 502) })
+      return {ok:true}
+    }
     if(p==='/api/story/compshare-h3/provider')return {configured:false,enabled:false}
     if(p==='/api/story/ai-credentials')return {configured:Boolean(settings().videoModel),enabled:true,credential_mode:'BYOK',validation_status:settings().videoModel?'CONFIGURED':'UNCONFIGURED'}
     if(p==='/api/story/wallet')return getProfile().wallet
@@ -1780,17 +1795,22 @@ async function startServer({directory,staticDirectory,vault,port=0,ffmpeg,fetchP
         if (data.useInstructionOnly === true && !instruction) throw failure('请填写画面要求', 422)
         const reference = shotReferenceImage(data.referenceAssetId)
         const editReference = edit ? shotReferenceImage(data.editReferenceAssetId) : null
+        const sceneReference = shotReferenceImage(data.sceneReferenceAssetId)
         if (edit && (!reference || !instruction)) throw failure('微调分镜图需要底图和修改内容', 422)
         if (editReference?.id && editReference.id === reference.id) throw failure('请选择不同的底图和内容参考图', 422)
+        if (sceneReference && [reference?.id, editReference?.id].includes(sceneReference.id)) throw failure('场景参考图已用在其他位置', 422)
         const hasSelectedCast = Array.isArray(data.characterIds)
         const shot = hasSelectedCast ? domain.segment({ ...segment, character_ids: data.characterIds }) : domain.segment(segment, source)
         const characterReferences = data.referenceMode === 'VIDEO' ? [] : shot.characters.filter(character =>
           character.role_type !== 'EXTRA' && characterReferenceUrl(character)
           && (!edit || hasSelectedCast && data.characterIds.includes(character.id)))
-        if (characterReferences.length + Number(Boolean(reference)) + Number(Boolean(editReference)) > 16) throw failure('分镜图最多支持 16 张参考图', 422)
+        const inputImages = [reference, editReference, sceneReference].filter(Boolean)
+        if (characterReferences.length + inputImages.length > 16) throw failure('分镜图最多支持 16 张参考图', 422)
         const ratio = domain.project(segment.project_id).aspect_ratio
         const size = ratio === '9:16' ? '1024x1536' : ratio === '1:1' ? '1024x1024' : '1536x1024'
         const rules = rulesFor('storyboard', source, segment)
+        const scenePosition = inputImages.length + (edit ? 0 : characterReferences.length)
+        const sceneCue = sceneReference && `第 ${scenePosition} 张图提供空间布局和陈设位置。按本镜要求选择可见的墙面和物件，按本镜的光源和明暗关系绘制。`
         const opening = [
           `生成一张 ${ratio || '16:9'} 的电影静帧，单一构图铺满画面。按静帧要求选定一个瞬间，未指定时用镜头的起始画面。`,
           shotCreativeContext(shot, source, characterReferences),
@@ -1801,6 +1821,7 @@ async function startServer({directory,staticDirectory,vault,port=0,ffmpeg,fetchP
             : data.referencePurpose === 'composition'
               ? `第 ${characterReferences.length + 1} 张附图只用于读取本镜要求沿用的站位或构图。已指定的机位、出镜角色、动作与光线按本镜的画面要求绘制。`
             : `参照第 ${characterReferences.length + 1} 张附图的空间结构、景别、构图和光线。角色外貌和服装按各自的角色参考图及本镜设定绘制。`),
+          sceneCue,
           instruction && `本帧的画面要求：${instruction}`,
           characterReferences.length && '参照角色图还原固定外观和服装。以本镜明确要求的道具、状态变化、入画字样和细节为准。',
           hasSelectedCast && `本帧出镜的项目角色：${shot.characters.map(character => character.extracted_name).join('、') || '无'}。其余项目角色留在画外。`,
@@ -1808,9 +1829,10 @@ async function startServer({directory,staticDirectory,vault,port=0,ffmpeg,fetchP
         const prompt = edit ? [
           '对第 1 张图做局部编辑。保留底图其余部分的机位、构图、人物站位与姿势、背景、光线和画风。',
           editReference && '第 2 张图是指定区域的内容参考。按下方要求将内容应用到第 1 张图的指定区域，保留第 1 张图的画面边界、视角和其余内容。',
+          sceneCue,
           instruction,
-          ...characterReferences.map((character, index) => `第 ${index + (editReference ? 3 : 2)} 张图提供新增角色 ${character.extracted_name} 的外貌与服装。`),
-        ].filter(Boolean).join('\n') : data.useInstructionOnly === true ? instruction
+          ...characterReferences.map((character, index) => `第 ${index + inputImages.length + 1} 张图提供新增角色 ${character.extracted_name} 的外貌与服装。`),
+        ].filter(Boolean).join('\n') : data.useInstructionOnly === true ? [instruction, sceneCue].filter(Boolean).join('\n')
           : `${appendProductionRules(opening, rules)}\n\n最终画面只呈现所选瞬间的可见内容，保留场景和衣物本身的文字。去掉分格、动作连环示意、边框、镜头编号、时间码、标题、字幕及制作说明。`
         const append = data.append === true
         const inProgress = store.list('job', segment.episode_id).some(item => item.job_type === 'STORYBOARD_FIRST_FRAME'
@@ -1820,19 +1842,15 @@ async function startServer({directory,staticDirectory,vault,port=0,ffmpeg,fetchP
         const expectedUrl = append ? undefined : segment.frame_url || ''
         return job(segment.episode_id, 'STORYBOARD_FIRST_FRAME', async () => {
           const references = await Promise.all(characterReferences.map(characterSourceImage))
-          if (editReference) references.unshift(await shotImageInput(editReference))
-          if (reference) {
-            const input = await shotImageInput(reference)
-            if (edit) references.unshift(input)
-            else references.push(input)
-          }
-          const media = await ai.image(prompt, { size, references,
+          const inputs = await Promise.all(inputImages.map(shotImageInput))
+          const media = await ai.image(prompt, { size, references: edit ? [...inputs, ...references] : [...references, ...inputs],
             persist: deferFrameBinding ? (bytes, extension, type) => saveMedia(bytes, extension, type, { shot_image_preview: true }) : undefined,
           })
           if (!deferFrameBinding) bindGeneratedFrame(segment.episode_id, id, media.id, { append, expectedUrl })
           return { id: media.id, url: media.url }
         }, { segment_id: id, reference_asset_id: reference?.id || null,
           ...(editReference ? { edit_reference_asset_id: editReference.id } : {}),
+          ...(sceneReference ? { scene_reference_asset_id: sceneReference.id } : {}),
           ...(deferFrameBinding ? { deferred_frame_binding: true, expected_frame_url: expectedUrl } : {}),
           ...(edit ? { reference_purpose:'edit' } : {}),
           ...(append ? { append:true } : {}),
