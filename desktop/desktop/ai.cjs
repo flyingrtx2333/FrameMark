@@ -44,10 +44,14 @@ function aiClient(settings, credentials, saveMedia, localImage) {
     { type: 'text', text: prompt },
     { type: 'image_url', image_url: { url: await localImage(url) } },
   ], json, true)
-  const visionWithUsage = async (prompt, url, json = false) => chatCompletion([
-    { type: 'text', text: prompt },
-    { type: 'image_url', image_url: { url: await localImage(url) } },
-  ], json, true)
+  async function visionWithUsage(prompt, images, json = false) {
+    const urls = await Promise.all(images.map(image => localImage(image.url)))
+    const content = [{ type: 'text', text: prompt }]
+    for (const [index, { id, label }] of images.entries()) {
+      content.push({ type: 'text', text: `图片 ${id}（${label}）` }, { type: 'image_url', image_url: { url: urls[index] } })
+    }
+    return chatCompletion(content, json, true)
+  }
   const testText = draft => chat('只回复 OK', false, false, draft)
   async function models({baseUrl, apiKey}) {
     const result = await providerRequest(endpoint(baseUrl, '/models'), apiKey, { signal:AbortSignal.timeout(15000) })

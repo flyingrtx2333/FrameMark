@@ -73,13 +73,17 @@ const workspaceEstimatedTokens = computed(() => {
 })
 const contextUsedTokens = computed(() => {
   const draftTokens = estimateTokens(entry.value)
-  const stored = chat.value?.contextUsage?.usedTokens || 0
-  if (stored > 0) return stored + draftTokens
+  const stored = chat.value?.contextUsage
+  if (stored?.usedTokens > 0) return stored.inputTokens ?? stored.usedTokens
   if (context.value) return 1800 + workspaceEstimatedTokens.value + draftTokens
   return draftTokens
 })
 const contextSource = computed(() => (chat.value?.contextUsage?.usedTokens || 0) > 0
   ? (chat.value.contextUsage.source || 'estimated') : 'estimated')
+const contextUsageLabel = computed(() => {
+  if (chat.value?.contextUsage?.inputTokens != null) return '上轮输入'
+  return contextSource.value === 'api' ? '上轮用量' : '估算'
+})
 const contextRawPercent = computed(() => {
   const max = contextMaxTokens.value
   if (!max) return 0
@@ -255,7 +259,10 @@ async function submitMessage(attempt) {
   const consumesDraft = entry.value.trim() === request.text
     && (creativeAgentAttachment.value?.id || null) === request.attachmentId
   optimistic.value = { text: request.text, attachment }
-  if (consumesDraft) entry.value = ''
+  if (consumesDraft) {
+    entry.value = ''
+    creativeAgentAttachment.value = null
+  }
   error.value = ''
   if (failedSend.value?.chatId === chatId) failedSend.value = null
   sending.value = true
@@ -269,9 +276,11 @@ async function submitMessage(attempt) {
     applyChat(await storyApi.sendAgentMessage(chatId, request), {
       notify: true, replyTo: request.confirmationMode === 'all' ? request.requestId : undefined,
     })
-    if (consumesDraft && !entry.value && creativeAgentAttachment.value?.id === attachment?.id) creativeAgentAttachment.value = null
   } catch (reason) {
-    if (consumesDraft && !entry.value) entry.value = request.text
+    if (consumesDraft && !entry.value && !creativeAgentAttachment.value && !uploading.value) {
+      entry.value = request.text
+      creativeAgentAttachment.value = attachment || null
+    }
     failedSend.value = { request, attachment, chatId, error: reason.message }
     if (!creativeAgentOpen.value) unreadCount.value += 1
   } finally {
@@ -471,11 +480,13 @@ function openResult(action) {
             <details v-if="action.text && (action.status === 'PROPOSED' || action.retryToken)"><summary>查看内容</summary><p>{{ action.text }}</p></details>
             <small v-if="action.characterId && action.status !== 'DONE'">角色档案已保存</small>
             <p v-if="action.error" class="creative-agent-error">{{ action.error }}</p>
-            <button v-if="action.sourceAsset && !action.asset" class="creative-agent-action-source" type="button"
-              :aria-label="`查看${action.sourceAsset.label || '参考图'}`" @click="preview = action.sourceAsset">
-              <img :src="action.sourceAsset.url" alt="" loading="lazy" />
-              <span>{{ action.sourceAsset.label || '参考图' }}</span>
-            </button>
+            <div v-if="action.editReferenceAsset || action.sourceAsset && !action.asset" class="creative-agent-action-inputs">
+              <button v-for="image in [action.sourceAsset, action.editReferenceAsset].filter(Boolean)" :key="image.id"
+                class="creative-agent-action-source" type="button" :aria-label="`查看${image.label}`" @click="preview = image">
+                <img :src="image.url" alt="" loading="lazy" />
+                <span>{{ image.label }}</span>
+              </button>
+            </div>
             <button v-if="action.asset?.mediaType === 'image'" class="creative-agent-result-image" type="button" :aria-label="`查看${action.label}结果`" @click="preview = action.asset">
               <img :src="action.asset.url" alt="" loading="lazy" />
             </button>
@@ -540,7 +551,8 @@ function openResult(action) {
                 <div class="creative-agent-context-bar" aria-hidden="true">
                   <span :class="contextToneClass" :style="{ width: `${contextRawPercent}%` }"></span>
                 </div>
-                <p class="creative-agent-context-tokens">{{ formatTokenCount(contextUsedTokens) }} / {{ formatTokenCount(contextMaxTokens) }} tokens<template v-if="contextSource === 'estimated'"> · 估算</template></p>
+                <p class="creative-agent-context-tokens">{{ contextUsageLabel }} {{ contextUsedTokens.toLocaleString('zh-CN') }} / {{ formatTokenCount(contextMaxTokens) }} tokens</p>
+                <p v-if="chat?.contextUsage?.historyCount != null" class="creative-agent-context-tokens">历史消息 {{ chat.contextUsage.historyCount }} 条 · 图片 {{ chat.contextUsage.imageCount }} 张</p>
                 <p v-if="context?.label" class="creative-agent-context-workspace" :title="context.label">{{ context.label }}</p>
                 <div v-if="chat?.messages?.length || chat?.contextSummary" class="creative-agent-context-memory" :aria-busy="compacting">
                   <span aria-live="polite">{{ chat?.contextSummary ? `已压缩 ${chat.contextSummary.messageCount} 条消息` : '保留最近 10 条' }}</span>

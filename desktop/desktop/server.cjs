@@ -1768,13 +1768,15 @@ async function startServer({directory,staticDirectory,vault,port=0,ffmpeg,fetchP
         const instruction = typeof data.instruction === 'string' && data.instruction.trim() ? requireText(data.instruction, '画面要求', 2000) : ''
         if (data.useInstructionOnly === true && !instruction) throw failure('请填写画面要求', 422)
         const reference = shotReferenceImage(data.referenceAssetId)
+        const editReference = edit ? shotReferenceImage(data.editReferenceAssetId) : null
         if (edit && (!reference || !instruction)) throw failure('微调分镜图需要底图和修改内容', 422)
+        if (editReference?.id && editReference.id === reference.id) throw failure('请选择不同的底图和内容参考图', 422)
         const hasSelectedCast = Array.isArray(data.characterIds)
         const shot = hasSelectedCast ? domain.segment({ ...segment, character_ids: data.characterIds }) : domain.segment(segment, source)
         const characterReferences = data.referenceMode === 'VIDEO' ? [] : shot.characters.filter(character =>
           character.role_type !== 'EXTRA' && characterReferenceUrl(character)
           && (!edit || hasSelectedCast && data.characterIds.includes(character.id)))
-        if (characterReferences.length + Number(Boolean(reference)) > 16) throw failure('分镜图最多支持 16 张参考图', 422)
+        if (characterReferences.length + Number(Boolean(reference)) + Number(Boolean(editReference)) > 16) throw failure('分镜图最多支持 16 张参考图', 422)
         const ratio = domain.project(segment.project_id).aspect_ratio
         const size = ratio === '9:16' ? '1024x1536' : ratio === '1:1' ? '1024x1024' : '1536x1024'
         const rules = rulesFor('storyboard', source, segment)
@@ -1792,11 +1794,13 @@ async function startServer({directory,staticDirectory,vault,port=0,ffmpeg,fetchP
           characterReferences.length && '参照角色图还原固定外观和服装。以本镜明确要求的道具、状态变化、入画字样和细节为准。',
           hasSelectedCast && `本帧出镜的项目角色：${shot.characters.map(character => character.extracted_name).join('、') || '无'}。其余项目角色留在画外。`,
         ].filter(Boolean).join('\n')
-        const prompt = data.useInstructionOnly === true ? instruction : edit ? [
+        const prompt = edit ? [
           '对第 1 张图做局部编辑。保留底图其余部分的机位、构图、人物站位与姿势、背景、光线和画风。',
+          editReference && '第 2 张图是指定区域的内容参考。按下方要求将内容应用到第 1 张图的指定区域，保留第 1 张图的画面边界、视角和其余内容。',
           instruction,
-          ...characterReferences.map((character, index) => `第 ${index + 2} 张图提供新增角色 ${character.extracted_name} 的外貌与服装。`),
-        ].join('\n') : `${appendProductionRules(opening, rules)}\n\n最终画面只呈现所选瞬间的可见内容，保留场景和衣物本身的文字。去掉分格、动作连环示意、边框、镜头编号、时间码、标题、字幕及制作说明。`
+          ...characterReferences.map((character, index) => `第 ${index + (editReference ? 3 : 2)} 张图提供新增角色 ${character.extracted_name} 的外貌与服装。`),
+        ].filter(Boolean).join('\n') : data.useInstructionOnly === true ? instruction
+          : `${appendProductionRules(opening, rules)}\n\n最终画面只呈现所选瞬间的可见内容，保留场景和衣物本身的文字。去掉分格、动作连环示意、边框、镜头编号、时间码、标题、字幕及制作说明。`
         const append = data.append === true
         const inProgress = store.list('job', segment.episode_id).some(item => item.job_type === 'STORYBOARD_FIRST_FRAME'
           && item.payload_json?.segment_id === id && ['PENDING', 'RUNNING'].includes(item.status)
@@ -1805,6 +1809,7 @@ async function startServer({directory,staticDirectory,vault,port=0,ffmpeg,fetchP
         const expectedUrl = append ? undefined : segment.frame_url || ''
         return job(segment.episode_id, 'STORYBOARD_FIRST_FRAME', async () => {
           const references = await Promise.all(characterReferences.map(characterSourceImage))
+          if (editReference) references.unshift(await shotImageInput(editReference))
           if (reference) {
             const input = await shotImageInput(reference)
             if (edit) references.unshift(input)
@@ -1816,6 +1821,7 @@ async function startServer({directory,staticDirectory,vault,port=0,ffmpeg,fetchP
           if (!deferFrameBinding) bindGeneratedFrame(segment.episode_id, id, media.id, { append, expectedUrl })
           return { id: media.id, url: media.url }
         }, { segment_id: id, reference_asset_id: reference?.id || null,
+          ...(editReference ? { edit_reference_asset_id: editReference.id } : {}),
           ...(deferFrameBinding ? { deferred_frame_binding: true, expected_frame_url: expectedUrl } : {}),
           ...(edit ? { reference_purpose:'edit' } : {}),
           ...(append ? { append:true } : {}),

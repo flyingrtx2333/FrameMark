@@ -14,10 +14,17 @@ const project = ref(null)
 const projectId = computed(() => String(route.params.projectId || ''))
 let loadSequence = 0
 
-function studioLocation(episodeId) {
+function defaultStepFor(result, episode) {
+  const hasShots = Number(episode?.segment_count ?? episode?.segments?.length ?? 0) > 0
+  if (hasShots) return 'shots'
+  if (['shots', 'storyboard', 'segments', 'video'].includes(result?.active_step)) return 'shots'
+  return 'script'
+}
+
+function studioLocation(episodeId, defaultStep = 'script') {
   const { episode: _episode, ...query } = route.query
-  const step = query.segment === 'export' ? 'film' : String(query.step || 'script')
-  return { name: 'studio', params: { episodeId }, query: { ...query, step: ['script','assets','shots','film'].includes(step) ? step : 'script' } }
+  const step = query.segment === 'export' ? 'film' : String(query.step || defaultStep)
+  return { name: 'studio', params: { episodeId }, query: { ...query, step: ['script','assets','shots','film'].includes(step) ? step : defaultStep } }
 }
 
 async function load() {
@@ -32,7 +39,7 @@ async function load() {
     project.value = result
     const episodes = result.episodes || []
     const episode = episodes.find(item => item.id === route.query.episode) || episodes[0]
-    if (episode) await router.replace(studioLocation(episode.id))
+    if (episode) await router.replace(studioLocation(episode.id, defaultStepFor(result, episode)))
   } catch (requestError) {
     if (sequence === loadSequence) error.value = requestError.message || '无法读取项目'
   } finally {

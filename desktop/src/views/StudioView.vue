@@ -5431,7 +5431,7 @@ async function syncAgentWorkspace(event) {
     if (action.tool === 'apply_shot_prompt' && segment && segmentDrafts.value[segment.id]?.videoPrompt === promptBefore) {
       segmentDrafts.value[segment.id].videoPrompt = segment.video_prompt
     }
-    if (['apply_shot_prompt', 'shot_image'].includes(action.tool) && segment) {
+    if (['apply_shot_prompt', 'shot_image', 'add_shot_image'].includes(action.tool) && segment) {
       const settings = segmentSettings.value[segment.id]
       const saved = segment.video_settings_json || {}
       if (settings) {
@@ -5439,7 +5439,7 @@ async function syncAgentWorkspace(event) {
         settings.shotImageReferenceIds = saved.shot_image_reference_ids ?? saved.shotImageReferenceIds ?? []
       }
     }
-    if (action.tool === 'shot_image' && currentShot.value?.id === action.segmentId) {
+    if (['shot_image', 'add_shot_image'].includes(action.tool) && currentShot.value?.id === action.segmentId) {
       shotImageTab.value = 'frame'
       selectedShotImageNumber.value = segment?.shot_images?.find(image => image.url === action.asset?.url)?.number ?? 1
     }
@@ -5922,7 +5922,6 @@ onBeforeUnmount(() => {
                 <button class="wb-filmstrip-insert" type="button" aria-label="在末尾新增分镜" title="新增分镜" :disabled="jobRunning || Boolean(addingSegmentAfterId)" @click="addSegment(filteredSegments.at(-1))"><WorkbenchIcon name="plus" /></button>
               </div>
             </div>
-            <button class="primary" type="button" @click="openWorkbenchStep('film')">进入下一步</button>
           </section>
           </section>
         </template>
