@@ -1441,13 +1441,8 @@ async function createProjectFromIdea() {
       segmentDurationSeconds: creativeSegmentDuration.value,
     }), { start:65, end:76, fallback:'正在生成分镜' })
     const storyboard = await storyApi.episode(episode.id)
-    failedStep = '场景'
     creationPreview.value.shots = storyboard.segments || []
-    const scenes = projectScenePlans(storyboard)
-    creationPreview.value.scenes = scenes.map(plan => ({id:plan.sceneKey, name:plan.name, imageUrl:'', state:'pending'}))
-    if (scenes.length) creationPreview.value.section = 'scenes'
-    const sceneIssues = await createProjectScenes(scenes, creativeAspectRatio.value, preferredScenes, episode.project.id)
-    const agentIssues = [...characterIssues, ...sceneIssues]
+    const agentIssues = [...characterIssues]
     setCreationProgress(98, '正在整理项目素材')
     clearCreativeAttachments()
     clearCreativeResources()
@@ -1456,7 +1451,7 @@ async function createProjectFromIdea() {
       error.value = `项目已创建，部分素材需要处理：${agentIssues.slice(0, 3).join('；')}`
       return
     }
-    setCreationProgress(100, '项目、角色与场景已创建')
+    setCreationProgress(100, '项目、角色与分镜已创建')
     await router.push({ name: 'studio', params: { episodeId: created.id } })
   } catch (requestError) {
     if (created) {

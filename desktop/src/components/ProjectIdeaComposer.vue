@@ -290,7 +290,7 @@ defineExpose({ focus, scrollIntoView })
             <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h16M4 12h9M4 17h16M16 10v4m-2-2h4" /></svg>
             <StorySelect :model-value="segmentDuration" aria-label="选择每段分镜时长" :options="segmentDurationOptions" @update:model-value="onSegmentDurationChange" />
           </label>
-          <label v-if="showVideoControls && isCustomDuration" class="creative-custom-duration"><input :value="targetDuration" :disabled="busy" type="number" min="4" max="600" step="1" aria-label="自定义项目时长（秒）" @input="onCustomDurationInput" /><span>秒</span></label>
+          <label v-if="isCustomDuration" class="creative-custom-duration"><input :value="targetDuration" :disabled="busy" type="number" min="4" max="600" step="1" aria-label="自定义项目时长（秒）" @input="onCustomDurationInput" /><span>秒</span></label>
           <div v-if="showVideoControls" class="creative-aspect-control" aria-label="选择画幅">
             <button type="button" :class="{ active: aspectRatio === '9:16' }" title="竖屏 9:16" aria-label="竖屏 9:16" @click="emit('update:aspectRatio', '9:16')">
               <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="7.5" y="3" width="9" height="18" rx="1.5" /></svg><span>竖屏</span>
