@@ -54,7 +54,7 @@ let modelRequest = 0
 async function load() {
   const saved = await storyApi.aiSettings()
   savedTextOrigin.value = originOf(saved.baseUrl)
-  config.value = { textReasoningEffort: '', ...saved, apiKey: '', videoApiKey: '', compshareApiKey: '', autodlApiKey: '' }
+  config.value = { textReasoningEffort: '', minimaxBaseUrl: 'https://api.minimaxi.com', ...saved, apiKey: '', videoApiKey: '', compshareApiKey: '', autodlApiKey: '', minimaxApiKey: '' }
 }
 
 async function loadInitialSettings() {
@@ -127,6 +127,7 @@ function save() {
     config.value.videoApiKey = ''
     config.value.compshareApiKey = ''
     config.value.autodlApiKey = ''
+    config.value.minimaxApiKey = ''
     aiSettingsRevision.value++
     machineStatusRevision.value++
     await load()
@@ -147,7 +148,7 @@ onMounted(loadInitialSettings)
 </script>
 
 <template>
-  <WorkbenchOverlay title="AI 接口" kind="ai-settings" width="800px" :busy="Boolean(action)" @close="$emit('close')">
+  <WorkbenchOverlay title="AI 接口" kind="ai-settings" width="1040px" :busy="Boolean(action)" @close="$emit('close')">
     <StoryLoading v-if="loading" compact message="正在读取接口设置" />
     <form v-else-if="config" ref="form" class="desktop-provider-form desktop-ai-form" tabindex="-1" @submit.prevent="save">
       <fieldset class="desktop-ai-columns" :disabled="Boolean(action)">
@@ -220,6 +221,12 @@ onMounted(loadInitialSettings)
           </div>
           <p v-if="textFeedback" class="desktop-ai-text-feedback" :class="{ 'wb-error':textFeedback.error }"
             :role="textFeedback.error ? 'alert' : 'status'">{{ textFeedback.message }}</p>
+        </section>
+        <section aria-labelledby="settings-minimax-heading">
+          <h2 id="settings-minimax-heading">MiniMax</h2>
+          <label>接口地址<input v-model.trim="config.minimaxBaseUrl" type="url" placeholder="https://api.minimaxi.com" /></label>
+          <AiKeyField v-model="config.minimaxApiKey" kind="minimax" label="MiniMax API Key" :saved="config.hasMinimaxApiKey" />
+          <p class="desktop-ai-hint">配置后，本地 MiniMax H3 的「优化提示词」将直接调用官方 H3-Context-IR 接口（v2/h3_context_ir）；未配置时自动回退文本模型。</p>
         </section>
       </fieldset>
       <p v-if="error" class="wb-error" role="alert">{{ error }}</p>

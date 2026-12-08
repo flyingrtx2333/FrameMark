@@ -68,8 +68,8 @@ function aiClient(settings, credentials, saveMedia, localImage) {
     const reasoningEffort = options.reasoningEffort !== undefined
       ? options.reasoningEffort
       : (config.textReasoningEffort ? 'low' : '')
-    const detail = options.detail ?? 'low'
-    const imageOptions = options.maxDimension === 0 ? {} : { maxDimension: options.maxDimension || 768, jpegQuality: options.jpegQuality || 80 }
+    const detail = options.detail ?? 'auto'
+    const imageOptions = options.maxDimension === 0 ? {} : { maxDimension: options.maxDimension || 1280, jpegQuality: options.jpegQuality || 85 }
     const callOptions = { reasoningEffort }
     const resolved = []
     for (const item of images) {

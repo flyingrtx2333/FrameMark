@@ -10,7 +10,8 @@ const { aiClient } = require('./ai.cjs')
 const { inspectBatch, referenceChoices, comicImages } = require('./comic.cjs')
 const { createLocalH3, localConfig, validateConfig, isLocal, model: h3Model, modelName: h3ModelName } = require('./local-h3.cjs')
 const { createCloudH3, providerFor, cloudProviderForModel, videoPlan } = require('./cloud-h3.cjs')
-const { validateH3Input, removeRetentionAnalysis, comicH3Prompt, h3RewriteRequest, h3ActionGuidance, h3RewriteResult, referenceFields, textFields } = require('./h3-prompt.cjs')
+const { createMinimaxContextIr, normalizeBaseUrl: normalizeMinimaxBaseUrl, DEFAULT_MINIMAX_BASE_URL } = require('./minimax-context-ir.cjs')
+const { validateH3Prompt, validateH3Input, removeRetentionAnalysis, comicH3Prompt, h3RewriteRequest, h3ActionGuidance, h3RewriteResult, referenceFields, textFields } = require('./h3-prompt.cjs')
 const { creativeScriptRequest, castExtractionRequest, parseCreativeScript, projectTitleGuidance, parseProjectTitle } = require('./creative-script.cjs')
 const { storyboardRequest, parseStoryboard } = require('./storyboard.cjs')
 const { renderScene } = require('./scene-images.cjs')
@@ -55,7 +56,7 @@ async function startServer({directory,staticDirectory,vault,port=0,ffmpeg,fetchP
   const h3 = createLocalH3()
   const upscaleController = new AbortController()
   const speechController = new AbortController()
-  const cloudH3 = createCloudH3(fetchCloudVideo, async (url, kind, maxBytes) => {
+  async function readCloudAsset(url, kind, maxBytes) {
     const asset = h3Asset(url, kind)
     const size = await fsp.stat(asset.file).then(info => info.size, () => 0)
     if (!size || size > maxBytes) throw failure('参考素材不存在或超出服务商文件大小限制', 422)
@@ -65,8 +66,10 @@ async function startServer({directory,staticDirectory,vault,port=0,ffmpeg,fetchP
       return { extension:'.mp4', bytes }
     }
     return { extension: asset.extension, bytes: await asset.read() }
-  })
-  const providerKeys = {text:'apiKey', video:'videoApiKey', compshare:'compshareApiKey', autodl:'autodlApiKey'}
+  }
+  const cloudH3 = createCloudH3(fetchCloudVideo, readCloudAsset)
+  const minimaxContextIr = createMinimaxContextIr(readCloudAsset)
+  const providerKeys = {text:'apiKey', video:'videoApiKey', compshare:'compshareApiKey', autodl:'autodlApiKey', minimax:'minimaxApiKey'}
   const pendingThumbnails = new Map()
   let thumbnailQueue = Promise.resolve()
   const saveMedia = async (bytes,extension,type,metadata) => {
@@ -931,10 +934,12 @@ async function startServer({directory,staticDirectory,vault,port=0,ffmpeg,fetchP
     const rewriteReferences = cloud?.plan.first ? [] : references
     const resolvedSource = cloud?.plan.prompt ?? formatShotImageMention(source, frameLabel, extraLabels)
     const result = {references, signature}
-    if (optimize) {
-      if (!config.baseUrl || !config.textModel) throw failure('请在「AI 接口」配置文本模型', 422)
+    const keys = await vault.load()
+    const useMinimaxIr = Boolean(keys.minimaxApiKey)
+    if (optimize && !useMinimaxIr) {
+      if (!config.baseUrl || !config.textModel) throw failure('请在「AI 接口」配置 MiniMax API Key 或文本模型', 422)
       const needsKey = ['https://api.openai.com', 'https://api.deepseek.com'].some(url => sameProvider(config.baseUrl, url))
-      if (needsKey && !(await vault.load()).apiKey) throw failure('请在「AI 接口」保存 API Key', 422)
+      if (needsKey && !keys.apiKey) throw failure('请在「AI 接口」保存 API Key', 422)
     }
     const project = domain.project(segment.project_id)
     const storedDialogue = source === segment.video_prompt?.trim() ? readStoredShotDialogue(segment.dialogue) : []
@@ -964,7 +969,7 @@ async function startServer({directory,staticDirectory,vault,port=0,ffmpeg,fetchP
           .filter(item => item.kind === 'image' && item.url)
           .map(item => ({
             url: item.url,
-            label: [item.label, aliases.get(item.name), item.purpose].filter(Boolean).join(' — '),
+            label: [item.label, aliases.get(item.name), item.role === 'composition' ? '参考画面（可按剧情作为起帧、落帧或构图参考）' : item.purpose].filter(Boolean).join(' — '),
           }))
     const context = {
       source:aliasSource,
@@ -986,7 +991,10 @@ async function startServer({directory,staticDirectory,vault,port=0,ffmpeg,fetchP
       hasVisualInputs: visualInputs.length > 0,
     }
     const rewriteRequest = h3RewriteRequest(context)
-    const inputSignature = createHash('sha256').update(JSON.stringify([source, signature, rewriteRequest, config.baseUrl, config.textModel, config.comicVisionModel || ''])).digest('hex')
+    const inputSignature = createHash('sha256').update(JSON.stringify([
+      source, signature, rewriteRequest, useMinimaxIr ? (config.minimaxBaseUrl || DEFAULT_MINIMAX_BASE_URL) : config.baseUrl,
+      useMinimaxIr ? 'minimax-h3-context-ir' : config.textModel, useMinimaxIr ? '' : (config.comicVisionModel || ''),
+    ])).digest('hex')
     const generationSignature = createHash('sha256').update(JSON.stringify([
       source, signature, context.cast, context.dialogue, context.scene, context.style, productionRules,
     ])).digest('hex')
@@ -999,8 +1007,25 @@ async function startServer({directory,staticDirectory,vault,port=0,ffmpeg,fetchP
         ...(hasSaved && !optimized ? { outdated: true } : {}),
       }
     }
-    // Keep earlier optimizations valid when only the rewriting guidance changes.
-    const prompt = h3RewriteResult(await ai.multimodalText(`${rewriteRequest}\n${h3ActionGuidance}`, visualInputs, true), context)
+    // Prefer official MiniMax H3-Context-IR API when MiniMax API Key is configured; otherwise fall back to multimodal text model.
+    const prompt = useMinimaxIr
+      ? validateH3Prompt(
+          await minimaxContextIr.compile({
+            baseUrl: config.minimaxBaseUrl || DEFAULT_MINIMAX_BASE_URL,
+            apiKey: keys.minimaxApiKey,
+            prompt: resolvedSource,
+            references: rewriteReferences,
+            firstFrame: cloud?.plan.first || null,
+            lastFrame: cloud?.plan.last || null,
+            ratio: aspectRatio,
+            duration: durationSeconds,
+            style,
+          }),
+          rewriteReferences.filter(item => item.kind === 'image').length,
+          rewriteReferences.filter(item => item.kind === 'video').length,
+          rewriteReferences.filter(item => item.kind === 'audio').length,
+        )
+      : h3RewriteResult(await ai.multimodalText(`${rewriteRequest}\n${h3ActionGuidance}`, visualInputs, true), context)
     const latest = domain.require(segment.id, 'segment')
     if (latest.updated_at !== segment.updated_at) throw failure('优化时分镜已修改，请用当前设置重试', 409)
     const optimization = { input_signature:inputSignature, generation_signature:generationSignature, prompt }
@@ -1343,12 +1368,13 @@ async function startServer({directory,staticDirectory,vault,port=0,ffmpeg,fetchP
     if(p==='/api/local/settings'){
       if(method==='GET'){
         const keys=await vault.load()
-        return {...localConfig(settings()),upscaleHost:settings().upscaleHost||defaultUpscaleHost,hasApiKey:Boolean(keys.apiKey),hasVideoApiKey:Boolean(keys.videoApiKey),
-          hasCompshareApiKey:Boolean(keys.compshareApiKey),hasAutodlApiKey:Boolean(keys.autodlApiKey)}
+        return {...localConfig(settings()),upscaleHost:settings().upscaleHost||defaultUpscaleHost,minimaxBaseUrl:settings().minimaxBaseUrl||DEFAULT_MINIMAX_BASE_URL,hasApiKey:Boolean(keys.apiKey),hasVideoApiKey:Boolean(keys.videoApiKey),
+          hasCompshareApiKey:Boolean(keys.compshareApiKey),hasAutodlApiKey:Boolean(keys.autodlApiKey),hasMinimaxApiKey:Boolean(keys.minimaxApiKey)}
       }
       if(method==='PUT'){
-        const allowed=['baseUrl','textModel','imageModel','comicVisionModel','comicEditModel','videoBaseUrl','videoModel','videoBackend','h3RenderHost','h3RenderPort','h3EncodeHost','h3EncodePort','h3RestartScript','upscaleHost']
+        const allowed=['baseUrl','textModel','imageModel','comicVisionModel','comicEditModel','videoBaseUrl','videoModel','videoBackend','h3RenderHost','h3RenderPort','h3EncodeHost','h3EncodePort','h3RestartScript','upscaleHost','minimaxBaseUrl']
         for(const field of ['baseUrl','videoBaseUrl'])if(data[field]){try{require('./ai.cjs').endpoint(data[field],'')}catch(error){throw failure(error.message,422)}}
+        if(data.minimaxBaseUrl){try{normalizeMinimaxBaseUrl(data.minimaxBaseUrl)}catch(error){throw failure(error.message,422)}}
         const next = localConfig({ ...settings(), ...Object.fromEntries(allowed.filter(key => key in data).map(key => [key, String(data[key] ?? '').trim()])) })
         const sameTextModel = next.baseUrl === settings().baseUrl && next.textModel === settings().textModel
         next.textReasoningEffort = validateTextReasoningEffort(data.textReasoningEffort ?? (sameTextModel ? next.textReasoningEffort : '') ?? '')

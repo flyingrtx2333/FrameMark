@@ -4963,13 +4963,14 @@ button:has(> .story-close-icon) { display:inline-flex; align-items:center; justi
 .h3-start-error { flex-basis: 100%; margin: 0; color: var(--color-danger); font-size: var(--font-size-sm); }
 .desktop-provider-form label { display:grid; min-width:0; gap:4px; margin-bottom:8px; color:var(--color-text-secondary); font-size:var(--font-size-control); }
 .desktop-provider-form :is(input,select) { width:100%; min-width:0; height:var(--control-height); padding:0 8px; background:var(--color-surface); color:var(--color-text); border:1px solid var(--color-border); border-radius:var(--control-radius); font-size:var(--font-size-control); }
-:is(.desktop-settings-columns,.desktop-ai-columns) { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:8px; }
+.desktop-settings-columns { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:8px; }
+.desktop-ai-columns { display:grid; grid-template-columns:repeat(3,minmax(0,1fr)); gap:8px; min-width:0; margin:0; padding:0; border:0; column-gap:24px; }
 .wb-overlay--ai-settings { z-index:1450; }
 .wb-overlay--ai-settings-confirm { z-index:1451; }
 .wb-overlay--ai-settings > .wb-overlay-panel { overscroll-behavior:contain; }
 .desktop-ai-form:focus { outline:none; }
 .desktop-ai-form h2 { margin:0 0 12px; font-size:14px; font-weight:600; }
-.desktop-ai-columns { min-width:0; margin:0; padding:0; border:0; column-gap:24px; }
+.desktop-ai-hint { margin:8px 0 0; color:var(--color-text-muted); font-size:12px; line-height:1.55; }
 .desktop-machine-fields { grid-template-columns:minmax(0,1fr) 96px; }
 .desktop-ai-key { margin-bottom:8px; }
 .desktop-ai-key > label { margin-bottom:4px; }
