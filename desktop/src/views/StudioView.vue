@@ -6321,7 +6321,7 @@ onBeforeUnmount(() => {
       </section>
     </div>
 
-    <WorkbenchOverlay v-if="optimizeBeforeGeneratePrompt && videoConfirmation" title="是否先优化提示词？" width="460px" @close="optimizeBeforeGeneratePrompt = false">
+    <WorkbenchOverlay v-if="optimizeBeforeGeneratePrompt && videoConfirmation" title="是否先优化提示词？" kind="optimize-confirm" width="460px" @close="optimizeBeforeGeneratePrompt = false">
       <p>当前为本机 MiniMax H3 且提示词尚未优化，是否自动优化提示词后立即生成视频？</p>
       <template #footer>
         <button type="button" @click="skipOptimizeAndConfirmVideoGeneration">直接生成</button>

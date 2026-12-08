@@ -2105,6 +2105,7 @@ button.style-preview { width: 100%; padding: 0; border: 0; }
 .cost-modal__confirm:hover { border-color: var(--color-accent-hover) !important; background: var(--color-accent-hover) !important; }
 .cost-modal__confirm:disabled { opacity: .35 !important; cursor: not-allowed; }
 .cost-modal__confirm.danger-confirm { border-color: var(--danger) !important; background: var(--danger) !important; color: var(--color-on-accent) !important; }
+.wb-overlay--optimize-confirm { z-index: 140; }
 .cost-modal.video-confirmation-modal { -webkit-app-region: no-drag; }
 .cost-modal.video-confirmation-modal > section {
   display: flex; flex-direction: column; max-height: calc(100dvh - 24px); padding: 0; overflow: hidden; -webkit-app-region: no-drag;
