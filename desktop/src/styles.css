@@ -2096,12 +2096,13 @@ button.style-preview { width: 100%; padding: 0; border: 0; }
 .cost-modal__confirm:hover { border-color: var(--color-accent-hover) !important; background: var(--color-accent-hover) !important; }
 .cost-modal__confirm:disabled { opacity: .35 !important; cursor: not-allowed; }
 .cost-modal__confirm.danger-confirm { border-color: var(--danger) !important; background: var(--danger) !important; color: var(--color-on-accent) !important; }
+.cost-modal.video-confirmation-modal { -webkit-app-region: no-drag; }
 .cost-modal.video-confirmation-modal > section {
-  display: flex; flex-direction: column; max-height: calc(100dvh - 24px); padding: 0; overflow: hidden;
+  display: flex; flex-direction: column; max-height: calc(100dvh - 24px); padding: 0; overflow: hidden; -webkit-app-region: no-drag;
 }
 .h3-video-confirmation > section { width: 680px; }
-.video-confirmation-header { flex: none; gap: 12px; padding: 16px 20px 12px; }
-.video-confirmation-header button { flex: none; }
+.video-confirmation-header { flex: none; gap: 12px; padding: 16px 20px 12px; -webkit-app-region: no-drag; }
+.video-confirmation-header button { flex: none; -webkit-app-region: no-drag; }
 .cost-modal .video-confirmation-header h2 { margin: 4px 0 0; }
 .video-confirmation-body { min-height: 0; overflow: auto; overscroll-behavior: contain; padding: 0 20px 16px; }
 .video-confirmation-body dl {

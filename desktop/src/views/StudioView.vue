@@ -6231,7 +6231,7 @@ onBeforeUnmount(() => {
             <span>分镜 {{ videoConfirmation.segment.segment_index }}</span>
             <h2 id="video-confirmation-title">确认生成视频</h2>
           </div>
-          <button type="button" aria-label="关闭视频生成确认弹窗" @click="videoConfirmation = null; workbenchBatch = []"><StoryCloseIcon /></button>
+          <button type="button" aria-label="关闭视频生成确认弹窗" :disabled="optimizingConfirmationPrompt" @click="videoConfirmation = null; workbenchBatch = []; copiedConfirmationPrompt = false"><StoryCloseIcon /></button>
         </header>
         <div class="video-confirmation-body">
           <dl>
@@ -6269,12 +6269,12 @@ onBeforeUnmount(() => {
                 <div class="h3-prompt-heading-actions">
                   <small v-if="videoConfirmation.model.provider_key === 'compshare'">优云 Context-IR 已开启</small>
                   <button
-                    v-if="videoConfirmation.model.provider_key === 'local-h3' && !videoConfirmation.finalPrompt.optimized"
+                    v-if="videoConfirmation.model.provider_key === 'local-h3'"
                     class="h3-prompt-action h3-prompt-optimize"
                     type="button"
                     :disabled="optimizingConfirmationPrompt"
                     @click="optimizeConfirmationPrompt"
-                  ><WorkbenchIcon name="sparkles" /><span>{{ optimizingConfirmationPrompt ? '正在优化…' : '优化提示词' }}</span></button>
+                  ><WorkbenchIcon name="sparkles" /><span>{{ optimizingConfirmationPrompt ? '正在优化…' : (videoConfirmation.finalPrompt.optimized ? '重新生成' : '优化提示词') }}</span></button>
                   <button
                     v-if="videoConfirmation.finalPrompt.prompt"
                     class="h3-prompt-action"

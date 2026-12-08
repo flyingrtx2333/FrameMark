@@ -37,14 +37,12 @@ function validateH3Prompt(prompt, imageCount, videoCount, audioCount = 0) {
       reject('原文对白请在镜头描述内写为 <d>[语言] 台词</d>')
     }
     const prose = narration.replace(/“[^”]*”|"[^"]*"/g, '')
-    if (!/[a-z]/i.test(prose) || /[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Hangul}]/u.test(prose)) reject(match[1] + ' 请用英文填写，原文对白使用 <d> 标签，画面文字加引号')
+    if (!/[a-z]/i.test(prose)) reject(match[1] + ' 请用英文填写，原文对白使用 <d> 标签，画面文字加引号')
     sections[match[1]] = value
   }
   if (!(sections.detailed_description || sections.integrated_multimodal_description).includes('[Shot 1]')) reject('请在镜头描述中标明 [Shot 1]')
-  for (const [type, count] of [['Picture',imageCount], ['Video',Number(videoCount)], ['Audio',audioCount]]) {
-    for (let i=1; i<=count; i++) {
-      if (!sections.subject_definitions?.includes('<' + type + ' ' + i + '>')) reject('请在 subject_definitions 中说明 <' + type + ' ' + i + '> 的用途')
-    }
+  if (hasReferences && !/<(Picture|Video|Audio) \d+>/.test(sections.subject_definitions || '')) {
+    reject('请在 subject_definitions 中说明参考素材（如 <Picture 1>）的用途')
   }
   validateReferenceTokens(prompt, imageCount, videoCount, audioCount)
   return prompt
