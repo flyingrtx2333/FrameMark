@@ -165,11 +165,11 @@ onMounted(loadInitialSettings)
           </label>
           <template v-if="config.videoBackend==='ark'">
             <label>视频接口地址<input v-model="config.videoBaseUrl" type="url" placeholder="https://ark.cn-beijing.volces.com/api/v3" /></label>
-            <AiKeyField v-model="config.videoApiKey" kind="video" label="视频 API Key" :saved="config.hasVideoApiKey" />
+            <AiKeyField v-model="config.videoApiKey" kind="video" label="视频 API Key" :saved="config.hasVideoApiKey" :masked="config.maskedKeys?.video" />
             <label>视频模型<input v-model="config.videoModel" placeholder="模型名称或 Endpoint ID" /></label>
           </template>
-          <AiKeyField v-else-if="config.videoBackend==='compshare'" v-model="config.compshareApiKey" kind="compshare" label="优云智算 H3 API Key" :saved="config.hasCompshareApiKey" />
-          <AiKeyField v-else-if="config.videoBackend==='autodl'" v-model="config.autodlApiKey" kind="autodl" label="AutoDL API Token" :saved="config.hasAutodlApiKey" />
+          <AiKeyField v-else-if="config.videoBackend==='compshare'" v-model="config.compshareApiKey" kind="compshare" label="优云智算 H3 API Key" :saved="config.hasCompshareApiKey" :masked="config.maskedKeys?.compshare" />
+          <AiKeyField v-else-if="config.videoBackend==='autodl'" v-model="config.autodlApiKey" kind="autodl" label="AutoDL API Token" :saved="config.hasAutodlApiKey" :masked="config.maskedKeys?.autodl" />
           <template v-else-if="localVideo">
             <div v-if="config.videoBackend==='h3-split'" class="desktop-settings-columns desktop-machine-fields">
               <label>编码机 SSH 主机<input v-model.trim="config.h3EncodeHost" required /></label>
@@ -188,7 +188,7 @@ onMounted(loadInitialSettings)
         <section aria-labelledby="settings-text-image-heading">
           <h2 id="settings-text-image-heading">文本与图像</h2>
           <label>接口地址<input v-model="config.baseUrl" type="url" placeholder="https://你的接口地址/v1" @input="config.textReasoningEffort = ''; resetModelList()" /></label>
-          <AiKeyField v-model="config.apiKey" kind="text" :saved="hasSavedTextKey" @update:model-value="resetModelList" />
+          <AiKeyField v-model="config.apiKey" kind="text" :saved="hasSavedTextKey" :masked="hasSavedTextKey ? config.maskedKeys?.text : ''" @update:model-value="resetModelList" />
           <div class="desktop-settings-columns desktop-ai-models">
             <div v-for="field in modelFields" :key="field.key">
               <label>{{ field.label }}
@@ -225,7 +225,7 @@ onMounted(loadInitialSettings)
         <section aria-labelledby="settings-minimax-heading">
           <h2 id="settings-minimax-heading">MiniMax</h2>
           <label>接口地址<input v-model.trim="config.minimaxBaseUrl" type="url" placeholder="https://api.minimaxi.com" /></label>
-          <AiKeyField v-model="config.minimaxApiKey" kind="minimax" label="MiniMax API Key" :saved="config.hasMinimaxApiKey" />
+          <AiKeyField v-model="config.minimaxApiKey" kind="minimax" label="MiniMax API Key" :saved="config.hasMinimaxApiKey" :masked="config.maskedKeys?.minimax" />
           <p class="desktop-ai-hint">配置后，本地 MiniMax H3 的「优化提示词」将直接调用官方 H3-Context-IR 接口（v2/h3_context_ir）；未配置时自动回退文本模型。</p>
         </section>
       </fieldset>

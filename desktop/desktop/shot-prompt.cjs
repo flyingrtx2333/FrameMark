@@ -45,10 +45,16 @@ function shotPromptDialogue(source, cast) {
   }).filter(item=>item.line)
 }
 
-function shotPromptCharacterIds(source, segment, cast, excluded = []) {
+function shotPromptMentionedCharacterIds(source, cast) {
   const byName = characterNameIndex(cast)
+  if (!byName.size || typeof source !== 'string' || !source.trim()) return []
   const visible = withoutQuotes(source.replace(/^\s*(?:对白|旁白|画外音|声音|音效)\s*[：:].*$/gmu,''))
-  const names = byName.size ? Array.from(visible.matchAll(namesPattern([...byName.keys()])), match=>byName.get(match[0]).id) : []
+  return [...new Set(Array.from(visible.matchAll(namesPattern([...byName.keys()])), match=>byName.get(match[0]).id))]
+}
+
+function shotPromptCharacterIds(source, segment, cast, excluded = []) {
+  const names = shotPromptMentionedCharacterIds(source, cast)
+  const visible = withoutQuotes(String(source || '').replace(/^\s*(?:对白|旁白|画外音|声音|音效)\s*[：:].*$/gmu,''))
   const manual = segment.manual_character_ids || []
   const existing = names.length || /(?:^|[：:\n])\s*(?:无人空镜|场景空镜|空镜)/u.test(visible)
     ? names
@@ -62,4 +68,4 @@ function applyShotAliases(source, aliases, explicitOnly = false) {
   return source.split(quoteParts).map((part,index)=>index % 2 ? part : part.replace(pattern,name=>aliases.get(name.replace(/^@/,'')))).join('')
 }
 
-module.exports = { shotPromptDialogue, readStoredShotDialogue, shotPromptCharacterIds, applyShotAliases, namesFor, characterNameIndex, shotAppearanceGuidance, conciseShotGuidance }
+module.exports = { shotPromptDialogue, readStoredShotDialogue, shotPromptMentionedCharacterIds, shotPromptCharacterIds, applyShotAliases, namesFor, characterNameIndex, shotAppearanceGuidance, conciseShotGuidance }

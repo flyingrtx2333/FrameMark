@@ -1,5 +1,5 @@
 const { randomUUID } = require('node:crypto')
-const { shotPromptDialogue, shotPromptCharacterIds } = require('./shot-prompt.cjs')
+const { shotPromptDialogue, shotPromptMentionedCharacterIds, shotPromptCharacterIds } = require('./shot-prompt.cjs')
 const { characterReferenceUrl } = require('./character-reference.mjs')
 
 function castNames(cast) {
@@ -350,7 +350,18 @@ class Domain {
     const patch = snake(body)
     if (typeof patch.video_prompt === 'string' && patch.video_prompt !== current.video_prompt) {
       const cast = this.store.list('cast',current.project_id)
-      patch.character_ids ??= this.shotCharacterIds(current,patch.video_prompt,cast)
+      const prevMentions = shotPromptMentionedCharacterIds(current.video_prompt || '', cast)
+      const nextMentions = shotPromptMentionedCharacterIds(patch.video_prompt, cast)
+      const removed = new Set(prevMentions.filter(cid => !nextMentions.includes(cid)))
+      if (removed.size && patch.manual_character_ids === undefined) {
+        patch.manual_character_ids = (current.manual_character_ids || []).filter(cid => !removed.has(cid))
+      }
+      if (patch.character_ids === undefined) {
+        const cleanedCurrent = removed.size
+          ? { ...current, character_ids: (current.character_ids || []).filter(cid => !removed.has(cid)), manual_character_ids: patch.manual_character_ids ?? current.manual_character_ids }
+          : current
+        patch.character_ids = this.shotCharacterIds(cleanedCurrent, patch.video_prompt, cast)
+      }
       patch.dialogue ??= shotPromptDialogue(patch.video_prompt,cast).map(({speaker,line})=>`${speaker}：${line}`).join('\n')
     }
     return this.segment(this.store.put('segment',{...current,...patch},current.episode_id))

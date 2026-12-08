@@ -1368,8 +1368,28 @@ async function startServer({directory,staticDirectory,vault,port=0,ffmpeg,fetchP
     if(p==='/api/local/settings'){
       if(method==='GET'){
         const keys=await vault.load()
-        return {...localConfig(settings()),upscaleHost:settings().upscaleHost||defaultUpscaleHost,minimaxBaseUrl:settings().minimaxBaseUrl||DEFAULT_MINIMAX_BASE_URL,hasApiKey:Boolean(keys.apiKey),hasVideoApiKey:Boolean(keys.videoApiKey),
-          hasCompshareApiKey:Boolean(keys.compshareApiKey),hasAutodlApiKey:Boolean(keys.autodlApiKey),hasMinimaxApiKey:Boolean(keys.minimaxApiKey)}
+        const maskKey = value => {
+          const text = String(value || '').trim()
+          if (!text) return ''
+          return text.length <= 8 ? `${text.slice(0, 2)}****${text.slice(-2)}` : `${text.slice(0, 4)}****${text.slice(-4)}`
+        }
+        return {
+          ...localConfig(settings()),
+          upscaleHost:settings().upscaleHost||defaultUpscaleHost,
+          minimaxBaseUrl:settings().minimaxBaseUrl||DEFAULT_MINIMAX_BASE_URL,
+          hasApiKey:Boolean(keys.apiKey),
+          hasVideoApiKey:Boolean(keys.videoApiKey),
+          hasCompshareApiKey:Boolean(keys.compshareApiKey),
+          hasAutodlApiKey:Boolean(keys.autodlApiKey),
+          hasMinimaxApiKey:Boolean(keys.minimaxApiKey),
+          maskedKeys:{
+            text:maskKey(keys.apiKey),
+            video:maskKey(keys.videoApiKey),
+            compshare:maskKey(keys.compshareApiKey),
+            autodl:maskKey(keys.autodlApiKey),
+            minimax:maskKey(keys.minimaxApiKey),
+          },
+        }
       }
       if(method==='PUT'){
         const allowed=['baseUrl','textModel','imageModel','comicVisionModel','comicEditModel','videoBaseUrl','videoModel','videoBackend','h3RenderHost','h3RenderPort','h3EncodeHost','h3EncodePort','h3RestartScript','upscaleHost','minimaxBaseUrl']

@@ -8,8 +8,10 @@ import {
   draggedFilmstripPreview, filmstripReferenceMime,
 } from '@/composables/creativeAgent.js'
 import ImagePreviewModal from '@/components/ImagePreviewModal.vue'
+import FrameLibraryGrid from '@/components/FrameLibraryGrid.vue'
 import StorySelect from '@/components/StorySelect.vue'
 import WorkbenchIcon from '@/components/WorkbenchIcon.vue'
+import WorkbenchOverlay from '@/components/WorkbenchOverlay.vue'
 
 const route = useRoute()
 const router = useRouter()
@@ -33,6 +35,9 @@ const confirming = ref('')
 const error = ref('')
 const failedSend = ref(null)
 const unreadCount = ref(0)
+const addMenuOpen = ref(false)
+const libraryPickerOpen = ref(false)
+const addMenuWrap = ref(null)
 const retryableSend = computed(() => failedSend.value?.chatId === (chat.value?.id || null) ? failedSend.value : null)
 const feedback = computed(() => error.value || retryableSend.value?.error || '')
 const preview = ref(null)
@@ -438,6 +443,30 @@ function dropReference(event) {
   })
 }
 
+function openLocalUpload() {
+  addMenuOpen.value = false
+  fileInput.value?.click()
+}
+
+function openLibraryPicker() {
+  addMenuOpen.value = false
+  libraryPickerOpen.value = true
+}
+
+function selectLibraryReference(item) {
+  const mediaId = item?.media_id || item?.id
+  if (!mediaId || !item?.url) {
+    error.value = '该图片没有可用的本地文件'
+    return
+  }
+  if (!addCreativeAgentAttachment({ id: mediaId, url: item.url, label: item.title || '资料库图片' })) {
+    error.value = '单轮最多添加 4 张参考图'
+    return
+  }
+  libraryPickerOpen.value = false
+  void nextTick(() => composer.value?.focus())
+}
+
 function chooseFile(event) {
   void upload([...(event.target.files || [])])
   event.target.value = ''
@@ -576,7 +605,16 @@ function openResult(action) {
           @change="entry = $event.target.value" @paste="paste" @keydown.enter="submitOnEnter"></textarea>
         <footer>
           <input ref="fileInput" type="file" accept="image/png,image/jpeg,image/webp" multiple hidden @change="chooseFile" />
-          <button type="button" :disabled="uploading" aria-label="添加参考图" title="添加参考图" @click="fileInput?.click()"><WorkbenchIcon name="plus" /></button>
+          <div ref="addMenuWrap" class="creative-agent-add-wrap">
+            <button type="button" :disabled="uploading" aria-label="添加参考图" title="添加参考图"
+              aria-haspopup="menu" :aria-expanded="addMenuOpen" @click="addMenuOpen = !addMenuOpen">
+              <WorkbenchIcon name="plus" />
+            </button>
+            <div v-if="addMenuOpen" class="creative-agent-add-menu" role="menu" aria-label="添加参考图方式">
+              <button type="button" role="menuitem" @click="openLocalUpload"><WorkbenchIcon name="upload" /><span>从本地上传</span></button>
+              <button type="button" role="menuitem" @click="openLibraryPicker"><WorkbenchIcon name="image" /><span>从资料库选择</span></button>
+            </div>
+          </div>
           <StorySelect v-model="confirmationMode" class="creative-agent-confirmation-mode" aria-label="确认方式"
             :options="confirmationModes" :disabled="busy" :menu-min-width="106" @keydown.esc.stop />
           <div ref="contextMeter" class="creative-agent-context-meter" :class="{ 'is-open': contextPinned }">
@@ -611,6 +649,12 @@ function openResult(action) {
         </footer>
       </form>
     </aside>
+    <WorkbenchOverlay v-if="libraryPickerOpen" title="从资料库选择参考图" width="820px" @close="libraryPickerOpen = false">
+      <FrameLibraryGrid picker-category="frame" :project-id="context?.projectId || ''" @select="selectLibraryReference" />
+      <template #footer>
+        <button type="button" @click="libraryPickerOpen = false">关闭</button>
+      </template>
+    </WorkbenchOverlay>
     <ImagePreviewModal v-if="preview" :src="preview.url" @close="preview = null" />
   </Teleport>
 </template>

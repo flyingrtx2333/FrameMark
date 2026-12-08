@@ -9,7 +9,7 @@ export function useWorkbench(context) {
     batchAssets: [], importRows: [], importFilename: '', importUndoId: '', selected: [], batchType: 'video',
     asset: null, assetKind: 'character', assetVariantName: '', assetName: '', assetPrompt: '', assetMedia: null,
     voiceTab: 'library', voiceSearch: '', voiceGender: '', voiceAge: '', voiceSelection: null,
-    presetTab: '光影', presetSearch: '', presetSelection: [], artMode: 'standard',
+    presetTab: '光影', presetSearch: '', presetSelection: [],
     imageEditor: null, filmEditor: false, fullPrompt: false, confirm: null,
     library: [], libraryFocus: null, libraryCategory: 'all', librarySearch: '', libraryScope: 'project', libraryOffset: 0, libraryTotal: 0,
     modelSearch: '', modelTab: 'all', modelName: '', resolution: '', duration: 8,

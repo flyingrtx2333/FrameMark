@@ -8,6 +8,7 @@ const props = defineProps({
   kind: { type:String, required:true },
   label: { type:String, default:'API Key' },
   saved: Boolean,
+  masked: { type:String, default:'' },
 })
 const draft = defineModel({ type:String, default:'' })
 const visible = ref(false)
@@ -67,7 +68,7 @@ watch(draft, () => {
     <label :for="inputId">{{ label }}</label>
     <div class="desktop-ai-key-field">
       <input :id="inputId" :value="draft || (visible ? revealed : '')" :type="visible ? 'text' : 'password'"
-        :placeholder="saved ? '已加密保存' : '填写接口密钥'" autocomplete="new-password" spellcheck="false"
+        :placeholder="saved ? (masked || '已加密保存') : '填写接口密钥'" autocomplete="new-password" spellcheck="false"
         :disabled="busy" @input="draft = $event.target.value" />
       <button type="button" :disabled="busy" :aria-label="visible ? '隐藏 ' + label : '显示 ' + label"
         :title="visible ? '隐藏' : '显示'" @click="toggle">
