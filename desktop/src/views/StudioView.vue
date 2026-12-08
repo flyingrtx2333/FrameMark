@@ -3053,6 +3053,7 @@ async function openVideoConfirmation(segment) {
 }
 
 const optimizingConfirmationPrompt = ref(false)
+const optimizeBeforeGeneratePrompt = ref(false)
 const copiedConfirmationPrompt = ref(false)
 let copiedConfirmationPromptTimer = 0
 
@@ -3073,7 +3074,7 @@ async function copyConfirmationPrompt() {
 
 async function optimizeConfirmationPrompt() {
   const confirmation = videoConfirmation.value
-  if (!confirmation?.finalPrompt || !confirmation.promptRequest || optimizingConfirmationPrompt.value) return
+  if (!confirmation?.finalPrompt || !confirmation.promptRequest || optimizingConfirmationPrompt.value) return false
   const episodeId = episode.value?.id
   optimizingConfirmationPrompt.value = true
   confirmation.finalPrompt.error = ''
@@ -3091,13 +3092,38 @@ async function optimizeConfirmationPrompt() {
       copiedConfirmationPrompt.value = false
     }
     notice.value = '提示词已优化并保存'
+    return true
   } catch (requestError) {
     if (videoConfirmation.value === confirmation && confirmation.finalPrompt) {
       confirmation.finalPrompt.error = requestError.message || '提示词优化失败'
     }
+    return false
   } finally {
     optimizingConfirmationPrompt.value = false
   }
+}
+
+function requestConfirmVideoGeneration() {
+  const confirmation = videoConfirmation.value
+  if (!confirmation || optimizingConfirmationPrompt.value) return
+  if (confirmation.model?.provider_key === 'local-h3' && confirmation.finalPrompt && !confirmation.finalPrompt.optimized) {
+    optimizeBeforeGeneratePrompt.value = true
+    return
+  }
+  void confirmVideoGeneration()
+}
+
+async function optimizeAndConfirmVideoGeneration() {
+  optimizeBeforeGeneratePrompt.value = false
+  const ok = await optimizeConfirmationPrompt()
+  if (ok && videoConfirmation.value) {
+    await confirmVideoGeneration()
+  }
+}
+
+function skipOptimizeAndConfirmVideoGeneration() {
+  optimizeBeforeGeneratePrompt.value = false
+  void confirmVideoGeneration()
 }
 
 function previousSegment(segment) {
@@ -6289,11 +6315,20 @@ onBeforeUnmount(() => {
           <p v-if="videoConfirmation.finalPrompt?.error" class="error" role="alert">{{ videoConfirmation.finalPrompt.error }}</p>
           <div class="cost-modal__actions">
             <button class="cost-modal__cancel" type="button" :disabled="optimizingConfirmationPrompt" @click="videoConfirmation = null; workbenchBatch = []; copiedConfirmationPrompt = false">取消</button>
-            <button class="cost-modal__confirm" type="button" :disabled="!videoConfirmation.estimate?.sufficient || optimizingConfirmationPrompt" @click="confirmVideoGeneration">确认并生成</button>
+            <button class="cost-modal__confirm" type="button" :disabled="!videoConfirmation.estimate?.sufficient || optimizingConfirmationPrompt" @click="requestConfirmVideoGeneration">{{ optimizingConfirmationPrompt ? '正在优化…' : '确认并生成' }}</button>
           </div>
         </footer>
       </section>
     </div>
+
+    <WorkbenchOverlay v-if="optimizeBeforeGeneratePrompt && videoConfirmation" title="是否先优化提示词？" width="460px" @close="optimizeBeforeGeneratePrompt = false">
+      <p>当前为本机 MiniMax H3 且提示词尚未优化，是否自动优化提示词后立即生成视频？</p>
+      <template #footer>
+        <button type="button" @click="skipOptimizeAndConfirmVideoGeneration">直接生成</button>
+        <button type="button" @click="optimizeBeforeGeneratePrompt = false">取消</button>
+        <button class="primary" type="button" @click="optimizeAndConfirmVideoGeneration">自动优化并生成</button>
+      </template>
+    </WorkbenchOverlay>
 
     <div v-if="customReferenceUploader" class="cost-modal custom-reference-modal">
       <div class="cost-modal__backdrop" aria-hidden="true"></div>

@@ -348,21 +348,19 @@ class Domain {
   saveSegment(id,body) {
     const current=this.require(id,'segment')
     const patch = snake(body)
-    if (typeof patch.video_prompt === 'string' && patch.video_prompt !== current.video_prompt) {
+    if (typeof patch.video_prompt === 'string') {
       const cast = this.store.list('cast',current.project_id)
-      const prevMentions = shotPromptMentionedCharacterIds(current.video_prompt || '', cast)
       const nextMentions = shotPromptMentionedCharacterIds(patch.video_prompt, cast)
-      const removed = new Set(prevMentions.filter(cid => !nextMentions.includes(cid)))
-      if (removed.size && patch.manual_character_ids === undefined) {
-        patch.manual_character_ids = (current.manual_character_ids || []).filter(cid => !removed.has(cid))
+      if (patch.manual_character_ids === undefined) {
+        patch.manual_character_ids = (current.manual_character_ids || []).filter(cid => nextMentions.includes(cid))
       }
       if (patch.character_ids === undefined) {
-        const cleanedCurrent = removed.size
-          ? { ...current, character_ids: (current.character_ids || []).filter(cid => !removed.has(cid)), manual_character_ids: patch.manual_character_ids ?? current.manual_character_ids }
-          : current
-        patch.character_ids = this.shotCharacterIds(cleanedCurrent, patch.video_prompt, cast)
+        const excluded = this.excludedShotCharacters(current)
+        patch.character_ids = nextMentions.filter(cid => !excluded.includes(cid))
       }
-      patch.dialogue ??= shotPromptDialogue(patch.video_prompt,cast).map(({speaker,line})=>`${speaker}：${line}`).join('\n')
+      if (patch.video_prompt !== current.video_prompt) {
+        patch.dialogue ??= shotPromptDialogue(patch.video_prompt,cast).map(({speaker,line})=>`${speaker}：${line}`).join('\n')
+      }
     }
     return this.segment(this.store.put('segment',{...current,...patch},current.episode_id))
   }
