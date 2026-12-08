@@ -24,16 +24,17 @@ async function providerRequest(url, key, options = {}, textReasoningEffort) {
       const details = await response.json().catch(() => null)
       if (details?.error?.param === 'reasoning_effort') throw new Error('当前文本接口不支持所选思考程度，可换一档或选择「模型默认」')
     }
-    throw new Error(`AI 服务返回 ${response.status}，请检查接口配置和服务额度`)
+    throw Object.assign(new Error(`AI 服务返回 ${response.status}，请检查接口配置和服务额度`), { status: response.status })
   }
   return response.json()
 }
 function aiClient(settings, credentials, saveMedia, localImage) {
-  async function chatCompletion(prompt, json, visual = false, draft) {
+  async function chatCompletion(prompt, json, visual = false, draft, options = {}) {
     const config = draft || settings()
     const model = visual ? config.comicVisionModel || config.textModel : config.textModel
     if (!config.baseUrl || !model) throw new Error(visual ? '请先在「AI 接口」配置支持图片输入的漫画解析模型' : '请先在「AI 接口」配置文本模型')
-    const reasoningEffort = model === config.textModel ? config.textReasoningEffort : ''
+    const defaultReasoning = model === config.textModel ? config.textReasoningEffort : ''
+    const reasoningEffort = options.reasoningEffort !== undefined ? options.reasoningEffort : defaultReasoning
     const secret = draft || await credentials()
     const body = { model, messages:[{role:'user',content:prompt}] }
     if (json) body.response_format = { type:'json_object' }
@@ -47,8 +48,8 @@ function aiClient(settings, credentials, saveMedia, localImage) {
     if (typeof content !== 'string' || !content.trim()) throw new Error('文本接口未返回可用内容')
     return { content, usage: result.usage || null, model }
   }
-  const chat = async (prompt, json, visual = false, draft) => (await chatCompletion(prompt, json, visual, draft)).content
-  const text = (prompt, json = false) => chat(prompt, json)
+  const chat = async (prompt, json, visual = false, draft, options = {}) => (await chatCompletion(prompt, json, visual, draft, options)).content
+  const text = (prompt, json = false, options = {}) => chat(prompt, json, false, undefined, options)
   const textWithUsage = (prompt, json = false) => chatCompletion(prompt, json)
   const vision = async (prompt, url, json = false) => chat([
     { type: 'text', text: prompt },
@@ -61,6 +62,36 @@ function aiClient(settings, credentials, saveMedia, localImage) {
       content.push({ type: 'text', text: `图片 ${id}（${label}）` }, { type: 'image_url', image_url: { url: urls[index] } })
     }
     return chatCompletion(content, json, true)
+  }
+  async function multimodalText(prompt, images = [], json = false, options = {}) {
+    const config = settings()
+    const reasoningEffort = options.reasoningEffort !== undefined
+      ? options.reasoningEffort
+      : (config.textReasoningEffort ? 'low' : '')
+    const detail = options.detail ?? 'low'
+    const imageOptions = options.maxDimension === 0 ? {} : { maxDimension: options.maxDimension || 768, jpegQuality: options.jpegQuality || 80 }
+    const callOptions = { reasoningEffort }
+    const resolved = []
+    for (const item of images) {
+      if (!item?.url) continue
+      try {
+        resolved.push({ label: item.label || 'Reference image', url: await localImage(item.url, imageOptions) })
+      } catch {}
+    }
+    if (!resolved.length) return text(prompt, json, callOptions)
+    const content = [{ type: 'text', text: prompt }]
+    for (const item of resolved) {
+      content.push(
+        { type: 'text', text: item.label },
+        { type: 'image_url', image_url: { url: item.url, ...(detail ? { detail } : {}) } },
+      )
+    }
+    try {
+      return await chat(content, json, true, undefined, callOptions)
+    } catch (error) {
+      if ([400, 422].includes(error?.status)) return text(prompt, json, callOptions)
+      throw error
+    }
   }
   const testText = draft => chat('只回复 OK', false, false, draft)
   async function models({baseUrl, apiKey}) {
@@ -156,6 +187,6 @@ function aiClient(settings, credentials, saveMedia, localImage) {
     }
     throw new Error('视频任务仍在服务商处理，请使用任务编号 '+task.id+' 查询；没有重复提交任务')
   }
-  return {text,textWithUsage,vision,visionWithUsage,testText,models,image,video,download,comicVision,comicEdit}
+  return {text,textWithUsage,vision,visionWithUsage,multimodalText,testText,models,image,video,download,comicVision,comicEdit}
 }
 module.exports = { aiClient, endpoint }

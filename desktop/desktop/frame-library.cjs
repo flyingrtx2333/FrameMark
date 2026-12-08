@@ -36,6 +36,12 @@ function createFrameLibrary(store) {
       }
     })
     for (const [url, shot] of shots) entries.push({ media: images.get(url), shot })
+    for (const shot of store.list('segment')) {
+      for (const image of shot.shot_images || []) {
+        const media = (image?.media_id && store.get(image.media_id)) || (image?.url && images.get(image.url))
+        if (media) entries.push({ media, shot })
+      }
+    }
     store.transaction(() => {
       for (const { media, ...origin } of entries) {
         if (media && !media.frame_library) add(media, origin)
@@ -46,11 +52,33 @@ function createFrameLibrary(store) {
   function list() {
     return store.list('media')
       .filter(item => item.frame_library && item.url && item.mime_type?.startsWith('image/'))
-      .map(({ id, url, created_at, frame_library }) => ({
-        id, url, created_at, title: frame_library.title, project_id: frame_library.project_id,
-        project_title: store.get(frame_library.project_id)?.title || frame_library.project_title,
-        episode_id: frame_library.episode_id, segment_id: frame_library.segment_id, source: frame_library.source,
-      }))
+      .map(({ id, url, created_at, frame_library }) => {
+        const shot = frame_library.segment_id ? store.get(frame_library.segment_id) : null
+        const episode = (frame_library.episode_id || shot?.episode_id)
+          ? store.get(frame_library.episode_id || shot?.episode_id)
+          : null
+        const isCurrent = Boolean(shot && (
+          shot.frame_url === url
+          || (shot.shot_images || []).some(img => img.url === url || img.media_id === id)
+        ))
+        return {
+          id,
+          media_id: id,
+          url,
+          created_at,
+          title: shot?.segment_index ? `镜头 ${shot.segment_index} · 分镜图` : frame_library.title,
+          project_id: frame_library.project_id || shot?.project_id || episode?.project_id || null,
+          project_title: store.get(frame_library.project_id || shot?.project_id)?.title || frame_library.project_title,
+          episode_id: frame_library.episode_id || shot?.episode_id || null,
+          episode_no: episode?.episode_no || null,
+          segment_id: frame_library.segment_id || null,
+          segment_index: shot?.segment_index || null,
+          scene_key: shot ? String(shot.scene_key || shot.location || '') : '',
+          location: shot?.location || '',
+          is_current: isCurrent,
+          source: frame_library.source,
+        }
+      })
       .sort((a, b) => String(b.created_at || '').localeCompare(String(a.created_at || '')))
   }
 

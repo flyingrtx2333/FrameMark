@@ -13,7 +13,7 @@ const router = useRouter()
 
 const tabs = [
   { key: 'script', label: '剧本', step: 'script' },
-  { key: 'assets', label: '设定', step: 'assets' },
+  { key: 'assets', label: '资料库', step: 'assets' },
   { key: 'shots', label: '分镜', step: 'shots' },
   { key: 'characters', label: '角色库', routeName: 'characters' },
   { key: 'scenes', label: '场景库', routeName: 'scenes' },

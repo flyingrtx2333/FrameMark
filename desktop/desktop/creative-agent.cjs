@@ -15,7 +15,7 @@ const tools = {
   cast: { label: '整理角色设定', fields: 'text=从剧本批量提取角色，或整理已有角色、别名和造型的要求', needs: 'episode' },
   create_character: { label: '新建角色', fields: 'name=新角色的档案名称，text=角色设定，generateSheet=是否同时生成三视图（布尔值）', needs: 'episode' },
   character: { label: '生成角色三视图', fields: 'name=项目角色的档案名称，look=已有造型名称（可空），text=本次出图要求（可空）', needs: 'episode' },
-  scene: { label: '生成场景图', fields: 'name=场景名，text=空间、光线和画面要求', needs: 'episode' },
+  scene: { label: '生成场景图', fields: 'name=场景名，text=空间、光线和画面要求，source=参考图来源（可空）；要把接受的结果追加到分镜图时填 shot=当前镜头号或 continueActionId=目标镜头的历史操作编号，二选一；单独出场景图可省略', needs: 'episode' },
   image: { label: '生成图片', fields: 'text=画面要求，ratio=16:9、9:16 或 1:1' },
   add_shot_image: { label: '添加原图', fields: 'shot=用户明确指定的镜头号，省略时用当前选中的镜头；source=要添加的已有图片来源（必填）', needs: 'shot' },
   shot_image: { label: '生成分镜图', fields: 'shot=当前镜头号，或 continueActionId=要续改的历史分镜操作编号，二选一；mode=generate 或 edit，save=append 或 replace，source=底图/参考图来源或 null，editReference=局部内容参考（可空），sceneReference=空间布局参考（可空），text=画面要求或要改的内容，characters=项目角色名数组', needs: 'shot' },
@@ -24,7 +24,7 @@ const tools = {
   edit_subtitles: { label: '编辑成片字幕', fields: 'edits=[{operation:add|update|delete,cue:原字幕编号,startSeconds:开始秒数,endSeconds:结束秒数,text:字幕}]；新增须给起止和文字，修改只填要改的字段，删除只填编号', needs: 'episode' },
 }
 const activeStates = new Set(['PENDING', 'QUEUED', 'RUNNING', 'SUBMITTED', 'SUBMITTING'])
-const shotTools = new Set(['apply_shot_prompt', 'shot_image', 'video'])
+const shotTools = new Set(['apply_shot_prompt', 'shot_image', 'video', 'scene'])
 const recentMessageCount = 10
 const summaryBatchSize = 24
 const maxSummaryLength = 3600
@@ -283,11 +283,15 @@ function creativeAgent({ store, domain, ai, invoke, job, failure, imageAsset, im
       }
     }
     const isShotImage = raw.tool === 'shot_image'
-    const target = isShotImage && raw.continueActionId
-      ? context.episode?.segments.find(item => item.id === context.continuations.get(raw.continueActionId))
-      : resolveShot(raw.shot, context)
+    const isScene = raw.tool === 'scene'
+    const continueActionId = (isShotImage || isScene) && raw.continueActionId
+    const hasShot = raw.shot != null && raw.shot !== ''
+    const target = continueActionId
+      ? context.episode?.segments.find(item => item.id === context.continuations.get(continueActionId))
+      : !isScene || hasShot ? resolveShot(raw.shot, context) : null
     if (isShotImage && !target) throw failure('请指定当前剧集里保存分镜图的镜头号', 422)
-    if ((tool.needs === 'episode' && !episode) || ((tool.needs === 'shot' || raw.shot != null && raw.shot !== '') && !target)) return null
+    if (isScene && (continueActionId || hasShot) && !target) throw failure('找不到场景图要添加到的镜头', 422)
+    if ((tool.needs === 'episode' && !episode) || ((tool.needs === 'shot' || hasShot) && !target)) return null
     if (isShotImage && (!['generate','edit'].includes(raw.mode) || raw.save != null && !['append','replace'].includes(raw.save))) {
       throw failure('请明确生成新图或微调底图，以及是否替换原图', 422)
     }
@@ -310,9 +314,10 @@ function creativeAgent({ store, domain, ai, invoke, job, failure, imageAsset, im
     if (['apply_script', 'apply_shot_prompt', 'scene', 'video', 'image'].includes(raw.tool) && !text) return null
     const ratio = ['16:9', '9:16', '1:1'].includes(raw.ratio) ? raw.ratio : episode?.project.aspect_ratio || '16:9'
     const referenceAssetId = isShotImage ? shotReference?.asset.id
+      : isScene && raw.source != null ? resolveShotImageSource(raw.source, 'generate', context, attachmentId, visualImages).asset.id
       : raw.reference === 'none' ? null : raw.reference === 'previous' ? previousImageId : attachmentId
     const shotNumber = target && shotTools.has(raw.tool) ? context.labels.get(target.id) : null
-    const scope = shotNumber ? [episode.project.title, `镜头 ${shotNumber}`, shotReference && shotReferenceLabel(shotReference.purpose, shotReference.number, shotReference.imageNumber, shotReference.kind)].filter(Boolean).join(' · ')
+    const scope = shotNumber ? [episode.project.title, `镜头 ${shotNumber}`, isScene ? name : shotReference && shotReferenceLabel(shotReference.purpose, shotReference.number, shotReference.imageNumber, shotReference.kind)].filter(Boolean).join(' · ')
       : raw.tool === 'create_project' ? name : [episode?.project.title, name].filter(Boolean).join(' · ')
     const characterIds = raw.tool === 'shot_image' && Array.isArray(raw.characters)
       ? raw.characters.map(name => context.castByName.get(limit(name, 100))?.id) : undefined
@@ -339,7 +344,7 @@ function creativeAgent({ store, domain, ai, invoke, job, failure, imageAsset, im
       useExistingReference: raw.tool === 'character' && raw.reference === 'none' ? false : undefined,
       duration: Number.isFinite(Number(raw.duration)) && Number(raw.duration) > 0 ? Number(raw.duration) : null,
       scriptBefore: ['apply_script', 'storyboard', 'cast'].includes(raw.tool) ? episode?.script || '' : undefined,
-      promptBefore: shotNumber ? target.video_prompt || '' : undefined,
+      promptBefore: shotNumber && !isScene ? target.video_prompt || '' : undefined,
       sourcePrompt: raw.tool === 'shot_image' && target?.id === shot?.id ? context.draft : undefined,
       append: append || undefined,
       frameBefore: isShotImage && !append ? target?.frame_url || '' : undefined,
@@ -377,6 +382,13 @@ function creativeAgent({ store, domain, ai, invoke, job, failure, imageAsset, im
     return autoConfirm ? reply : reply + '请确认生成。'
   }
 
+  function sceneImageReply(actions, autoConfirm) {
+    const [action] = actions
+    if (actions.length !== 1 || action.tool !== 'scene') return ''
+    const destination = action.shotNumber ? `接受后加入镜头 ${action.shotNumber} 的分镜图。` : ''
+    return `将生成「${action.name}」场景图。${destination}${autoConfirm ? '' : '请确认生成。'}`
+  }
+
   function shotScope(action, layout) {
     if (!action.segmentId || !layout) return action.scope
     const number = layout.labels.get(action.segmentId)
@@ -393,7 +405,7 @@ function creativeAgent({ store, domain, ai, invoke, job, failure, imageAsset, im
       const referenceNumber = layout.labels.get(referenceId)
       reference = shotReferenceLabel(action.referencePurpose, referenceNumber, action.referenceImageNumber, action.referenceKind)
     }
-    return [layout.title, `镜头 ${number}`, reference].filter(Boolean).join(' · ')
+    return [layout.title, `镜头 ${number}`, action.tool === 'scene' ? action.name : reference].filter(Boolean).join(' · ')
   }
 
   function visibleAction(action, layout) {
@@ -455,7 +467,9 @@ function creativeAgent({ store, domain, ai, invoke, job, failure, imageAsset, im
       if (!message.actions?.length) return message
       const actions = message.actions.map(action => visibleAction(action, layoutFor(action.episodeId)))
       const currentTargets = message.actions.map((action, index) => ({ ...action, shotNumber: actions[index].shotNumber }))
-      const reply = currentTargets.every(action => action.shotNumber) && shotImageReply(currentTargets, message.confirmationMode === 'all')
+      const autoConfirm = message.confirmationMode === 'all'
+      const reply = currentTargets.every(action => action.shotNumber)
+        && (sceneImageReply(currentTargets, autoConfirm) || shotImageReply(currentTargets, autoConfirm))
       return { ...message, actions, text: reply || message.text }
     })
     const storedUsage = chat.contextUsage
@@ -619,7 +633,7 @@ function creativeAgent({ store, domain, ai, invoke, job, failure, imageAsset, im
         cues: track.cues.slice(0, 160),
       }
     }
-    context.continuations = new Map(priorActions.filter(action => action.tool === 'shot_image'
+    context.continuations = new Map(priorActions.filter(action => ['shot_image', 'scene'].includes(action.tool)
       && action.episodeId === context.episode?.id && context.labels.has(action.segmentId)
       && action.status !== 'CANCELLED').map(action => [action.id, action.segmentId]))
     const attachment = imageAsset(data.attachmentId)
@@ -644,14 +658,15 @@ function creativeAgent({ store, domain, ai, invoke, job, failure, imageAsset, im
       '用户要求实际创建、修改或生成时，选择能完成目标的工具，参数用具体可执行的内容。只问问题、要建议或要文案时直接回答。不要声称已执行。修改类工具返回完整内容。',
       `create_project 的 name 使用以下命名要求。\n${projectTitleGuidance}`,
       autoConfirm ? '本轮已选择全部确认。回复简述即将提交的操作及目标，不要求用户再确认。' : '有工具操作时，回复提示用户预览并确认。',
-      'shot 填界面镜头号，格式为“场次-镜头”。“1-3”指第 1 场第 3 镜；范围用“到”“至”表示，比如“镜头 1-1 到 1-3”。省略目标时使用当前镜头。',
-      '续改对话中某次分镜图时，用该操作的 actionId 填 continueActionId，它会定位原来的镜头，即使镜头已重编号或工作区选中了别的镜头。历史里的 formerShot 是操作创建时的镜头号，shot 是它的当前编号。用户明确改了目标时填当前 shot。',
+      'shot 填界面镜头号，格式为“场次-镜头”。“1-3”指第 1 场第 3 镜；范围用“到”“至”表示，比如“镜头 1-1 到 1-3”。需要镜头且支持省略 shot 的工具默认使用当前镜头。',
+      '续改对话中某次场景图或分镜图时，用已绑定目标的历史操作 actionId 填 continueActionId，它会定位原来的镜头，即使镜头已重编号或工作区选中了别的镜头。历史里的 formerShot 是操作创建时的镜头号，shot 是它的当前编号。目标明确但旧操作没有绑定时直接填当前镜头号；用户改了目标也用 shot。',
       '将现成图片原样添加或保存到工作区的分镜图，用 add_shot_image。用户没指定镜头时，省略 shot，使用发送时选中的镜头；不要沿用历史镜头。只有用户明确要求生成或修改画面才用 shot_image。修改镜头提示词用 apply_shot_prompt。',
       'add_shot_image 必须用 source 明确选出要添加的原图。可用本轮附图 { "kind":"attachment" }，或按图片编号选择历史附图和助手结果 { "kind":"conversation","imageId":"实际编号" }。已有分镜图可用镜头号和分镜图编号选择。明确要求添加现成图时只提交添加操作。',
       `改写镜头时保留仍适用的素材引用标记。引用目标镜头的分镜图，使用 shotImages 中已有的名称，如 ${shotImageMention} 或 @分镜图2，直接写标记。`,
       context.episode && '角色有无参考图，以目标镜头的 hasReference 为准，新增角色查项目角色清单。中文镜头提示词用 @角色标准名称保留关联，写明本镜有剧情意义的造型变化。',
       context.episode && '用户要新建、单独建档或把别名和造型设为独立角色时，用 create_character，直接填写新的档案名称和具体设定。现有角色有同名别名或造型时仍然新建独立档案。生成新角色的三视图在同一个操作填写 generateSheet=true，执行时自动先保存角色，再为同一角色生成。用户只要建档时填 false。已明确要新建时无需先整理已有角色或要求用户手动建档。',
       context.episode && '从剧本批量提取角色、整理已有角色或为已有角色增加造型用 cast。为已有角色出三视图用 character，name 填角色档案名称；明确指定已有造型时通过 look 填造型名称。没有指明要沿用图片的独立角色用 reference=none。create_character 与 character 的 text 只写人物外貌、服装与体型特征，不写场景或暗处背景，三视图会自动在纯白背景上生成。只预览图片用 image。生成场景图用 scene。',
+      context.episode && '为具体镜头制作场景图时用 scene，并填 shot 或 continueActionId，接受后会把原图追加到该镜头的分镜图。继续调整画风、陈设或光线时保留对话已确定的目标镜头，即使用户切到设定页。单独制作场景图才省略目标。scene 的 source 与分镜图工具的来源格式相同，修改已有场景图时按图片编号选择实际要改的图。',
       context.episode && `apply_shot_prompt、insert_shots 和有目标镜头的 video 的写法。\n${conciseShotGuidance}`,
       context.episode?.segments.length && 'shot_image 的 text 会直接提交给图像模型。优先采用用户原话，只补足必要的画面信息。明确指定的机位、站位、人物、动作和素材用途按原意写。characters 填实际入画的角色，微调时只填新增角色。',
       context.episode?.segments.length && '已有分镜时，新增或插入镜头用 insert_shots，只提交新增条目。按用户给的位置填 afterShot，例如“在 1-2 与 1-3 之间”填 1-2。时长填 duration。编辑单个现有镜头用 apply_shot_prompt。',
@@ -704,7 +719,7 @@ function creativeAgent({ store, domain, ai, invoke, job, failure, imageAsset, im
     if (actions.length === 1 && actions[0].tool === 'add_shot_image') {
       reply = `将原图添加到镜头 ${actions[0].shotNumber}。${autoConfirm ? '' : '请确认添加。'}`
     }
-    reply = shotImageReply(actions, autoConfirm) || reply
+    reply = sceneImageReply(actions, autoConfirm) || shotImageReply(actions, autoConfirm) || reply
     if (!reply && actions.length) reply = autoConfirm ? '正在提交本轮操作。' : '请确认这次操作。'
     if (!reply) throw failure('AI 未返回可用的回复，请重试', 502)
     const latest = domain.require(chat.id, kind)
@@ -842,7 +857,7 @@ function creativeAgent({ store, domain, ai, invoke, job, failure, imageAsset, im
       }
       case 'scene':
         task = await invoke(episodePath + '/workbench/media', { operation: 'image', targetKind: 'scene', confirm: true,
-          name, prompt: text, aspectRatio: ratio, referenceMediaIds })
+          name, prompt: text, aspectRatio: ratio, referenceMediaIds, segmentId }, { deferFrameBinding: Boolean(segmentId) })
         break
       case 'add_shot_image': {
         const media = imageAsset(attachmentId)

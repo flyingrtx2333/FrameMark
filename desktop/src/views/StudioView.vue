@@ -13,6 +13,7 @@ import WorkbenchOverlay from '@/components/WorkbenchOverlay.vue'
 import WorkbenchIcon from '@/components/WorkbenchIcon.vue'
 import WorkbenchDialogs from '@/components/WorkbenchDialogs.vue'
 import WorkbenchAssetGrid from '@/components/WorkbenchAssetGrid.vue'
+import WorkbenchMediaLibraryGrid from '@/components/WorkbenchMediaLibraryGrid.vue'
 import WorkbenchImageEditor from '@/components/WorkbenchImageEditor.vue'
 import WorkbenchCanvas from '@/components/WorkbenchCanvas.vue'
 import WorkbenchVoice from '@/components/WorkbenchVoice.vue'
@@ -305,11 +306,11 @@ const filteredSceneGroups = computed(() => sceneFilter.value ? sceneGroups.value
 const showPlan = ref(false)
 const filteredSegments = computed(() => sceneFilter.value ? segments.value.filter(item => String(item.scene_key || item.location) === sceneFilter.value) : segments.value)
 const currentShot = computed(() => {
-  const items = filteredSegments.value
+  const items = segments.value
   return items.find(item => item.id === selectedShotId.value) || items[0] || null
 })
 const shotStrip = ref(null)
-const canSortFilmstrip = computed(() => filteredSegments.value.length > 1 && !savingFilmstripOrder.value && !jobRunning.value)
+const canSortFilmstrip = computed(() => segments.value.length > 1 && !savingFilmstripOrder.value && !jobRunning.value)
 watch([shotStrip, () => currentShot.value?.id], ([track]) => {
   track?.querySelector('[aria-pressed="true"]')?.scrollIntoView({ block: 'nearest', inline: 'nearest', container: 'nearest' })
 }, { flush: 'post' })
@@ -386,7 +387,7 @@ const shotSettingsOpen = ref(false)
 watch(() => currentShot.value?.id, () => { shotSettingsOpen.value = false })
 const visibleShots = computed(() => currentShot.value ? [currentShot.value] : [])
 const sceneFilterOptions = computed(() => [{ value: '', label: '全部场次' }, ...sceneGroups.value.map(group => ({ value: String(group.segments[0]?.scene_key || group.location), label: group.location }))])
-const workbenchSteps = [{ key: 'script', label: '剧本', icon: 'M6 3h8l4 4v14H6zM14 3v5h4M9 12h6M9 16h6' }, { key: 'assets', label: '设定', icon: 'M4 21v-3a5 5 0 0 1 10 0v3M9 11a4 4 0 1 0 0-8 4 4 0 0 0 0 8M19 8v6M16 11h6' }, { key: 'shots', label: '分镜', icon: 'M3 3h7v7H3zM14 3h7v7h-7zM3 14h7v7H3zM14 14h7v7h-7z' }, { key: 'film', label: '短片', icon: 'M4 8h16v13H4zM4 3h16v5H4zM8 3l3 5M15 3l3 5M10 12l5 3-5 3z' }]
+const workbenchSteps = [{ key: 'script', label: '剧本', icon: 'M6 3h8l4 4v14H6zM14 3v5h4M9 12h6M9 16h6' }, { key: 'assets', label: '资料库', icon: 'M4 6a2 2 0 0 1 2-2h4l2 2h6a2 2 0 0 1 2 2v10a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2Z' }, { key: 'shots', label: '分镜', icon: 'M3 3h7v7H3zM14 3h7v7h-7zM3 14h7v7H3zM14 14h7v7h-7z' }, { key: 'film', label: '短片', icon: 'M4 8h16v13H4zM4 3h16v5H4zM8 3l3 5M15 3l3 5M10 12l5 3-5 3z' }]
 function openWorkbenchStep(step) {
   activeStep.value = step
   router.replace({ query: { ...route.query, step, segment: undefined, view: step === 'script' ? route.query.view : undefined } })
@@ -3052,6 +3053,54 @@ async function openVideoConfirmation(segment) {
   }
 }
 
+const optimizingConfirmationPrompt = ref(false)
+const copiedConfirmationPrompt = ref(false)
+let copiedConfirmationPromptTimer = 0
+
+async function copyConfirmationPrompt() {
+  const text = videoConfirmation.value?.finalPrompt?.prompt?.trim()
+  if (!text) return
+  try {
+    await copyPlainText(text)
+    copiedConfirmationPrompt.value = true
+    clearTimeout(copiedConfirmationPromptTimer)
+    copiedConfirmationPromptTimer = window.setTimeout(() => { copiedConfirmationPrompt.value = false }, 1800)
+  } catch (copyError) {
+    if (videoConfirmation.value?.finalPrompt) {
+      videoConfirmation.value.finalPrompt.error = copyError.message || '复制失败'
+    }
+  }
+}
+
+async function optimizeConfirmationPrompt() {
+  const confirmation = videoConfirmation.value
+  if (!confirmation?.finalPrompt || !confirmation.promptRequest || optimizingConfirmationPrompt.value) return
+  const episodeId = episode.value?.id
+  optimizingConfirmationPrompt.value = true
+  confirmation.finalPrompt.error = ''
+  try {
+    const result = await storyApi.optimizeVideoPrompt(confirmation.segment.id, {
+      ...confirmation.promptRequest,
+      persistDraft: true,
+    })
+    if (episode.value?.id === episodeId && result.segment) {
+      const current = segments.value.find(item => item.id === confirmation.segment.id)
+      if (current) Object.assign(current, result.segment)
+    }
+    if (videoConfirmation.value === confirmation) {
+      confirmation.finalPrompt = { ...confirmation.finalPrompt, ...result, error: '' }
+      copiedConfirmationPrompt.value = false
+    }
+    notice.value = '提示词已优化并保存'
+  } catch (requestError) {
+    if (videoConfirmation.value === confirmation && confirmation.finalPrompt) {
+      confirmation.finalPrompt.error = requestError.message || '提示词优化失败'
+    }
+  } finally {
+    optimizingConfirmationPrompt.value = false
+  }
+}
+
 function previousSegment(segment) {
   const index = segments.value.findIndex((item) => item.id === segment.id)
   return index > 0 ? segments.value[index - 1] : null
@@ -3241,7 +3290,7 @@ function filmstripInsertionIndex(track, x) {
     return x < rect.left + rect.width / 2
   })
   const index = firstAfter < 0 ? cards.length : firstAfter
-  const source = filteredSegments.value.findIndex(shot => shot.id === filmstripDrag.value?.id)
+  const source = segments.value.findIndex(shot => shot.id === filmstripDrag.value?.id)
   return source < 0 || index === source || index === source + 1 ? -1 : index
 }
 
@@ -3285,8 +3334,8 @@ async function dropFilmstripShot(event) {
   const index = filmstripInsertionIndex(event.currentTarget, event.clientX)
   finishFilmstripDrag()
   if (index < 0 || !canSortFilmstrip.value) return
-  const before = filteredSegments.value[index]
-  const anchorId = (before || filteredSegments.value.at(-1))?.id
+  const before = segments.value[index]
+  const anchorId = (before || segments.value.at(-1))?.id
   const reordered = drag.order.filter(id => id !== drag.id)
   const anchorIndex = reordered.indexOf(anchorId)
   if (anchorIndex < 0) return
@@ -5119,8 +5168,90 @@ function logout() {
 }
 
 const workbenchAssetKind = computed(() => ({ characters: 'character', scenes: 'scene', props: 'prop' })[assetTab.value])
+const isMediaLibraryTab = computed(() => assetTab.value === 'frames' || assetTab.value === 'videos')
 const workbenchScenes = computed(() => [...filteredSceneGroups.value.map(item => ({ ...item, ...wb.data.scenes?.[item.sceneKey] })), ...Object.values(wb.data.scenes || {}).filter(item => item.custom)].filter(item => !item.hidden))
 const workbenchAssets = computed(() => assetTab.value === 'characters' ? filteredCast.value : assetTab.value === 'scenes' ? workbenchScenes.value : wb.props)
+const libraryFrames = ref([])
+const libraryVideos = ref([])
+const libraryMediaLoading = ref(false)
+const libraryProjectOnly = ref(true)
+const librarySearch = ref('')
+const libraryVideoPreview = ref(null)
+const referencingLibraryItem = ref(false)
+async function loadMediaLibrary() {
+  libraryMediaLoading.value = true
+  try {
+    const [framesRes, videosRes] = await Promise.all([
+      storyApi.assets({ category: 'frame' }),
+      storyApi.assets({ category: 'shot-video' }),
+    ])
+    libraryFrames.value = framesRes?.items || []
+    libraryVideos.value = videosRes?.items || []
+  } catch {
+    // Keep existing items if background refresh fails
+  } finally {
+    libraryMediaLoading.value = false
+  }
+}
+watch([activeStep, () => episode.value?.id], ([step, episodeId]) => {
+  if (step === 'assets' && episodeId) void loadMediaLibrary()
+}, { immediate: true })
+watch(assetTab, (tab) => {
+  if ((tab === 'frames' || tab === 'videos') && episode.value?.id) void loadMediaLibrary()
+})
+function matchesLibraryFilters(item) {
+  if (libraryProjectOnly.value && project.value?.id && item.project_id !== project.value.id) return false
+  if (sceneFilter.value && item.scene_key !== sceneFilter.value) return false
+  const query = librarySearch.value.trim().toLocaleLowerCase('zh-CN')
+  if (!query) return true
+  return [item.title, item.label, item.location, item.prompt, item.project_title, item.model_name, item.segment_index ? `镜头 ${item.segment_index}` : '']
+    .some(value => String(value || '').toLocaleLowerCase('zh-CN').includes(query))
+}
+const filteredLibraryFrames = computed(() => libraryFrames.value.filter(matchesLibraryFilters))
+const filteredLibraryVideos = computed(() => libraryVideos.value.filter(matchesLibraryFilters))
+async function referenceLibraryFrameToShot({ item, shot }) {
+  if (!item?.media_id || !shot || referencingLibraryItem.value) return
+  referencingLibraryItem.value = true
+  try {
+    const existing = shotImages(shot).find(image => image.media_id === item.media_id || image.url === item.url)
+    if (!existing) {
+      await saveWorkbenchShotFrame(shotImageTarget(shot, 'frame'), item.media_id)
+    }
+    const updatedShot = segments.value.find(s => s.id === shot.id) || shot
+    const number = shotImages(updatedShot).find(image => image.media_id === item.media_id || image.url === item.url)?.number ?? 1
+    const settings = segmentSettings.value[updatedShot.id]
+    if (settings && settings.continuityMode !== 'STRICT_FIRST_FRAME') {
+      await setShotImageReference(updatedShot, true, number)
+    }
+    notice.value = `已将「${item.title || '分镜图'}」引用到镜头 ${wb.shotLabel(updatedShot)}`
+  } catch (requestError) {
+    error.value = requestError.message || '引用分镜图失败'
+  } finally {
+    referencingLibraryItem.value = false
+  }
+}
+async function referenceLibraryVideoToShot({ item, shot }) {
+  if (!item?.url || !shot) return
+  libraryVideoPreview.value = null
+  const label = item.segment_index ? `镜头 ${item.segment_index} · V${item.version_no || 1}` : (item.label || '历史视频')
+  await openVideoReferencePicker(shot, {
+    source: {
+      id: item.id,
+      source_type: 'VIDEO',
+      url: item.url,
+      duration_seconds: item.duration_seconds,
+      label,
+    },
+    time: 0,
+  })
+}
+function locateLibraryShot(item) {
+  const target = segments.value.find(shot => shot.id === item?.segment_id)
+  if (!target) return
+  libraryVideoPreview.value = null
+  selectedShotId.value = target.id
+  openWorkbenchStep('shots')
+}
 function confirmScriptAnalysis() {
   if (!segments.value.length) return analyzeScript()
   wb.ask('重新确认剧本', '将重新拆分本集剧本。当前分镜会先保存到历史版本。', analyzeScript)
@@ -5476,7 +5607,8 @@ async function syncAgentWorkspace(event) {
     if (action.tool === 'apply_shot_prompt' && segment && segmentDrafts.value[segment.id]?.videoPrompt === promptBefore) {
       segmentDrafts.value[segment.id].videoPrompt = segment.video_prompt
     }
-    if (['apply_shot_prompt', 'shot_image', 'add_shot_image'].includes(action.tool) && segment) {
+    const addedFrame = ['shot_image', 'add_shot_image'].includes(action.tool) || action.tool === 'scene' && action.segmentId
+    if ((action.tool === 'apply_shot_prompt' || addedFrame) && segment) {
       const settings = segmentSettings.value[segment.id]
       const saved = segment.video_settings_json || {}
       if (settings) {
@@ -5484,7 +5616,7 @@ async function syncAgentWorkspace(event) {
         settings.shotImageReferenceIds = saved.shot_image_reference_ids ?? saved.shotImageReferenceIds ?? []
       }
     }
-    if (['shot_image', 'add_shot_image'].includes(action.tool) && currentShot.value?.id === action.segmentId) {
+    if (addedFrame && currentShot.value?.id === action.segmentId) {
       shotImageTab.value = 'frame'
       selectedShotImageNumber.value = segment?.shot_images?.find(image => image.url === action.asset?.url)?.number ?? 1
     }
@@ -5545,9 +5677,18 @@ onBeforeUnmount(() => {
         </template>
 
         <template v-else-if="activeStep === 'assets'">
-          <header class="workbench-toolbar"><div class="workbench-toolbar-start"><StorySelect v-model="sceneFilter" :options="sceneFilterOptions" aria-label="筛选场次" /><nav class="workbench-asset-tabs" aria-label="设定类型"><button v-for="tab in [{key:'characters',label:'角色',count:projectCast.length},{key:'scenes',label:'场景',count:workbenchScenes.length},{key:'props',label:'道具',count:wb.props.length}]" :key="tab.key" :class="{ active: assetTab === tab.key }" type="button" @click="assetTab = tab.key">{{ tab.label }} | {{ tab.count }}</button></nav></div><div class="workspace-header-actions"><nav class="wb-tabs"><button :class="{ active: wb.artMode === 'standard' }" type="button" @click="wb.artMode = 'standard'">标准模式</button><button :class="{ active: wb.artMode === 'story' }" type="button" @click="wb.artMode = 'story'">Story画布</button></nav><button type="button" @click="wb.modal = 'reextract'" aria-label="↶ 重新提取"><WorkbenchIcon name="reset" /><span>重新提取</span></button><button type="button" @click="openWorkbenchAssetBatch" aria-label="☷ 批量生成"><WorkbenchIcon name="batch" /><span>批量生成</span></button><button type="button" @click="openStylePicker">全局画风</button><button type="button" @click="openWorkbenchImageEditor">画布编辑</button></div></header>
-          <button class="workbench-style-label" type="button" @click="openStylePicker">● 风格：{{ currentStyle?.style_name || '未指定风格' }}</button>
-          <WorkbenchCanvas v-if="wb.artMode === 'story'" :wb="wb" :items="workbenchAssets" :kind="workbenchAssetKind" />
+          <header class="workbench-toolbar"><div class="workbench-toolbar-start"><StorySelect v-model="sceneFilter" :options="sceneFilterOptions" aria-label="筛选场次" /><nav class="workbench-asset-tabs" aria-label="资料库类型"><button v-for="tab in [{key:'characters',label:'角色',count:projectCast.length},{key:'scenes',label:'场景',count:workbenchScenes.length},{key:'props',label:'道具',count:wb.props.length},{key:'frames',label:'分镜图',count:filteredLibraryFrames.length},{key:'videos',label:'分镜视频',count:filteredLibraryVideos.length}]" :key="tab.key" :class="{ active: assetTab === tab.key }" type="button" @click="assetTab = tab.key">{{ tab.label }} | {{ tab.count }}</button></nav></div><div class="workspace-header-actions"><template v-if="!isMediaLibraryTab"><nav class="wb-tabs"><button :class="{ active: wb.artMode === 'standard' }" type="button" @click="wb.artMode = 'standard'">标准模式</button><button :class="{ active: wb.artMode === 'story' }" type="button" @click="wb.artMode = 'story'">Story画布</button></nav><button type="button" @click="wb.modal = 'reextract'" aria-label="↶ 重新提取"><WorkbenchIcon name="reset" /><span>重新提取</span></button><button type="button" @click="openWorkbenchAssetBatch" aria-label="☷ 批量生成"><WorkbenchIcon name="batch" /><span>批量生成</span></button><button type="button" @click="openStylePicker">全局画风</button><button type="button" @click="openWorkbenchImageEditor">画布编辑</button></template><template v-else><nav class="wb-tabs" aria-label="资料范围"><button :class="{ active: libraryProjectOnly }" type="button" @click="libraryProjectOnly = true">本项目</button><button :class="{ active: !libraryProjectOnly }" type="button" @click="libraryProjectOnly = false">全部项目</button></nav><input v-model="librarySearch" class="wb-library-search" type="search" :placeholder="assetTab === 'videos' ? '搜索镜头、模型或提示词' : '搜索镜头或场景'" aria-label="搜索资料库" /></template></div></header>
+          <button v-if="!isMediaLibraryTab" class="workbench-style-label" type="button" @click="openStylePicker">● 风格：{{ currentStyle?.style_name || '未指定风格' }}</button>
+          <WorkbenchMediaLibraryGrid v-if="assetTab === 'frames'" :wb="wb" kind="frame" :items="filteredLibraryFrames"
+            :shots="segments" :current-shot="currentShot" :episode-id="episode?.id || ''" :loading="libraryMediaLoading" :busy="referencingLibraryItem"
+            @preview="item => imagePreview = { src: item.url, title: item.title || '分镜图', meta: item.location || item.project_title || '' }"
+            @edit="item => wb.imageEditor = { asset: null, kind: 'scene', url: item.url, name: item.title || '分镜图' }"
+            @reference="referenceLibraryFrameToShot" @locate="locateLibraryShot" />
+          <WorkbenchMediaLibraryGrid v-else-if="assetTab === 'videos'" :wb="wb" kind="video" :items="filteredLibraryVideos"
+            :shots="segments" :current-shot="currentShot" :episode-id="episode?.id || ''" :loading="libraryMediaLoading" :busy="referencingLibraryItem"
+            @preview="item => libraryVideoPreview = item"
+            @reference="referenceLibraryVideoToShot" @locate="locateLibraryShot" />
+          <WorkbenchCanvas v-else-if="wb.artMode === 'story'" :wb="wb" :items="workbenchAssets" :kind="workbenchAssetKind" />
           <WorkbenchAssetGrid v-else :wb="wb" :items="workbenchAssets" :kind="workbenchAssetKind"
             @generate-character="confirmCharacterImages([$event])" @preview-look="look => imagePreview={src:look.face_url,title:look.name,meta:'角色三视图'}" />
           <div class="step-next"><button type="button" @click="openWorkbenchStep('shots')">进入下一步</button></div>
@@ -5556,7 +5697,6 @@ onBeforeUnmount(() => {
         <template v-else-if="activeStep === 'shots'">
           <div v-if="wb.importUndoId" class="wb-undo-import" role="status">分镜已导入<button type="button" :disabled="wb.busy" @click="wb.undoImport">撤销导入</button></div><header class="workspace-header shot-workspace-header">
             <div class="workbench-toolbar-start">
-              <StorySelect v-if="sceneGroups.length > 1" v-model="sceneFilter" :options="sceneFilterOptions" aria-label="筛选场次" />
               <span>共 {{ sceneGroups.length }} 个场次 · {{ segments.length }} 个镜头</span>
             </div>
             <div class="workspace-header-actions">
@@ -5893,8 +6033,6 @@ onBeforeUnmount(() => {
                       <div class="wb-generation-spec"><div class="wb-menu-wrap" data-wb-menu @keydown.esc.stop="wb.menu = ''; $event.currentTarget.querySelector('button')?.focus()"><button class="wb-model-trigger" type="button" :disabled="Boolean(savingVideoModelId)" aria-haspopup="menu" :aria-expanded="wb.menu === 'model'" :title="modelLabel(segmentSettings[segment.id].modelName)" @click="toggleWorkbenchModelMenu"><span>{{ modelLabel(segmentSettings[segment.id].modelName) }}</span><WorkbenchIcon name="chevron" /></button><div v-if="wb.menu === 'model'" class="wb-model-menu" role="menu" aria-label="视频模型" @keydown="onWorkbenchModelKeydown"><button v-for="model in videoOptions.models" :key="model.model_name" type="button" role="menuitemradio" :aria-checked="segmentSettings[segment.id].modelName === model.model_name" @click="selectWorkbenchModel(model); wb.menu = ''"><span>{{ model.display_name || model.label || model.model_name }}</span><span v-if="segmentSettings[segment.id].modelName === model.model_name" aria-hidden="true">✓</span></button></div></div><div class="wb-menu-wrap" data-wb-menu><button type="button" aria-label="视频规格" :aria-expanded="wb.menu === 'spec'" :title="`${project.aspect_ratio} / ${segmentSettings[segment.id].resolution.toUpperCase()} · ${segmentSettings[segment.id].durationSeconds} 秒`" @click="wb.toggleMenu('spec')"><span>{{ project.aspect_ratio }} / {{ segmentSettings[segment.id].resolution.toUpperCase() }} · {{ segmentSettings[segment.id].durationSeconds }}s</span><WorkbenchIcon name="chevron" /></button><div v-if="wb.menu === 'spec'" class="wb-spec-popover"><strong>视频规格</strong><label class="wb-field">画面比例<span>{{ project.aspect_ratio }}</span></label><label class="wb-field">分辨率<StorySelect v-model="segmentSettings[segment.id].resolution" aria-label="选择视频分辨率" :options="(modelForSegment(segment.id)?.resolutions || []).map(value => ({value,label:value.toUpperCase()}))" /></label><label class="wb-field">视频时长<StorySelect :model-value="segmentSettings[segment.id].durationSeconds" aria-label="视频生成时长" :disabled="Boolean(savingSegmentDurationId)" :options="shotDurationOptions(segment)" @update:model-value="updateSegmentDuration(segment, $event)" /></label><label><input v-model="segmentSettings[segment.id].generateAudio" type="checkbox" />生成声音</label><label><input v-model="segmentSettings[segment.id].usePreviousTail" type="checkbox" @change="onVideoReferenceChange(segment.id)" />衔接上一镜头尾帧</label></div></div></div>
                   <div class="wb-generation-tools">
                     <button type="button" aria-label="镜头预设" @click="wb.modal = 'presets'"><WorkbenchIcon name="settings" /></button>
-                    <button class="wb-optimize-prompt" type="button" :disabled="jobRunning || Boolean(aiWritingScope)"
-                      @click="aiWriteSegments(segment)"><WorkbenchIcon name="sparkles" />{{ aiWritingScope === segment.id ? '正在优化…' : '优化提示词' }}</button>
                   </div>
                   <div class="video-action-row"><button class="video-generate" :aria-label="videoHasPlayableOutput(segment.video) ? '重新生成视频' : '生成视频'" :disabled="Boolean(videoGenerationBlockReason(segment))" :title="videoGenerationBlockReason(segment) || videoQuoteLabel" type="button" @click="openVideoConfirmation(segment)"><span>{{ videoQuoteLabel }}</span><i aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M12 19V5m-6 6 6-6 6 6" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" /></svg></i></button></div></div>
                     <p v-if="promptOptimizationErrors[segment.id]" class="wb-error wb-prompt-optimization-error" role="alert">
@@ -5931,41 +6069,40 @@ onBeforeUnmount(() => {
               </div>
             </article>
           </div>
-          <section v-if="currentShot" class="workbench-filmstrip" aria-label="分镜列表" @wheel="scrollFilmstrip">
-            <div ref="shotStrip" class="workbench-filmstrip-track" :class="{ 'is-sorting': filmstripDrag?.order }"
-              @dragover="allowFilmstripDrop" @dragleave="leaveFilmstrip" @drop="dropFilmstripShot">
-              <div v-for="(segment, index) in filteredSegments" :key="segment.id" class="wb-filmstrip-cell"
-                :class="{ 'is-drop-slot': filmstripDropIndex === index, 'is-dragged': filmstripDrag?.id === segment.id }">
-                <button v-if="index > 0" class="wb-filmstrip-insert" type="button" :aria-label="`在分镜 ${wb.shotLabel(filteredSegments[index - 1])} 后新增`" title="新增分镜" :disabled="jobRunning || Boolean(addingSegmentAfterId)" @click="addSegment(filteredSegments[index - 1])"><WorkbenchIcon name="plus" /></button>
-                <div class="wb-filmstrip-card">
-                  <button class="wb-filmstrip-select" :aria-pressed="currentShot.id === segment.id" :aria-label="`镜头 ${wb.shotLabel(segment)} · ${shotDurationLabel(segment)}`"
-                    :aria-description="shotVideoProcessing(segment) ? statusLabel(shotVideoTask(segment).status) : undefined"
-                    :draggable="canSortFilmstrip || Boolean(filmstripVideo(segment) || filmstripImageUrl(segment))"
-                    :title="(filmstripVideo(segment) || filmstripImageUrl(segment)) ? (canSortFilmstrip ? '拖动排序 · 拖到提示词或创作助手添加参考' : '拖到提示词或创作助手添加参考') : (canSortFilmstrip ? '拖动排序' : undefined)"
-                    @dragstart="startFilmstripDrag(segment, $event)" @dragend="finishFilmstripDrag"
-                    type="button" @click="selectWorkbenchShot(segment)">
-                    <span class="wb-filmstrip-thumbnail">
-                      <span v-if="shotVideoProcessing(segment)" class="wb-filmstrip-processing">
-                        <i aria-hidden="true"></i>{{ statusLabel(shotVideoTask(segment).status) }}
-                      </span>
-                      <template v-else>
-                        <img v-if="timelinePreview(segment)" :src="timelinePreview(segment)" draggable="false" alt="" loading="lazy" @error="onShotPosterError" />
-                        <WorkbenchIcon v-else name="image" />
-                        <canvas v-if="videoHasPlayableOutput(segment.video)" :key="segment.video.id"
-                          :ref="canvas => setFilmstripCanvas(segment.id, canvas)" hidden aria-hidden="true"></canvas>
-                      </template>
+          <section v-if="currentShot" ref="shotStrip" class="workbench-filmstrip" aria-label="分镜列表"
+            :class="{ 'is-sorting': filmstripDrag?.order }" @wheel="scrollFilmstrip"
+            @dragover="allowFilmstripDrop" @dragleave="leaveFilmstrip" @drop="dropFilmstripShot">
+            <div v-for="(segment, index) in segments" :key="segment.id" class="wb-filmstrip-cell"
+              :class="{ 'is-drop-slot': filmstripDropIndex === index, 'is-dragged': filmstripDrag?.id === segment.id }">
+              <button v-if="index > 0" class="wb-filmstrip-insert" type="button" :aria-label="`在分镜 ${wb.shotLabel(segments[index - 1])} 后新增`" title="新增分镜" :disabled="jobRunning || Boolean(addingSegmentAfterId)" @click="addSegment(segments[index - 1])"><WorkbenchIcon name="plus" /></button>
+              <div class="wb-filmstrip-card">
+                <button class="wb-filmstrip-select" :aria-pressed="currentShot.id === segment.id" :aria-label="`镜头 ${wb.shotLabel(segment)} · ${shotDurationLabel(segment)}`"
+                  :aria-description="shotVideoProcessing(segment) ? statusLabel(shotVideoTask(segment).status) : undefined"
+                  :draggable="canSortFilmstrip || Boolean(filmstripVideo(segment) || filmstripImageUrl(segment))"
+                  :title="(filmstripVideo(segment) || filmstripImageUrl(segment)) ? (canSortFilmstrip ? '拖动排序 · 拖到提示词或创作助手添加参考' : '拖到提示词或创作助手添加参考') : (canSortFilmstrip ? '拖动排序' : undefined)"
+                  @dragstart="startFilmstripDrag(segment, $event)" @dragend="finishFilmstripDrag"
+                  type="button" @click="selectWorkbenchShot(segment)">
+                  <span class="wb-filmstrip-thumbnail">
+                    <span v-if="shotVideoProcessing(segment)" class="wb-filmstrip-processing">
+                      <i aria-hidden="true"></i>{{ statusLabel(shotVideoTask(segment).status) }}
                     </span>
-                    <span class="wb-filmstrip-caption"><strong>{{ wb.shotLabel(segment) }}</strong><small>{{ shotDurationLabel(segment) }}</small></span>
-                  </button>
-                  <div class="wb-filmstrip-card-actions">
-                    <button type="button" :aria-label="`复制分镜 ${wb.shotLabel(segment)}`" title="复制分镜" :disabled="jobRunning || wb.busy" @click="wb.copyShot(segment)"><WorkbenchIcon name="copy" /></button>
-                    <button type="button" :aria-label="`删除分镜 ${wb.shotLabel(segment)}`" title="删除分镜" :disabled="jobRunning || segments.length <= 1" @click="openSegmentRemoval(segment)"><WorkbenchIcon name="trash" /></button>
-                  </div>
+                    <template v-else>
+                      <img v-if="timelinePreview(segment)" :src="timelinePreview(segment)" draggable="false" alt="" loading="lazy" @error="onShotPosterError" />
+                      <WorkbenchIcon v-else name="image" />
+                      <canvas v-if="videoHasPlayableOutput(segment.video)" :key="segment.video.id"
+                        :ref="canvas => setFilmstripCanvas(segment.id, canvas)" hidden aria-hidden="true"></canvas>
+                    </template>
+                  </span>
+                  <span class="wb-filmstrip-caption"><strong>{{ wb.shotLabel(segment) }}</strong><small>{{ shotDurationLabel(segment) }}</small></span>
+                </button>
+                <div class="wb-filmstrip-card-actions">
+                  <button type="button" :aria-label="`复制分镜 ${wb.shotLabel(segment)}`" title="复制分镜" :disabled="jobRunning || wb.busy" @click="wb.copyShot(segment)"><WorkbenchIcon name="copy" /></button>
+                  <button type="button" :aria-label="`删除分镜 ${wb.shotLabel(segment)}`" title="删除分镜" :disabled="jobRunning || segments.length <= 1" @click="openSegmentRemoval(segment)"><WorkbenchIcon name="trash" /></button>
                 </div>
               </div>
-              <div class="wb-filmstrip-cell wb-filmstrip-tail" :class="{ 'is-drop-slot': filmstripDropIndex === filteredSegments.length }">
-                <button class="wb-filmstrip-insert" type="button" aria-label="在末尾新增分镜" title="新增分镜" :disabled="jobRunning || Boolean(addingSegmentAfterId)" @click="addSegment(filteredSegments.at(-1))"><WorkbenchIcon name="plus" /></button>
-              </div>
+            </div>
+            <div class="wb-filmstrip-cell wb-filmstrip-tail" :class="{ 'is-drop-slot': filmstripDropIndex === segments.length }">
+              <button class="wb-filmstrip-insert" type="button" aria-label="在末尾新增分镜" title="新增分镜" :disabled="jobRunning || Boolean(addingSegmentAfterId)" @click="addSegment(segments.at(-1))"><WorkbenchIcon name="plus" /></button>
             </div>
           </section>
           </section>
@@ -6032,6 +6169,23 @@ onBeforeUnmount(() => {
     <WorkbenchImageEditor v-if="wb.imageEditor" :source="wb.imageEditor" :busy="wb.busy" :fetch-image="url => storyApi.workbenchImageSource(episode.id,url)" :remove-background="file => storyApi.workbenchRemoveBackground(episode.id,file)" @close="wb.imageEditor = null" @save="saveWorkbenchImage" @ai="workbenchImageAi" />
     <WorkbenchFilmEditor v-if="episode && wb.filmEditor" :wb="wb" :episode="episode" @close="wb.filmEditor = false" @export="exportWorkbenchFilm" @edit="openVideoHistory" />
     <WorkbenchOverlay v-if="wb.fullPrompt && currentShot" title="分镜脚本" kind="fullscreen" @close="wb.fullPrompt = false"><StoryPromptEditor v-model="segmentDrafts[currentShot.id].videoPrompt" class="wb-full-prompt" label="全屏分镜脚本" :references="promptMentionReferences(currentShot)" @reference="bindPromptMention(currentShot, $event)" /><template #footer><button type="button" @click="wb.fullPrompt = false">完成</button><button class="primary" type="button" @click="saveSegment(currentShot)">保存修改</button></template></WorkbenchOverlay>
+    <WorkbenchOverlay v-if="libraryVideoPreview" :title="libraryVideoPreview.segment_index ? `镜头 ${libraryVideoPreview.segment_index} · V${libraryVideoPreview.version_no || 1}` : (libraryVideoPreview.label || '历史分镜视频')" width="780px" @close="libraryVideoPreview = null">
+      <div class="wb-library-video-preview">
+        <StoryVideoPlayer :key="libraryVideoPreview.id" :src="libraryVideoPreview.url" :poster="libraryVideoPreview.thumbnail_url || undefined" film />
+        <div v-if="libraryVideoPreview.model_name || libraryVideoPreview.duration_seconds || libraryVideoPreview.location" class="wb-library-video-meta">
+          <span v-if="libraryVideoPreview.model_name">{{ libraryVideoPreview.model_name }}</span>
+          <span v-if="libraryVideoPreview.duration_seconds">{{ Math.round(libraryVideoPreview.duration_seconds * 10) / 10 }}s</span>
+          <span v-if="libraryVideoPreview.location">{{ libraryVideoPreview.location }}</span>
+          <span v-if="libraryVideoPreview.is_current" class="is-current">当前采用版本</span>
+        </div>
+        <p v-if="libraryVideoPreview.prompt" class="wb-library-video-prompt">{{ libraryVideoPreview.prompt }}</p>
+      </div>
+      <template #footer>
+        <button v-if="libraryVideoPreview.segment_id && segments.some(shot => shot.id === libraryVideoPreview.segment_id)" type="button" @click="locateLibraryShot(libraryVideoPreview)">前往该分镜</button>
+        <button v-if="currentShot" type="button" class="primary" @click="referenceLibraryVideoToShot({ item: libraryVideoPreview, shot: currentShot })">引用到当前镜头（镜头 {{ wb.shotLabel(currentShot) }}）</button>
+        <button type="button" @click="libraryVideoPreview = null">关闭</button>
+      </template>
+    </WorkbenchOverlay>
     <WorkbenchOverlay v-if="scenePicker || shotFramePicker" :title="scenePicker ? '选择素材' : '添加分镜图'" width="820px" :busy="imagePickerBusy" @close="closeImagePicker">
       <p v-if="scenePicker?.error || shotFramePicker?.error" class="wb-error" role="alert">{{ scenePicker?.error || shotFramePicker?.error }}</p>
       <FrameLibraryGrid :picker-category="scenePicker ? 'scene' : 'frame'" :project-id="project.id"
@@ -6112,7 +6266,23 @@ onBeforeUnmount(() => {
             <div class="h3-prompt-text">
               <div class="h3-prompt-heading">
                 <label for="video-confirmation-prompt">{{ videoConfirmation.model.provider_key === 'compshare' ? '提交提示词' : '最终提示词' }} <small v-if="videoConfirmation.finalPrompt.optimized">已优化</small><small v-else-if="videoConfirmation.finalPrompt.outdated">待重新优化</small></label>
-                <small v-if="videoConfirmation.model.provider_key === 'compshare'">优云 Context-IR 已开启</small>
+                <div class="h3-prompt-heading-actions">
+                  <small v-if="videoConfirmation.model.provider_key === 'compshare'">优云 Context-IR 已开启</small>
+                  <button
+                    v-if="videoConfirmation.model.provider_key === 'local-h3' && !videoConfirmation.finalPrompt.optimized"
+                    class="h3-prompt-action h3-prompt-optimize"
+                    type="button"
+                    :disabled="optimizingConfirmationPrompt"
+                    @click="optimizeConfirmationPrompt"
+                  ><WorkbenchIcon name="sparkles" /><span>{{ optimizingConfirmationPrompt ? '正在优化…' : '优化提示词' }}</span></button>
+                  <button
+                    v-if="videoConfirmation.finalPrompt.prompt"
+                    class="h3-prompt-action"
+                    type="button"
+                    :disabled="optimizingConfirmationPrompt"
+                    @click="copyConfirmationPrompt"
+                  ><WorkbenchIcon name="copy" /><span>{{ copiedConfirmationPrompt ? '已复制' : '复制' }}</span></button>
+                </div>
               </div>
               <textarea id="video-confirmation-prompt" :value="videoConfirmation.finalPrompt.prompt" spellcheck="false" readonly />
             </div>
@@ -6121,8 +6291,8 @@ onBeforeUnmount(() => {
         <footer class="video-confirmation-footer">
           <p v-if="videoConfirmation.finalPrompt?.error" class="error" role="alert">{{ videoConfirmation.finalPrompt.error }}</p>
           <div class="cost-modal__actions">
-            <button class="cost-modal__cancel" type="button" @click="videoConfirmation = null; workbenchBatch = []">取消</button>
-            <button class="cost-modal__confirm" type="button" :disabled="!videoConfirmation.estimate?.sufficient" @click="confirmVideoGeneration">确认并生成</button>
+            <button class="cost-modal__cancel" type="button" :disabled="optimizingConfirmationPrompt" @click="videoConfirmation = null; workbenchBatch = []; copiedConfirmationPrompt = false">取消</button>
+            <button class="cost-modal__confirm" type="button" :disabled="!videoConfirmation.estimate?.sufficient || optimizingConfirmationPrompt" @click="confirmVideoGeneration">确认并生成</button>
           </div>
         </footer>
       </section>

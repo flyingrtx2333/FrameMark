@@ -74,7 +74,31 @@ async function startServer({directory,staticDirectory,vault,port=0,ffmpeg,fetchP
     await fsp.writeFile(path.join(directory,'media',name),bytes,{mode:0o600})
     return store.put('media',{url:'/media/'+name,name,mime_type:type,size:bytes.length,...metadata})
   }
-  const ai=aiClient(settings,()=>vault.load(),saveMedia,async url=>{const media=store.list('media').find(item=>item.url===url);if(!media||!['image/png','image/jpeg','image/webp'].includes(media.mime_type))throw failure('参考图不存在或格式不支持');if(media.size>10*1024*1024)throw failure('单张参考图片不能超过 10MB');return 'data:'+media.mime_type+';base64,'+(await fsp.readFile(path.join(directory,'media',path.basename(url)))).toString('base64')})
+  function resizeImageForVision(bytes, mimeType, { maxDimension, jpegQuality = 80 } = {}) {
+    if (!maxDimension) return { bytes, mimeType }
+    try {
+      const { nativeImage } = require('electron')
+      if (!nativeImage?.createFromBuffer) return { bytes, mimeType }
+      let image = nativeImage.createFromBuffer(bytes)
+      if (image.isEmpty()) return { bytes, mimeType }
+      const { width, height } = image.getSize()
+      const longest = Math.max(width, height)
+      if (longest > maxDimension) {
+        const scale = maxDimension / longest
+        image = image.resize({
+          width: Math.max(1, Math.round(width * scale)),
+          height: Math.max(1, Math.round(height * scale)),
+          quality: 'good',
+        })
+      }
+      const compressed = image.toJPEG(jpegQuality)
+      if (compressed.length && compressed.length < bytes.length) {
+        return { bytes: compressed, mimeType: 'image/jpeg' }
+      }
+    } catch {}
+    return { bytes, mimeType }
+  }
+  const ai=aiClient(settings,()=>vault.load(),saveMedia,async (url, imageOptions = {})=>{const media=store.list('media').find(item=>item.url===url);if(!media||!['image/png','image/jpeg','image/webp'].includes(media.mime_type))throw failure('参考图不存在或格式不支持');if(media.size>10*1024*1024)throw failure('单张参考图片不能超过 10MB');const raw=await fsp.readFile(path.join(directory,'media',path.basename(url)));const { bytes, mimeType }=resizeImageForVision(raw, media.mime_type, imageOptions);return 'data:'+mimeType+';base64,'+bytes.toString('base64')})
   for (const preset of presets) {
     const id='preset-'+preset.key
     if(store.get(id))continue
@@ -931,12 +955,22 @@ async function startServer({directory,staticDirectory,vault,port=0,ffmpeg,fetchP
     const productionRules = rulesFor('video',source,{dialogue:dialogue.map(item=>item.line).join('\n')}).map(item=>item.instruction)
     const rules = typeof data.instruction === 'string' && data.instruction.trim()
       ? [...productionRules, data.instruction.trim()] : productionRules
+    const visualInputs = cloud?.plan.first
+      ? [
+          { url: cloud.plan.first, label: 'Opening first-frame keyframe' },
+          ...(cloud.plan.last ? [{ url: cloud.plan.last, label: 'Closing last-frame keyframe' }] : []),
+        ]
+      : rewriteReferences
+          .filter(item => item.kind === 'image' && item.url)
+          .map(item => ({
+            url: item.url,
+            label: [item.label, aliases.get(item.name), item.purpose].filter(Boolean).join(' — '),
+          }))
     const context = {
       source:aliasSource,
       cast:shot.characters.map(item => ({
         subject:aliases.get(item.extracted_name),
-        description: references.some(reference => reference.role === 'identity' && reference.name === item.extracted_name)
-          ? undefined : item.description,
+        description: item.description,
       })),
       dialogue:dialogue.map(item => ({
         ...item, speaker:sourceAliases.get(item.speaker) || item.speaker,
@@ -949,9 +983,10 @@ async function startServer({directory,staticDirectory,vault,port=0,ffmpeg,fetchP
         ? {name:shot.scene.name, description:shot.scene.description} : undefined,
       style: style && {name:style.style_name,description:style.prompt || style.style_description},
       rules,
+      hasVisualInputs: visualInputs.length > 0,
     }
     const rewriteRequest = h3RewriteRequest(context)
-    const inputSignature = createHash('sha256').update(JSON.stringify([source, signature, rewriteRequest, config.baseUrl, config.textModel])).digest('hex')
+    const inputSignature = createHash('sha256').update(JSON.stringify([source, signature, rewriteRequest, config.baseUrl, config.textModel, config.comicVisionModel || ''])).digest('hex')
     const generationSignature = createHash('sha256').update(JSON.stringify([
       source, signature, context.cast, context.dialogue, context.scene, context.style, productionRules,
     ])).digest('hex')
@@ -960,12 +995,12 @@ async function startServer({directory,staticDirectory,vault,port=0,ffmpeg,fetchP
       const hasSaved = typeof saved?.prompt === 'string' && Boolean(saved.prompt.trim())
       const optimized = hasSaved && (saved.generation_signature
         ? saved.generation_signature === generationSignature : saved.input_signature === inputSignature)
-      return {...result, prompt:removeRetentionAnalysis(optimized ? saved.prompt : appendProjectStyle(resolvedSource, segment.project_id)), optimized,
+      return {...result, prompt:optimized ? saved.prompt : appendProjectStyle(resolvedSource, segment.project_id), optimized,
         ...(hasSaved && !optimized ? { outdated: true } : {}),
       }
     }
     // Keep earlier optimizations valid when only the rewriting guidance changes.
-    const prompt = h3RewriteResult(await ai.text(`${rewriteRequest}\n${h3ActionGuidance}`, true), context)
+    const prompt = h3RewriteResult(await ai.multimodalText(`${rewriteRequest}\n${h3ActionGuidance}`, visualInputs, true), context)
     const latest = domain.require(segment.id, 'segment')
     if (latest.updated_at !== segment.updated_at) throw failure('优化时分镜已修改，请用当前设置重试', 409)
     const optimization = { input_signature:inputSignature, generation_signature:generationSignature, prompt }
@@ -1495,6 +1530,42 @@ async function startServer({directory,staticDirectory,vault,port=0,ffmpeg,fetchP
     if(p==='/api/story/media/uploads'&&method==='POST')return upload(data)
     if(p==='/api/story/assets'){
       const category = url.searchParams.get('category')
+      const projectFilter = url.searchParams.get('project_id') || ''
+      if (category === 'shot-video') {
+        const items = store.list('video')
+          .filter(item => item.status === 'SUCCEEDED' && item.output_url && !item.copied_from_video_id)
+          .map(item => {
+            const shot = item.segment_id ? store.get(item.segment_id) : null
+            const episodeId = item.episode_id || shot?.episode_id || null
+            const sourceEpisode = episodeId ? store.get(episodeId) : null
+            const projectId = item.project_id || shot?.project_id || sourceEpisode?.project_id || null
+            const sourceProject = projectId ? store.get(projectId) : null
+            return {
+              id: item.id,
+              url: item.output_url,
+              output_url: item.output_url,
+              thumbnail_url: item.thumbnail_url || shot?.frame_url || '',
+              created_at: item.created_at || '',
+              duration_seconds: Number(item.duration_seconds || 0),
+              version_no: Number(item.version_no || 1),
+              model_name: item.model_name || '',
+              prompt: item.prompt || shot?.video_prompt || '',
+              project_id: projectId,
+              project_title: sourceProject?.title || '',
+              episode_id: episodeId,
+              episode_no: sourceEpisode?.episode_no || null,
+              segment_id: item.segment_id || null,
+              segment_index: shot?.segment_index || null,
+              scene_key: shot ? String(shot.scene_key || shot.location || '') : '',
+              location: shot?.location || '',
+              is_current: Boolean(shot && shot.current_video_id === item.id),
+              label: shot ? `镜头 ${shot.segment_index}` : String(item.prompt || '快速生成').slice(0, 24),
+            }
+          })
+          .filter(item => !projectFilter || item.project_id === projectFilter)
+          .sort((a, b) => String(b.created_at || '').localeCompare(String(a.created_at || '')))
+        return { items, total: items.length }
+      }
       const items = category === 'shot-image' ? frameLibrary.listShotImages()
         : category === 'frame' ? frameLibrary.list() : store.list('media').filter(item => !item.shot_image_preview)
       return { items, total: items.length }
@@ -1692,11 +1763,13 @@ async function startServer({directory,staticDirectory,vault,port=0,ffmpeg,fetchP
         if(parts[5]==='media'&&method==='POST'&&data.operation==='extract_audio'){const video=domain.require(data.videoId,'video');if(video.episode_id!==id)throw failure('视频不属于当前剧集');return job(id,'MEDIA_AUDIO',()=>require('./film.cjs').extractAudio({url:video.output_url,store,directory,ffmpeg}))}
         if(parts[5]==='media'&&method==='POST'&&data.operation==='image'&&data.targetKind==='scene'){
           if(data.confirm!==true)throw failure('请确认生成场景图',422)
+          const target = deferFrameBinding ? domain.require(data.segmentId, 'segment') : null
+          if (target && target.episode_id !== id) throw failure('镜头不属于当前剧集', 422)
           return job(id,'SCENE_IMAGE',(_initial,update)=>produceSceneImage({
             projectId:episode.project_id,name:requireText(data.name||data.prompt,'场景名称',4000),
             instruction:requireText(data.prompt,'场景描述',4000),aspectRatio:data.aspectRatio,
             referenceVersionId:data.referenceVersionId,referenceMediaId:data.referenceMediaIds?.[0],
-          },update))
+          },update), target ? { segment_id: target.id, deferred_frame_binding: true, append: true } : undefined)
         }
         if(parts[5]==='media'&&method==='POST'&&data.operation==='image'&&data.targetKind==='character'){
           if(data.confirm!==true)throw failure('请确认生成角色三视图',422)

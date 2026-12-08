@@ -427,7 +427,8 @@ function submitOnEnter(event) {
 
 function openResult(action) {
   if (!action.episodeId) return
-  const step = action.step || (['create_character', 'character', 'scene', 'cast'].includes(action.tool) ? 'assets' : 'shots')
+  const step = action.step || (action.segmentId ? 'shots'
+    : ['create_character', 'character', 'scene', 'cast'].includes(action.tool) ? 'assets' : 'shots')
   router.push({ name: 'studio', params: { episodeId: action.episodeId },
     query: { step, ...(action.segmentId ? { segment: action.segmentId } : {}) } })
   close()

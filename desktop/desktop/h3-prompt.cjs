@@ -1,13 +1,13 @@
 // MiniMax-AI/MiniMax-H3, skills/h3-prompt-writing/references/{base,ref}-en.txt
 const audioFields = ['overall_soundscape', 'non_diegetic_music']
-const referenceFields = ['subject_definitions', 'summary', 'detailed_description', ...audioFields]
+const referenceFields = ['subject_definitions', 'summary', 'retention_analysis', 'detailed_description', ...audioFields]
+const legacyReferenceFields = ['subject_definitions', 'summary', 'detailed_description', ...audioFields]
 const textFields = ['integrated_multimodal_description', ...audioFields]
 const fieldNames = [...referenceFields, textFields[0]].join('|')
 const headings = new RegExp('^(' + fieldNames + '):[ \\t]*', 'gm')
-const retentionSection = new RegExp('^[ \\t]*retention_analysis[ \\t]*[:：][\\s\\S]*?(?=^(?:' + fieldNames + '):|(?![\\s\\S]))', 'gmi')
 
 function removeRetentionAnalysis(prompt) {
-  return prompt.replace(retentionSection, '')
+  return prompt
 }
 
 function validateReferenceTokens(prompt, imageCount, videoCount, audioCount = 0) {
@@ -21,12 +21,13 @@ function validateReferenceTokens(prompt, imageCount, videoCount, audioCount = 0)
 }
 
 function validateH3Prompt(prompt, imageCount, videoCount, audioCount = 0) {
-  prompt = removeRetentionAnalysis(prompt)
-  const fields = imageCount || videoCount || audioCount ? referenceFields : textFields
+  const hasReferences = Boolean(imageCount || videoCount || audioCount)
+  const expectedSchemas = hasReferences ? [referenceFields, legacyReferenceFields] : [textFields]
   const reject = message => { throw Object.assign(new Error(message), {status: 422}) }
   const matches = [...prompt.matchAll(headings)]
-  if (matches[0]?.index !== 0 || matches.length !== fields.length || fields.some((f,i) => matches[i][1] !== f)) {
-    reject('H3 提示词请按顺序填写英文段落，每个字段后加冒号：' + fields.join('、'))
+  const fields = expectedSchemas.find(schema => matches[0]?.index === 0 && matches.length === schema.length && schema.every((f, i) => matches[i][1] === f))
+  if (!fields) {
+    reject('H3 提示词请按顺序填写英文段落，每个字段后加冒号：' + expectedSchemas[0].join('、'))
   }
   const sections = {}
   for (const [i, match] of matches.entries()) {
@@ -51,58 +52,87 @@ function validateH3Prompt(prompt, imageCount, videoCount, audioCount = 0) {
 
 function validateH3Input(prompt, imageCount, hasVideo, useOriginalPrompt) {
   if (!useOriginalPrompt || prompt.search(headings) >= 0) return validateH3Prompt(prompt, imageCount, hasVideo)
-  prompt = removeRetentionAnalysis(prompt)
   validateReferenceTokens(prompt, imageCount, hasVideo)
   return prompt
 }
 
 function comicH3Prompt(action, imageCount) {
-  const defs = ['<Picture 1> supplies the opening composition, linework and palette for [Shot 1].']
+  const defs = ['<Subject 1> is the comic panel scene and opening composition from <Picture 1>, preserving its linework, color palette, framing, and lighting for [Shot 1].']
+  const retention = ['<Subject 1> (appears in [Shot 1]): partially_preserved - visual style, linework, color palette, framing, and environment layout are retained while natural physical motion animates within the frame.']
   for (let i=2; i<=imageCount; i++) {
-    defs.push(`<Subject ${i-1}> is the character depicted in <Picture ${i}>. Use the image for appearance and clothing.`)
+    defs.push(`<Subject ${i}> is the character depicted in <Picture ${i}>, supplying facial identity, hairstyle, and clothing.`)
+    retention.push(`<Subject ${i}> (appears in [Shot 1]): fully_preserved - facial features, hairstyle, and outfit remain consistent while allowing expressive facial and body animation.`)
   }
-  return ['subject_definitions: '+defs.join('\n'), 'summary: [reference generation] Animate the action in the comic panel.',
-    'detailed_description: [Shot 1] '+action,
-    'overall_soundscape: Quiet location ambience with physical sounds timed to visible contact.', 'non_diegetic_music: N/A'].join('\n\n')
+  return [
+    'subject_definitions:\n' + defs.join('\n'),
+    'summary:\n[reference generation] The target video animates the action from <Picture 1> while keeping <Subject 1> and character identity consistent.',
+    'retention_analysis:\n' + retention.join('\n'),
+    'detailed_description:\n[Shot 1] ' + action,
+    'overall_soundscape:\nQuiet location ambience with crisp physical foley sounds timed to visible contact and movement.',
+    'non_diegetic_music:\nN/A',
+  ].join('\n\n')
 }
 
 const referenceUses = {
-  identity: 'character appearance and outfit',
-  composition: 'framing, actor placement and lighting',
-  location: 'scene geography and lighting',
-  motion: 'movement and timing',
-  audio: 'sound and timing',
+  identity: 'character appearance, facial features, hairstyle, and outfit',
+  composition: 'opening framing, staging, actor placement, and lighting',
+  location: 'scene geography, architecture, atmosphere, and lighting',
+  motion: 'movement trajectory, choreography, and timing',
+  audio: 'sound timbre, ambience, and timing',
   reference: 'the visual details requested in the shot',
 }
 
 const h3ActionGuidance = [
-  'Write only what the viewer can see or hear, in short action clauses. Use one short style sentence for summary. Keep camera and action in one compact chronological paragraph for a short single shot. Place each spoken line once, inside its dialogue tag. Describe sound cues and acoustic details once in overall_soundscape, with their timing relative to the visible action or spoken line.',
-  'Use images for their assigned visual cues. Let the scripted action and camera lead the timeline. Omit instructions about matching references, repeated opening or closing poses, lists of off-screen exclusions, and production commentary. Keep explicit on-screen lettering and essential creative constraints once.',
-  'For a specified camera move, name the direction of physical camera travel, the change in framing, and visible parallax when foreground and background are present. Preserve requested fixed framing. When the shot already includes a crowd, give it a brief visible response in the same action beat, separate from the main performance. Preserve intentionally empty or still scenes.',
+  'Act as the MiniMax-H3 Context-IR multimodal prompt compiler. Inspect every attached reference image alongside the source script, cast, dialogue, style, and duration, and output strict MiniMax-H3 Context-IR English.',
+  'When reference assets are provided, populate all six Ref2VA sections in strict order: subject_definitions, summary, retention_analysis, detailed_description, overall_soundscape, non_diegetic_music.',
+  'In subject_definitions, write one line per visible on-screen entity, strictly starting each line with <Subject 1> is ..., <Subject 2> is ..., etc. Define both the active person (or visible body part such as hand/forearm in a close-up) AND the primary visible environment/console/prop as separate numbered <Subject N> entities so detailed_description can anchor both. Cite every supplied <Picture N>, <Video N>, and <Audio N> token accurately. Ground each definition in concrete pixels visible in the reference images (exact on-screen lettering in double quotes, textures, colors, layout, lighting). Describe ONLY attributes visible in this shot framing: in a hand or object close-up, do NOT dump off-screen full-body clothing (trousers, shoes, full face/back hair) from a character sheet—mention that sheet briefly for identity continuity only.',
+  'In summary, start with [reference generation] The target video is a <duration>.00-second <style> <shot-type> of <Subject 1> ... Summarize the exact duration, visual aesthetic, core narrative action connecting <Subject 1>, <Subject 2>, etc., and how many shots keep the layout and subjects consistent with <Picture N>.',
+  'In retention_analysis, strictly follow the MiniMax-H3 structured format, one line per <Subject N>: "<Subject N> (appears in [Shot 1], [Shot 2]): fully_preserved - ..." or "partially_preserved - ...". State clearly what stays fixed (anatomy, textures, panel geometry, labels, wardrobe) versus what changes dynamically as the story requires (screen state text updates, indicator lights, motion, camera view drift). Never add meta disclaimers or commentary about off-screen actions or multi-view sheets.',
+  'In detailed_description (or integrated_multimodal_description when there are no references): start with ONE opening aesthetic sentence before [Shot 1] ("The target video is live-action photorealistic with cinema-camera texture: ..." or matching the requested style, naming lighting mix, material texture, color grading, depth of field, and true spatial perspective). Then write fluid, continuous cinematic prose organized strictly by [Shot 1] (and [Shot 2] At 00:XX.XXX, the shot cuts to ... when a cut enhances clarity or detail and lockedCamera is false). NEVER split a single continuous shot into fragmented sub-timestamp blocks like "00:00–00:01.400." or "00:01.400–00:02.150.".',
+  'Inside each [Shot N], refer consistently to <Subject 1>, <Subject 2>, etc., and describe: (1) shot size, angle, framing, depth of field, and light interaction; (2) concrete physical actions, tactile contact, micro-motion, and state transitions (exact on-screen text changes in double quotes, indicator lamps, subtle camera vibration or parallax); (3) synchronized diegetic sounds and spoken dialogue timing; (4) a clean final beat through the exact end duration (e.g. "through the final frame at 4.00 seconds"). Describe ONLY elements actually visible in the reference images or directly required by the shot action; NEVER invent or inject off-screen props from broader scene lore that do not exist in the reference frame.',
+  'For spoken dialogue, place each line once at its exact temporal beat inside the action field using Speaker (S1) says <d>[Language] [Dialogue N]</d> (assigning S1, S2, ... consistently per speaker), accompanied by visible mouth/lip motion, facial expression, vocal tone, pace, and acoustic presence. Never invent dialogue when silent is true.',
+  'In overall_soundscape, write 1 to 3 specific sentences layering ambient environment bed, tactile/mechanical foley, relay/UI clicks, and physical resonance timed to the visible action (or N/A only if complete silence is explicitly required).',
+  'In non_diegetic_music, write 1 to 2 sentences specifying a restrained, fitting atmospheric score (instrumentation, tempo, dynamic arc aligned to the shot beat). Write N/A only if silent is true or the source explicitly requests no music.',
+  'Describe only observable visual and acoustic phenomena. Keep explicit on-screen lettering verbatim in double quotes. Omit meta disclaimers, production commentary, or negative-prompt buzzwords.',
 ].join('\n')
 
-function h3RewriteRequest({source, cast, dialogue, silent, references, scene, style, durationSeconds, aspectRatio, rules, lockedCamera}) {
-  const fields = references.length ? ['summary','detailed_description',...audioFields] : textFields
+function h3RewriteRequest({source, cast, dialogue, silent, references, scene, style, durationSeconds, aspectRatio, rules, lockedCamera, hasVisualInputs}) {
+  const fields = references.length ? referenceFields : textFields
   const example = Object.fromEntries(fields.map(field => [field, 'English content']))
+  const exactDuration = Number.isFinite(Number(durationSeconds)) ? `${Number(durationSeconds).toFixed(2)}-second` : '4.00-second'
   return [
-    'Translate the source shot into a MiniMax H3 audiovisual prompt. Return only one JSON object with exactly these string fields:',
+    'Compile the source shot and attached visual references into a native MiniMax-H3 Context-IR audiovisual prompt. Return only one JSON object with exactly these string fields:',
     JSON.stringify(example),
-    'Write English prose using supplied subject aliases. Keep lettering explicitly required on screen, including school names and signs, verbatim in double quotes.',
-    references.length ? 'Use summary for the visual style and detailed_description for camera and action.' : '',
-    'Translate every visual action in order from the first visible event to the last. Preserve the framing, staging, cast, screen direction and timing. Keep visible actions in the action field even if they also make a sound.',
-    lockedCamera ? 'The camera is locked throughout. Keep movement inside the fixed frame.' : '',
-    'Use overall_soundscape for the specified ambience and physical sounds, and non_diegetic_music for a requested score or N/A.',
-    dialogue.length ? 'At each line’s planned moment, put its token in the action field like <d>[Mandarin] [Dialogue 1]</d>. Use the appropriate language and keep the assigned speaker and line order.' : 'There are no scripted spoken lines. Omit dialogue tags and intelligible speech. Preserve requested environment sounds.',
-    'Open inside the scripted scene from the first frame. Use identity references for appearance and clothing, with one on-screen person per role.',
-    references.some(item => item.role === 'identity') && 'For a subject with an identity image, use the subject alias and omit repeated descriptions of its standard face, hair, outfit, logos and accessories. Keep staging, expressions, actions, props, explicitly requested visual details and changes in appearance. Include necessary appearance details for characters without an identity image.',
-    scene ? 'Use the bound scene reference for the environment, geography and time of day.' : '',
+    hasVisualInputs ? 'Reference images are attached in this message in matching <Picture N> (or keyframe) order. Inspect their actual pixels closely so subject_definitions, retention_analysis, and detailed_description match the visible framing, textures, and on-screen text verbatim.' : '',
+    `Target duration is ${exactDuration} (${aspectRatio || '16:9'}). Write vivid, concrete English prose using numbered <Subject 1>, <Subject 2>, ... entities and the supplied <Picture N>/<Video N>/<Audio N> tokens. Keep all visible on-screen lettering verbatim in double quotes.`,
+    references.length
+      ? 'Follow exact MiniMax-H3 Context-IR formatting: subject_definitions lines start with "<Subject N> is ..."; summary starts with "[reference generation] The target video is a ' + exactDuration + ' ..."; retention_analysis lines use "<Subject N> (appears in [Shot ...]): fully_preserved|partially_preserved - ..."; detailed_description starts with a 1-sentence visual style statement followed by [Shot 1] (and [Shot 2] At 00:XX.XXX, ... if cutting). Every provided <Picture N>/<Video N>/<Audio N> token must be cited in subject_definitions.'
+      : 'Include all three base H3 sections: integrated_multimodal_description (starting with a 1-sentence visual style statement followed by [Shot 1]), overall_soundscape, and non_diegetic_music.',
+    'Keep each [Shot N] as continuous, fluid prose without fragmented sub-timestamp blocks (no "00:00-00:01.400." paragraphs). Include ONLY objects visible in the reference images or explicitly required by the shot action; omit off-screen character clothing details and unreferenced background lore props.',
+    lockedCamera ? 'The camera is locked throughout: keep a single continuous [Shot 1] with a static frame and convey motion strictly inside the frame.' : '',
+    dialogue.length
+      ? 'At each line’s exact temporal moment in the action field, write Speaker (S1) says <d>[Language] [Dialogue N]</d> (using the provided language and token, keeping assigned speaker and exact line order, plus visible lip/expression/vocal-tone cues).'
+      : 'There are no scripted spoken lines. Omit dialogue tags, (S1) speaker tags, and any intelligible speech. Focus audio on physical/environmental foley and subtle atmospheric score.',
+    scene ? 'Ground the environment geography, architectural details, lighting, and time of day in the bound scene reference without inventing props absent from the reference frame.' : '',
     JSON.stringify({
       source, cast, dialogue:dialogue.map((item,index) => ({...item,token:`[Dialogue ${index+1}]`})),
       silent, lockedCamera, style, scene, durationSeconds, aspectRatio, rules,
       references: references.map(({label,subject,role}) => ({label,subject,purpose:referenceUses[role]})),
     }),
-    'Include each visible event from the source in the same order. Return only JSON.',
+    'Return only valid JSON with no markdown fences.',
   ].filter(Boolean).join('\n')
+}
+
+function fallbackSubjectDefinition({label, subject, role}, index = 0) {
+  const purpose = referenceUses[role] || referenceUses.reference
+  const alias = subject || `<Subject ${index + 1}>`
+  return subject ? `${alias} is the character shown in ${label} (${purpose}).` : `${alias} is the visual element from ${label} (${purpose}).`
+}
+
+function fallbackRetentionLine({label, subject, role}, index = 0) {
+  const purpose = referenceUses[role] || referenceUses.reference
+  const alias = subject || `<Subject ${index + 1}>`
+  return `${alias} (appears in [Shot 1]): ${subject ? 'fully_preserved' : 'partially_preserved'} - ${purpose} from ${label} is retained while allowing natural dynamic motion and state changes.`
 }
 
 function h3RewriteResult(content, {references, dialogue, silent}) {
@@ -113,15 +143,24 @@ function h3RewriteResult(content, {references, dialogue, silent}) {
   const malformed = () => Object.assign(new Error('文本模型未返回完整的 H3 提示词'), {status: 422})
   let output
   try { output = JSON.parse(content) } catch { throw malformed() }
-  if (output && references.length) {
-    output.subject_definitions = references.map(({label,subject,role}) => {
-      const purpose = referenceUses[role]
-      return subject ? `${subject} is the person shown in ${label} (${purpose}).` : `${label} supplies ${purpose}.`
-    }).join('\n')
+  if (!output || typeof output !== 'object') throw malformed()
+  if (references.length) {
+    const existingDefs = typeof output.subject_definitions === 'string' ? output.subject_definitions.trim() : ''
+    const existingSubjects = [...existingDefs.matchAll(/<Subject (\d+)>/g)].map(m => Number(m[1]))
+    let nextSubjectIndex = existingSubjects.length ? Math.max(...existingSubjects) : 0
+    const missingDefs = references
+      .filter(({label}) => !existingDefs.includes(label))
+      .map(ref => fallbackSubjectDefinition(ref, nextSubjectIndex++))
+    output.subject_definitions = [existingDefs, ...missingDefs].filter(Boolean).join('\n')
+    const existingRetention = typeof output.retention_analysis === 'string' ? output.retention_analysis.trim() : ''
+    if (!existingRetention) {
+      output.retention_analysis = references.map((ref, idx) => fallbackRetentionLine(ref, idx)).join('\n')
+    }
   }
-  if (!output || fields.some(field => typeof output[field] !== 'string' || !output[field].trim())) throw malformed()
+  if (fields.some(field => typeof output[field] !== 'string' || !output[field].trim())) throw malformed()
   const actionField = references.length ? 'detailed_description' : textFields[0]
-  output[actionField] = '[Shot 1] ' + output[actionField].trim().replace(/^\[Shot 1\]\s*/i, '')
+  const trimmedAction = output[actionField].trim()
+  output[actionField] = trimmedAction.includes('[Shot 1]') ? trimmedAction : `[Shot 1] ${trimmedAction}`
   if (references.length) output.summary = '[reference generation] ' + output.summary.trim().replace(/^\[reference generation\]\s*/i, '')
   if (dialogue.length === 1 && dialogue[0].language && !/<\/?d>|\[Dialogue/i.test(output[actionField])) {
     const {speaker, line, language} = dialogue[0]
