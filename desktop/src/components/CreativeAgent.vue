@@ -4,7 +4,7 @@ import { useRoute, useRouter } from 'vue-router'
 import { storyApi } from '@/api/story.js'
 import { openAiSettings } from '@/composables/aiSettings.js'
 import {
-  creativeAgentAttachment, creativeAgentContext, creativeAgentOpen, openCreativeAgent,
+  addCreativeAgentAttachment, creativeAgentAttachments, creativeAgentContext, creativeAgentOpen, openCreativeAgent,
   draggedFilmstripPreview, filmstripReferenceMime,
 } from '@/composables/creativeAgent.js'
 import ImagePreviewModal from '@/components/ImagePreviewModal.vue'
@@ -225,43 +225,63 @@ function newChat() {
   entry.value = ''
   unreadCount.value = 0
   confirmationMode.value = 'manual'
-  creativeAgentAttachment.value = null
+  creativeAgentAttachments.value = []
   void loadChat('')
   composer.value?.focus()
+}
+
+function attachmentIdList(items) {
+  return (items || []).map(item => item.id).filter(Boolean)
+}
+
+function sameIds(a, b) {
+  return a.length === b.length && a.every((id, index) => id === b[index])
+}
+
+function messageAttachments(message) {
+  if (Array.isArray(message?.attachments) && message.attachments.length) return message.attachments
+  return message?.attachment ? [message.attachment] : []
+}
+
+function removeAttachment(id) {
+  creativeAgentAttachments.value = creativeAgentAttachments.value.filter(item => item.id !== id)
 }
 
 function send() {
   const text = entry.value.trim()
   if (!text || busy.value || uploading.value) return
-  const attachment = creativeAgentAttachment.value
+  const attachments = [...creativeAgentAttachments.value]
+  const attachmentIds = attachmentIdList(attachments)
   const workspace = context.value
   const previous = retryableSend.value
-  if (previous?.request.text === text && previous.request.attachmentId === (attachment?.id || null)
+  if (previous?.request.text === text && sameIds(previous.request.attachmentIds || [], attachmentIds)
     && previous.request.context?.segmentId === workspace?.segmentId && previous.request.context?.episodeId === workspace?.episodeId) {
     return submitMessage(previous)
   }
   const request = {
     requestId: crypto.randomUUID(),
     confirmationMode: confirmationMode.value,
-    text, attachmentId: attachment?.id || null,
+    text,
+    attachmentId: attachmentIds[0] || null,
+    attachmentIds,
     context: workspace ? {
       episodeId: workspace.episodeId, segmentId: workspace.segmentId,
       scriptDraft: workspace.scriptDraft, sourcePrompt: workspace.sourcePrompt,
     } : null,
   }
-  return submitMessage({ request, attachment, chatId: chat.value?.id || null })
+  return submitMessage({ request, attachments, chatId: chat.value?.id || null })
 }
 
 async function submitMessage(attempt) {
   if (busy.value || uploading.value) return
-  const { request, attachment } = attempt
+  const { request, attachments = [] } = attempt
   let chatId = attempt.chatId
   const consumesDraft = entry.value.trim() === request.text
-    && (creativeAgentAttachment.value?.id || null) === request.attachmentId
-  optimistic.value = { text: request.text, attachment }
+    && sameIds(attachmentIdList(creativeAgentAttachments.value), request.attachmentIds || [])
+  optimistic.value = { text: request.text, attachments }
   if (consumesDraft) {
     entry.value = ''
-    creativeAgentAttachment.value = null
+    creativeAgentAttachments.value = []
   }
   error.value = ''
   if (failedSend.value?.chatId === chatId) failedSend.value = null
@@ -277,11 +297,11 @@ async function submitMessage(attempt) {
       notify: true, replyTo: request.confirmationMode === 'all' ? request.requestId : undefined,
     })
   } catch (reason) {
-    if (consumesDraft && !entry.value && !creativeAgentAttachment.value && !uploading.value) {
+    if (consumesDraft && !entry.value && !creativeAgentAttachments.value.length && !uploading.value) {
       entry.value = request.text
-      creativeAgentAttachment.value = attachment || null
+      creativeAgentAttachments.value = attachments
     }
-    failedSend.value = { request, attachment, chatId, error: reason.message }
+    failedSend.value = { request, attachments, chatId, error: reason.message }
     if (!creativeAgentOpen.value) unreadCount.value += 1
   } finally {
     sending.value = false
@@ -335,7 +355,7 @@ watch(() => context.value?.shotLayout, async (layout, before) => {
     if (chat.value === current && !busy.value) applyChat(updated, { notify: true })
   } catch { /* The next refresh can recover from a transient request failure. */ }
 })
-watch(creativeAgentAttachment, value => { if (value && creativeAgentOpen.value) void nextTick(() => composer.value?.focus()) })
+watch(() => creativeAgentAttachments.value.length, count => { if (count && creativeAgentOpen.value) void nextTick(() => composer.value?.focus()) })
 watch([hasPending, () => chat.value?.id], ([pending, id], _, onCleanup) => {
   if (!pending || !id) return
   let stopped = false
@@ -353,17 +373,28 @@ watch([hasPending, () => chat.value?.id], ([pending, id], _, onCleanup) => {
   onCleanup(() => { stopped = true; window.clearTimeout(timer) })
 })
 
-async function upload(fileOrPreview) {
-  if (!fileOrPreview || uploading.value) return
+async function upload(filesOrPreviews) {
+  const list = Array.isArray(filesOrPreviews) ? filesOrPreviews.filter(Boolean) : (filesOrPreviews ? [filesOrPreviews] : [])
+  if (!list.length || uploading.value) return
+  if (creativeAgentAttachments.value.length >= 4) {
+    error.value = '单轮最多添加 4 张参考图'
+    return
+  }
   uploading.value = true
   error.value = ''
   try {
-    const file = typeof fileOrPreview === 'function' ? await fileOrPreview() : fileOrPreview
-    if (!['image/jpeg', 'image/png', 'image/webp'].includes(file.type) || !file.size || file.size > 10 * 1024 * 1024) {
-      throw new Error('请选择 10 MB 以内的 PNG、JPG 或 WebP 图片')
+    for (const fileOrPreview of list) {
+      if (creativeAgentAttachments.value.length >= 4) {
+        error.value = '单轮最多添加 4 张参考图'
+        break
+      }
+      const file = typeof fileOrPreview === 'function' ? await fileOrPreview() : fileOrPreview
+      if (!['image/jpeg', 'image/png', 'image/webp'].includes(file.type) || !file.size || file.size > 10 * 1024 * 1024) {
+        throw new Error('请选择 10 MB 以内的 PNG、JPG 或 WebP 图片')
+      }
+      const media = await storyApi.uploadMedia(file, 'creative_agent_reference', context.value?.projectId)
+      addCreativeAgentAttachment({ id: media.id, url: media.url, label: file.name })
     }
-    const media = await storyApi.uploadMedia(file, 'creative_agent_reference', context.value?.projectId)
-    creativeAgentAttachment.value = { id: media.id, url: media.url, label: file.name }
   } catch (reason) { error.value = reason.message }
   finally { uploading.value = false }
 }
@@ -390,7 +421,7 @@ function dropReference(event) {
   const transfer = event.dataTransfer
   const preview = draggedFilmstripPreview.value
   if (!preview || transfer?.getData(filmstripReferenceMime) !== preview.id) {
-    void upload(transfer?.files[0])
+    void upload([...(transfer?.files || [])])
     return
   }
   void upload(async () => {
@@ -408,7 +439,7 @@ function dropReference(event) {
 }
 
 function chooseFile(event) {
-  void upload(event.target.files[0])
+  void upload([...(event.target.files || [])])
   event.target.value = ''
 }
 
@@ -461,9 +492,11 @@ function openResult(action) {
           <p v-if="context?.label">{{ context.label }}</p>
         </div>
         <article v-for="message in chat?.messages" :key="message.id" class="creative-agent-message" :class="`is-${message.role}`">
-          <button v-if="message.attachment" class="creative-agent-attachment-preview" type="button" aria-label="查看参考图" @click="preview = message.attachment">
-            <img :src="message.attachment.url" alt="" />
-          </button>
+          <div v-if="messageAttachments(message).length" class="creative-agent-attachment-list">
+            <button v-for="att in messageAttachments(message)" :key="att.id || att.url" class="creative-agent-attachment-preview" type="button" aria-label="查看参考图" @click="preview = att">
+              <img :src="att.url" alt="" />
+            </button>
+          </div>
           <p>{{ message.text }}</p>
           <div v-if="message.images?.length" class="creative-agent-message-images" :class="{ 'is-multi': message.images.length > 1 }">
             <button v-for="(image, index) in message.images" :key="image.url + index" class="creative-agent-message-image" type="button"
@@ -518,7 +551,9 @@ function openResult(action) {
           </footer>
         </article>
         <article v-if="optimistic" class="creative-agent-message is-user">
-          <img v-if="optimistic.attachment" class="creative-agent-pending-image" :src="optimistic.attachment.url" alt="" />
+          <div v-if="optimistic.attachments?.length" class="creative-agent-attachment-list">
+            <img v-for="att in optimistic.attachments" :key="att.id || att.url" class="creative-agent-pending-image" :src="att.url" alt="" />
+          </div>
           <p>{{ optimistic.text }}</p>
         </article>
         <p v-if="sending" class="creative-agent-thinking" role="status">正在思考…</p>
@@ -531,14 +566,16 @@ function openResult(action) {
         </div>
       </div>
       <form class="creative-agent-composer" @submit.prevent="send">
-        <div v-if="creativeAgentAttachment" class="creative-agent-attachment">
-          <img :src="creativeAgentAttachment.url" alt="" /><span>{{ creativeAgentAttachment.label }}</span>
-          <button type="button" aria-label="移除参考图" @click="creativeAgentAttachment = null"><WorkbenchIcon name="close" /></button>
+        <div v-if="creativeAgentAttachments.length" class="creative-agent-attachments">
+          <div v-for="att in creativeAgentAttachments" :key="att.id" class="creative-agent-attachment">
+            <img :src="att.url" alt="" /><span :title="att.label">{{ att.label }}</span>
+            <button type="button" aria-label="移除参考图" @click="removeAttachment(att.id)"><WorkbenchIcon name="close" /></button>
+          </div>
         </div>
         <textarea ref="composer" v-model="entry" rows="2" maxlength="4000" placeholder="输入创作要求，或拖入参考图…" aria-label="输入创作要求"
           @change="entry = $event.target.value" @paste="paste" @keydown.enter="submitOnEnter"></textarea>
         <footer>
-          <input ref="fileInput" type="file" accept="image/png,image/jpeg,image/webp" hidden @change="chooseFile" />
+          <input ref="fileInput" type="file" accept="image/png,image/jpeg,image/webp" multiple hidden @change="chooseFile" />
           <button type="button" :disabled="uploading" aria-label="添加参考图" title="添加参考图" @click="fileInput?.click()"><WorkbenchIcon name="plus" /></button>
           <StorySelect v-model="confirmationMode" class="creative-agent-confirmation-mode" aria-label="确认方式"
             :options="confirmationModes" :disabled="busy" :menu-min-width="106" @keydown.esc.stop />
