@@ -1359,8 +1359,8 @@ async function bindSegmentScene(segment, selectedVersionId = sceneSelections.val
     }
     markLocalContinuityVideosStaleAfter(segment)
     notice.value = updatedSegment.scene_version_id
-      ? `分镜 ${segment.segment_index} 已绑定场景参考图`
-      : `分镜 ${segment.segment_index} 已取消场景绑定`
+      ? `分镜 ${wb.shotLabel(segment)} 已绑定场景参考图`
+      : `分镜 ${wb.shotLabel(segment)} 已取消场景绑定`
     return true
   } catch (requestError) {
     segment.scene_version_id = previousVersionId || null
@@ -1498,8 +1498,8 @@ async function toggleSegmentCharacter(character) {
       await onVideoReferenceChange(segment.id)
     }
     notice.value = currentLink
-      ? `分镜 ${segment.segment_index} 已移除角色 ${character.extracted_name}`
-      : `分镜 ${segment.segment_index} 已添加角色 ${character.extracted_name}`
+      ? `分镜 ${wb.shotLabel(segment)} 已移除角色 ${character.extracted_name}`
+      : `分镜 ${wb.shotLabel(segment)} 已添加角色 ${character.extracted_name}`
   } catch (requestError) {
     error.value = requestError.message
   } finally {
@@ -1670,7 +1670,7 @@ function openSegmentScenePreview(segment) {
   imagePreview.value = {
     src: segment.scene.reference_url,
     title: segment.scene.name || '场景参考图',
-    meta: `分镜 ${segment.segment_index} 场景参考`,
+    meta: `分镜 ${wb.shotLabel(segment)} 场景参考`,
   }
 }
 
@@ -1756,20 +1756,20 @@ function addPromptReferenceScene(segment) {
 
 async function addPromptPreviousFrame(segment) {
   referenceActionMenuSegmentId.value = ''
-  notice.value = `正在读取分镜 ${segment.segment_index} 之前的视频画面`
+  notice.value = `正在读取分镜 ${wb.shotLabel(segment)} 之前的视频画面`
   await openContinuityFramePicker(segment)
 }
 
 async function addPromptGeneratedFrame(segment) {
   referenceActionMenuSegmentId.value = ''
   if (segment.frame_url) return setShotImageReference(segment, true)
-  notice.value = `正在准备分镜 ${segment.segment_index} 的帧生成设置`
+  notice.value = `正在准备分镜 ${wb.shotLabel(segment)} 的帧生成设置`
   openFrameConfirmation(segment)
 }
 
 function addPromptVideoReference(segment) {
   referenceActionMenuSegmentId.value = ''
-  notice.value = `正在读取分镜 ${segment.segment_index} 的可用参考视频`
+  notice.value = `正在读取分镜 ${wb.shotLabel(segment)} 的可用参考视频`
   openVideoReferencePicker(segment)
 }
 
@@ -1786,7 +1786,7 @@ async function removePromptCustomReference(segment) {
   try {
     await storyApi.updateSegmentVideoSettings(segment.id, next)
     Object.assign(settings, next)
-    notice.value = `分镜 ${segment.segment_index} 已移除参考图片`
+    notice.value = `分镜 ${wb.shotLabel(segment)} 已移除参考图片`
   } catch (requestError) {
     error.value = requestError.message || '参考图片设置保存失败'
   }
@@ -1879,7 +1879,7 @@ async function removePromptPreviousFrame(segment, frame = null) {
       lastFrameKey: settings.lastFrameKey || '',
       lastFrameUrl: settings.lastFrameUrl || '',
     })
-    notice.value = `分镜 ${segment.segment_index} 已移除之前视频帧`
+    notice.value = `分镜 ${wb.shotLabel(segment)} 已移除之前视频帧`
   } catch (requestError) {
     Object.assign(settings, previousState)
     error.value = requestError.message || '视频帧设置保存失败'
@@ -1986,7 +1986,7 @@ async function setShotImageReference(segment, enabled, number = 1) {
 
 async function removePromptVideoReference(segment) {
   if (await clearVideoReference(segment.id)) {
-    notice.value = `分镜 ${segment.segment_index} 已移除视频参考`
+    notice.value = `分镜 ${wb.shotLabel(segment)} 已移除视频参考`
   }
 }
 
@@ -1996,7 +1996,7 @@ function openPromptFramePreview(segment, source, frame = null) {
   imagePreview.value = {
     src: url,
     title: source === 'previous' ? '之前视频帧' : '生成帧',
-    meta: `分镜 ${segment.segment_index}`,
+    meta: `分镜 ${wb.shotLabel(segment)}`,
   }
 }
 
@@ -2006,7 +2006,7 @@ function openPromptCharacterPreview(segment, character) {
   imagePreview.value = {
     src: url,
     title: character.extracted_name,
-    meta: `分镜 ${segment.segment_index} 角色参考`,
+    meta: `分镜 ${wb.shotLabel(segment)} 角色参考`,
   }
 }
 
@@ -2285,7 +2285,7 @@ async function updateSegmentDuration(segment, value) {
   }
   savingSegmentDurationId.value = segment.id
   error.value = ''
-  notice.value = `正在调整分镜 ${segment.segment_index} 时长…`
+  notice.value = `正在调整分镜 ${wb.shotLabel(segment)} 时长…`
   try {
     const saved = await storyApi.updateSegment(segment.id, { durationSeconds: duration })
     segment.duration_seconds = Number(saved.duration_seconds ?? duration)
@@ -2293,7 +2293,7 @@ async function updateSegmentDuration(segment, value) {
     if (settings && supportedVideoDurations(modelForSegment(segment.id)).includes(duration)) {
       settings.durationSeconds = duration
     }
-    notice.value = `分镜 ${segment.segment_index} 已调整为 ${duration} 秒`
+    notice.value = `分镜 ${wb.shotLabel(segment)} 已调整为 ${duration} 秒`
   } catch (requestError) {
     notice.value = ''
     error.value = requestError.message || '调整分镜时长失败'
@@ -2332,8 +2332,8 @@ async function confirmSegmentMerge() {
     await load()
     activeStep.value = 'shots'
     notice.value = merge.direction === 'PREVIOUS'
-      ? `分镜 ${merge.segment.segment_index} 已合并到上一分镜`
-      : `分镜 ${merge.segment.segment_index} 已合并到下一分镜`
+      ? `分镜 ${wb.shotLabel(merge.segment)} 已合并到上一分镜`
+      : `分镜 ${wb.shotLabel(merge.segment)} 已合并到下一分镜`
   } catch (requestError) {
     merge.saving = false
     merge.error = requestError.message || '合并失败，请稍后重试'
@@ -2364,7 +2364,7 @@ async function confirmSegmentRemoval() {
     recentlyAiWritten.value = recentlyAiWritten.value.filter((id) => id !== segment.id)
     segmentRemoval.value = null
     activeStep.value = 'shots'
-    notice.value = `分镜 ${segment.segment_index} 已移除，时间码已重排`
+    notice.value = `分镜 ${wb.shotLabel(segment)} 已移除，时间码已重排`
   } catch (requestError) {
     removal.saving = false
     removal.error = requestError.message || '移除失败，请稍后重试'
@@ -2537,7 +2537,7 @@ async function saveSegment(segment) {
       downstream.status = 'STALE'
       downstream.frame_review_status = 'PENDING'
     }
-    notice.value = `分镜 ${segment.segment_index} 已保存`
+    notice.value = `分镜 ${wb.shotLabel(segment)} 已保存`
     return true
   } catch (requestError) {
     error.value = requestError.message
@@ -2850,7 +2850,7 @@ async function confirmFrameGeneration() {
         onCurrentFrameChange(segment.id)
         await persistPromptFrameRoles(refreshedSegment)
       }
-      notice.value = `分镜 ${segment.segment_index} 的分镜图已生成`
+      notice.value = `分镜 ${wb.shotLabel(segment)} 的分镜图已生成`
     }
   } catch (requestError) {
     error.value = requestError.message || '生成帧设置保存失败'
@@ -3114,10 +3114,34 @@ function requestConfirmVideoGeneration() {
 }
 
 async function optimizeAndConfirmVideoGeneration() {
+  const confirmation = videoConfirmation.value
   optimizeBeforeGeneratePrompt.value = false
-  const ok = await optimizeConfirmationPrompt()
-  if (ok && videoConfirmation.value) {
-    await confirmVideoGeneration()
+  if (!confirmation?.finalPrompt || !confirmation.promptRequest) return
+  const episodeId = episode.value?.id
+  const segment = confirmation.segment
+  videoConfirmation.value = null
+  copiedConfirmationPrompt.value = false
+  error.value = ''
+  delete promptOptimizationErrors.value[segment.id]
+  notice.value = `分镜 ${wb.shotLabel(segment)} 正在后台优化提示词并提交视频生成…`
+  try {
+    const result = await storyApi.optimizeVideoPrompt(segment.id, {
+      ...confirmation.promptRequest,
+      persistDraft: true,
+    })
+    if (episode.value?.id === episodeId && result.segment) {
+      const current = segments.value.find(item => item.id === segment.id)
+      if (current) Object.assign(current, result.segment)
+    }
+    const nextConfirmation = {
+      ...confirmation,
+      finalPrompt: { ...confirmation.finalPrompt, ...result, error: '' },
+    }
+    await confirmVideoGeneration(nextConfirmation)
+  } catch (requestError) {
+    const message = requestError.message || '提示词优化失败'
+    promptOptimizationErrors.value[segment.id] = message
+    error.value = `分镜 ${wb.shotLabel(segment)} 优化失败：${message}`
   }
 }
 
@@ -3746,6 +3770,63 @@ async function previewVideoEditSelection() {
   }
 }
 
+const batchUpscaling768 = ref(null)
+const upscalable480pSegments = computed(() => completedVideoSegments.value.filter(segment => {
+  const res = String(segment.video?.resolution || '').trim().toLowerCase()
+  return res === '480p' || Number.parseInt(res, 10) === 480
+}))
+
+function confirmBatchUpscale768() {
+  const targets = [...upscalable480pSegments.value]
+  if (!targets.length || batchUpscaling768.value) return
+  wb.ask(
+    '批量超分到 768P',
+    `将当前 ${targets.length} 个 480P 分镜视频依次超分辨率到 768P，并自动设为各镜头当前采用版本？`,
+    () => runBatchUpscale768(targets),
+  )
+}
+
+async function runBatchUpscale768(targets) {
+  if (!targets.length || batchUpscaling768.value) return
+  const episodeId = episode.value?.id
+  batchUpscaling768.value = { total: targets.length, done: 0, failed: 0 }
+  error.value = ''
+  notice.value = `开始批量超分 ${targets.length} 个 480P 镜头到 768P…`
+  try {
+    for (const segment of targets) {
+      if (episode.value?.id !== episodeId) break
+      const videoId = segment.video?.id
+      if (!videoId) continue
+      try {
+        let job = await storyApi.upscaleSegmentVideo(segment.id, videoId, 768)
+        activeJob.value = job
+        while (['PENDING', 'RUNNING'].includes(job.status)) {
+          await new Promise(resolve => window.setTimeout(resolve, 1200))
+          job = await storyApi.job(job.id)
+          activeJob.value = job
+        }
+        if (job.status !== 'DONE' || !job.result_json?.video_id) {
+          throw new Error(job.error_message || '视频超分失败')
+        }
+        await storyApi.selectSegmentVideo(segment.id, job.result_json.video_id)
+        batchUpscaling768.value.done += 1
+      } catch (shotError) {
+        batchUpscaling768.value.failed += 1
+        error.value = `镜头 ${wb.shotLabel(segment)} 超分失败：${shotError.message || '未知错误'}`
+      }
+    }
+    if (episode.value?.id === episodeId) {
+      await load()
+      const { done, total, failed } = batchUpscaling768.value
+      notice.value = failed
+        ? `768P 批量超分结束：成功 ${done}/${total}，失败 ${failed} 个`
+        : `已完成全部 ${done} 个 480P 镜头的 768P 超分`
+    }
+  } finally {
+    batchUpscaling768.value = null
+  }
+}
+
 function videoUpscaleTargets(video) {
   if (!videoHasPlayableOutput(video)) return []
   const resolution = String(video.resolution || '').trim().toLowerCase()
@@ -3888,7 +3969,7 @@ async function selectVideoVersion(video) {
       })
     }
     closeVideoHistory()
-    notice.value = `分镜 ${segment.segment_index} 已切换到第 ${selected.version_no} 版视频`
+    notice.value = `分镜 ${wb.shotLabel(segment)} 已切换到第 ${selected.version_no} 版视频`
   } catch (requestError) {
     error.value = requestError.message
   } finally {
@@ -4333,7 +4414,7 @@ async function uploadCustomReference() {
     await storyApi.updateSegmentVideoSettings(uploader.segment.id, referenceSettings)
     Object.assign(settings, referenceSettings)
     customReferenceUploader.value = null
-    notice.value = `分镜 ${uploader.segment.segment_index} 已上传并启用自定义参考图`
+    notice.value = `分镜 ${wb.shotLabel(uploader.segment)} 已上传并启用自定义参考图`
   } catch (requestError) {
     uploader.error = requestError.message
     uploader.uploading = false
@@ -4346,7 +4427,7 @@ function openCustomReferencePreview(segment) {
   imagePreview.value = {
     src: url,
     title: '自定义参考图',
-    meta: `分镜 ${segment.segment_index}`,
+    meta: `分镜 ${wb.shotLabel(segment)}`,
   }
 }
 
@@ -4760,7 +4841,7 @@ async function confirmVideoReferenceClip() {
       videoReferenceSourceAssetId: clip.source_asset_id || '',
       useVideoReference: true,
     })
-    notice.value = `分镜 ${picker.segment.segment_index} 已采用 ${settings.videoReferenceLabel}`
+    notice.value = `分镜 ${wb.shotLabel(picker.segment)} 已采用 ${settings.videoReferenceLabel}`
     closeVideoReferencePicker()
   } catch (requestError) {
     picker.error = requestError.message || '保存参考视频失败'
@@ -4974,11 +5055,11 @@ function promptWithShotStyle(prompt) {
   return `${text}\n画面风格：${styleText}`
 }
 
-async function confirmVideoGeneration() {
-  if (!videoConfirmation.value) return
-  const confirmation = videoConfirmation.value
+async function confirmVideoGeneration(explicitConfirmation = null) {
+  const confirmation = explicitConfirmation || videoConfirmation.value
+  if (!confirmation) return
   const { segment, settings, finalPrompt, promptRequest } = confirmation
-  videoConfirmation.value = null
+  if (videoConfirmation.value === confirmation) videoConfirmation.value = null
   error.value = ''
   let submitted = false
   try {
@@ -5071,8 +5152,8 @@ async function confirmVideoGeneration() {
       }
     }
     notice.value = directCompshare
-      ? `分镜 ${segment.segment_index} 已提交优云智算视频生成`
-      : `分镜 ${segment.segment_index} 已提交视频生成`
+      ? `分镜 ${wb.shotLabel(segment)} 已提交优云智算视频生成`
+      : `分镜 ${wb.shotLabel(segment)} 已提交视频生成`
     if (workbenchBatch.value.length) await openVideoConfirmation(workbenchBatch.value.shift())
     await pollVideo(video.id, segment.id)
   } catch (requestError) {
@@ -5113,7 +5194,7 @@ async function pollVideo(videoId, segmentId) {
     }
     await refreshCreatorProfile().catch(() => {})
     if (video.status === 'SUCCEEDED') {
-      notice.value = `分镜 ${segment?.segment_index || ''} 视频生成完成`
+      notice.value = `分镜 ${segment ? wb.shotLabel(segment) : ''} 视频生成完成`
       void refreshProjectVideoStats()
       if (directCompshare && video.story_video_id && segment) {
         void waitForCompsharePersistence(segment, video)
@@ -5175,7 +5256,7 @@ async function waitForCompsharePersistence(segment, video, { notify = true } = {
         await refreshCreatorProfile().catch(() => {})
         if (persisted.status === 'SUCCEEDED') void refreshProjectVideoStats()
         if (notify && persisted.status === 'SUCCEEDED' && persisted.last_frame_url) {
-          notice.value = `分镜 ${segment.segment_index} 成片与尾帧已保存`
+          notice.value = `分镜 ${wb.shotLabel(segment)} 成片与尾帧已保存`
         }
         if (persisted.status === 'FAILED') error.value = persisted.error_message || '优云智算视频转存失败'
         return
@@ -5719,9 +5800,6 @@ onBeforeUnmount(() => {
 
         <template v-else-if="activeStep === 'shots'">
           <div v-if="wb.importUndoId" class="wb-undo-import" role="status">分镜已导入<button type="button" :disabled="wb.busy" @click="wb.undoImport">撤销导入</button></div><header class="workspace-header shot-workspace-header">
-            <div class="workbench-toolbar-start">
-              <span>共 {{ sceneGroups.length }} 个场次 · {{ segments.length }} 个镜头</span>
-            </div>
             <div class="workspace-header-actions">
               <button type="button" :disabled="!segments.length || !wb.ready" @click="storyboardPreviewOpen = true"><WorkbenchIcon name="play" /><span>分镜预演</span></button>
               <button type="button" :disabled="!segments.length" @click="copyEpisodeStoryboard"><WorkbenchIcon name="copy" /><span>复制整集分镜</span></button>
@@ -5807,6 +5885,8 @@ onBeforeUnmount(() => {
             <section class="wb-project-video-stats" aria-label="项目视频统计">
               <header><h3>项目视频统计</h3></header>
               <dl>
+                <div><dt>场次</dt><dd>{{ sceneGroups.length }} 个</dd></div>
+                <div><dt>镜头</dt><dd>{{ segments.length }} 个</dd></div>
                 <div><dt>累计生成</dt><dd>{{ projectVideoStats.count }} 次</dd></div>
                 <div><dt>累计时长</dt><dd>{{ formatVideoEditSecond(projectVideoStats.durationSeconds) }} 秒</dd></div>
               </dl>
@@ -5853,7 +5933,7 @@ onBeforeUnmount(() => {
                     </div>
                     <div class="shot-video-prompt">
                       <span class="shot-video-prompt__header">
-                        <strong class="shot-video-prompt__index">分镜 {{ segment.segment_index }}</strong>
+                        <strong class="shot-video-prompt__index">分镜 {{ wb.shotLabel(segment) }}</strong>
                         <span class="shot-video-prompt__meta">
                           <b>{{ segmentTimeline[segment.id]?.timecode || segment.timecode }}</b>
                           <em>{{ segment.location }}</em><em>{{ segment.time_of_day }}</em><em>{{ segment.framing }}</em><em>智能多镜头</em>
@@ -5881,7 +5961,7 @@ onBeforeUnmount(() => {
                         <button class="prompt-reference-card__remove" :disabled="addingFilmstripFrame === segment.id" type="button" aria-label="移除参考画面" title="移除参考画面" @click="removePromptPreviousFrame(segment, frame)"><StoryCloseIcon /></button>
                       </article>
                       <article v-for="frame in (shotSettingsOpen ? detachedFrameInputs(segment) : [])" :key="`input:${frame.key}`" class="prompt-reference-card">
-                        <button class="prompt-reference-card__preview" type="button" :title="`查看${frame.label}`" @click="imagePreview = { src: frame.url, title: frame.label, meta: `分镜 ${segment.segment_index}` }">
+                        <button class="prompt-reference-card__preview" type="button" :title="`查看${frame.label}`" @click="imagePreview = { src: frame.url, title: frame.label, meta: `分镜 ${wb.shotLabel(segment)}` }">
                           <img :src="frame.url" :alt="frame.label" />
                           <span><small>{{ promptImageReferenceToken(segment, frame.key) }}</small><strong>{{ frame.label }}</strong></span>
                         </button>
@@ -6140,6 +6220,12 @@ onBeforeUnmount(() => {
             </div>
             <div class="workspace-header-actions film-workbench-actions">
               <span>{{ completedVideoSegments.length }}/{{ segments.length }} 已完成</span>
+              <button v-if="upscalable480pSegments.length || batchUpscaling768" type="button"
+                :disabled="Boolean(batchUpscaling768) || subtitleBurning || exportRunning || jobRunning"
+                @click="confirmBatchUpscale768">
+                <WorkbenchIcon name="sparkles" />
+                <span>{{ batchUpscaling768 ? `超分中 ${batchUpscaling768.done}/${batchUpscaling768.total}` : `超到768P (${upscalable480pSegments.length})` }}</span>
+              </button>
               <button type="button" @click="wb.filmEditor = true" aria-label="✂ 剪辑"><WorkbenchIcon name="scissors" /><span>剪辑</span></button>
               <button type="button" @click="exportWorkbenchDialogue">导出台词</button>
               <nav v-if="completedExport" class="episode-export-downloads" aria-label="成片操作">
@@ -6226,7 +6312,7 @@ onBeforeUnmount(() => {
     <div v-if="frameConfirmation" class="cost-modal frame-generation-modal">
       <div class="cost-modal__backdrop" aria-hidden="true"></div>
       <section role="dialog" aria-modal="true" aria-labelledby="frame-generation-title">
-        <header><span>分镜 {{ frameConfirmation.segment.segment_index }}</span><button type="button" aria-label="关闭生成帧弹窗" @click="frameConfirmation = null"><StoryCloseIcon /></button></header>
+        <header><span>分镜 {{ wb.shotLabel(frameConfirmation.segment) }}</span><button type="button" aria-label="关闭生成帧弹窗" @click="frameConfirmation = null"><StoryCloseIcon /></button></header>
         <h2 id="frame-generation-title">{{ frameConfirmation.chain ? '重生成连续帧' : (shotImages(frameConfirmation.segment).length ? '生成另一张分镜图' : '生成分镜图') }}</h2>
         <div class="frame-generation-form">
           <label><span>图片模型</span><StorySelect v-model="frameSettings[frameConfirmation.segment.id].modelName" aria-label="选择图片模型" :options="imageOptions.models.map((model) => ({ value: model.model_name, label: model.display_name }))" @change="onImageModelChange(frameConfirmation.segment.id)" /></label>
@@ -6251,7 +6337,7 @@ onBeforeUnmount(() => {
       <section role="dialog" aria-modal="true" aria-labelledby="video-confirmation-title">
         <header class="video-confirmation-header">
           <div>
-            <span>分镜 {{ videoConfirmation.segment.segment_index }}</span>
+            <span>分镜 {{ wb.shotLabel(videoConfirmation.segment) }}</span>
             <h2 id="video-confirmation-title">确认生成视频</h2>
           </div>
           <button type="button" aria-label="关闭视频生成确认弹窗" :disabled="optimizingConfirmationPrompt" @click="videoConfirmation = null; workbenchBatch = []; copiedConfirmationPrompt = false"><StoryCloseIcon /></button>
@@ -6333,7 +6419,7 @@ onBeforeUnmount(() => {
     <div v-if="customReferenceUploader" class="cost-modal custom-reference-modal">
       <div class="cost-modal__backdrop" aria-hidden="true"></div>
       <section role="dialog" aria-modal="true" aria-labelledby="custom-reference-title">
-        <header><span>分镜 {{ customReferenceUploader.segment.segment_index }}</span><button :disabled="customReferenceUploader.uploading" type="button" aria-label="关闭自定义参考图上传" @click="customReferenceUploader = null"><StoryCloseIcon /></button></header>
+        <header><span>分镜 {{ wb.shotLabel(customReferenceUploader.segment) }}</span><button :disabled="customReferenceUploader.uploading" type="button" aria-label="关闭自定义参考图上传" @click="customReferenceUploader = null"><StoryCloseIcon /></button></header>
         <h2 id="custom-reference-title">上传自定义参考图</h2>
         <input ref="customReferenceFileInput" hidden type="file" accept="image/jpeg,image/png,image/webp" @change="onCustomReferenceFileChange" />
         <button class="custom-reference-dropzone" :class="{ dragging: customReferenceUploader.dragging, ready: customReferenceUploader.file }" type="button" @click="chooseCustomReferenceFile" @dragenter.prevent="customReferenceUploader.dragging = true" @dragover.prevent="customReferenceUploader.dragging = true" @dragleave.prevent="customReferenceUploader.dragging = false" @drop.prevent="dropCustomReferenceInModal">
@@ -6350,7 +6436,7 @@ onBeforeUnmount(() => {
     <div v-if="continuityFramePicker" class="cost-modal continuity-frame-modal">
       <div class="cost-modal__backdrop" aria-hidden="true"></div>
       <section role="dialog" aria-modal="true" aria-labelledby="continuity-frame-title">
-        <header><span>分镜 {{ continuityFramePicker.segment.segment_index }} · 选择衔接画面</span><button :disabled="continuityFramePicker.saving" type="button" aria-label="关闭视频选帧" @click="closeContinuityFramePicker"><StoryCloseIcon /></button></header>
+        <header><span>分镜 {{ wb.shotLabel(continuityFramePicker.segment) }} · 选择衔接画面</span><button :disabled="continuityFramePicker.saving" type="button" aria-label="关闭视频选帧" @click="closeContinuityFramePicker"><StoryCloseIcon /></button></header>
         <div v-if="continuityFramePicker.loading" class="continuity-frame-loading"><i></i><span>正在读取可选视频</span></div>
         <div v-else class="continuity-frame-layout">
           <div class="continuity-frame-workspace">
@@ -6392,7 +6478,7 @@ onBeforeUnmount(() => {
     <div v-if="videoReferencePicker" class="cost-modal video-reference-modal" :class="{ 'has-dragged-source': videoReferencePicker.dragged }">
       <div class="cost-modal__backdrop" aria-hidden="true"></div>
       <section ref="videoReferenceDialog" tabindex="-1" role="dialog" aria-modal="true" aria-labelledby="video-reference-title">
-        <header><span>{{ videoReferencePicker.dragged ? videoReferencePicker.selectedSource.label : `分镜 ${videoReferencePicker.segment.segment_index} · 视频参考` }}</span><button :disabled="videoReferencePicker.saving" type="button" aria-label="关闭视频参考" @click="closeVideoReferencePicker"><StoryCloseIcon /></button></header>
+        <header><span>{{ videoReferencePicker.dragged ? videoReferencePicker.selectedSource.label : `分镜 ${wb.shotLabel(videoReferencePicker.segment)} · 视频参考` }}</span><button :disabled="videoReferencePicker.saving" type="button" aria-label="关闭视频参考" @click="closeVideoReferencePicker"><StoryCloseIcon /></button></header>
         <div v-if="videoReferencePicker.loading" class="continuity-frame-loading"><i></i><span>正在读取视频</span></div>
         <div v-else class="video-reference-layout">
           <div class="video-reference-workspace">
@@ -6456,7 +6542,7 @@ onBeforeUnmount(() => {
     <div v-if="segmentRemoval" class="cost-modal">
       <div class="cost-modal__backdrop" aria-hidden="true"></div>
       <section role="dialog" aria-modal="true" aria-labelledby="segment-removal-title">
-        <header><span>分镜 {{ segmentRemoval.segment.segment_index }}</span><button :disabled="segmentRemoval.saving" type="button" aria-label="关闭移除分镜弹窗" @click="segmentRemoval = null"><StoryCloseIcon /></button></header>
+        <header><span>分镜 {{ wb.shotLabel(segmentRemoval.segment) }}</span><button :disabled="segmentRemoval.saving" type="button" aria-label="关闭移除分镜弹窗" @click="segmentRemoval = null"><StoryCloseIcon /></button></header>
         <h2 id="segment-removal-title">确认移除分镜</h2>
         <p>{{ segmentRemoval.saving ? '正在移除分镜并重排后续时间码，请稍候。' : '该分镜的首帧和视频记录会一并移除，后续时间码将自动重排。' }}</p>
         <p v-if="segmentRemoval.error" class="segment-merge-error" role="alert">{{ segmentRemoval.error }}</p>
@@ -6467,9 +6553,9 @@ onBeforeUnmount(() => {
     <div v-if="segmentMerge" class="cost-modal">
       <div class="cost-modal__backdrop" aria-hidden="true"></div>
       <section role="dialog" aria-modal="true" aria-labelledby="segment-merge-title">
-        <header><span>分镜 {{ segmentMerge.segment.segment_index }}</span><button :disabled="segmentMerge.saving" type="button" aria-label="关闭合并分镜弹窗" @click="segmentMerge = null"><StoryCloseIcon /></button></header>
+        <header><span>分镜 {{ wb.shotLabel(segmentMerge.segment) }}</span><button :disabled="segmentMerge.saving" type="button" aria-label="关闭合并分镜弹窗" @click="segmentMerge = null"><StoryCloseIcon /></button></header>
         <h2 id="segment-merge-title">确认合并分镜</h2>
-        <p>将移除当前分镜，并把视频提示词追加到分镜 {{ segmentMerge.target.segment_index }}。</p>
+        <p>将移除当前分镜，并把视频提示词追加到分镜 {{ wb.shotLabel(segmentMerge.target) }}。</p>
         <p v-if="segmentMerge.error" class="segment-merge-error">{{ segmentMerge.error }}</p>
         <footer class="cost-modal__actions"><button class="cost-modal__cancel" :disabled="segmentMerge.saving" type="button" @click="segmentMerge = null">取消</button><button class="cost-modal__confirm" :disabled="segmentMerge.saving" type="button" @click="confirmSegmentMerge"><i v-if="segmentMerge.saving" class="segment-merge-spinner" aria-hidden="true"></i>{{ segmentMerge.saving ? '正在合并' : '确认合并' }}</button></footer>
       </section>
@@ -6549,7 +6635,7 @@ onBeforeUnmount(() => {
       <section role="dialog" aria-modal="true" aria-labelledby="video-history-title">
         <header>
           <div class="video-history-heading">
-            <span class="video-history-badge">分镜 {{ videoHistory.segment.segment_index }}</span>
+            <span class="video-history-badge">分镜 {{ wb.shotLabel(videoHistory.segment) }}</span>
             <h2 id="video-history-title">{{ videoHistory.mode==='history' ? '历史记录' : '播放与剪辑' }}</h2>
           </div>
           <div class="video-history-upscale-actions">
@@ -6632,7 +6718,7 @@ onBeforeUnmount(() => {
     <div v-if="segmentCharacterPicker" class="cost-modal role-picker-modal segment-character-picker-modal">
       <div class="cost-modal__backdrop" aria-hidden="true"></div>
       <section role="dialog" aria-modal="true" aria-labelledby="segment-character-picker-title">
-        <header><span>分镜 {{ segmentCharacterPicker.segment_index }}</span><button type="button" aria-label="关闭角色选择" @click="closeSegmentCharacterPicker"><StoryCloseIcon /></button></header>
+        <header><span>分镜 {{ wb.shotLabel(segmentCharacterPicker) }}</span><button type="button" aria-label="关闭角色选择" @click="closeSegmentCharacterPicker"><StoryCloseIcon /></button></header>
         <div class="role-picker-heading">
           <h2 id="segment-character-picker-title">添加角色</h2>
           <label class="role-picker-search"><span aria-hidden="true"></span><input v-model="segmentCharacterSearch" type="search" autocomplete="off" placeholder="搜索角色名称或描述" aria-label="搜索项目角色" /></label>
