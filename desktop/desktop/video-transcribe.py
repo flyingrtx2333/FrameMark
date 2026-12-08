@@ -1,7 +1,18 @@
 import os
+import site
 import sys
 import wave
 from pathlib import Path
+
+if os.name == "nt":
+    for root in [sys.prefix, *site.getsitepackages()]:
+        nvidia_dir = Path(root) / "Lib" / "site-packages" / "nvidia"
+        if not nvidia_dir.is_dir():
+            nvidia_dir = Path(root) / "nvidia"
+        if nvidia_dir.is_dir():
+            for bin_dir in nvidia_dir.glob("*/bin"):
+                os.add_dll_directory(str(bin_dir))
+                os.environ["PATH"] = str(bin_dir) + os.pathsep + os.environ.get("PATH", "")
 
 import numpy as np
 from faster_whisper import WhisperModel
@@ -42,7 +53,14 @@ def main():
         model_path = download_model("medium", revision=revision, local_files_only=True)
     except LocalEntryNotFoundError:
         model_path = download_model("medium", revision=revision)
-    model = WhisperModel(model_path, device="cpu", compute_type="int8", cpu_threads=min(6, os.cpu_count() or 1))
+    use_gpu = "--gpu" in sys.argv[3:]
+    if use_gpu:
+        try:
+            model = WhisperModel(model_path, device="cuda", compute_type="float16")
+        except Exception:
+            model = WhisperModel(model_path, device="cpu", compute_type="int8", cpu_threads=min(6, os.cpu_count() or 1))
+    else:
+        model = WhisperModel(model_path, device="cpu", compute_type="int8", cpu_threads=min(6, os.cpu_count() or 1))
     segments, info = model.transcribe(
         samples,
         word_timestamps=True,

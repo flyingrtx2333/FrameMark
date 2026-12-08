@@ -4,6 +4,8 @@ const os=require('node:os')
 const {execFile,spawn}=require('node:child_process')
 const {randomUUID}=require('node:crypto')
 const {promisify}=require('node:util')
+const {sshArgs}=require('./local-h3.cjs')
+const {validUpscaleHost}=require('./video-upscale.cjs')
 const children=new Set()
 const exec=promisify(execFile)
 
@@ -193,20 +195,16 @@ async function saveSubtitles(text, directory, store) {
   return { subtitle_url: url }
 }
 
-async function recognizeFilmSubtitles({ source, directory, store, ffmpeg, onProgress, signal }) {
+async function recognizeFilmSubtitles({ host, source, directory, store, ffmpeg, onProgress, signal }) {
   if (!ffmpeg) throw new Error('本地视频引擎未安装')
   if (!await hasAudio(ffmpeg, source)) throw new Error('成片没有音轨')
-  const uvName = process.platform === 'win32' ? 'uv.exe' : 'uv'
-  const paths = [
-    process.resourcesPath && path.join(process.resourcesPath, uvName),
-    ...String(process.env.PATH || '').split(path.delimiter).filter(Boolean).map(directory => path.join(directory, uvName)),
-    path.join(os.homedir(), '.local', 'bin', uvName),
-    ...(process.platform === 'darwin' ? ['/opt/homebrew/bin/uv', '/usr/local/bin/uv'] : []),
-  ].filter(Boolean)
-  const available = await Promise.all(paths.map(file => fs.access(file, fs.constants.X_OK).then(() => file, () => null)))
-  const uv = available.find(Boolean)
-  if (!uv) throw new Error('找不到本机语音识别所需的 uv')
+  if (host && !validUpscaleHost(host)) throw new Error('请在 AI 接口中填写语音识别机器的 SSH 主机名')
   const temporary = await fs.mkdtemp(path.join(directory, 'speech-'))
+  const remoteRoot = 'D:/ComfyUI-H3'
+  const remote = host ? remoteRoot + '/framemark-speech-' + randomUUID() : ''
+  const copyOptions = host ? sshArgs(host) : []
+  const shell = (script, options) => exec('ssh', [...copyOptions, '-T', '--', host,
+    'powershell', '-NoProfile', '-NonInteractive', '-EncodedCommand', Buffer.from(script, 'utf16le').toString('base64')], options)
   try {
     const audio = path.join(temporary, 'audio.wav')
     const subtitle = path.join(temporary, 'captions.srt')
@@ -215,19 +213,56 @@ async function recognizeFilmSubtitles({ source, directory, store, ffmpeg, onProg
       '-y', '-nostdin', '-i', source, '-map', '0:a:0', '-af', 'aresample=async=1:first_pts=0',
       '-vn', '-ac', '1', '-ar', '16000', '-c:a', 'pcm_s16le', audio,
     ])
-    onProgress?.({ progress: 15, message: '正在识别音轨对白' })
-    const script = await fs.readFile(path.join(__dirname, 'video-transcribe.py'), 'utf8')
-    try {
-      await exec(uv, [
-        'run', '--no-project', '--python', '3.12', '--with', 'faster-whisper==1.2.1',
-        '--with', 'opencc-python-reimplemented==0.1.7', 'python', '-c', script, audio, subtitle,
-      ], {
-        signal, timeout: 30 * 60 * 1000, windowsHide: true,
-        env: { ...process.env, UV_NO_PROGRESS: '1', PYTHONUTF8: '1', HF_HUB_DISABLE_TELEMETRY: '1' },
-      })
-    } catch (error) {
-      if (signal?.aborted) throw error
-      throw new Error('语音识别失败，请检查本机识别环境和模型下载后重试', { cause: error })
+    if (host) {
+      const worker = path.join(__dirname, 'video-transcribe.py')
+      const remoteRun = { signal, timeout: 30 * 60 * 1000, windowsHide: true }
+      const remoteAudio = remote + '/audio.wav'
+      const remoteScript = remote + '/video-transcribe.py'
+      const remoteSubtitle = remote + '/captions.srt'
+      try {
+        onProgress?.({ progress: 15, message: `正在上传音轨到 ${host}` })
+        await shell(`$ErrorActionPreference='Stop'; New-Item -ItemType Directory '${remote}' | Out-Null`, remoteRun)
+        await exec('scp', [...copyOptions, '--', audio, `${host}:${remoteAudio}`], remoteRun)
+        await exec('scp', [...copyOptions, '--', worker, `${host}:${remoteScript}`], remoteRun)
+        onProgress?.({ progress: 30, message: `正在 ${host} 上识别音轨对白` })
+        await shell(
+          `$ErrorActionPreference='Stop'; $env:UV_NO_PROGRESS='1'; $env:PYTHONUTF8='1'; $env:HF_HUB_DISABLE_TELEMETRY='1'; ` +
+          `$uv=(Get-Command uv -ErrorAction SilentlyContinue).Source; if(-not $uv){$uv="$env:USERPROFILE\\.local\\bin\\uv.exe"}; ` +
+          `& $uv run --no-project --python 3.12 --with faster-whisper==1.2.1 --with opencc-python-reimplemented==0.1.7 --with nvidia-cublas-cu12 --with nvidia-cudnn-cu12 python '${remoteScript}' '${remoteAudio}' '${remoteSubtitle}' --gpu; exit $LASTEXITCODE`,
+          remoteRun,
+        )
+        onProgress?.({ progress: 90, message: '正在取回字幕文件' })
+        await exec('scp', [...copyOptions, '--', `${host}:${remoteSubtitle}`, subtitle], remoteRun)
+      } catch (error) {
+        if (signal?.aborted) throw error
+        const detail = error.stderr?.trim().split(/\r?\n/).at(-1)
+        throw new Error(detail ? `远程语音识别失败（${detail}）` : `远程语音识别失败，请检查 ${host} 的 SSH 连接和环境`, { cause: error })
+      }
+    } else {
+      const uvName = process.platform === 'win32' ? 'uv.exe' : 'uv'
+      const paths = [
+        process.resourcesPath && path.join(process.resourcesPath, uvName),
+        ...String(process.env.PATH || '').split(path.delimiter).filter(Boolean).map(directory => path.join(directory, uvName)),
+        path.join(os.homedir(), '.local', 'bin', uvName),
+        ...(process.platform === 'darwin' ? ['/opt/homebrew/bin/uv', '/usr/local/bin/uv'] : []),
+      ].filter(Boolean)
+      const available = await Promise.all(paths.map(file => fs.access(file, fs.constants.X_OK).then(() => file, () => null)))
+      const uv = available.find(Boolean)
+      if (!uv) throw new Error('找不到本机语音识别所需的 uv')
+      onProgress?.({ progress: 15, message: '正在识别音轨对白' })
+      const script = await fs.readFile(path.join(__dirname, 'video-transcribe.py'), 'utf8')
+      try {
+        await exec(uv, [
+          'run', '--no-project', '--python', '3.12', '--with', 'faster-whisper==1.2.1',
+          '--with', 'opencc-python-reimplemented==0.1.7', 'python', '-c', script, audio, subtitle,
+        ], {
+          signal, timeout: 30 * 60 * 1000, windowsHide: true,
+          env: { ...process.env, UV_NO_PROGRESS: '1', PYTHONUTF8: '1', HF_HUB_DISABLE_TELEMETRY: '1' },
+        })
+      } catch (error) {
+        if (signal?.aborted) throw error
+        throw new Error('语音识别失败，请检查本机识别环境和模型下载后重试', { cause: error })
+      }
     }
     signal?.throwIfAborted()
     const text = (await fs.readFile(subtitle, 'utf8')).trim()
@@ -235,6 +270,9 @@ async function recognizeFilmSubtitles({ source, directory, store, ffmpeg, onProg
     const saved = await saveSubtitles(text + '\n', directory, store)
     return { ...saved, subtitle_source: 'audio', subtitle_status: 'READY', subtitle_cue_count: text.split('\n\n').length }
   } finally {
+    if (host && remote) {
+      await shell(`Remove-Item -LiteralPath '${remote}' -Recurse -Force -ErrorAction SilentlyContinue`, { timeout: 5000, windowsHide: true }).catch(() => {})
+    }
     await fs.rm(temporary, { recursive: true, force: true })
   }
 }

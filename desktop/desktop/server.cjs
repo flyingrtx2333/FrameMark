@@ -167,8 +167,9 @@ async function startServer({directory,staticDirectory,vault,port=0,ffmpeg,fetchP
   }
   function recognizeExportSubtitles(source, onProgress) {
     const media = h3Asset(source.result_json.output_url, 'video')
+    const host = settings().speechHost || defaultUpscaleHost
     return require('./film.cjs').recognizeFilmSubtitles({
-      source: media.file, directory, store, ffmpeg, onProgress, signal: speechController.signal,
+      host, source: media.file, directory, store, ffmpeg, onProgress, signal: speechController.signal,
     })
   }
   const filmExportJobs = episodeId => store.list('job', episodeId).filter(item => item.job_type === 'VIDEO_EXPORT')
@@ -935,7 +936,7 @@ async function startServer({directory,staticDirectory,vault,port=0,ffmpeg,fetchP
     const resolvedSource = cloud?.plan.prompt ?? formatShotImageMention(source, frameLabel, extraLabels)
     const result = {references, signature}
     const keys = await vault.load()
-    const useMinimaxIr = Boolean(keys.minimaxApiKey)
+    const useMinimaxIr = Boolean(config.useMinimaxIr && keys.minimaxApiKey)
     if (optimize && !useMinimaxIr) {
       if (!config.baseUrl || !config.textModel) throw failure('请在「AI 接口」配置 MiniMax API Key 或文本模型', 422)
       const needsKey = ['https://api.openai.com', 'https://api.deepseek.com'].some(url => sameProvider(config.baseUrl, url))
@@ -1376,7 +1377,9 @@ async function startServer({directory,staticDirectory,vault,port=0,ffmpeg,fetchP
         return {
           ...localConfig(settings()),
           upscaleHost:settings().upscaleHost||defaultUpscaleHost,
+          speechHost:settings().speechHost||defaultUpscaleHost,
           minimaxBaseUrl:settings().minimaxBaseUrl||DEFAULT_MINIMAX_BASE_URL,
+          useMinimaxIr:typeof settings().useMinimaxIr==='boolean'?settings().useMinimaxIr:Boolean(keys.minimaxApiKey),
           hasApiKey:Boolean(keys.apiKey),
           hasVideoApiKey:Boolean(keys.videoApiKey),
           hasCompshareApiKey:Boolean(keys.compshareApiKey),
@@ -1392,14 +1395,16 @@ async function startServer({directory,staticDirectory,vault,port=0,ffmpeg,fetchP
         }
       }
       if(method==='PUT'){
-        const allowed=['baseUrl','textModel','imageModel','comicVisionModel','comicEditModel','videoBaseUrl','videoModel','videoBackend','h3RenderHost','h3RenderPort','h3EncodeHost','h3EncodePort','h3RestartScript','upscaleHost','minimaxBaseUrl']
+        const allowed=['baseUrl','textModel','imageModel','comicVisionModel','comicEditModel','videoBaseUrl','videoModel','videoBackend','h3RenderHost','h3RenderPort','h3EncodeHost','h3EncodePort','h3RestartScript','upscaleHost','speechHost','minimaxBaseUrl']
         for(const field of ['baseUrl','videoBaseUrl'])if(data[field]){try{require('./ai.cjs').endpoint(data[field],'')}catch(error){throw failure(error.message,422)}}
         if(data.minimaxBaseUrl){try{normalizeMinimaxBaseUrl(data.minimaxBaseUrl)}catch(error){throw failure(error.message,422)}}
         const next = localConfig({ ...settings(), ...Object.fromEntries(allowed.filter(key => key in data).map(key => [key, String(data[key] ?? '').trim()])) })
+        if ('useMinimaxIr' in data) next.useMinimaxIr = Boolean(data.useMinimaxIr)
         const sameTextModel = next.baseUrl === settings().baseUrl && next.textModel === settings().textModel
         next.textReasoningEffort = validateTextReasoningEffort(data.textReasoningEffort ?? (sameTextModel ? next.textReasoningEffort : '') ?? '')
         try { validateConfig(next) } catch (error) { throw failure(error.message, 422) }
         if (next.upscaleHost && !validUpscaleHost(next.upscaleHost)) throw failure('请输入有效的超分 SSH 主机名',422)
+        if (next.speechHost && !validUpscaleHost(next.speechHost)) throw failure('请输入有效的字幕识别 SSH 主机名',422)
         next.h3LocalBackend = isLocal(next) ? next.videoBackend : localVideoConfig().videoBackend
         const keys=await vault.load()
         for(const field of Object.values(providerKeys))if(typeof data[field]==='string' && data[field].trim())keys[field]=data[field].trim()

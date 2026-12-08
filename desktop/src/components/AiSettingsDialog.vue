@@ -54,7 +54,7 @@ let modelRequest = 0
 async function load() {
   const saved = await storyApi.aiSettings()
   savedTextOrigin.value = originOf(saved.baseUrl)
-  config.value = { textReasoningEffort: '', minimaxBaseUrl: 'https://api.minimaxi.com', ...saved, apiKey: '', videoApiKey: '', compshareApiKey: '', autodlApiKey: '', minimaxApiKey: '' }
+  config.value = { textReasoningEffort: '', minimaxBaseUrl: 'https://api.minimaxi.com', useMinimaxIr: false, ...saved, apiKey: '', videoApiKey: '', compshareApiKey: '', autodlApiKey: '', minimaxApiKey: '' }
 }
 
 async function loadInitialSettings() {
@@ -184,6 +184,9 @@ onMounted(loadInitialSettings)
           <h2 class="desktop-upscale-heading">视频超分</h2>
           <label>单机 SSH 主机<input v-model.trim="config.upscaleHost" placeholder="render-host" /></label>
           <label>超分模型<input value="Real-ESRGAN 2×" readonly /></label>
+          <h2 class="desktop-upscale-heading">字幕识别</h2>
+          <label>单机 SSH 主机<input v-model.trim="config.speechHost" placeholder="render-host" /></label>
+          <label>识别模型<input value="Whisper medium (GPU)" readonly /></label>
         </section>
         <section aria-labelledby="settings-text-image-heading">
           <h2 id="settings-text-image-heading">文本与图像</h2>
@@ -222,11 +225,19 @@ onMounted(loadInitialSettings)
           <p v-if="textFeedback" class="desktop-ai-text-feedback" :class="{ 'wb-error':textFeedback.error }"
             :role="textFeedback.error ? 'alert' : 'status'">{{ textFeedback.message }}</p>
         </section>
-        <section aria-labelledby="settings-minimax-heading">
-          <h2 id="settings-minimax-heading">MiniMax</h2>
-          <label>接口地址<input v-model.trim="config.minimaxBaseUrl" type="url" placeholder="https://api.minimaxi.com" /></label>
-          <AiKeyField v-model="config.minimaxApiKey" kind="minimax" label="MiniMax API Key" :saved="config.hasMinimaxApiKey" :masked="config.maskedKeys?.minimax" />
-          <p class="desktop-ai-hint">配置后，本地 MiniMax H3 的「优化提示词」将直接调用官方 H3-Context-IR 接口（v2/h3_context_ir）；未配置时自动回退文本模型。</p>
+        <section aria-labelledby="settings-minimax-heading" class="desktop-minimax-section" :class="{ 'is-disabled': !config.useMinimaxIr }">
+          <header class="desktop-minimax-header">
+            <h2 id="settings-minimax-heading">MiniMax</h2>
+            <label class="desktop-minimax-toggle">
+              <input v-model="config.useMinimaxIr" type="checkbox" />
+              <span>{{ config.useMinimaxIr ? '已采用' : '未采用' }}</span>
+            </label>
+          </header>
+          <fieldset class="desktop-minimax-fields" :disabled="!config.useMinimaxIr">
+            <label>接口地址<input v-model.trim="config.minimaxBaseUrl" type="url" placeholder="https://api.minimaxi.com" /></label>
+            <AiKeyField v-model="config.minimaxApiKey" kind="minimax" label="MiniMax API Key" :saved="config.hasMinimaxApiKey" :masked="config.maskedKeys?.minimax" />
+            <p class="desktop-ai-hint">采用后，本地 MiniMax H3 的「优化提示词」将直接调用官方 H3-Context-IR 接口（v2/h3_context_ir）；未采用时使用上方文本模型按原流程优化。</p>
+          </fieldset>
         </section>
       </fieldset>
       <p v-if="error" class="wb-error" role="alert">{{ error }}</p>
