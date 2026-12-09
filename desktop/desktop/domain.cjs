@@ -275,7 +275,7 @@ class Domain {
     })
     return this.store.put('job',{job_type:'SCRIPT_ANALYSIS',status:'DONE',progress:100,message:`已按场次和段落拆分 ${segments.length} 个镜头`,result_json:{segment_count:segments.length,method:'LOCAL_PARAGRAPHS'}},episodeId)
   }
-  applyStoryboard(episodeId, {script, characters, shots, adjustment, targetSeconds, preferredSeconds}) {
+  applyStoryboard(episodeId, {script, characters, shots, adjustment, targetSeconds, preferredSeconds, method = 'AI_STORYBOARD'}) {
     return this.store.transaction(() => {
       const previous = this.episode(episodeId)
       const episode = this.require(episodeId,'episode')
@@ -305,7 +305,7 @@ class Domain {
         },episodeId)
       }
       this.store.put('episode',{
-        ...episode,script,status:'APPROVED',analysis_method:'AI_STORYBOARD',
+        ...episode,script,status:'APPROVED',analysis_method:method,
         ...(rewritesScript ? {script_revision_request:adjustment || ''} : {}),
       },projectId)
       const project = this.require(projectId,'project')
@@ -313,7 +313,7 @@ class Domain {
         ...project,target_duration_seconds:targetSeconds,segment_duration_seconds:preferredSeconds,
         ...(rewritesScript ? {active_step:'assets',status:'ANALYZED'} : {active_step:'storyboard'}),
       })
-      return {content:script,segment_count:shots.length,method:'AI_STORYBOARD'}
+      return {content:script,segment_count:shots.length,method}
     })
   }
   insertShots(episodeId, afterSegmentId, drafts, expectedLayout) {

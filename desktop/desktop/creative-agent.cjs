@@ -545,6 +545,7 @@ function creativeAgent({ store, domain, ai, invoke, job, failure, imageAsset, im
       targetDuration: submission?.targetDurationSeconds || submission?.durationSeconds,
       inputCount: submission?.pages?.length || submission?.referenceAssetIds?.length,
       portraits: portraits.length ? portraits : undefined,
+      storyboardDraft: finished && task?.result_json?.method === 'LOCAL_PARAGRAPHS',
       portraitCandidates: finished && !action.portraitJobs
         ? task?.result_json?.portrait_candidates?.map(({ id, name, role, instruction }) => ({ id, name, role, outfit: Boolean(instruction) }))
         : undefined,

@@ -101,7 +101,7 @@ async function copyPrompt() {
       <summary>查看要求</summary><p tabindex="0">{{ action.text }}</p>
     </details>
     <section v-if="shots.length" class="agent-task-storyboard" aria-label="分镜预览">
-      <strong>{{ shots.length }} 个分镜</strong>
+      <strong>{{ shots.length }} 个分镜{{ action.storyboardDraft ? '草稿' : '' }}</strong>
       <ol>
         <li v-for="(shot, index) in shownShots" :key="shot.id || index">
           <button type="button" :disabled="!shot.id || !action.episodeId" @click="emit('open-shot', shot.id)">

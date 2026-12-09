@@ -1,4 +1,4 @@
-const { requireText } = require('./domain.cjs')
+const { splitScript } = require('./domain.cjs')
 const { conciseShotGuidance } = require('./shot-prompt.cjs')
 
 function storyboardRequest({script, cast, scenes, style, directorStyle, targetSeconds, shotCount, preferredSeconds, adaptive, adjustment}) {
@@ -14,69 +14,73 @@ function storyboardRequest({script, cast, scenes, style, directorStyle, targetSe
   ].join('\n')
 }
 
-function parseStoryboard(content, {script, cast, targetSeconds, shotCount}) {
-  const invalid = reason => Object.assign(new Error(`分镜生成结果${reason}，请重试`), {status:422})
-  let value
-  try { value = JSON.parse(content) } catch { throw invalid('不是有效 JSON') }
-  if (!Array.isArray(value?.shots) || value.shots.length !== shotCount) throw invalid(`需包含 ${shotCount} 个镜头`)
-  const names = new Set(cast.map(character => character.name))
-  const speakers = new Map(cast.flatMap(({name,aliases}) => [name,...(aliases || [])].map(alias => [alias,name])))
-  for (const name of ['旁白','画外音','内心独白','对白']) speakers.set(name,name)
-  const canonicalSpeaker = speaker => speakers.get(speaker)
-    || speaker.split(/[、,，和与]/).map(name=>speakers.get(name.trim()) || name.trim()).join('、')
-  const dialogueKey = (speaker, text) => JSON.stringify([canonicalSpeaker(speaker),text])
-  const sourceDialogue = new Map()
-  for (const line of script.split('\n')) {
-    const match = line.trim().match(/^([^：:]{1,64})[：:]\s*(.+)$/)
-    const speaker = match?.[1].trim()
-    if (!speaker || !(speakers.has(speaker) || speaker.split(/[、,，和与]/).every(name=>speakers.has(name.trim())))) continue
-    const text = match[2].trim()
-    const key = dialogueKey(speaker,text)
-    sourceDialogue.set(key, (sourceDialogue.get(key) || 0) + 1)
+const text = value => typeof value === 'string' ? value.trim() : ''
+
+function fitDurations(shots, targetSeconds) {
+  for (const shot of shots) {
+    shot.duration_seconds = Math.max(4, Math.min(15, Math.round(shot.duration_seconds) || 8))
   }
-  let priorScene
-  const shots = value.shots.map((item, index) => {
-    const scene = item?.sceneNumber
-    const number = index + 1
-    const field = (key, label, maximum = 1000, optional = false) => {
-      const text = item?.[key]
-      return optional && (text == null || typeof text === 'string' && !text.trim()) ? '' : requireText(text, `镜头 ${number} 的${label}`, maximum)
+  const total = Math.max(shots.length * 4, Math.min(Math.round(targetSeconds) || shots.length * 8, shots.length * 15))
+  let delta = total - shots.reduce((sum, shot) => sum + shot.duration_seconds, 0)
+  while (delta) {
+    const step = Math.sign(delta)
+    for (const shot of shots) {
+      const duration = shot.duration_seconds + step
+      if (duration < 4 || duration > 15) continue
+      shot.duration_seconds = duration
+      delta -= step
+      if (!delta) break
     }
-    const location = field('location','地点',120)
-    const time = typeof item.timeOfDay === 'string' ? item.timeOfDay.trim().slice(0,40) : ''
-    if (!Number.isInteger(scene) || scene < (priorScene?.number || 1) || scene > (priorScene ? priorScene.number + 1 : 1)
-      || (scene === priorScene?.number && (location !== priorScene.location || time !== priorScene.time))) {
-      throw invalid(`中镜头 ${number} 的场次不连续`)
-    }
-    priorScene = {number:scene,location,time}
-    if (!Array.isArray(item.cast) || item.cast.some(name => !names.has(name))) throw invalid(`中镜头 ${number} 有未知角色`)
-    if (!Array.isArray(item.dialogue)) throw invalid(`中镜头 ${number} 缺少对白字段`)
-    const videoPrompt = field('videoPrompt','视频提示词',4000)
-    const lines = item.dialogue.map(line => {
-      const match = requireText(line,`镜头 ${number} 的对白`,1500).match(/^([^：:\n]{1,64})[：:]\s*([^\n]+)$/)
-      const text = match?.[2].trim()
-      if (!text || !script.includes(text)) throw invalid(`中镜头 ${number} 含剧本以外的台词`)
-      if (!videoPrompt.includes(text)) throw invalid(`中镜头 ${number} 的视频提示词遗漏原台词`)
-      const speaker = match[1].trim()
-      const key = dialogueKey(speaker,text)
-      if (sourceDialogue.has(key)) sourceDialogue.set(key, sourceDialogue.get(key) - 1)
-      return `${speaker}：${text}`
-    })
-    const framing = field('framing','机位',300,true)
-    const camera = field('camera','运镜',300,true)
-    if (!Number.isInteger(item.seconds) || item.seconds < 4 || item.seconds > 15) throw invalid(`中镜头 ${number} 的时长需在 4–15 秒`)
-    return {
-      location,time_of_day:time,scene_key:`scene-${scene}`,scene_order:scene,
-      segment_index:number,duration_seconds:item.seconds,framing,camera_angle:framing,movement:camera,
-      cast_names:[...new Set(item.cast)],description:videoPrompt,
-      dialogue:lines.join('\n'),
-      video_prompt:videoPrompt,
-    }
-  })
-  if ([...sourceDialogue.values()].some(count => count !== 0)) throw invalid('遗漏或重复了原剧本对白')
-  const total = shots.reduce((seconds, shot) => seconds + shot.duration_seconds, 0)
-  if (total !== targetSeconds) throw invalid(`总时长为 ${total} 秒，目标为 ${targetSeconds} 秒`)
+  }
   return shots
 }
 
-module.exports = { storyboardRequest, parseStoryboard }
+function parseStoryboard(content, { cast, targetSeconds, preferredSeconds = 8 }) {
+  const rendered = text(content)
+  let value
+  try { value = JSON.parse(rendered) }
+  catch {
+    try { value = JSON.parse(rendered.slice(rendered.indexOf('{'), rendered.lastIndexOf('}') + 1)) }
+    catch { throw new Error('AI 返回的分镜无法读取') }
+  }
+  const rawShots = Array.isArray(value) ? value : value?.shots
+  const names = new Map(cast.flatMap(({ name, aliases }) => [name, ...(aliases || [])].map(alias => [alias, name])))
+  const shots = []
+  let priorScene
+  for (const row of Array.isArray(rawShots) ? rawShots : []) {
+    const item = typeof row === 'string' ? { videoPrompt: row } : row
+    if (!item || typeof item !== 'object') continue
+    const dialogue = (Array.isArray(item.dialogue) ? item.dialogue : text(item.dialogue).split('\n')).map(text).filter(Boolean).join('\n')
+    const videoPrompt = (text(item.videoPrompt) || text(item.video_prompt) || text(item.description) || dialogue).slice(0, 4000)
+    if (!videoPrompt) continue
+    const sceneId = item.sceneNumber ?? priorScene?.id
+    const location = text(item.location).slice(0, 120) || priorScene?.location || '场次 1'
+    const time = text(item.timeOfDay).slice(0, 40) || (sceneId === priorScene?.id ? priorScene?.time || '' : '')
+    const changed = !priorScene || sceneId !== priorScene.id || location !== priorScene.location || time !== priorScene.time
+    const scene = (priorScene?.number || 0) + Number(changed)
+    priorScene = { id: sceneId, number: scene, location, time }
+    const rawCast = Array.isArray(item.cast) ? item.cast : text(item.cast).split('、')
+    const framing = text(item.framing).slice(0, 300)
+    const seconds = Number(item.seconds)
+    shots.push({
+      location, time_of_day: time, scene_key: `scene-${scene}`, scene_order: scene,
+      segment_index: shots.length + 1, duration_seconds: seconds || preferredSeconds,
+      framing, camera_angle: framing, movement: text(item.camera).slice(0, 300),
+      cast_names: [...new Set(rawCast.map(name => names.get(text(name))).filter(Boolean))],
+      description: videoPrompt, dialogue, video_prompt: videoPrompt,
+    })
+  }
+  if (!shots.length) throw new Error('AI 未返回可用分镜')
+  return fitDurations(shots, targetSeconds)
+}
+
+function draftStoryboard({ script, cast, targetSeconds, preferredSeconds }) {
+  const shots = splitScript(script, preferredSeconds).map(shot => ({
+    ...shot,
+    cast_names: cast.filter(({ name, aliases }) => [name, ...(aliases || [])].some(value => shot.video_prompt.includes(value))).map(({name}) => name),
+    video_prompt: shot.video_prompt.slice(0, 4000),
+  }))
+  return fitDurations(shots, targetSeconds)
+}
+
+module.exports = { storyboardRequest, parseStoryboard, draftStoryboard }

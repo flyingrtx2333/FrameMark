@@ -14,7 +14,7 @@ const { defaultVgenvTier, vgenvTiers, vgenvModelName, vgenvTierForModel } = requ
 const { createMinimaxContextIr, normalizeBaseUrl: normalizeMinimaxBaseUrl, DEFAULT_MINIMAX_BASE_URL } = require('./minimax-context-ir.cjs')
 const { validateH3Prompt, validateH3Input, removeRetentionAnalysis, comicH3Prompt, h3RewriteRequest, h3ActionGuidance, h3RewriteResult, referenceFields, textFields } = require('./h3-prompt.cjs')
 const { creativeScriptRequest, castExtractionRequest, parseCreativeScript, projectTitleGuidance, parseProjectTitle } = require('./creative-script.cjs')
-const { storyboardRequest, parseStoryboard } = require('./storyboard.cjs')
+const { storyboardRequest, parseStoryboard, draftStoryboard } = require('./storyboard.cjs')
 const { renderScene } = require('./scene-images.cjs')
 const { creativeAgent } = require('./creative-agent.cjs')
 const { createFrameLibrary } = require('./frame-library.cjs')
@@ -1861,16 +1861,23 @@ async function startServer({directory,staticDirectory,vault,port=0,ffmpeg,fetchP
             directorStyle:typeof data.directorStyle === 'string' ? data.directorStyle.slice(0,120) : '',targetSeconds,shotCount,preferredSeconds,adaptive:data.adaptive === true,adjustment}
           const request = appendProductionRules(storyboardRequest(plan), rulesFor('storyboard',script))
           let shots
+          let method = 'AI_STORYBOARD'
           const generateBoard = prompt => references.length ? ai.multimodalText(prompt, references, true) : ai.text(prompt, true)
-          const content = await generateBoard(request)
           try {
-            shots = parseStoryboard(content,plan)
-          } catch (error) {
+            shots = parseStoryboard(await generateBoard(request), plan)
+          } catch {
             ensureCurrent()
-            shots = parseStoryboard(await generateBoard(`${request}\n上次结果校验未通过：${error.message}。按原要求重新输出完整 JSON。`),plan)
+            store.put('job', { ...store.get(initial.id), progress: 68, message: '正在重试读取分镜' }, id)
+            try {
+              shots = parseStoryboard(await generateBoard(request + '\n上次未取得可读取的镜头。请只输出包含 shots 的完整 JSON。'), plan)
+            } catch {
+              ensureCurrent()
+              shots = draftStoryboard(plan)
+              method = 'LOCAL_PARAGRAPHS'
+            }
           }
           ensureCurrent()
-          const storyboard = domain.applyStoryboard(id, { script, characters, shots, adjustment, targetSeconds, preferredSeconds })
+          const storyboard = domain.applyStoryboard(id, { script, characters, shots, adjustment, targetSeconds, preferredSeconds, method })
           const portraitCandidates = []
           if (data.agentSubmissionId && data.generateCharacterImages === true) {
             const outfits = Array.isArray(data.characterOutfits) ? data.characterOutfits : []
