@@ -473,6 +473,27 @@ async function startServer({directory,staticDirectory,vault,port=0,ffmpeg,fetchP
       const previousUrl = shot.frame_url || ''
       if (data.expectedUrl !== undefined && data.expectedUrl !== previousUrl) throw failure('分镜图已变化，请刷新后重试', 409)
       const frameUrl = media?.url || ''
+      if (data.replaceImageId) {
+        if (!frameUrl) throw failure('请选择图片', 422)
+        const existing = shotImages.find(item => item.media_id === data.replaceImageId)
+        if (existing) {
+          const nextImages = shotImages.map(item => item === existing ? { ...item, media_id: media.id, url: frameUrl } : item)
+          const oldRefs = shotImageReferences(shot).map(item => item.media_id)
+          const shotImageReferenceIds = oldRefs.includes(existing.media_id)
+            ? oldRefs.map(id => id === existing.media_id ? media.id : id)
+            : oldRefs
+          const videoSettings = { ...shot.video_settings, ...shot.video_settings_json }
+          const key = `shot-image:${existing.number}`
+          const roles = {}
+          if ((videoSettings.first_frame_key ?? videoSettings.firstFrameKey) === key) roles.firstFrameUrl = frameUrl
+          if ((videoSettings.last_frame_key ?? videoSettings.lastFrameKey) === key) roles.lastFrameUrl = frameUrl
+          frameLibrary.add(media, { shot })
+          return domain.saveSegment(segmentId, {
+            shotImages: nextImages,
+            videoSettingsJson: { ...videoSettings, ...roles, ...snake(roles), shotImageReferenceIds, shot_image_reference_ids: shotImageReferenceIds },
+          })
+        }
+      }
       if (data.append === true) {
         if (!frameUrl) throw failure('请选择图片', 422)
         if (previousUrl === frameUrl || shotImages.some(image => image.url === frameUrl || image.media_id === media.id)) return domain.segment(shot)

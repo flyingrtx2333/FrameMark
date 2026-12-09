@@ -27,11 +27,13 @@ function hasLocalShot(item) {
 }
 
 function cardTitle(item) {
+  const matched = item.segment_id ? props.shots.find(shot => shot.id === item.segment_id) : null
+  const label = matched ? shotLabel(matched) : (item.shot_label || item.segment_index || '')
   if (props.kind === 'video') {
-    if (item.segment_index) return `镜头 ${item.segment_index} · V${item.version_no || 1}`
+    if (label) return `镜头 ${label} · V${item.version_no || 1}`
     return item.label || '历史视频'
   }
-  return item.title || (item.segment_index ? `镜头 ${item.segment_index} · 分镜图` : '分镜图')
+  return item.title || (label ? `镜头 ${label} · 分镜图` : '分镜图')
 }
 
 function cardSub(item) {

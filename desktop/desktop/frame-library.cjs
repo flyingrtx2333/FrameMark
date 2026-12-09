@@ -1,14 +1,27 @@
+const { shotNumbers } = require('./shot-numbers.mjs')
+
 function createFrameLibrary(store) {
+  function shotLabelFor(shot, cache = null) {
+    if (!shot) return ''
+    if (cache && cache.has(shot.episode_id)) {
+      return cache.get(shot.episode_id).get(shot.id) || `${shot.scene_order || 1}-${shot.segment_index || 1}`
+    }
+    const labels = shotNumbers(shot.episode_id ? store.list('segment', shot.episode_id) : [shot])
+    if (cache && shot.episode_id) cache.set(shot.episode_id, labels)
+    return labels.get(shot.id) || `${shot.scene_order || 1}-${shot.segment_index || 1}`
+  }
+
   function add(media, { shot, episodeId = shot?.episode_id, source = 'imported' } = {}) {
     const current = store.get(media.id) || media
     if (current.frame_library) return current
     const episode = store.get(episodeId)
     const project = store.get(shot?.project_id || episode?.project_id)
+    const label = shotLabelFor(shot)
     return store.put('media', {
       ...current,
       shot_image_preview: undefined,
       frame_library: {
-        title: shot?.segment_index ? `镜头 ${shot.segment_index} · 分镜图` : '分镜图',
+        title: label ? `镜头 ${label} · 分镜图` : '分镜图',
         project_id: project?.id || shot?.project_id || episode?.project_id || null,
         project_title: project?.title || '',
         episode_id: episodeId || null,
@@ -50,6 +63,7 @@ function createFrameLibrary(store) {
   }
 
   function list() {
+    const labelCache = new Map()
     return store.list('media')
       .filter(item => item.frame_library && item.url && item.mime_type?.startsWith('image/'))
       .map(({ id, url, created_at, frame_library }) => {
@@ -61,12 +75,14 @@ function createFrameLibrary(store) {
           shot.frame_url === url
           || (shot.shot_images || []).some(img => img.url === url || img.media_id === id)
         ))
+        const label = shotLabelFor(shot, labelCache)
         return {
           id,
           media_id: id,
           url,
           created_at,
-          title: shot?.segment_index ? `镜头 ${shot.segment_index} · 分镜图` : frame_library.title,
+          title: label ? `镜头 ${label} · 分镜图` : frame_library.title,
+          shot_label: label,
           project_id: frame_library.project_id || shot?.project_id || episode?.project_id || null,
           project_title: store.get(frame_library.project_id || shot?.project_id)?.title || frame_library.project_title,
           episode_id: frame_library.episode_id || shot?.episode_id || null,

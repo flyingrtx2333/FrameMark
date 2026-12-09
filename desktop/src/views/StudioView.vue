@@ -382,35 +382,44 @@ const selectedShotImageUsage = computed(() => {
   return extraShotImageReferences(currentShot.value).some(item => item.media_id === image.media_id) ? 'reference' : 'preview'
 })
 async function washWorkbenchShotImage(segment, image, skipConfirm = false) {
-  if (!segment || !image?.url || shotImageBusy.value) return
+  if (!segment || !image?.url || generatingFrameSegmentId.value === segment.id) return
   const execute = async () => {
     generatingFrameSegmentId.value = segment.id
     error.value = ''
+    notice.value = `正在后台对镜头 ${wb.shotLabel(segment)} 的分镜图 ${image.number} 进行高清洗图…`
     try {
       const { media } = await storyApi.washShotFrame(segment.id, image.url)
       if (!media?.id) throw new Error('洗图未返回有效图片')
       const target = shotImageTarget(segment, 'frame')
-      await saveWorkbenchShotFrame(target, media.id)
-      const updatedSegment = segments.value.find(item => item.id === segment.id) || segment
-      const number = shotImages(updatedSegment).find(item => item.media_id === media.id)?.number ?? 1
+      const settings = segmentSettings.value[segment.id]
+      const payload = image.number === 1
+        ? { kind: 'frame', mediaId: media.id, useCurrentFrame: Boolean(settings?.useCurrentFrame ?? true) }
+        : { kind: 'frame', mediaId: media.id, replaceImageId: image.media_id }
+      const updated = await storyApi.bindWorkbenchImage(target.episodeId, target.segmentId, payload)
+      const current = segments.value.find(item => item.id === segment.id)
+      if (current) {
+        current.shot_images = updated.shot_images
+        current.frame_url = updated.frame_url
+        current.frame_review_status = updated.frame_review_status
+        current.provider_metadata_json = updated.provider_metadata_json
+        current.video_settings_json = updated.video_settings_json
+      }
       if (currentShot.value?.id === segment.id) {
         shotImageTab.value = 'frame'
-        selectedShotImageNumber.value = number
+        selectedShotImageNumber.value = image.number
       }
-      const settings = segmentSettings.value[segment.id]
-      const supportsExtra = usesCloudVideo(settings) || modelForSegment(segment.id)?.provider_key === 'local-h3'
-      if (supportsExtra && settings?.continuityMode !== 'STRICT_FIRST_FRAME') {
-        await setShotImageReference(updatedSegment, true, number)
-      }
-      notice.value = `已完成分镜图 ${number} 高清洗图`
+      notice.value = `已完成镜头 ${wb.shotLabel(segment)} 分镜图 ${image.number} 高清洗图`
     } catch (requestError) {
       error.value = requestError.message || '洗图失败'
     } finally {
       if (generatingFrameSegmentId.value === segment.id) generatingFrameSegmentId.value = ''
     }
   }
-  if (skipConfirm) return execute()
-  wb.ask('高清洗图', `对镜头 ${wb.shotLabel(segment)} 的分镜图 ${image.number} 进行高清重绘，去除压缩伪影与涂抹感？`, execute)
+  if (skipConfirm) {
+    void execute()
+    return
+  }
+  wb.ask('高清洗图', `对镜头 ${wb.shotLabel(segment)} 的分镜图 ${image.number} 进行高清重绘并替换原图？将在后台处理。`, () => { void execute() })
 }
 
 function createWorkbenchShotImage() {
@@ -4841,7 +4850,7 @@ async function confirmVideoReferenceFrame() {
     if (videoReferencePicker.value === picker) closeVideoReferencePicker()
     const addedImage = segment && (shotImages(segment).find(image => image.media_id === media.id) || { number, url: media.url, media_id: media.id })
     if (addedImage?.url) {
-      wb.ask('提示：建议对视频抽帧洗图', '已从分镜视频抽取画面作为分镜图。视频抽帧含有压缩伪影与涂抹感，直接引用可能导致后续视频画质退化。是否立即高清洗图？', () => washWorkbenchShotImage(segment, addedImage, true))
+      wb.ask('提示：建议对视频抽帧洗图', '已从分镜视频抽取画面作为分镜图。视频抽帧含有压缩伪影与涂抹感，直接引用可能导致后续视频画质退化。是否立即在后台高清洗图并替换？', () => { washWorkbenchShotImage(segment, addedImage, true) })
     }
   } catch (requestError) {
     picker.error = requestError.message || '保存分镜图失败'
