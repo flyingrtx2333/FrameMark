@@ -569,8 +569,8 @@ export const storyApi = {
   sendAgentMessage: (id, payload) =>
     request(`/api/story/creative-agent/${id}/messages`, { method: 'POST', body: JSON.stringify(payload) }),
   compactAgentChat: (id) => request(`/api/story/creative-agent/${id}/compact`, { method: 'POST' }),
-  decideAgentAction: (id, actionId, decision, retryToken, referenceKey) =>
-    request(`/api/story/creative-agent/${id}/actions/${actionId}`, { method: 'POST', body: JSON.stringify({ decision, retryToken, referenceKey }) }),
+  decideAgentAction: (id, actionId, decision, retryToken, referenceKey, portraitIds) =>
+    request(`/api/story/creative-agent/${id}/actions/${actionId}`, { method: 'POST', body: JSON.stringify({ decision, retryToken, referenceKey, portraitIds }) }),
   generateStoryboards: (episodeId) =>
     request(`/api/story/episodes/${episodeId}/storyboards/generate`, { method: 'POST' }),
   regenerateSegment: (segmentId, chain = false, payload = null) =>

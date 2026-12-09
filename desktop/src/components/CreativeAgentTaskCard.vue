@@ -1,12 +1,14 @@
 <script setup>
-import { computed, ref } from 'vue'
+import { computed, ref, watch } from 'vue'
+import { roleLabel } from '@/utils/labels.js'
 import WorkbenchIcon from './WorkbenchIcon.vue'
 
 const props = defineProps({
   action: { type: Object, required: true },
   statusLabel: { type: String, default: '' },
+  busy: Boolean,
 })
-const emit = defineEmits(['open-shot', 'use-prompt'])
+const emit = defineEmits(['open-shot', 'use-prompt', 'select-portraits'])
 const expanded = ref(false)
 const promptView = ref('after')
 const stageNames = {
@@ -39,7 +41,16 @@ const meta = computed(() => [
   props.action.targetDuration ? `${props.action.targetDuration} 秒` : '',
   props.action.inputCount ? `${props.action.inputCount} ${tool.value === 'comic' ? '页漫画' : '个参考素材'}` : '',
 ].filter(Boolean))
-const badge = computed(() => active.value ? '处理中' : props.statusLabel || (props.action.status === 'PROPOSED' ? '待确认' : ''))
+const portraitCandidates = computed(() => props.action.portraitCandidates || [])
+const portraitIds = computed(() => portraitCandidates.value.map(person => person.id))
+const chosenPortraits = ref([])
+watch(() => portraitIds.value.join('|'), () => {
+  chosenPortraits.value = [...portraitIds.value]
+}, { immediate: true })
+const allPortraitsSelected = computed(() => chosenPortraits.value.length === portraitIds.value.length)
+const partialPortraitSelection = computed(() => chosenPortraits.value.length > 0 && !allPortraitsSelected.value)
+const badge = computed(() => portraitIds.value.length ? '待选择角色' : active.value ? '处理中'
+  : props.statusLabel || (props.action.status === 'PROPOSED' ? '待确认' : ''))
 const copyStatus = ref('')
 async function copyPrompt() {
   try { await navigator.clipboard.writeText(rewritten.value); copyStatus.value = '已复制' }
@@ -56,7 +67,7 @@ async function copyPrompt() {
         <small v-if="action.scope" :title="action.scope">{{ action.scope }}</small>
       </div>
       <span v-if="badge" class="creative-agent-status" :data-status="active ? 'RUNNING' : action.status"
-        :data-review="action.reviewStatus">{{ badge }}</span>
+        :data-review="portraitIds.length ? 'PENDING' : action.reviewStatus">{{ badge }}</span>
     </div>
 
     <ul v-if="meta.length" class="agent-task-meta" aria-label="任务规格"><li v-for="item in meta" :key="item">{{ item }}</li></ul>
@@ -110,6 +121,25 @@ async function copyPrompt() {
         {{ expanded ? '收起分镜' : `查看全部 ${shots.length} 镜` }}<WorkbenchIcon name="chevron" />
       </button>
     </section>
+    <fieldset v-if="portraitCandidates.length" class="agent-portrait-choice" :disabled="busy">
+      <legend>要生成哪些角色的设定图？</legend>
+      <label v-if="portraitCandidates.length > 1" class="agent-portrait-choice-all">
+        <input type="checkbox" :checked="allPortraitsSelected" :indeterminate="partialPortraitSelection"
+          @change="chosenPortraits = $event.target.checked ? [...portraitIds] : []" />
+        <span>全选</span>
+      </label>
+      <div class="agent-portrait-choice-grid">
+        <label v-for="person in portraitCandidates" :key="person.id" class="agent-portrait-choice-item">
+          <input v-model="chosenPortraits" type="checkbox" :value="person.id" :aria-label="person.name" />
+          <span><strong>{{ person.name }}</strong><small>{{ roleLabel(person.role) }}{{ person.outfit ? ' · 换装' : '' }}</small></span>
+        </label>
+      </div>
+      <footer>
+        <button type="button" @click="emit('select-portraits', [])">暂不生成</button>
+        <button class="primary" type="button" :disabled="!chosenPortraits.length"
+          @click="emit('select-portraits', [...chosenPortraits])">生成 {{ chosenPortraits.length }} 个角色图</button>
+      </footer>
+    </fieldset>
     <section v-if="action.portraits?.length" class="agent-task-portraits" aria-label="角色设定图">
       <strong>角色设定图</strong>
       <ul>

@@ -299,7 +299,7 @@ async function startServer({directory,staticDirectory,vault,port=0,ffmpeg,fetchP
     store, domain, ai, job, failure, imageAsset: shotReferenceImage, imageInput: shotImageInput,
     readFilmSubtitles, editFilmSubtitles, fetchPublic,
     invoke: (pathname, data, options) => route('POST', { pathname }, data, options),
-    projectStyle: projectVisualStyle, videoModels, bindGeneratedFrame,
+    projectStyle: projectVisualStyle, videoModels, bindGeneratedFrame, queueCastPortrait,
     generateVideo: (segmentId, data, quick) => generateVideo(segmentId, data, quick, true),
   })
   async function produceSceneImage({projectId,name,description,instruction,aspectRatio,timeOfDay,referenceVersionId,referenceMediaId,reuse,searchPublic}, update) {
@@ -405,6 +405,44 @@ async function startServer({directory,staticDirectory,vault,port=0,ffmpeg,fetchP
     },cast.project_id)
     return {cast:saved,version}
   }
+  function queueCastPortrait(episode, castId, data = {}, candidate) {
+    const id = episode.id
+    const cast = domain.require(castId,'cast')
+    if (cast.project_id !== episode.project_id) throw failure('角色不属于此项目')
+    if (candidate && (cast.extracted_name !== candidate.name || cast.role_type === 'EXTRA'
+      || (cast.character_version_id || null) !== candidate.versionId
+      || (!candidate.instruction && characterReferenceUrl(domain.cast(cast))))) {
+      throw failure('角色设定已更新',409)
+    }
+    const look = cast.looks?.find(item=>item.id===data.lookId)
+    if (data.lookId && !look) throw failure('角色造型不存在',404)
+    const style = projectVisualStyle(episode.project_id)
+    const instruction = typeof data.instruction === 'string' ? data.instruction.trim() : ''
+    if (instruction.length > 4000) throw failure('角色出图要求不能超过 4000 字', 422)
+    const sourceImage = shotReferenceImage(data.referenceMediaId)
+    const identity = [cast.extracted_name, look?.description || cast.description?.trim(), instruction].filter(Boolean).join('，')
+    const target = { cast_id: cast.id, look_id: look?.id || null }
+    if (store.list('job',id).some(item => item.job_type === 'CHARACTER_IMAGE'
+      && ['PENDING', 'RUNNING'].includes(item.status)
+      && item.payload_json?.cast_id === target.cast_id && item.payload_json.look_id === target.look_id)) {
+      throw failure('该角色三视图正在生成', 409)
+    }
+    return job(id,'CHARACTER_IMAGE',async(_initial,update)=>{
+      const reference = sourceImage ? await shotImageInput(sourceImage)
+        : data.useExistingReference === false ? undefined
+          : await characterSourceImage(store.get(look?.character_version_id || cast.character_version_id))
+      const media = await generateCharacterSheet(identity,style,reference,update)
+      const latest = store.get(cast.id)
+      const latestLook = latest?.looks?.find(item=>item.id===look?.id)
+      if (!latest || latest.extracted_name !== cast.extracted_name || latest.description !== cast.description || latest.character_version_id !== cast.character_version_id
+        || (look && (!latestLook || latestLook.description!==look.description || latestLook.character_version_id!==look.character_version_id))) {
+        throw failure('角色设定已变化，请重新生成',409)
+      }
+      const {version} = store.transaction(()=>saveCastImage(latest,media,style,latestLook))
+      return {character_id:version.character_id,character_version_id:version.id,face_url:media.url}
+    },target)
+  }
+
   function selectedCastImage(data) {
     if (!data.faceMediaId) return null
     const media=domain.require(data.faceMediaId,'media')
@@ -1407,7 +1445,7 @@ async function startServer({directory,staticDirectory,vault,port=0,ffmpeg,fetchP
         return result
       }
       if (chatId && action === 'compact' && method === 'POST') return agent.compact(chatId)
-      if (chatId && action === 'actions' && actionId && method === 'POST') return agent.decide(chatId, actionId, data.decision, data.retryToken, data.referenceKey)
+      if (chatId && action === 'actions' && actionId && method === 'POST') return agent.decide(chatId, actionId, data.decision, data.retryToken, data.referenceKey, data.portraitIds)
       throw failure('对话操作不存在', 404)
     }
     if(p==='/api/auth/me'||p==='/api/story/profile'&&method==='GET')return getProfile()
@@ -1833,58 +1871,25 @@ async function startServer({directory,staticDirectory,vault,port=0,ffmpeg,fetchP
           }
           ensureCurrent()
           const storyboard = domain.applyStoryboard(id, { script, characters, shots, adjustment, targetSeconds, preferredSeconds })
-          const portraits = []
+          const portraitCandidates = []
           if (data.agentSubmissionId && data.generateCharacterImages === true) {
             const outfits = Array.isArray(data.characterOutfits) ? data.characterOutfits : []
             for (const person of domain.episode(id).cast) {
               const outfit = outfits.find(item => item.versionId === person.character_version_id || item.name === person.extracted_name)?.outfit
               if (person.role_type === 'EXTRA' || characterReferenceUrl(person) && !outfit) continue
-              try {
-                const child = await route('POST', {
-                  pathname: `/api/story/episodes/${id}/cast/${person.id}/generate-character`,
-                }, outfit ? { instruction: `保持同一人物的脸型、五官、年龄、发型与身份特征。仅更换这版造型：${outfit}`.slice(0, 4000) } : {})
-                portraits.push({ id: child.id, name: person.extracted_name })
-              } catch (error) {
-                portraits.push({ name: person.extracted_name, error: error.message })
-              }
+              portraitCandidates.push({
+                id: person.id, name: person.extracted_name, role: person.role_type,
+                versionId: person.character_version_id || null,
+                instruction: outfit ? `保持同一人物的脸型、五官、年龄、发型与身份特征。仅更换这版造型：${outfit}`.slice(0, 4000) : '',
+              })
             }
           }
-          return { ...storyboard, character_count: (characters || cast).length, portraits }
+          return { ...storyboard, character_count: (characters || cast).length, portrait_candidates: portraitCandidates }
         }, data.agentSubmissionId ? { agent_submission_id: data.agentSubmissionId } : undefined)
       }
       if(suffix==='segments'&&parts.length===5&&method==='POST')return domain.newSegment(id,data)
       if (suffix === 'segments' && parts[5] === 'order' && method === 'PUT') return domain.reorderSegments(id, data)
-      if(suffix==='cast'&&parts[6]==='generate-character') {
-        const cast = domain.require(parts[5],'cast')
-        if (cast.project_id !== episode.project_id) throw failure('角色不属于此项目')
-        const look = cast.looks?.find(item=>item.id===data.lookId)
-        if (data.lookId && !look) throw failure('角色造型不存在',404)
-        const style = projectVisualStyle(episode.project_id)
-        const instruction = typeof data.instruction === 'string' ? data.instruction.trim() : ''
-        if (instruction.length > 4000) throw failure('角色出图要求不能超过 4000 字', 422)
-        const sourceImage = shotReferenceImage(data.referenceMediaId)
-        const identity = [cast.extracted_name, look?.description || cast.description?.trim(), instruction].filter(Boolean).join('，')
-        const target = { cast_id: cast.id, look_id: look?.id || null }
-        if (store.list('job',id).some(item => item.job_type === 'CHARACTER_IMAGE'
-          && ['PENDING', 'RUNNING'].includes(item.status)
-          && item.payload_json?.cast_id === target.cast_id && item.payload_json.look_id === target.look_id)) {
-          throw failure('该角色三视图正在生成', 409)
-        }
-        return job(id,'CHARACTER_IMAGE',async(_initial,update)=>{
-          const reference = sourceImage ? await shotImageInput(sourceImage)
-            : data.useExistingReference === false ? undefined
-              : await characterSourceImage(store.get(look?.character_version_id || cast.character_version_id))
-          const media = await generateCharacterSheet(identity,style,reference,update)
-          const latest = store.get(cast.id)
-          const latestLook = latest?.looks?.find(item=>item.id===look?.id)
-          if (!latest || latest.extracted_name !== cast.extracted_name || latest.description !== cast.description || latest.character_version_id !== cast.character_version_id
-            || (look && (!latestLook || latestLook.description!==look.description || latestLook.character_version_id!==look.character_version_id))) {
-            throw failure('角色设定已变化，请重新生成',409)
-          }
-          const {version} = store.transaction(()=>saveCastImage(latest,media,style,latestLook))
-          return {character_id:version.character_id,character_version_id:version.id,face_url:media.url}
-        },target)
-      }
+      if(suffix==='cast'&&parts[6]==='generate-character') return queueCastPortrait(episode, parts[5], data)
       if (suffix === 'segments' && parts[5] === 'ai-write') {
         const selected = domain.episode(id).segments.filter(item => !data.segmentIds?.length || data.segmentIds.includes(item.id))
         const requests = selected.map(item => {

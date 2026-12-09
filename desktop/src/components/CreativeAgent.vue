@@ -319,7 +319,7 @@ async function submitMessage(attempt) {
   }
 }
 
-async function decide(selected, decision, groupId, referenceKey) {
+async function decide(selected, decision, groupId, referenceKey, portraitIds) {
   if (busy.value || !chat.value) return
   const chatId = chat.value.id
   confirming.value = groupId || (referenceKey ? `reference-${selected[0].id}` : selected[0].id)
@@ -328,7 +328,7 @@ async function decide(selected, decision, groupId, referenceKey) {
   try {
     for (const action of selected) {
       try {
-        const updated = await storyApi.decideAgentAction(chatId, action.id, decision, action.retryToken, referenceKey)
+        const updated = await storyApi.decideAgentAction(chatId, action.id, decision, action.retryToken, referenceKey, portraitIds)
         applyChat(updated, { notify: true })
       } catch (reason) {
         failures.push(groupId ? `${action.scope || action.label}：${reason.message}` : reason.message)
@@ -561,7 +561,8 @@ function openResult(action) {
             </button>
           </div>
           <CreativeAgentTaskCard v-for="action in message.actions" :key="action.id" class="creative-agent-action"
-            :action="action" :status-label="actionStatusLabel(action)" @open-shot="id => openResult({ ...action, segmentId: id, step: 'shots' })" @use-prompt="useQuickPrompt">
+            :action="action" :status-label="actionStatusLabel(action)" :busy="busy"
+            @select-portraits="ids => decide([action], 'select_portraits', null, undefined, ids)" @open-shot="id => openResult({ ...action, segmentId: id, step: 'shots' })" @use-prompt="useQuickPrompt">
             <ul v-if="action.projects?.length" class="creative-agent-projects">
               <li v-for="project in action.projects" :key="project.id">
                 <RouterLink :to="{ name: 'project-detail', params: { projectId: project.id } }">{{ project.title }}</RouterLink>

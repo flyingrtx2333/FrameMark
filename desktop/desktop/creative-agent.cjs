@@ -73,7 +73,7 @@ function contextWindowFor(model) {
   return defaultContextWindow
 }
 
-function creativeAgent({ store, domain, ai, invoke, job, failure, imageAsset, imageInput, projectStyle, videoModels, generateVideo, bindGeneratedFrame, readFilmSubtitles, editFilmSubtitles, fetchPublic }) {
+function creativeAgent({ store, domain, ai, invoke, job, failure, imageAsset, imageInput, projectStyle, videoModels, generateVideo, bindGeneratedFrame, queueCastPortrait, readFilmSubtitles, editFilmSubtitles, fetchPublic }) {
   const runningTurns = new Set()
   const executing = new Set()
   const kind = 'creative-agent-chat'
@@ -533,7 +533,7 @@ function creativeAgent({ store, domain, ai, invoke, job, failure, imageAsset, im
     const episode = action.episodeId && store.get(action.episodeId)
     const task = action.task && store.get(action.task.id)
     const finished = task ? ['DONE', 'SUCCEEDED'].includes(task.status) : status === 'DONE'
-    const portraits = (task?.result_json?.portraits || []).map(item => {
+    const portraits = (action.portraitJobs || task?.result_json?.portraits || []).map(item => {
       const child = item.id && store.get(item.id)
       return { name: item.name, status: child?.status || 'FAILED', error: child?.error_message || item.error,
         url: child?.result_json?.face_url }
@@ -545,6 +545,9 @@ function creativeAgent({ store, domain, ai, invoke, job, failure, imageAsset, im
       targetDuration: submission?.targetDurationSeconds || submission?.durationSeconds,
       inputCount: submission?.pages?.length || submission?.referenceAssetIds?.length,
       portraits: portraits.length ? portraits : undefined,
+      portraitCandidates: finished && !action.portraitJobs
+        ? task?.result_json?.portrait_candidates?.map(({ id, name, role, instruction }) => ({ id, name, role, outfit: Boolean(instruction) }))
+        : undefined,
       scriptText: ['create_story', 'import_script'].includes(tool) ? episode?.script || task?.result_json?.content : undefined,
       promptBefore: action.promptBefore,
       shots: snapshots?.slice(0, 120).map(shot => ({
@@ -1244,11 +1247,33 @@ function creativeAgent({ store, domain, ai, invoke, job, failure, imageAsset, im
     })
   }
 
-  async function decide(chatId, actionId, decision, retryToken, referenceKey) {
+  async function decide(chatId, actionId, decision, retryToken, referenceKey, portraitIds) {
     const chat = domain.require(chatId, kind)
     const messageIndex = chat.messages.findIndex(message => message.actions?.some(item => item.id === actionId))
     const action = chat.messages[messageIndex]?.actions.find(item => item.id === actionId)
     if (!action) throw failure('找不到这个操作', 404)
+    if (decision === 'select_portraits') {
+      if (action.portraitJobs) return visibleChat(chat)
+      const task = action.task?.kind === 'job' && store.get(action.task.id)
+      const candidates = task?.status === 'DONE' && task.episode_id === action.episodeId && task.result_json?.portrait_candidates
+      if (!candidates?.length) throw failure('没有待确认的角色设定图',409)
+      const selected = new Set(Array.isArray(portraitIds) ? portraitIds : [])
+      if (!Array.isArray(portraitIds) || selected.size > candidates.length
+        || [...selected].some(id => !candidates.some(person => person.id === id))) throw failure('选中的角色已失效',422)
+      return visibleChat(store.transaction(() => {
+        const episode = domain.require(action.episodeId, 'episode')
+        action.portraitJobs = candidates.filter(person => selected.has(person.id)).map(person => {
+          try {
+            const job = queueCastPortrait(episode, person.id, { instruction: person.instruction }, person)
+            return { id: job.id, name: person.name }
+          } catch (error) {
+            if (!error.status) throw error
+            return { name: person.name, error: error.message }
+          }
+        })
+        return store.put(kind, chat)
+      }))
+    }
     if (!['confirm', 'cancel', 'retry', 'accept', 'reject', 'use_cover', 'remove_reference'].includes(decision)) throw failure('请选择有效操作', 422)
     if (decision === 'remove_reference') {
       if (action.status !== 'PROPOSED' || executing.has(actionId)) throw failure('仅可修改待确认的参考', 409)

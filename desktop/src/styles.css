@@ -5313,3 +5313,14 @@ html[data-window-controls] .workbench-account {
 .agent-task-portraits > ul { display:grid; grid-template-columns:repeat(auto-fit,minmax(min(100%,140px),1fr)); gap:6px; margin:0; padding:0; list-style:none; }
 .agent-task-portraits li { display:flex; align-items:center; gap:7px; padding:5px; border-radius:7px; background:var(--color-surface-soft); }
 .agent-task-portraits li > span:last-child { display:grid; gap:2px; min-width:0; overflow-wrap:anywhere; }
+
+.agent-portrait-choice { min-inline-size:0; display:grid; gap:8px; margin:0; padding:9px; border:1px solid var(--color-border); border-radius:9px; background:var(--color-surface-soft); }
+.agent-portrait-choice > legend { margin-left:1px; padding:0 5px; color:var(--color-text); font-size:13px; font-weight:600; }
+.agent-portrait-choice-all { display:flex; align-items:center; gap:6px; padding:0 5px; width:max-content; font-size:12px; }
+.agent-portrait-choice input { flex:none; width:16px; height:16px; margin:0; accent-color:var(--color-accent); }
+.agent-portrait-choice-grid { display:grid; grid-template-columns:repeat(auto-fit,minmax(min(100%,138px),1fr)); gap:6px; max-height:186px; overflow:auto; padding:2px; }
+.agent-portrait-choice-item { display:flex; align-items:center; gap:8px; min-width:0; padding:7px 8px; border:1px solid var(--color-border); border-radius:7px; background:var(--color-surface-raised); cursor:pointer; }
+.agent-portrait-choice-item:has(input:checked) { border-color:color-mix(in srgb,var(--color-accent) 55%,var(--color-border)); }
+.agent-portrait-choice-item > span { min-width:0; display:grid; gap:2px; }
+.agent-portrait-choice-item strong { font-size:13px; overflow-wrap:anywhere; }
+.agent-portrait-choice > footer { flex-wrap:wrap; }
