@@ -78,6 +78,7 @@ function createFrameLibrary(store) {
         const label = shotLabelFor(shot, labelCache)
         return {
           id,
+          category: 'frame',
           media_id: id,
           url,
           created_at,
@@ -118,6 +119,7 @@ function createFrameLibrary(store) {
       }
       return [{
         id: version.id,
+        favorite_id: scene.id,
         category: 'scene',
         media_id: images.get(version.reference_url) || null,
         url: version.reference_url,
@@ -130,7 +132,7 @@ function createFrameLibrary(store) {
       }]
     })
     const frames = list().map(item => ({
-      ...item, category: 'frame', media_id: item.id, project_ids: item.project_id ? [item.project_id] : [],
+      ...item, project_ids: item.project_id ? [item.project_id] : [],
     }))
     return [...sceneImages, ...frames]
   }

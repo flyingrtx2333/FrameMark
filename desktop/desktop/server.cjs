@@ -1673,6 +1673,20 @@ async function startServer({directory,staticDirectory,vault,port=0,ffmpeg,fetchP
     if(p==='/api/story/assets'){
       const category = url.searchParams.get('category')
       const projectFilter = url.searchParams.get('project_id') || ''
+      if (category === 'image-library') {
+        const characters = domain.library('character').flatMap(character => {
+          const variants = character.versions.flatMap(version => {
+            const url = version.face_url || version.contact_sheet_url
+            return url ? [{ id: version.id, url, title: `第 ${version.version_no} 版` }] : []
+          }).sort((a, b) => b.title.localeCompare(a.title, 'zh-CN', { numeric: true }))
+          return variants.length ? [{ id: character.id, category: 'character', title: character.name, url: variants[0].url, variants }] : []
+        })
+        const frames = frameLibrary.listShotImages().map(item => ({
+          ...item, category: item.category === 'frame' ? 'storyboard' : item.category,
+        }))
+        const items = [...characters, ...frames]
+        return { items, total: items.length }
+      }
       if (category === 'shot-video') {
         const items = store.list('video')
           .filter(item => item.status === 'SUCCEEDED' && item.output_url && !item.copied_from_video_id)
@@ -1875,6 +1889,29 @@ async function startServer({directory,staticDirectory,vault,port=0,ffmpeg,fetchP
         return domain.episode(id)
       }
       if(suffix==='workbench'){
+        if (parts[5] === 'assets' && parts[6] === 'attach' && method === 'POST') {
+          const source = store.get(data.id)
+          let url
+          let media
+          if (data.category === 'character' && source) {
+            const versions = store.list('character-version', source.id)
+              .filter(item => item.face_url || item.contact_sheet_url)
+              .sort((a, b) => b.version_no - a.version_no)
+            const version = data.variantId ? versions.find(item => item.id === data.variantId) : versions[0]
+            url = version?.face_url || version?.contact_sheet_url
+            if (url && data.kind === 'character') return { url, characterVersionId: version.id }
+          } else if (data.category === 'scene' && source) {
+            url = source.reference_url
+          } else if (data.category === 'project-character' && source?.project_id === episode.project_id) {
+            const cast = domain.cast(source)
+            url = cast.face_url || cast.contact_sheet_url
+          } else if (['storyboard', 'media'].includes(data.category)) {
+            media = source
+          }
+          if (url) media = store.list('media').find(item => item.url === url)
+          if (!media?.url || !media.mime_type?.startsWith('image/')) throw failure('素材没有可用图片', 404)
+          return media
+        }
         if(parts.length===5){const current=store.get('workbench-'+id)||{id:'workbench-'+id,episode_id:id,revision:0,data:{}};if(method==='PUT'){if(Number(data.revision)!==current.revision)throw failure('编辑版本已变化，请重新打开项目',409);return store.put('workbench',{...current,revision:current.revision+1,data:data.data},id)}return current}
         if(parts[5]==='history'){
           if(!parts[6]){if(method==='POST')return store.put('revision',{...data,episode_id:id,content:data.content||episode.script||'',snapshot:domain.episode(id),workbench:store.get('workbench-'+id)},id);return {items:store.list('revision',id).filter(item=>!url.searchParams.get('scope')||item.scope===url.searchParams.get('scope'))}}

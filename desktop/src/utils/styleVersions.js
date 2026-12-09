@@ -3,6 +3,7 @@ export function lockedStyleVersions(styles) {
     .filter((version) => version.status === 'LOCKED')
     .map((version) => ({
       ...version,
+      style_id: style.id,
       styleName: style.name,
       styleDescription: style.description || '',
       reference_url: version.reference_url || style.preview_url,

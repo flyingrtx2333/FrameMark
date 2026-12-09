@@ -1,5 +1,7 @@
 <script setup>
 import WorkbenchIcon from './WorkbenchIcon.vue'
+import AssetFavoriteButton from './AssetFavoriteButton.vue'
+import { isFavorite, libraryFavoriteId } from '@/composables/assetFavorites.js'
 import StoryLoading from './StoryLoading.vue'
 import { computed, ref, watch } from 'vue'
 import WorkbenchOverlay from './WorkbenchOverlay.vue'
@@ -9,6 +11,24 @@ import { videoModelOption } from '@/utils/labels.js'
 import VideoModelMark from '@/components/VideoModelMark.vue'
 const props = defineProps({ wb: { type: Object, required: true }, episode: { type: Object, required: true }, shot: { type: Object, default: null }, models: { type: Array, default: () => [] } })
 const emit = defineEmits(['reextract', 'batch', 'insert-preset', 'select-model', 'apply-media', 'select-library'])
+const libraryScopes = [
+  { key: 'all', label: '素材库' }, { key: 'project', label: '项目素材' },
+  { key: 'mine', label: '我的素材' }, { key: 'favorites', label: '收藏' },
+]
+const libraryCategories = [
+  { key: 'all', label: '全部' }, { key: 'character', label: '角色' }, { key: 'scene', label: '场景' },
+  { key: 'prop', label: '道具' }, { key: 'storyboard', label: '分镜图' },
+]
+const visibleLibrary = computed(() => {
+  const { library, libraryFavorites, libraryScope, librarySearch, libraryCategory } = props.wb
+  const query = librarySearch.trim().toLocaleLowerCase('zh-CN')
+  return (libraryScope === 'favorites' ? libraryFavorites : library).filter(item =>
+    (!query || item.title?.toLocaleLowerCase('zh-CN').includes(query))
+    && (libraryScope !== 'favorites' || isFavorite(item.category, libraryFavoriteId(item)))
+    && (libraryScope !== 'project' || item.project_title === props.episode.project.title)
+    && (libraryScope !== 'mine' || item.owned)
+    && (libraryCategory === 'all' || item.category === libraryCategory))
+})
 const uploadInput = ref(null)
 const importInput = ref(null)
 const presets = computed(() => (shotPresets[props.wb.presetTab] || []).filter(item => item[0].includes(props.wb.presetSearch)))
@@ -102,7 +122,46 @@ function selectPreset(item) { const index = props.wb.presetSelection.findIndex(v
 
   <WorkbenchOverlay v-if="wb.modal === 'appearances'" title="编辑出镜场次" width="760px" :busy="wb.busy" @close="wb.modal='asset'"><header class="wb-selection-heading"><strong>{{ wb.assetName }}</strong><button type="button" @click="wb.appearanceSelection=episode.segments.map(item=>item.id)">全选</button><button type="button" @click="wb.appearanceSelection=[]">清空</button></header><div class="wb-import-preview"><table><thead><tr><th>出镜剧集</th><th v-for="group in appearanceGroups" :key="group.id">第 {{ group.id }} 场</th></tr></thead><tbody><tr><th><label><input type="checkbox" :checked="!!episode.segments.length && wb.appearanceSelection.length===episode.segments.length" :indeterminate="wb.appearanceSelection.length>0 && wb.appearanceSelection.length<episode.segments.length" @change="wb.toggleAppearances(episode.segments.map(item=>item.id),$event.target.checked)" />{{ episode.title }}</label></th><td v-for="group in appearanceGroups" :key="group.id"><label><input type="checkbox" :checked="group.ids.every(id=>wb.appearanceSelection.includes(id))" :indeterminate="group.ids.some(id=>wb.appearanceSelection.includes(id)) && !group.ids.every(id=>wb.appearanceSelection.includes(id))" @change="wb.toggleAppearances(group.ids,$event.target.checked)" />{{ group.name }}</label></td></tr></tbody></table></div><p v-if="wb.error" class="wb-error" role="alert">{{ wb.error }}</p><template #footer><button type="button" @click="wb.modal='asset'">取消</button><button class="primary" type="button" :disabled="wb.busy" @click="wb.saveAppearances">确认</button></template></WorkbenchOverlay>
 
-  <WorkbenchOverlay v-if="wb.modal === 'library'" title="选择素材" width="1000px" @close="wb.close"><header class="wb-library-toolbar"><nav class="wb-tabs"><button v-for="item in [{key:'all',label:'素材库'},{key:'project',label:'项目素材'},{key:'mine',label:'我的素材'}]" :key="item.key" :class="{ active: wb.libraryScope === item.key }" type="button" @click="wb.libraryScope = item.key">{{ item.label }}</button></nav><input v-model="wb.librarySearch" type="search" placeholder="搜索素材名称" /></header><nav v-if="!wb.libraryFocus" class="wb-library-categories"><button v-for="item in [{key:'all',label:'全部'},{key:'character',label:'角色'},{key:'scene',label:'场景'},{key:'prop',label:'道具'},{key:'storyboard',label:'分镜图'}]" :key="item.key" :class="{active:wb.libraryCategory===item.key}" type="button" @click="wb.libraryCategory=item.key">{{ item.label }}</button></nav><template v-if="wb.libraryFocus"><button type="button" @click="wb.libraryFocus=null">← {{ wb.libraryFocus.title }}</button><div class="wb-library-grid"><button v-for="item in wb.libraryFocus.variants" :key="item.id" type="button" @click="$emit('select-library',{...wb.libraryFocus,variantId:item.id})"><img :src="item.url" :alt="item.title" /><strong>{{ item.title }}</strong></button></div></template><div v-else class="wb-library-grid"><button v-for="item in wb.library.filter(item => (!wb.librarySearch || item.title?.includes(wb.librarySearch)) && (wb.libraryScope !== 'project' || item.project_title === episode.project.title) && (wb.libraryScope !== 'mine' || item.owned) && (wb.libraryCategory==='all' || item.category===wb.libraryCategory))" :key="`${item.category}:${item.id}`" type="button" @click="item.variants?.length > 1 ? wb.libraryFocus=item : $emit('select-library',item)"><img :src="item.url" :alt="item.title" /><strong>{{ item.title }}{{ item.variants?.length>1 ? ` · ${item.variants.length}个素材` : '' }}</strong></button></div><div v-if="!wb.library.length" class="wb-empty">{{ wb.busy ? '正在加载素材…' : '暂无素材' }}</div><template v-if="!wb.libraryFocus && wb.libraryOffset < wb.libraryTotal" #footer><button type="button" :disabled="wb.busy" @click="wb.loadMoreLibrary">{{ wb.busy ? '正在加载…' : '加载更多素材' }}</button></template></WorkbenchOverlay>
+  <WorkbenchOverlay v-if="wb.modal === 'library'" title="选择素材" width="1000px" @close="wb.close">
+    <header class="wb-library-toolbar">
+      <nav class="wb-tabs" aria-label="素材范围">
+        <button v-for="item in libraryScopes" :key="item.key" :class="{ active: wb.libraryScope === item.key }"
+          type="button" :aria-pressed="wb.libraryScope === item.key" :disabled="wb.busy"
+          @click="wb.selectLibraryScope(item.key)">{{ item.label }}</button>
+      </nav>
+      <input v-model="wb.librarySearch" type="search" placeholder="搜索素材名称" aria-label="搜索素材名称" />
+    </header>
+    <nav v-if="!wb.libraryFocus" class="wb-library-categories" aria-label="素材类型">
+      <button v-for="item in libraryCategories" :key="item.key" :class="{ active: wb.libraryCategory === item.key }"
+        type="button" :aria-pressed="wb.libraryCategory === item.key" @click="wb.libraryCategory = item.key">{{ item.label }}</button>
+    </nav>
+    <template v-if="wb.libraryFocus">
+      <button type="button" @click="wb.libraryFocus = null">← {{ wb.libraryFocus.title }}</button>
+      <div class="wb-library-grid">
+        <button v-for="item in wb.libraryFocus.variants" :key="item.id" type="button"
+          @click="$emit('select-library', { ...wb.libraryFocus, variantId: item.id })">
+          <img :src="item.url" :alt="item.title" /><strong>{{ item.title }}</strong>
+        </button>
+      </div>
+    </template>
+    <div v-else-if="visibleLibrary.length" class="wb-library-grid">
+      <article v-for="item in visibleLibrary" :key="`${item.sourceCategory || item.category}:${item.id}`" class="asset-favorite-card">
+        <button type="button" @click="item.variants?.length > 1 ? wb.libraryFocus = item : $emit('select-library', item)">
+          <img :src="item.url" :alt="item.title" loading="lazy" />
+          <strong>{{ item.title }}{{ item.variants?.length > 1 ? ` · ${item.variants.length}个素材` : '' }}</strong>
+        </button>
+        <AssetFavoriteButton v-if="['character', 'scene', 'storyboard'].includes(item.category)"
+          :kind="item.category" :asset-id="libraryFavoriteId(item)" :title="item.title" />
+      </article>
+    </div>
+    <div v-else-if="!wb.error" class="wb-empty">{{ wb.busy ? '正在加载素材…' : wb.libraryScope === 'favorites' ? '暂无匹配的收藏' : '暂无素材' }}</div>
+    <p v-if="wb.error" class="wb-error" role="alert">{{ wb.error }}
+      <button v-if="wb.libraryScope === 'favorites'" type="button" :disabled="wb.busy" @click="wb.loadLibraryFavorites">重试</button>
+    </p>
+    <template v-if="wb.libraryScope !== 'favorites' && !wb.libraryFocus && wb.libraryOffset < wb.libraryTotal" #footer>
+      <button type="button" :disabled="wb.busy" @click="wb.loadMoreLibrary">{{ wb.busy ? '正在加载…' : '加载更多素材' }}</button>
+    </template>
+  </WorkbenchOverlay>
 
   <WorkbenchOverlay v-if="wb.modal === 'presets'" title="镜头预设" width="1040px" @close="wb.close">
     <header class="wb-library-toolbar">

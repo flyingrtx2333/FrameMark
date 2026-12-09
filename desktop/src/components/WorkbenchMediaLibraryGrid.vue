@@ -1,5 +1,7 @@
 <script setup>
 import WorkbenchIcon from './WorkbenchIcon.vue'
+import AssetFavoriteButton from './AssetFavoriteButton.vue'
+import { libraryFavoriteId } from '@/composables/assetFavorites.js'
 
 const props = defineProps({
   wb: { type: Object, required: true },
@@ -9,6 +11,7 @@ const props = defineProps({
   currentShot: { type: Object, default: null },
   episodeId: { type: String, default: '' },
   loading: Boolean,
+  favoritesOnly: Boolean,
   busy: Boolean,
 })
 
@@ -61,7 +64,7 @@ function chooseTargetShot(item, shot) {
     正在读取{{ kind === 'video' ? '历史分镜视频' : '分镜图' }}…
   </p>
   <p v-else-if="!items.length" class="wb-media-library-empty">
-    暂无{{ kind === 'video' ? '历史分镜视频' : '分镜图' }}
+    暂无{{ favoritesOnly ? '收藏的' : '' }}{{ kind === 'video' ? '分镜视频' : '分镜图' }}
   </p>
   <div v-else class="wb-asset-grid">
     <article v-for="item in items" :key="`${kind}-${item.id}`" class="wb-asset-card wb-media-card">
@@ -97,6 +100,7 @@ function chooseTargetShot(item, shot) {
           <small v-if="cardSub(item)" :title="cardSub(item)">{{ cardSub(item) }}</small>
         </div>
 
+        <AssetFavoriteButton :kind="kind" :asset-id="libraryFavoriteId(item)" :title="cardTitle(item)" />
         <div v-if="shots.length" class="wb-media-ref-wrap" data-wb-menu>
           <button
             class="wb-media-ref-btn"

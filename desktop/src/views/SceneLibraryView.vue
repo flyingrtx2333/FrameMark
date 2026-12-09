@@ -1,4 +1,6 @@
 <script setup>
+import AssetFavoriteButton from '@/components/AssetFavoriteButton.vue'
+import { isFavorite } from '@/composables/assetFavorites.js'
 import StoryCloseIcon from '@/components/StoryCloseIcon.vue'
 import StoryLoading from '@/components/StoryLoading.vue'
 import AssetLibraryNav from '@/components/AssetLibraryNav.vue'
@@ -21,6 +23,7 @@ const showAiCreate = ref(false)
 const error = ref('')
 const notice = ref('')
 const keyword = ref('')
+const favoritesOnly = ref(false)
 const assetScope = ref(route.query.scope === 'project' || route.query.project ? 'project' : 'mine')
 function selectAssetScope(scope) { assetScope.value = scope; projectFilter.value = 'all'; router.replace({ query: { ...route.query, project: undefined, scope } }) }
 const projectFilter = ref(String(route.query.project || 'all'))
@@ -59,6 +62,7 @@ const workspaceProject = computed(() => {
   }
 })
 const visibleScenes = computed(() => scenes.value.filter((scene) => {
+  if (favoritesOnly.value && !isFavorite('scene', scene.id)) return false
   const usages = Array.isArray(scene.projects) ? scene.projects : []
   if (projectFilter.value === 'unassigned') return usages.length === 0
   if (projectFilter.value !== 'all') return usages.some((project) => project.id === projectFilter.value)
@@ -462,6 +466,7 @@ function logout() {
               <i v-if="projectFilter !== 'all'" aria-hidden="true"></i>
             </div>
           </div>
+          <button class="asset-favorite-filter" type="button" :aria-pressed="favoritesOnly" @click="favoritesOnly = !favoritesOnly">收藏</button>
           <form @submit.prevent="load"><span>⌕</span><input v-model="keyword" placeholder="搜索场景名称" /><button type="submit">搜索</button></form>
           <div class="library-topbar-actions"><button type="button" @click="openCreate"><span>上传场景</span></button><button class="new-project-button" type="button" @click="openAiCreate"><b aria-hidden="true">＋</b><span>AI 生成场景</span></button></div>
         </header>
@@ -474,7 +479,8 @@ function logout() {
         <div v-else-if="notice" class="library-notice"><span>✓</span>{{ notice }}<button type="button" aria-label="关闭提示" @click="notice = ''"><StoryCloseIcon /></button></div>
         <StoryLoading v-if="loading" compact message="正在读取场景库" />
         <section v-else-if="visibleScenes.length" class="style-library-grid">
-          <article v-for="(scene, sceneIndex) in visibleScenes" :key="scene.id" class="style-library-card scene-library-card" :class="sceneCardRatioClass(scene)">
+          <article v-for="(scene, sceneIndex) in visibleScenes" :key="scene.id" class="style-library-card scene-library-card asset-favorite-card" :class="sceneCardRatioClass(scene)">
+              <AssetFavoriteButton kind="scene" :asset-id="scene.id" :title="scene.name" />
               <button class="style-library-preview image-preview-trigger" type="button" :disabled="!sceneImage(scene)" @click="openImagePreview(scene, sceneImage(scene))">
                 <img v-if="sceneImage(scene)" :src="sceneThumbnailUrl(scene, sceneImage(scene))" :alt="scene.name" :loading="sceneIndex < 6 ? 'eager' : 'lazy'" :fetchpriority="sceneIndex < 3 ? 'high' : 'auto'" decoding="async" @error="handleSceneThumbnailError(scene)" />
                 <span v-if="!sceneImage(scene)">场景图尚未生成</span>
@@ -487,7 +493,7 @@ function logout() {
               <div class="scene-library-overlay__actions"><button type="button" aria-label="编辑场景" title="编辑场景" @click.stop="openEdit(scene)"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m4 20 4.2-1 10.5-10.5a2.1 2.1 0 0 0-3-3L5.2 16 4 20Z" /><path d="m14.5 6.5 3 3" /></svg><span>编辑</span></button><button class="danger" type="button" aria-label="删除场景" title="删除场景" @click.stop="deleteCandidate = scene"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h16M9 7V4h6v3M7 7l1 13h8l1-13M10 11v5M14 11v5" /></svg><span>删除</span></button></div>
           </article>
         </section>
-        <section v-else class="library-empty"><h2>{{ keyword || projectFilter !== 'all' ? '没有匹配的场景' : '场景库为空' }}</h2><div v-if="!keyword && projectFilter === 'all'" class="library-empty-actions"><button type="button" @click="openCreate">上传场景</button><button class="primary" type="button" @click="openAiCreate">AI 生成场景</button></div></section>
+        <section v-else class="library-empty"><h2>{{ favoritesOnly ? '没有匹配的收藏场景' : keyword || projectFilter !== 'all' ? '没有匹配的场景' : '场景库为空' }}</h2><div v-if="!favoritesOnly && !keyword && projectFilter === 'all'" class="library-empty-actions"><button type="button" @click="openCreate">上传场景</button><button class="primary" type="button" @click="openAiCreate">AI 生成场景</button></div></section>
       </div>
     </section>
 

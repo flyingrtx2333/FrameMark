@@ -248,6 +248,7 @@ export function saveStorySession(payload) {
   localStorage.setItem('athletereel_token', payload.access_token)
   if (payload.tenant_id) localStorage.setItem('tenant_id', String(payload.tenant_id))
   localStorage.setItem('story_session', JSON.stringify(payload.user || {}))
+  window.dispatchEvent(new Event('story:session-changed'))
 }
 
 export function clearStorySession() {
@@ -257,6 +258,7 @@ export function clearStorySession() {
   localStorage.removeItem('story_creator_profile')
   localStorage.removeItem(LEGACY_COMPSHARE_H3_SETTINGS_KEY)
   localStorage.removeItem(COMPSHARE_H3_TASKS_KEY)
+  window.dispatchEvent(new Event('story:session-changed'))
 }
 
 async function request(path, options = {}) {

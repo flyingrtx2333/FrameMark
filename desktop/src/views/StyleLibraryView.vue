@@ -1,4 +1,6 @@
 <script setup>
+import AssetFavoriteButton from '@/components/AssetFavoriteButton.vue'
+import { isFavorite } from '@/composables/assetFavorites.js'
 import StoryLoading from '@/components/StoryLoading.vue'
 import AssetLibraryNav from '@/components/AssetLibraryNav.vue'
 import { computed, onMounted, ref } from 'vue'
@@ -19,6 +21,7 @@ const imagePreview = ref(null)
 
 const categories = [
   { value: 'all', label: '全部' },
+  { value: 'favorites', label: '收藏' },
   { value: 'real', label: '真人' },
   { value: '2d', label: '2D' },
   { value: '3d', label: '3D' },
@@ -28,7 +31,9 @@ const categories = [
 const visibleStyles = computed(() => {
   const query = keyword.value.trim().toLowerCase()
   return styles.value.filter((style) => {
-    if (category.value === 'anime') {
+    if (category.value === 'favorites') {
+      if (!isFavorite('style', style.preset_key || style.id, (style.versions || []).map(item => item.id))) return false
+    } else if (category.value === 'anime') {
       if (style.family !== 'anime') return false
     } else if (category.value !== 'all' && style.preset_category !== category.value) return false
     if (!query) return true
@@ -104,7 +109,9 @@ function logout() {
         <div v-if="error" class="library-error"><span>!</span>{{ error }}<button type="button" @click="load">重试</button></div>
         <StoryLoading v-if="loading" compact message="正在读取风格预设" />
         <section v-else-if="visibleStyles.length" class="preset-style-grid">
-          <article v-for="style in visibleStyles" :key="style.id" class="preset-style-card" :style="paletteStyle(style)">
+          <article v-for="style in visibleStyles" :key="style.id" class="preset-style-card asset-favorite-card" :style="paletteStyle(style)">
+            <AssetFavoriteButton kind="style" :asset-id="style.preset_key || style.id" :title="style.name"
+              :aliases="(style.versions || []).map(item => item.id)" />
             <button class="preset-style-visual" type="button" @click="previewStyle(style)">
               <img v-if="style.preview_url || style.versions?.[0]?.reference_url" :src="style.preview_url || style.versions[0].reference_url" :alt="style.name" loading="lazy" decoding="async" />
               <span v-else class="preset-style-mood" aria-hidden="true"><i></i><b></b><em></em></span>
@@ -117,7 +124,7 @@ function logout() {
             </div>
           </article>
         </section>
-        <section v-else class="library-empty"><h2>没有匹配的预设风格</h2></section>
+        <section v-else class="library-empty"><h2>{{ category === 'favorites' ? '没有匹配的收藏风格' : '没有匹配的预设风格' }}</h2></section>
       </div>
     </section>
 

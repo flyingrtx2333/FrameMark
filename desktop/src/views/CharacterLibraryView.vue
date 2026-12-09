@@ -1,4 +1,6 @@
 <script setup>
+import AssetFavoriteButton from '@/components/AssetFavoriteButton.vue'
+import { isFavorite } from '@/composables/assetFavorites.js'
 import StoryTaskStatus from '@/components/StoryTaskStatus.vue'
 import StoryCloseIcon from '@/components/StoryCloseIcon.vue'
 import StoryLoading from '@/components/StoryLoading.vue'
@@ -30,6 +32,7 @@ function selectAssetScope(scope) { assetScope.value = scope; activeLibrary.value
 const error = ref('')
 const notice = ref('')
 const keyword = ref('')
+const favoritesOnly = ref(false)
 const projectFilter = ref(String(route.query.project || 'all'))
 const characters = ref([])
 const projects = ref([])
@@ -69,6 +72,7 @@ const visibleCharacters = computed(() => {
   const sourceList = characters.value.filter((character) => (
     activeLibrary.value === 'preset' ? character.identity_source === 'ARK_PRESET' : character.identity_source !== 'ARK_PRESET'
   )).filter((character) => {
+    if (favoritesOnly.value && !isFavorite('character', character.id)) return false
     const usages = Array.isArray(character.projects) ? character.projects : []
     if (projectFilter.value === 'unassigned') return usages.length === 0
     if (projectFilter.value !== 'all') return usages.some((project) => project.id === projectFilter.value)
@@ -600,6 +604,7 @@ function logout() {
           <div class="character-library-topbar-filter">
             <StorySelect v-model="projectFilter" aria-label="按项目筛选角色" :options="projectFilterOptions" />
           </div>
+          <button class="asset-favorite-filter" type="button" :aria-pressed="favoritesOnly" @click="favoritesOnly = !favoritesOnly">收藏</button>
           <form @submit.prevent><span>⌕</span><input v-model="keyword" placeholder="搜索角色名称" /><button type="submit">搜索</button></form>
           <button class="new-project-button" type="button" @click="openCreate"><b aria-hidden="true">＋</b><span>新建角色</span></button>
         </header>
@@ -615,7 +620,8 @@ function logout() {
         <div v-else-if="notice" class="library-notice"><span>✓</span>{{ notice }}<button type="button" aria-label="关闭提示" @click="notice = ''"><StoryCloseIcon /></button></div>
         <StoryLoading v-if="loading" compact message="正在读取角色库" />
         <section v-else-if="characterCards.length" class="character-library-grid">
-          <article v-for="({ character, version, preset }, index) in characterCards" :key="character.id" class="character-card">
+          <article v-for="({ character, version, preset }, index) in characterCards" :key="character.id" class="character-card asset-favorite-card">
+            <AssetFavoriteButton kind="character" :asset-id="character.id" :title="character.name" />
             <button v-if="version?.face_url" class="character-card__media image-preview-trigger" type="button"
               :aria-label="`查看角色图 ${character.name}`"
               @click="openImagePreview(version.face_url, character.name, preset ? '方舟预置形象' : '角色标准图', version.version_no)">
@@ -664,7 +670,7 @@ function logout() {
             </div>
           </article>
         </section>
-        <section v-else class="library-empty"><h2>{{ keyword || projectFilter !== 'all' ? '没有匹配的角色' : (activeLibrary === 'preset' ? '尚未导入预置角色' : '角色库为空') }}</h2><button v-if="!keyword && projectFilter === 'all'" class="primary" type="button" @click="activeLibrary === 'preset' ? openPresetImport() : openCreate()">{{ activeLibrary === 'preset' ? '导入预置角色' : '新建角色' }}</button></section>
+        <section v-else class="library-empty"><h2>{{ favoritesOnly ? '没有匹配的收藏角色' : keyword || projectFilter !== 'all' ? '没有匹配的角色' : (activeLibrary === 'preset' ? '尚未导入预置角色' : '角色库为空') }}</h2><button v-if="!favoritesOnly && !keyword && projectFilter === 'all'" class="primary" type="button" @click="activeLibrary === 'preset' ? openPresetImport() : openCreate()">{{ activeLibrary === 'preset' ? '导入预置角色' : '新建角色' }}</button></section>
       </div>
     </section>
 

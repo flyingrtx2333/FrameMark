@@ -1,6 +1,8 @@
 <script setup>
 import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
 import { storyApi } from '@/api/story.js'
+import AssetFavoriteButton from '@/components/AssetFavoriteButton.vue'
+import { isFavorite, libraryFavoriteId } from '@/composables/assetFavorites.js'
 
 const props = defineProps({
   projectId: { type: String, default: '' },
@@ -14,12 +16,14 @@ const categories = { scene: '场景图', frame: '分镜图' }
 const category = ref(props.pickerCategory || 'frame')
 const items = ref([])
 const keyword = ref('')
+const favoritesOnly = ref(false)
 const projectOnly = ref(Boolean(props.projectId))
 const loading = ref(true)
 const error = ref('')
 const visible = computed(() => {
   const query = keyword.value.trim().toLocaleLowerCase('zh-CN')
-  return items.value.filter(item => (!props.pickerCategory || item.category === category.value)
+  return items.value.filter(item => (!favoritesOnly.value || isFavorite(item.category, libraryFavoriteId(item)))
+    && (!props.pickerCategory || item.category === category.value)
     && (!projectOnly.value || (item.project_ids || [item.project_id]).includes(props.projectId))
     && (!query || [item.title, item.description, item.prompt, item.project_title].some(value =>
       String(value || '').toLocaleLowerCase('zh-CN').includes(query))))
@@ -60,12 +64,14 @@ onBeforeUnmount(() => window.removeEventListener('story:agent-updated', refresh)
         <button type="button" :class="{ active: projectOnly }" :aria-pressed="projectOnly" @click="projectOnly = true">本项目</button>
         <button type="button" :class="{ active: !projectOnly }" :aria-pressed="!projectOnly" @click="projectOnly = false">全部</button>
       </nav>
+      <button class="asset-favorite-filter" type="button" :aria-pressed="favoritesOnly" @click="favoritesOnly = !favoritesOnly">收藏</button>
       <input v-model="keyword" type="search" :placeholder="searchLabel" :aria-label="searchLabel" />
     </div>
     <div v-if="error" class="library-error" role="alert">{{ error }}<button type="button" @click="load()">重试</button></div>
     <p v-else-if="loading" class="frame-library-empty" role="status">正在读取{{ pickerCategory ? '素材' : '分镜图' }}…</p>
     <div v-else-if="visible.length" class="frame-library-grid">
-      <button v-for="item in visible" :key="item.id" type="button"
+      <article v-for="item in visible" :key="item.id" class="asset-favorite-card">
+        <button type="button"
         :disabled="busy || (pickerCategory === 'frame' && !item.media_id)"
         :title="pickerCategory === 'frame' && !item.media_id ? '图片没有本地文件' : item.description"
         :class="{ active: selected(item) }" :aria-pressed="pickerCategory ? selected(item) : undefined"
@@ -73,8 +79,10 @@ onBeforeUnmount(() => window.removeEventListener('story:agent-updated', refresh)
         <img :src="item.url" alt="" loading="lazy" />
         <strong>{{ item.title }}{{ item.version_no ? ` · V${item.version_no}` : '' }}</strong>
         <span v-if="item.project_title" :title="item.project_title">{{ item.project_title }}</span>
-      </button>
+        </button>
+        <AssetFavoriteButton :kind="item.category" :asset-id="libraryFavoriteId(item)" :title="item.title" />
+      </article>
     </div>
-    <p v-else class="frame-library-empty">{{ keyword.trim() ? '没有匹配的' : '暂无' }}{{ categories[category] }}</p>
+    <p v-else class="frame-library-empty">{{ favoritesOnly && !keyword.trim() ? '暂无收藏' : `${keyword.trim() ? '没有匹配的' : '暂无'}${categories[category]}` }}</p>
   </div>
 </template>

@@ -1,5 +1,6 @@
 <script setup>
-import { computed, ref, useId, watch } from 'vue'
+import { computed, ref, useId } from 'vue'
+import { isFavorite, toggleFavorite } from '@/composables/assetFavorites.js'
 import WorkbenchIcon from '@/components/WorkbenchIcon.vue'
 import { useDialogFocus } from '@/composables/useDialogFocus.js'
 import { styleLabel } from '@/utils/labels.js'
@@ -24,28 +25,19 @@ const categories = [
   { key: '2d', label: '2D' },
   { key: 'anime', label: '日漫' },
 ]
-const favoritesKey = computed(() => `story-style-favorites:${props.profile.tenant_id || ''}:${props.profile.id || ''}`)
-const favorites = ref([])
-watch(favoritesKey, (key) => {
-  try {
-    const saved = JSON.parse(localStorage.getItem(key) || '[]')
-    favorites.value = Array.isArray(saved) ? saved : []
-  } catch {
-    favorites.value = []
-  }
-}, { immediate: true })
-
-function toggleFavorite(id) {
-  favorites.value = favorites.value.includes(id)
-    ? favorites.value.filter((value) => value !== id)
-    : [...favorites.value, id]
-  try { localStorage.setItem(favoritesKey.value, JSON.stringify(favorites.value)) } catch {}
+const styleId = version => version.preset_key || version.style_id || version.id
+const isSaved = version => isFavorite('style', styleId(version), [version.id])
+const favoriteError = ref('')
+function toggleStyle(version) {
+  favoriteError.value = ''
+  try { toggleFavorite('style', styleId(version), [version.id]) }
+  catch { favoriteError.value = '无法保存收藏' }
 }
 
 const query = computed(() => search.value.trim().toLocaleLowerCase('zh-CN'))
 const filteredVersions = computed(() => props.versions.filter((version) => {
   if (category.value === 'mine' && version.isPreset) return false
-  if (category.value === 'favorites' && !favorites.value.includes(version.id)) return false
+  if (category.value === 'favorites' && !isSaved(version)) return false
   if (['real', '3d', '2d'].includes(category.value) && version.category !== category.value) return false
   if (category.value === 'anime' && version.family !== 'anime') return false
   return !query.value || [
@@ -79,6 +71,7 @@ const onKeydown = useDialogFocus(panel, { close, busy: () => props.busy })
           <label class="role-picker-search"><span aria-hidden="true"></span><input v-model="search" type="search" autocomplete="off" placeholder="搜索风格" aria-label="搜索风格" /></label>
           <button :disabled="busy" type="button" aria-label="关闭风格选择" @click="close"><WorkbenchIcon name="close" /></button>
         </header>
+        <p v-if="favoriteError" role="alert" class="role-picker-empty">{{ favoriteError }}</p>
         <div v-if="filteredVersions.length || showNoStyle" class="wb-style-picker-grid">
           <article v-for="version in filteredVersions" :key="version.id" :class="{ active: selectedId === version.id }">
             <button class="wb-style-picker-select" :disabled="busy" :aria-pressed="selectedId === version.id" type="button" :aria-label="`选择${version.styleName}`" @click="emit('select', version.id)">
@@ -86,7 +79,7 @@ const onKeydown = useDialogFocus(panel, { close, busy: () => props.busy })
               <WorkbenchIcon v-else name="image" />
               <strong :title="version.styleName">{{ version.styleName }}</strong>
             </button>
-            <button class="wb-style-picker-favorite" type="button" :aria-label="`${favorites.includes(version.id) ? '取消收藏' : '收藏'}${version.styleName}`" :aria-pressed="favorites.includes(version.id)" @click="toggleFavorite(version.id)"><WorkbenchIcon name="star" /></button>
+            <button class="wb-style-picker-favorite" type="button" :aria-label="`${isSaved(version) ? '取消收藏' : '收藏'}${version.styleName}`" :aria-pressed="isSaved(version)" @click="toggleStyle(version)"><WorkbenchIcon name="star" /></button>
           </article>
           <article v-if="showNoStyle" :class="{ active: !selectedId }">
             <button class="wb-style-picker-select" :disabled="busy" :aria-pressed="!selectedId" type="button" @click="emit('select', '')"><WorkbenchIcon name="close" /><strong>不使用风格</strong></button>

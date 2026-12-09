@@ -1,5 +1,6 @@
 import { computed, reactive, watch } from 'vue'
 import { storyApi } from '@/api/story.js'
+import { isFavorite, libraryFavoriteId } from '@/composables/assetFavorites.js'
 import { shotNumbers } from '../../desktop/shot-numbers.mjs'
 
 export function useWorkbench(context) {
@@ -11,7 +12,7 @@ export function useWorkbench(context) {
     voiceTab: 'library', voiceSearch: '', voiceGender: '', voiceAge: '', voiceSelection: null,
     presetTab: '光影', presetSearch: '', presetSelection: [],
     imageEditor: null, filmEditor: false, fullPrompt: false, confirm: null,
-    library: [], libraryFocus: null, libraryCategory: 'all', librarySearch: '', libraryScope: 'project', libraryOffset: 0, libraryTotal: 0,
+    library: [], libraryFavorites: [], libraryFocus: null, libraryCategory: 'all', librarySearch: '', libraryScope: 'project', libraryOffset: 0, libraryTotal: 0,
     modelSearch: '', modelTab: 'all', modelName: '', resolution: '', duration: 8,
     sceneScope: '', pendingJobs: [], appearanceSelection: [],
   })
@@ -207,19 +208,39 @@ export function useWorkbench(context) {
   function openBatch(type = 'video') { state.batchType = type; state.selected = (context.episode()?.segments || []).filter(item => type === 'video' ? !item.video?.output_url : !item.frame_url).map(item => item.id); state.modal = 'batch'; state.menu = '' }
   function toggleSelection(id) { state.selected = state.selected.includes(id) ? state.selected.filter(item => item !== id) : [...state.selected, id] }
   async function openLibrary() {
-    state.modal = 'library'; state.menu = ''; state.libraryFocus = null; state.libraryOffset = 0; state.libraryTotal = 0
+    state.modal = 'library'; state.menu = ''; state.libraryFocus = null; state.libraryFavorites = []; state.libraryOffset = 0; state.libraryTotal = 0
     state.library = [
-      ...cast.value.filter(item=>item.face_url).map(item=>({id:item.id,category:'character',sourceCategory:'project-character',media_type:'image',url:item.face_url,title:item.extracted_name,project_title:context.episode().project.title,owned:true})),
+      ...cast.value.filter(item=>item.face_url).map(item=>({id:item.id,favorite_id:item.character_id,category:'character',sourceCategory:'project-character',media_type:'image',url:item.face_url,title:item.extracted_name,project_title:context.episode().project.title,owned:true})),
       ...props.value.filter(item=>item.mediaId&&item.url).map(item=>({...item,title:item.name,category:'prop',sourceCategory:'media',sourceId:item.mediaId,media_type:'image',project_title:context.episode().project.title,owned:true}))
     ]
-    await loadMoreLibrary()
+    if (state.libraryScope === 'favorites') await loadLibraryFavorites()
+    else await loadMoreLibrary()
+  }
+  async function selectLibraryScope(scope) {
+    if (state.libraryScope === scope) return
+    state.libraryScope = scope
+    state.libraryFocus = null
+    if (scope === 'favorites') await loadLibraryFavorites()
+    else if (state.libraryOffset === 0) await loadMoreLibrary()
+  }
+  async function loadLibraryFavorites() {
+    await guard(async () => {
+      const target = episodeId()
+      const items = (await storyApi.assets({ category: 'image-library' })).items
+      if (target !== episodeId() || state.modal !== 'library') return
+      state.libraryFavorites = items.filter(item => item.url && isFavorite(item.category, libraryFavoriteId(item)))
+    })
   }
   async function loadMoreLibrary() {
     await guard(async () => {
-      const target = episodeId(), result = await storyApi.assets({limit:48,offset:state.libraryOffset,category:'all'})
+      const target = episodeId()
+      const [result, images] = await Promise.all([
+        storyApi.assets({ limit: 48, offset: state.libraryOffset, category: 'all' }),
+        storyApi.assets({ category: 'image-library' }),
+      ])
       if(target!==episodeId()||state.modal!=='library')return
       const items=result.items || [],keys=new Set(state.library.map(item=>`${item.sourceCategory || item.category}:${item.id}`))
-      state.library.push(...items.filter(item=>item.media_type!=='video'&&item.url&&!keys.has(`${item.sourceCategory || item.category}:${item.id}`)))
+      state.library.push(...[...(images.items || []), ...items].filter(item=>item.media_type!=='video'&&item.url&&!keys.has(`${item.sourceCategory || item.category}:${item.id}`)))
       state.libraryOffset += items.length; state.libraryTotal = Number(result.total || state.libraryOffset)
     })
   }
@@ -259,5 +280,5 @@ export function useWorkbench(context) {
     })
   }
   async function applyMedia() { await guard(async () => { await storyApi.applyWorkbenchMedia(episodeId(), state.assetMedia.id); await context.reload(); state.modal = ''; context.notice('已应用处理结果，原视频保留在历史版本中') }) }
-  return Object.assign(state, { cancelPending, openAppearances, toggleAppearances, saveAppearances, applyMedia, assetVariants, chooseAssetVariant, newAssetVariant, props, cast, selectedAsset, guard, persist, loadDocument, close, toggleMenu, ask, confirmAction: confirm, downloadAsset, saveRevision, openHistory, previewHistory, restoreHistory, previewImport, importShots, undoImport, newEpisode, createEpisode, copyShot, shotLabel, openAsset, saveAsset, removeAsset, uploadAsset, generateAsset, waitJob, openBatch, toggleSelection, openLibrary, loadMoreLibrary, propRefs, toggleProp, openVoice, saveVoice, cancelVideo, mediaOperation })
+  return Object.assign(state, { cancelPending, openAppearances, toggleAppearances, saveAppearances, applyMedia, assetVariants, chooseAssetVariant, newAssetVariant, props, cast, selectedAsset, guard, persist, loadDocument, close, toggleMenu, ask, confirmAction: confirm, downloadAsset, saveRevision, openHistory, previewHistory, restoreHistory, previewImport, importShots, undoImport, newEpisode, createEpisode, copyShot, shotLabel, openAsset, saveAsset, removeAsset, uploadAsset, generateAsset, waitJob, openBatch, toggleSelection, openLibrary, selectLibraryScope, loadLibraryFavorites, loadMoreLibrary, propRefs, toggleProp, openVoice, saveVoice, cancelVideo, mediaOperation })
 }

@@ -13,6 +13,7 @@ import WorkbenchOverlay from '@/components/WorkbenchOverlay.vue'
 import WorkbenchIcon from '@/components/WorkbenchIcon.vue'
 import WorkbenchDialogs from '@/components/WorkbenchDialogs.vue'
 import WorkbenchAssetGrid from '@/components/WorkbenchAssetGrid.vue'
+import { isFavorite, libraryFavoriteId } from '@/composables/assetFavorites.js'
 import WorkbenchMediaLibraryGrid from '@/components/WorkbenchMediaLibraryGrid.vue'
 import WorkbenchImageEditor from '@/components/WorkbenchImageEditor.vue'
 import WorkbenchVoice from '@/components/WorkbenchVoice.vue'
@@ -180,9 +181,11 @@ const creatingCastAssetId = ref('')
 const creatingAllCharacterAssets = ref(false)
 const castPicker = ref(null)
 const castSearch = ref('')
+const castFavoritesOnly = ref(false)
 const bindingCastId = ref('')
 const segmentCharacterPicker = ref(null)
 const segmentCharacterSearch = ref('')
+const segmentCharacterFavoritesOnly = ref(false)
 const savingSegmentCharacterId = ref('')
 const DEFAULT_VIDEO_DURATIONS = Array.from({ length: 12 }, (_, index) => index + 4)
 const COMPSHARE_H3_MODEL = {
@@ -563,13 +566,14 @@ const lockedVersions = computed(() =>
   characters.value.flatMap((character) =>
     (character.versions || [])
       .filter((version) => version.status === 'LOCKED')
-      .map((version) => ({ ...version, characterName: character.name, description: character.description })),
+      .map((version) => ({ ...version, characterId: character.id, characterName: character.name, description: character.description })),
   ),
 )
 const filteredCastVersions = computed(() => {
   const query = castSearch.value.trim().toLocaleLowerCase('zh-CN')
-  if (!query) return lockedVersions.value
-  return lockedVersions.value.filter((version) => [
+  return lockedVersions.value
+    .filter(version => !castFavoritesOnly.value || isFavorite('character', version.characterId))
+    .filter((version) => !query || [
     version.characterName,
     version.description,
     roleLabel(version.role_type),
@@ -947,6 +951,7 @@ const filteredSegmentCharacters = computed(() => {
   const query = segmentCharacterSearch.value.trim().toLocaleLowerCase('zh-CN')
   return projectCast.value
     .filter((character) => character.role_type !== 'EXTRA' && character.character_version_id)
+    .filter(character => !segmentCharacterFavoritesOnly.value || isFavorite('character', character.character_id))
     .filter((character) => !query || [
       character.extracted_name,
       character.library_name,
@@ -5591,6 +5596,7 @@ const libraryFrames = ref([])
 const libraryVideos = ref([])
 const libraryMediaLoading = ref(false)
 const libraryProjectOnly = ref(true)
+const libraryFavoritesOnly = ref(false)
 const librarySearch = ref('')
 const libraryVideoPreview = ref(null)
 const referencingLibraryItem = ref(false)
@@ -5623,8 +5629,10 @@ function matchesLibraryFilters(item) {
   return [item.title, item.label, item.location, item.prompt, item.project_title, item.model_name, item.segment_index ? `镜头 ${item.segment_index}` : '']
     .some(value => String(value || '').toLocaleLowerCase('zh-CN').includes(query))
 }
-const filteredLibraryFrames = computed(() => libraryFrames.value.filter(matchesLibraryFilters))
-const filteredLibraryVideos = computed(() => libraryVideos.value.filter(matchesLibraryFilters))
+const filteredLibraryFrames = computed(() => libraryFrames.value.filter(item => matchesLibraryFilters(item)
+  && (!libraryFavoritesOnly.value || isFavorite('frame', libraryFavoriteId(item)))))
+const filteredLibraryVideos = computed(() => libraryVideos.value.filter(item => matchesLibraryFilters(item)
+  && (!libraryFavoritesOnly.value || isFavorite('video', libraryFavoriteId(item)))))
 async function referenceLibraryFrameToShot({ item, shot }) {
   if (!item?.media_id || !shot || referencingLibraryItem.value) return
   referencingLibraryItem.value = true
@@ -6157,14 +6165,15 @@ onBeforeUnmount(() => {
         </template>
 
         <template v-else-if="activeStep === 'assets'">
-          <header class="workbench-toolbar"><div class="workbench-toolbar-start"><StorySelect v-model="sceneFilter" :options="sceneFilterOptions" aria-label="筛选场次" /><nav class="workbench-asset-tabs" aria-label="资料库类型"><button v-for="tab in [{key:'characters',label:'角色',count:projectCast.length},{key:'scenes',label:'场景',count:workbenchScenes.length},{key:'props',label:'道具',count:wb.props.length},{key:'frames',label:'分镜图',count:filteredLibraryFrames.length},{key:'videos',label:'分镜视频',count:filteredLibraryVideos.length}]" :key="tab.key" :class="{ active: assetTab === tab.key }" type="button" @click="assetTab = tab.key"><span>{{ tab.label }}</span><small>{{ tab.count }}</small></button></nav></div><div class="workspace-header-actions"><template v-if="!isMediaLibraryTab"><button type="button" @click="wb.modal = 'reextract'" aria-label="↶ 重新提取"><WorkbenchIcon name="reset" /><span>重新提取</span></button><button type="button" @click="openWorkbenchAssetBatch" aria-label="☷ 批量生成"><WorkbenchIcon name="batch" /><span>批量生成</span></button><button type="button" @click="openWorkbenchImageEditor">画布编辑</button></template><template v-else><nav class="wb-tabs" aria-label="资料范围"><button :class="{ active: libraryProjectOnly }" type="button" @click="libraryProjectOnly = true">本项目</button><button :class="{ active: !libraryProjectOnly }" type="button" @click="libraryProjectOnly = false">全部项目</button></nav><input v-model="librarySearch" class="wb-library-search" type="search" :placeholder="assetTab === 'videos' ? '搜索镜头、模型或提示词' : '搜索镜头或场景'" aria-label="搜索资料库" /></template></div></header>
+          <header class="workbench-toolbar"><div class="workbench-toolbar-start"><StorySelect v-model="sceneFilter" :options="sceneFilterOptions" aria-label="筛选场次" /><nav class="workbench-asset-tabs" aria-label="资料库类型"><button v-for="tab in [{key:'characters',label:'角色',count:projectCast.length},{key:'scenes',label:'场景',count:workbenchScenes.length},{key:'props',label:'道具',count:wb.props.length},{key:'frames',label:'分镜图',count:filteredLibraryFrames.length},{key:'videos',label:'分镜视频',count:filteredLibraryVideos.length}]" :key="tab.key" :class="{ active: assetTab === tab.key }" type="button" @click="assetTab = tab.key"><span>{{ tab.label }}</span><small>{{ tab.count }}</small></button></nav></div><div class="workspace-header-actions"><template v-if="!isMediaLibraryTab"><button type="button" @click="wb.modal = 'reextract'" aria-label="↶ 重新提取"><WorkbenchIcon name="reset" /><span>重新提取</span></button><button type="button" @click="openWorkbenchAssetBatch" aria-label="☷ 批量生成"><WorkbenchIcon name="batch" /><span>批量生成</span></button><button type="button" @click="openWorkbenchImageEditor">画布编辑</button></template><template v-else><nav class="wb-tabs" aria-label="资料范围"><button :class="{ active: libraryProjectOnly }" type="button" @click="libraryProjectOnly = true">本项目</button><button :class="{ active: !libraryProjectOnly }" type="button" @click="libraryProjectOnly = false">全部项目</button></nav><button class="asset-favorite-filter" type="button" :aria-pressed="libraryFavoritesOnly" @click="libraryFavoritesOnly = !libraryFavoritesOnly">收藏</button>
+                <input v-model="librarySearch" class="wb-library-search" type="search" :placeholder="assetTab === 'videos' ? '搜索镜头、模型或提示词' : '搜索镜头或场景'" aria-label="搜索资料库" /></template></div></header>
           <p v-if="!isMediaLibraryTab" class="workbench-style-label">● 风格：{{ currentStyle?.style_name || '未指定风格' }}</p>
-          <WorkbenchMediaLibraryGrid v-if="assetTab === 'frames'" :wb="wb" kind="frame" :items="filteredLibraryFrames"
+          <WorkbenchMediaLibraryGrid v-if="assetTab === 'frames'" :wb="wb" kind="frame" :items="filteredLibraryFrames" :favorites-only="libraryFavoritesOnly"
             :shots="segments" :current-shot="currentShot" :episode-id="episode?.id || ''" :loading="libraryMediaLoading" :busy="referencingLibraryItem"
             @preview="item => imagePreview = { src: item.url, title: item.title || '分镜图', meta: item.location || item.project_title || '' }"
             @edit="item => wb.imageEditor = { asset: null, kind: 'scene', url: item.url, name: item.title || '分镜图' }"
             @reference="referenceLibraryFrameToShot" @locate="locateLibraryShot" />
-          <WorkbenchMediaLibraryGrid v-else-if="assetTab === 'videos'" :wb="wb" kind="video" :items="filteredLibraryVideos"
+          <WorkbenchMediaLibraryGrid v-else-if="assetTab === 'videos'" :wb="wb" kind="video" :items="filteredLibraryVideos" :favorites-only="libraryFavoritesOnly"
             :shots="segments" :current-shot="currentShot" :episode-id="episode?.id || ''" :loading="libraryMediaLoading" :busy="referencingLibraryItem"
             @preview="item => libraryVideoPreview = item"
             @reference="referenceLibraryVideoToShot" @locate="locateLibraryShot" />
@@ -7162,7 +7171,8 @@ onBeforeUnmount(() => {
         <header><span>分镜 {{ wb.shotLabel(segmentCharacterPicker) }}</span><button type="button" aria-label="关闭角色选择" @click="closeSegmentCharacterPicker"><StoryCloseIcon /></button></header>
         <div class="role-picker-heading">
           <h2 id="segment-character-picker-title">添加角色</h2>
-          <label class="role-picker-search"><span aria-hidden="true"></span><input v-model="segmentCharacterSearch" type="search" autocomplete="off" placeholder="搜索角色名称或描述" aria-label="搜索项目角色" /></label>
+          <div class="role-picker-filters"><button class="asset-favorite-filter" type="button" :aria-pressed="segmentCharacterFavoritesOnly" @click="segmentCharacterFavoritesOnly = !segmentCharacterFavoritesOnly">收藏</button>
+          <label class="role-picker-search"><span aria-hidden="true"></span><input v-model="segmentCharacterSearch" type="search" autocomplete="off" placeholder="搜索角色名称或描述" aria-label="搜索项目角色" /></label></div>
         </div>
         <div v-if="filteredSegmentCharacters.length" class="role-picker-grid">
           <button
@@ -7178,7 +7188,7 @@ onBeforeUnmount(() => {
             <i>{{ savingSegmentCharacterId === character.id ? '处理中' : (segmentCharacterLink(segmentCharacterPicker, character.id)?.link_source === 'MANUAL' ? '移除' : (segmentCharacterLink(segmentCharacterPicker, character.id) ? '已在本段' : '添加')) }}</i>
           </button>
         </div>
-        <div v-else class="role-picker-empty">{{ projectCast.length ? '没有找到可添加的角色' : '项目暂未绑定角色' }}</div>
+        <div v-else class="role-picker-empty">{{ segmentCharacterFavoritesOnly ? '没有匹配的收藏角色' : projectCast.length ? '没有找到可添加的角色' : '项目暂未绑定角色' }}</div>
         <footer class="cost-modal__actions"><button class="cost-modal__cancel" :disabled="Boolean(savingSegmentCharacterId)" type="button" @click="closeSegmentCharacterPicker">关闭</button></footer>
       </section>
     </div>
@@ -7189,7 +7199,8 @@ onBeforeUnmount(() => {
         <header><span>剧本角色 · {{ castPicker.extracted_name }}</span><button type="button" aria-label="关闭角色选择" @click="closeCastPicker"><StoryCloseIcon /></button></header>
         <div class="role-picker-heading">
           <h2 id="role-picker-title">选择角色</h2>
-          <label class="role-picker-search"><span aria-hidden="true"></span><input v-model="castSearch" type="search" autocomplete="off" placeholder="搜索角色名称或描述" aria-label="搜索角色" /></label>
+          <div class="role-picker-filters"><button class="asset-favorite-filter" type="button" :aria-pressed="castFavoritesOnly" @click="castFavoritesOnly = !castFavoritesOnly">收藏</button>
+          <label class="role-picker-search"><span aria-hidden="true"></span><input v-model="castSearch" type="search" autocomplete="off" placeholder="搜索角色名称或描述" aria-label="搜索角色" /></label></div>
         </div>
         <div v-if="filteredCastVersions.length" class="role-picker-grid">
           <button v-for="version in filteredCastVersions" :key="version.id" :class="{ active: castPicker.character_version_id === version.id }" :disabled="Boolean(bindingCastId)" type="button" @click="selectCastVersion(version.id)">
@@ -7198,7 +7209,7 @@ onBeforeUnmount(() => {
             <i>{{ castPicker.character_version_id === version.id ? '当前角色' : '选择' }}</i>
           </button>
         </div>
-        <div v-else class="role-picker-empty">{{ lockedVersions.length ? '没有找到匹配的角色' : '角色库暂无可用角色' }}</div>
+        <div v-else class="role-picker-empty">{{ castFavoritesOnly ? '没有匹配的收藏角色' : lockedVersions.length ? '没有找到匹配的角色' : '角色库暂无可用角色' }}</div>
         <footer class="cost-modal__actions"><button v-if="castPicker.character_version_id" class="role-picker-unbind" :disabled="Boolean(bindingCastId)" type="button" @click="selectCastVersion('')">取消绑定</button><button class="cost-modal__cancel" :disabled="Boolean(bindingCastId)" type="button" @click="closeCastPicker">关闭</button></footer>
       </section>
     </div>
