@@ -1392,6 +1392,7 @@ async function startServer({directory,staticDirectory,vault,port=0,ffmpeg,fetchP
     const p=url.pathname,parts=p.split('/').filter(Boolean)
     if (parts[2] === 'creative-agent') {
       const [, , , chatId, action, actionId] = parts
+      if (chatId === 'submissions' && !action && method === 'POST') return agent.submit(data)
       if (!chatId) {
         if (method === 'GET') return agent.list()
         if (method === 'POST') return agent.create()
@@ -1739,7 +1740,7 @@ async function startServer({directory,staticDirectory,vault,port=0,ffmpeg,fetchP
         if (analyzing && !(data.storyboard === true && settings().textModel && settings().baseUrl)) return domain.analyze(id,data)
         const project = domain.require(episode.project_id,'project')
         const adjustment = typeof data.adjustment === 'string' ? data.adjustment.trim().slice(0,4000) : ''
-        const projectCast = store.list('cast',episode.project_id)
+        let projectCast = store.list('cast',episode.project_id)
         const cast = projectCast.map(({extracted_name,aliases,description,looks})=>({
           name:extracted_name,aliases,description,looks:looks?.map(({name,description})=>({name,description})),
         }))
@@ -1753,7 +1754,7 @@ async function startServer({directory,staticDirectory,vault,port=0,ffmpeg,fetchP
         const before = store.list('segment',id)
         if (storyboardOnly && data.initialOnly === true && before.length) throw failure('本集已有分镜，请选择插入位置',409)
         if (initialScriptOnly && (episode.script?.trim() || before.length)) throw failure('本集已有剧本或分镜',409)
-        const referenceVersions = initialScriptOnly && Array.isArray(data.characterVersionIds)
+        const referenceVersions = !storyboardOnly && Array.isArray(data.characterVersionIds)
           ? [...new Set(data.characterVersionIds)].map(versionId => domain.require(versionId,'character-version'))
             .filter(version => characterReferenceUrl(version)).map(version => ({
               id: version.id, name: store.get(version.character_id)?.name, description: version.identity_prompt || '',
@@ -1761,6 +1762,11 @@ async function startServer({directory,staticDirectory,vault,port=0,ffmpeg,fetchP
           : []
         const shotVersion = () => JSON.stringify(store.list('segment',id).map(item=>[item.id,item.updated_at]))
         const previousVersion = shotVersion()
+        let expectedEpisodeUpdate = episode.updated_at
+        const references = (Array.isArray(data.referenceAssetIds) ? data.referenceAssetIds.slice(0, 12) : [])
+          .map(assetId => store.get(assetId))
+          .filter(item => item?.url && item.mime_type?.startsWith('image/'))
+          .map(item => ({ url: item.url, label: '创作参考' }))
         const storyboardType = storyboardOnly ? 'STORYBOARD_GENERATE' : 'SCRIPT_GENERATE'
         return job(id,revisingCast?'CAST_ANALYSIS':storyboardType,async initial=>{
           let script = episode.script
@@ -1776,22 +1782,26 @@ async function startServer({directory,staticDirectory,vault,port=0,ffmpeg,fetchP
           } else {
             const request = creativeScriptRequest({
               idea:requireText(data.brief||data.idea||data.instruction||data.content||idea,'创作想法'),
-              currentScript:adjustment ? script : '',adjustment,targetSeconds,cast,nameProject:initialScriptOnly,referenceVersions,
+              currentScript:adjustment ? script : '',adjustment,targetSeconds,cast,nameProject:initialScriptOnly || data.autoTitle === true,referenceVersions,
             })
-            const generated = parseCreativeScript(await ai.text(request,true),true,{ nameProject:initialScriptOnly,referenceVersions })
+            const output = references.length ? await ai.multimodalText(request, references, true) : await ai.text(request, true)
+            const generated = parseCreativeScript(output,true,{ nameProject: initialScriptOnly || data.autoTitle === true, referenceVersions })
             script = generated.script
             characters = generated.characters
             title = generated.title
           }
           const ensureCurrent = () => {
-            if (closing || store.get(id)?.updated_at !== episode.updated_at || (!revisingCast && shotVersion() !== previousVersion)) {
+            if (closing || store.get(id)?.updated_at !== expectedEpisodeUpdate || (!revisingCast && shotVersion() !== previousVersion)) {
               throw failure('剧本或分镜已变化，请基于当前版本重试',409)
             }
           }
           ensureCurrent()
           if (revisingCast) return domain.applyCastReview(id,characters,adjustment)
-          if (initialScriptOnly) {
-            return domain.applyInitialScript(id,{ script,characters,title,expectedTitle:project.title,targetSeconds,preferredSeconds })
+          if (initialScriptOnly || data.agentSubmissionId && !storyboardOnly) {
+            const saved = domain.applyInitialScript(id, { script, characters, title, expectedTitle: project.title, targetSeconds, preferredSeconds })
+            if (initialScriptOnly) return saved
+            expectedEpisodeUpdate = store.get(id).updated_at
+            projectCast = store.list('cast', episode.project_id)
           }
           store.put('job',{
             ...store.get(initial.id),progress:storyboardOnly?25:55,message:'正在逐镜编写分镜提示词',
@@ -1813,16 +1823,34 @@ async function startServer({directory,staticDirectory,vault,port=0,ffmpeg,fetchP
             directorStyle:typeof data.directorStyle === 'string' ? data.directorStyle.slice(0,120) : '',targetSeconds,shotCount,preferredSeconds,adaptive:data.adaptive === true,adjustment}
           const request = appendProductionRules(storyboardRequest(plan), rulesFor('storyboard',script))
           let shots
-          const content = await ai.text(request,true)
+          const generateBoard = prompt => references.length ? ai.multimodalText(prompt, references, true) : ai.text(prompt, true)
+          const content = await generateBoard(request)
           try {
             shots = parseStoryboard(content,plan)
           } catch (error) {
             ensureCurrent()
-            shots = parseStoryboard(await ai.text(`${request}\n上次结果校验未通过：${error.message}。按原要求重新输出完整 JSON。`,true),plan)
+            shots = parseStoryboard(await generateBoard(`${request}\n上次结果校验未通过：${error.message}。按原要求重新输出完整 JSON。`),plan)
           }
           ensureCurrent()
-          return {...domain.applyStoryboard(id,{script,characters,shots,adjustment,targetSeconds,preferredSeconds}),character_count:(characters||cast).length}
-        })
+          const storyboard = domain.applyStoryboard(id, { script, characters, shots, adjustment, targetSeconds, preferredSeconds })
+          const portraits = []
+          if (data.agentSubmissionId && data.generateCharacterImages === true) {
+            const outfits = Array.isArray(data.characterOutfits) ? data.characterOutfits : []
+            for (const person of domain.episode(id).cast) {
+              const outfit = outfits.find(item => item.versionId === person.character_version_id || item.name === person.extracted_name)?.outfit
+              if (person.role_type === 'EXTRA' || characterReferenceUrl(person) && !outfit) continue
+              try {
+                const child = await route('POST', {
+                  pathname: `/api/story/episodes/${id}/cast/${person.id}/generate-character`,
+                }, outfit ? { instruction: `保持同一人物的脸型、五官、年龄、发型与身份特征。仅更换这版造型：${outfit}`.slice(0, 4000) } : {})
+                portraits.push({ id: child.id, name: person.extracted_name })
+              } catch (error) {
+                portraits.push({ name: person.extracted_name, error: error.message })
+              }
+            }
+          }
+          return { ...storyboard, character_count: (characters || cast).length, portraits }
+        }, data.agentSubmissionId ? { agent_submission_id: data.agentSubmissionId } : undefined)
       }
       if(suffix==='segments'&&parts.length===5&&method==='POST')return domain.newSegment(id,data)
       if (suffix === 'segments' && parts[5] === 'order' && method === 'PUT') return domain.reorderSegments(id, data)

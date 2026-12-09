@@ -1,12 +1,12 @@
 <script setup>
 import { ref } from 'vue'
 import { storyApi } from '@/api/story.js'
+import { submitCreativeAgentTask } from '@/composables/creativeAgent.js'
 import StorySelect from '@/components/StorySelect.vue'
 import WorkbenchIcon from '@/components/WorkbenchIcon.vue'
-import { openAiSettings } from '@/composables/aiSettings.js'
 import { comicPageToShots } from '@/utils/comicPanels.js'
 
-const emit = defineEmits(['busy', 'created'])
+const emit = defineEmits(['busy', 'submitted'])
 const picker = ref(null)
 const files = ref([])
 const aspectRatio = ref('9:16')
@@ -16,7 +16,6 @@ const comicMode = ref('full')
 const busy = ref(false)
 const message = ref('')
 const error = ref('')
-const needsConfiguration = ref(false)
 const filenameOrder = new Intl.Collator('zh-CN', { numeric: true })
 let prepared
 
@@ -25,7 +24,6 @@ function selectFiles(values) {
   const selected = Array.from(values)
   if (!selected.length) return
   error.value = ''
-  needsConfiguration.value = false
   if (selected.length > 8 || selected.some(file => !/\.(png|jpe?g|webp)$/i.test(file.name) || !file.size || file.size > 10 * 1024 * 1024)) {
     error.value = '请选择 1–8 张 PNG、JPG 或 WebP，每张 10 MB 以内。'
     return
@@ -47,45 +45,42 @@ async function upload(item) {
 async function create() {
   if (busy.value || !files.value.length) return
   error.value = ''
-  needsConfiguration.value = false
   busy.value = true
   emit('busy', true)
   try {
     message.value = '正在检查本地视频设置'
     const enrich = comicMode.value === 'full'
-    const [options, comic] = await Promise.all([storyApi.videoOptions(), enrich ? storyApi.comicOptions() : null])
-    if (!options.models.some(model => model.provider_key === 'local-h3')) {
-      needsConfiguration.value = true
-      throw new Error('请选择本地 ComfyUI 单机或双机模式。')
-    }
-    if (enrich && (!comic.vision || !comic.edit)) {
-      needsConfiguration.value = true
-      throw new Error('请配置漫画解析与遮罩修图模型。')
-    }
-    const key = [comicMode.value, processing.value, reading.value, aspectRatio.value].join('/')
-    if (prepared?.key !== key) {
-      message.value = '正在读取漫画画格'
-      const pages = []
-      let shotCount = 0
-      for (const file of files.value) {
-        const shots = await comicPageToShots(file, { split: processing.value === 'auto', rightToLeft: reading.value === 'rtl' })
-        shotCount += shots.length
-        if (shotCount > 24) throw new Error('一次最多生成 24 镜，请分批导入或选择「一图一镜」。')
-        pages.push({ file, shots: shots.map(file => ({ file })) })
+    const ratio = aspectRatio.value
+    const selectedFiles = [...files.value]
+    const split = processing.value === 'auto'
+    const rightToLeft = reading.value === 'rtl'
+    await submitCreativeAgentTask('comic', `将 ${selectedFiles.length} 页漫画转为漫剧`, async requestId => {
+      const key = [comicMode.value, processing.value, reading.value, aspectRatio.value].join('/')
+      if (prepared?.key !== key) {
+        message.value = '正在读取漫画画格'
+        const pages = []
+        let shotCount = 0
+        for (const file of selectedFiles) {
+          const shots = await comicPageToShots(file, { split, rightToLeft })
+          shotCount += shots.length
+          if (shotCount > 24) throw new Error('一次最多生成 24 镜，请分批导入或选择「一图一镜」。')
+          pages.push({ file, shots: shots.map(file => ({ file })) })
+        }
+        prepared = { key, pages }
       }
-      prepared = { key, pages, requestId: crypto.randomUUID(), shotCount }
-    }
-    const pages = []
-    for (const [index, page] of prepared.pages.entries()) {
-      message.value = `正在导入漫画 ${index + 1}/${prepared.pages.length}`
-      const assetId = await upload(page)
-      const shotAssetIds = []
-      for (const shot of page.shots) shotAssetIds.push(await upload(shot))
-      pages.push({ assetId, shotAssetIds, name: page.file.name })
-    }
-    message.value = `正在提交 ${prepared.shotCount} 个镜头`
-    const episode = await storyApi.createComicProject({ requestId: prepared.requestId, aspectRatio: aspectRatio.value, pages, enrich })
-    emit('created', episode)
+      const pages = []
+      for (const [index, page] of prepared.pages.entries()) {
+        message.value = `正在导入漫画 ${index + 1}/${prepared.pages.length}`
+        const assetId = await upload(page)
+        const shotAssetIds = []
+        for (const shot of page.shots) shotAssetIds.push(await upload(shot))
+        pages.push({ assetId, shotAssetIds, name: page.file.name })
+      }
+      return { requestId, aspectRatio: ratio, pages, enrich }
+    })
+    files.value = []
+    prepared = undefined
+    message.value = ''
   } catch (reason) {
     error.value = reason.message || '漫画导入失败'
   } finally {
@@ -93,6 +88,7 @@ async function create() {
     busy.value = false
     emit('busy', false)
   }
+  if (!error.value) emit('submitted')
 }
 </script>
 
@@ -111,7 +107,7 @@ async function create() {
       <StorySelect v-model="aspectRatio" aria-label="漫剧画幅" :disabled="busy" :options="[{value:'9:16',label:'9:16'},{value:'16:9',label:'16:9'},{value:'1:1',label:'1:1'}]" />
       <button class="comic-creation-submit" type="submit" :disabled="busy || !files.length">一键生成漫剧</button>
     </div>
-    <p v-if="error" class="quick-message error" role="alert">{{ error }}&nbsp;<button v-if="needsConfiguration" type="button" class="ai-settings-link" @click="openAiSettings">配置 AI 接口</button></p>
+    <p v-if="error" class="quick-message error" role="alert">{{ error }}</p>
     <p v-else-if="message" class="quick-message" role="status">{{ message }}</p>
   </form>
 </template>

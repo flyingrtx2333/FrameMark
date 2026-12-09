@@ -9,7 +9,9 @@ const { describeCue, planSubtitleEdits } = require('./subtitle-cues.cjs')
 
 const tools = {
   list_projects: { label: '我的项目', fields: '无参数，读取已有项目' },
-  create_project: { label: '新建项目', fields: 'name=项目名，text=项目简介或想法（可空）' },
+  create_project: { label: '新建项目', fields: '仅建项目档案；name=项目名，text=项目简介或想法（可空）' },
+  create_story: { label: '创作剧本与分镜', fields: 'name=片名，text=创作简报，ratio=画幅（可空），duration=全片目标秒数（可空）' },
+  import_script: { label: '导入剧本', fields: '用户要将现成稿件建成新项目；name=片名，scriptSource=message（可选 scriptStart、scriptEnd），ratio=画幅，duration=全片目标秒数（可空）' },
   set_project_aspect_ratio: { label: '修改项目画幅', fields: `ratio=${projectAspectRatios.join('、')} 中的一项`, needs: 'episode' },
   apply_script: { label: '应用剧本', fields: '新写或修订填 text=完整剧本；直接保存用户原文填 scriptSource=message，可选 scriptStart、scriptEnd；明确只保存时填 splitStoryboard=false', needs: 'episode' },
   storyboard: { label: '生成分镜', fields: 'text=分镜生成要求，只用于空的分镜列表', needs: 'episode' },
@@ -25,6 +27,13 @@ const tools = {
   video: { label: '生成视频', fields: 'shot=界面镜头号（可空），text=可直接生成的视频提示词，duration=秒数（可空）' },
   list_subtitles: { label: '查看成片字幕', fields: 'cueNumbers=字幕编号的整数数组（可空），startSeconds/endSeconds=按成片秒数筛选（可空）', needs: 'episode' },
   edit_subtitles: { label: '编辑成片字幕', fields: 'edits=[{operation:add|update|delete,cue:原字幕编号,startSeconds:开始秒数,endSeconds:结束秒数,text:字幕}]；新增须给起止和文字，修改只填要改的字段，删除只填编号', needs: 'episode' },
+}
+const submissionLabels = {
+  create_story: '创作剧本与分镜',
+  import_script: '导入剧本',
+  comic: '漫画转漫剧',
+  quick_video: '生成短视频',
+  polish_prompt: '优化视频提示词',
 }
 const activeStates = new Set(['PENDING', 'QUEUED', 'RUNNING', 'SUBMITTED', 'SUBMITTING'])
 const shotTools = new Set(['apply_shot_prompt', 'shot_image', 'video', 'scene'])
@@ -71,6 +80,31 @@ function creativeAgent({ store, domain, ai, invoke, job, failure, imageAsset, im
 
   function createChat() {
     return store.put(kind, { title: '新对话', messages: [] })
+  }
+
+  function submit(data) {
+    const chatId = data.requestId
+    if (typeof chatId !== 'string' || chatId.length !== 36) throw failure('创作请求编号无效', 422)
+    const existing = store.get(chatId)
+    if (existing) return visibleChat(domain.require(chatId, kind))
+    const tool = data.tool
+    if (!Object.hasOwn(submissionLabels, tool)) throw failure('创作操作无效', 422)
+    const text = requireText(data.text, '创作要求', scriptLimit)
+    const options = data.options && typeof data.options === 'object' ? data.options : {}
+    if (options.referenceAssetIds != null && !Array.isArray(options.referenceAssetIds)) throw failure('参考素材格式无效', 422)
+    const label = submissionLabels[tool]
+    const action = { id: randomUUID(), label, text, tool, status: 'PROPOSED', submission: options, submittedAt: Date.now() }
+    const chat = store.put(kind, {
+      id: chatId, title: tool === 'create_story' ? text.slice(0, 24) : label,
+      messages: [
+        { id: chatId, role: 'user', text, attachments: (options.referenceAssetIds || []).slice(0, 12)
+          .map(id => store.get(id)).filter(asset => asset?.mime_type?.startsWith('image/') && asset.url)
+          .map(asset => ({ id: asset.id, url: asset.url, name: '参考图' })) },
+        { id: randomUUID(), role: 'assistant', actions: [action] },
+      ],
+    })
+    setImmediate(() => void decide(chatId, action.id, 'confirm').catch(error => console.error('创作提交失败', error.message)))
+    return visibleChat(chat)
   }
 
   function projectContext(data = {}) {
@@ -304,6 +338,18 @@ function creativeAgent({ store, domain, ai, invoke, job, failure, imageAsset, im
       return { id: randomUUID(), tool: raw.tool, label: tool.label, status: 'DONE', result: { projects } }
     }
     const { episode, shot } = context
+    if (['create_story', 'import_script'].includes(raw.tool)) {
+      const text = raw.tool === 'import_script' ? submittedScript(raw, message) : limit(raw.text, 20000)
+      if (!text) throw failure('请先提供创作要求或剧本原文', 422)
+      return {
+        id: randomUUID(), tool: raw.tool, label: tool.label, text, status: 'PROPOSED',
+        submission: {
+          title: name || '新建短剧', aspectRatio: projectAspectRatios.includes(raw.ratio) ? raw.ratio : '16:9',
+          targetDurationSeconds: Math.round(Math.max(4, Math.min(600, Number(raw.duration) || 60))),
+          segmentDurationSeconds: 8, referenceAssetIds: attachmentList.map(item => item.id),
+        },
+      }
+    }
     if (raw.tool === 'set_project_aspect_ratio') {
       if (!episode) throw failure('请先打开要修改的项目', 422)
       if (!projectAspectRatios.includes(raw.ratio)) throw failure(`请选择项目画幅 ${projectAspectRatios.join('、')}`, 422)
@@ -482,6 +528,32 @@ function creativeAgent({ store, domain, ai, invoke, job, failure, imageAsset, im
     return [layout.title, `镜头 ${number}`, action.tool === 'scene' ? action.name : reference].filter(Boolean).join(' · ')
   }
 
+  function actionPreview(action, layout) {
+    const { tool, submission, status } = action
+    const episode = action.episodeId && store.get(action.episodeId)
+    const task = action.task && store.get(action.task.id)
+    const finished = task ? ['DONE', 'SUCCEEDED'].includes(task.status) : status === 'DONE'
+    const portraits = (task?.result_json?.portraits || []).map(item => {
+      const child = item.id && store.get(item.id)
+      return { name: item.name, status: child?.status || 'FAILED', error: child?.error_message || item.error,
+        url: child?.result_json?.face_url }
+    })
+    const snapshots = finished && (action.splitStoryboard || ['storyboard', 'insert_shots', 'create_story', 'import_script', 'comic'].includes(tool))
+      ? layout?.segments.filter(shot => tool !== 'insert_shots' || action.result?.insertedIds?.includes(shot.id)) : null
+    return {
+      aspectRatio: submission?.aspectRatio,
+      targetDuration: submission?.targetDurationSeconds || submission?.durationSeconds,
+      inputCount: submission?.pages?.length || submission?.referenceAssetIds?.length,
+      portraits: portraits.length ? portraits : undefined,
+      scriptText: ['create_story', 'import_script'].includes(tool) ? episode?.script || task?.result_json?.content : undefined,
+      promptBefore: action.promptBefore,
+      shots: snapshots?.slice(0, 120).map(shot => ({
+        id: shot.id, number: layout.labels.get(shot.id), seconds: shot.duration_seconds,
+        text: shot.description || shot.video_prompt, image: shot.frame_url,
+      })) || (tool === 'insert_shots' && !finished ? action.drafts?.map(shot => ({ text: shot.text, seconds: shot.duration })) : undefined),
+    }
+  }
+
   function visibleAction(action, layout) {
     const { id, label, scope, text, status, error, episodeId, segmentId, tool } = action
     const removable = tool === 'shot_image' && status === 'PROPOSED'
@@ -497,8 +569,8 @@ function creativeAgent({ store, domain, ai, invoke, job, failure, imageAsset, im
     const deleted = segmentId && layout && !layout.labels.has(segmentId)
     const retryToken = deleted ? undefined : action.task?.id || action.attemptId || id
     const reviewStatus = action.reviewStatus || null
-    const canReview = !action.splitStoryboard && !['list_projects', 'create_project', 'add_shot_image', 'edit_subtitles', 'set_project_aspect_ratio'].includes(tool)
-    const details = { id, label, scope: layout ? shotScope(action, layout) : scope, text, status, error, episodeId, segmentId, tool,
+    const canReview = !action.submission && !action.splitStoryboard && !['list_projects', 'create_project', 'add_shot_image', 'edit_subtitles', 'set_project_aspect_ratio'].includes(tool)
+    const details = { id, label, autoStarting: status === 'PROPOSED' && Date.now() - action.submittedAt < 15000, ...actionPreview(action, layout), scope: action.submission && layout?.title ? layout.title : layout ? shotScope(action, layout) : scope, text, status, error, episodeId, segmentId, tool,
       shotNumber: layout ? layout.labels.get(segmentId) : action.shotNumber,
       originalShotNumber: layout && layout.labels.get(segmentId) !== action.shotNumber ? action.shotNumber : undefined,
       canReview, reviewStatus, coverId: action.coverId, destination: action.destination,
@@ -511,6 +583,9 @@ function creativeAgent({ store, domain, ai, invoke, job, failure, imageAsset, im
       retryToken,
     })
     if (status === 'FAILED') return failed(error)
+    if (!action.task && status === 'RUNNING' && action.submission && !executing.has(id)) {
+      return { ...details, status: 'FAILED', error: '提交已中断', ...(tool !== 'quick_video' ? { retryToken } : {}) }
+    }
     if (!action.task) return {
       ...details,
       ...(status === 'DONE' && reviewStatus === 'REJECTED' && retryToken ? { retryToken } : {}),
@@ -521,6 +596,7 @@ function creativeAgent({ store, domain, ai, invoke, job, failure, imageAsset, im
     if (task.status === 'FAILED') return failed(task.error_message)
     const result = action.task.kind === 'video' ? task : task.result_json
     if (!['DONE', 'SUCCEEDED'].includes(task.status)) return { ...details, status: 'FAILED', error: '任务已结束' }
+    if (details.portraits?.some(item => activeStates.has(item.status))) return { ...details, status: 'RUNNING', phase: '正在生成角色设定图' }
     return {
       ...details, status: 'DONE', ...assetResult(result, action.task.kind === 'video' || tool === 'edit_subtitles' ? 'video' : 'image'),
       ...(task.payload_json?.deferred_frame_binding ? { deferredFrameBinding: true } : {}),
@@ -715,7 +791,7 @@ function creativeAgent({ store, domain, ai, invoke, job, failure, imageAsset, im
     const recent = chat.messages.slice(-12)
     const priorActions = recent.flatMap(message => message.actions || [])
     const episodeId = data.context?.episodeId || chat.messages.toReversed().flatMap(message => [
-      message.workspace?.episodeId, ...(message.actions || []).map(action => action.episodeId),
+      message.workspace?.episodeId, ...(message.actions || []).map(action => action.result?.episodeId || action.episodeId),
     ]).find(id => id && store.get(id)?.project_id)
     const context = projectContext({ ...data.context, episodeId })
     if (context.episode) {
@@ -754,7 +830,8 @@ function creativeAgent({ store, domain, ai, invoke, job, failure, imageAsset, im
     const prompt = [
       '你是帧章的通用创作 Agent。你可以连续对话、分析附图、写剧本和提示词，也可以调用创作工具。用中文回复。',
       '用户要求实际创建、修改或生成时，选择能完成目标的工具，参数用具体可执行的内容。只问问题、要建议或要文案时直接回答。不要声称已执行。修改类工具返回完整内容。',
-      `create_project 的 name 使用以下命名要求。\n${projectTitleGuidance}`,
+      `create_project、create_story 与 import_script 的 name 使用以下命名要求。\n${projectTitleGuidance}`,
+      '要从创意创建新的完整剧集时，用 create_story，自动创作并拆分镜头。要把现成剧本导入为一个新项目时，用 import_script，保留用户原文。当前已有项目且用户要修改本集剧本时用 apply_script；只创建空项目时用 create_project。',
       autoConfirm ? '本轮已选择全部确认。回复简述即将提交的操作及目标，不要求用户再确认。' : '有工具操作时，回复提示用户预览并确认。',
       '用户查询已有项目时调用 list_projects，首页也可用。当前工作区为空只表示未打开项目。项目列表由工具直接展示，无需确认；只有 list_projects 操作时 reply 置空。',
       context.episode && '用户要求改变当前整个项目的画幅时，用 set_project_aspect_ratio。该操作调整全部剧集的画幅和剪辑画布，后续生成沿用新画幅。已有图像、视频和导出保留原规格。本轮先提交画幅修改，确认后再按要求重新生成。缺少目标画幅时先询问。',
@@ -874,7 +951,7 @@ function creativeAgent({ store, domain, ai, invoke, job, failure, imageAsset, im
       include_shots: scope === 'shots', snapshot: episode }, episode.id)
   }
 
-  async function execute(action) {
+  async function execute(action, checkpoint) {
     const { tool, text, name, episodeId, segmentId, attachmentId } = action
     const photoNotes = action.photoResearch?.notes
       ? `实拍资料中可沿用的细节：${action.photoResearch.notes}` : ''
@@ -896,6 +973,63 @@ function creativeAgent({ store, domain, ai, invoke, job, failure, imageAsset, im
     const segmentPath = `/api/story/segments/${segmentId}`
     const referenceMediaIds = attachmentId ? [attachmentId] : []
     let task
+    if (action.submission) {
+      const data = action.submission
+      if (tool === 'polish_prompt') {
+        const instruction = [
+          '将镜头原稿优化为可以直接用于视频生成的提示词。保留剧情、原对白、语言和已有素材标记。只输出提示词正文。',
+          conciseShotGuidance,
+          `画幅 ${data.aspectRatio || '9:16'}，时长 ${Number(data.durationSeconds) || 5} 秒。`,
+          text,
+        ].join('\n')
+        const images = (data.referenceAssetIds || []).slice(0, 9).map(id => store.get(id))
+          .filter(item => item?.url && item.mime_type?.startsWith('image/'))
+          .map(item => ({ url: item.url, label: '参考图' }))
+        const prompt = images.length ? await ai.multimodalText(instruction, images) : await ai.text(instruction)
+        return { result: { rewrittenPrompt: requireText(prompt, '优化提示词', 5000) } }
+      }
+      if (tool === 'quick_video') {
+        const video = await generateVideo(null, { ...data, prompt: text, confirmCost: true }, true)
+        return { task: { kind: 'video', id: video.id } }
+      }
+      if (tool === 'comic') {
+        const created = await invoke('/api/story/comic-projects', data)
+        checkpoint(created)
+        if (data.enrich) {
+          task = store.list('job', created.id).find(item => item.job_type === 'COMIC_ANALYSIS')
+          if (!task || task.status === 'FAILED') task = await invoke(`/api/story/episodes/${created.id}/comic-analysis`, {})
+        }
+        return { result: { episodeId: created.id, step: 'shots' }, ...(task ? { task: { kind: 'job', id: task.id } } : {}) }
+      }
+      const imported = tool === 'import_script'
+      const previousProject = store.list('project').find(item => item.agent_submission_id === action.id)
+      const previousEpisode = previousProject && store.list('episode', previousProject.id)[0]
+      const created = episode || (previousEpisode && domain.episode(previousEpisode.id)) || domain.createProject({
+        title: data.title || '新建短剧', summary: (imported ? data.summary || '' : text).slice(0, 1000),
+        idea: imported ? '' : text, entryMode: imported ? 'IMPORT' : 'AI_CREATE',
+        aspectRatio: data.aspectRatio, targetDurationSeconds: data.targetDurationSeconds,
+        segmentDurationSeconds: data.segmentDurationSeconds, styleVersionId: data.styleVersionId,
+        agentSubmissionId: action.id,
+      }, initial => {
+        if (imported) domain.saveScript(initial.id, { content: text })
+        return domain.episode(initial.id)
+      })
+      checkpoint(created)
+      for (const id of [...(data.referenceAssetIds || []), ...(data.videoReferenceAssetIds || [])].slice(0, 12)) {
+        const media = store.get(id)
+        if (media?.mime_type && !media.project_id) store.put('media', { ...media, project_id: created.project_id })
+      }
+      const existingJob = store.list('job', created.id).find(item => item.payload_json?.agent_submission_id === action.id && item.status !== 'FAILED')
+      if (existingJob) task = existingJob
+      else if (!created.segments?.length) {
+        task = await invoke(`/api/story/episodes/${created.id}/scripts/${imported || created.script ? 'storyboard' : 'generate'}`, {
+          brief: data.brief || text, autoTitle: true, initialOnly: true, agentSubmissionId: action.id,
+          referenceAssetIds: data.referenceAssetIds, characterVersionIds: data.characterVersionIds,
+          adjustment: imported ? data.summary : undefined, generateCharacterImages: !imported, characterOutfits: data.characterOutfits,
+        })
+      }
+      return { result: { episodeId: created.id, step: 'shots' }, ...(task ? { task: { kind: 'job', id: task.id } } : {}) }
+    }
     switch (tool) {
       case 'create_project': {
         const created = domain.createProject({ title: name, summary: text, idea: text, aspectRatio: ratio })
@@ -959,8 +1093,8 @@ function creativeAgent({ store, domain, ai, invoke, job, failure, imageAsset, im
       }
       case 'insert_shots': {
         const rollback = { segments: store.list('segment', episodeId) }
-        const [inserted] = domain.insertShots(episodeId,action.afterSegmentId,action.drafts,action.layoutBefore)
-        return {result:{episodeId,segmentId:inserted,step:'shots'}, rollback}
+        const insertedIds = domain.insertShots(episodeId,action.afterSegmentId,action.drafts,action.layoutBefore)
+        return {result:{episodeId,segmentId:insertedIds[0],insertedIds,step:'shots'}, rollback}
       }
       case 'cast': {
         const rollback = { projectId: episode.project_id, cast: store.list('cast', episode.project_id) }
@@ -1196,11 +1330,23 @@ function creativeAgent({ store, domain, ai, invoke, job, failure, imageAsset, im
       if (decision !== 'cancel') {
         const attemptId = randomUUID()
         try {
-          const result = await execute(decision === 'retry' ? { ...action, result: null } : action)
+          if (action.submission) {
+            action.status = 'RUNNING'
+            action.task = null
+            action.attemptId = attemptId
+            action.error = null
+            store.put(kind, chat)
+          }
+          const result = await execute(decision === 'retry' ? { ...action, result: null } : action, created => {
+            const latest = domain.require(chatId, kind)
+            const saved = latest.messages[messageIndex].actions.find(item => item.id === actionId)
+            Object.assign(saved, { episodeId: created.id, scope: created.project?.title, result: { episodeId: created.id, step: 'shots' } })
+            store.put(kind, latest)
+          })
           outcome = { attemptId, task: null, result: null, error: null, reviewStatus: null, rollback: null, ...result,
             status: result.task ? 'RUNNING' : result.error ? 'FAILED' : 'DONE' }
         } catch (error) {
-          outcome = { attemptId, task: null, result: action.result || null, status: 'FAILED', error: error.message }
+          outcome = { attemptId, task: null, status: 'FAILED', error: error.message }
         }
       }
       const latest = domain.require(chatId, kind)
@@ -1218,6 +1364,7 @@ function creativeAgent({ store, domain, ai, invoke, job, failure, imageAsset, im
     create: createChat,
     get: id => visibleChat(domain.require(id, kind)),
     turn,
+    submit,
     compact,
     decide,
   }

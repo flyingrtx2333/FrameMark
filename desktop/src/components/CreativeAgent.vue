@@ -5,6 +5,7 @@ import { storyApi } from '@/api/story.js'
 import { openAiSettings } from '@/composables/aiSettings.js'
 import {
   addCreativeAgentAttachment, creativeAgentAttachments, creativeAgentContext, creativeAgentOpen, openCreativeAgent,
+  creativeAgentTaskChat, creativeAgentHandoff, quickPromptDraft,
   draggedFilmstripPreview, filmstripReferenceMime,
 } from '@/composables/creativeAgent.js'
 import ImagePreviewModal from '@/components/ImagePreviewModal.vue'
@@ -12,6 +13,7 @@ import FrameLibraryGrid from '@/components/FrameLibraryGrid.vue'
 import StorySelect from '@/components/StorySelect.vue'
 import WorkbenchIcon from '@/components/WorkbenchIcon.vue'
 import WorkbenchOverlay from '@/components/WorkbenchOverlay.vue'
+import CreativeAgentTaskCard from './CreativeAgentTaskCard.vue'
 
 const route = useRoute()
 const router = useRouter()
@@ -138,15 +140,13 @@ function handlePanelEscape() {
 onMounted(() => document.addEventListener('pointerdown', closeContextOnOutside))
 onBeforeUnmount(() => document.removeEventListener('pointerdown', closeContextOnOutside))
 const actions = computed(() => chat.value?.messages.flatMap(item => item.actions || []) || [])
-const hasPending = computed(() => actions.value.some(item => item.status === 'RUNNING'))
-const busy = computed(() => loading.value || sending.value || compacting.value || Boolean(confirming.value))
+const hasPending = computed(() => actions.value.some(item => item.status === 'RUNNING' || item.autoStarting))
+const busy = computed(() => creativeAgentHandoff.value?.status === 'submitting' || loading.value || sending.value || compacting.value || Boolean(confirming.value))
 const statusLabels = { RUNNING: '处理中', DONE: '已完成', CANCELLED: '已取消', FAILED: '失败' }
-const actionStatusLabel = action => action.status === 'RUNNING' && action.phase && action.phase !== '正在处理'
-  ? action.phase
-  : action.status === 'DONE'
+const actionStatusLabel = action => action.status === 'DONE'
     ? (action.coverId ? '已设为封面' : action.reviewStatus === 'ACCEPTED' ? '已接受' : action.reviewStatus === 'REJECTED' ? '已拒绝' : action.canReview ? '待确认结果' : '已完成')
     : statusLabels[action.status] || ''
-const proposals = message => message.actions?.filter(action => action.status === 'PROPOSED') || []
+const proposals = message => message.actions?.filter(action => action.status === 'PROPOSED' && !action.autoStarting) || []
 const pendingReviews = message => message.actions?.filter(action => action.status === 'DONE' && action.canReview && !action.reviewStatus) || []
 
 async function scrollToLatest() {
@@ -218,7 +218,7 @@ async function start() {
     const saved = localStorage.getItem('framemark-creative-agent-chat')
     const savedChat = chats.value.find(item => item.id === saved)
     const latest = savedChat || (saved !== '' ? chats.value[0] : null)
-    if (latest) await loadChat(latest.id)
+    if (latest && creativeAgentHandoff.value?.status !== 'submitting' && !chat.value) await loadChat(latest.id)
   } catch (reason) { error.value = reason.message }
   finally { loading.value = false }
 }
@@ -349,13 +349,32 @@ async function compactChat() {
   finally { compacting.value = false }
 }
 
+watch(creativeAgentTaskChat, next => {
+  if (!next) return
+  applyChat(next, { notify: true })
+  confirmationMode.value = 'manual'
+  creativeAgentTaskChat.value = null
+  void scrollToLatest()
+})
+watch(creativeAgentHandoff, handoff => {
+  if (!handoff) return
+  error.value = ''
+  void scrollToLatest()
+})
+
+function useQuickPrompt(action) {
+  quickPromptDraft.value = { prompt: action.rewrittenPrompt, auditId: action.auditId }
+  if (route.name !== 'home') void router.push({ name: 'home', query: { mode: 'quick' } })
+  openCreativeAgent()
+}
+
 watch(creativeAgentOpen, open => {
   if (open) {
     unreadCount.value = 0
     void start()
   }
   else contextPinned.value = false
-})
+}, { immediate: true })
 watch(() => context.value?.shotLayout, async (layout, before) => {
   if (!layout || !before || !creativeAgentOpen.value || !chat.value || busy.value) return
   const current = chat.value
@@ -505,7 +524,7 @@ function openResult(action) {
       <WorkbenchIcon name="sparkles" />创作 Agent
       <span v-if="unreadCount" class="creative-agent-launcher-badge" :aria-label="`${unreadCount} 条未读消息`">{{ unreadCount > 99 ? '99+' : unreadCount }}</span>
     </button>
-    <aside v-else class="creative-agent-panel" aria-label="创作 Agent" @keydown.esc.stop="handlePanelEscape" @dragover="allowReferenceDrop" @drop.prevent="dropReference">
+    <aside v-show="creativeAgentOpen" class="creative-agent-panel" aria-label="创作 Agent" @keydown.esc.stop="handlePanelEscape" @dragover="allowReferenceDrop" @drop.prevent="dropReference">
       <header class="creative-agent-heading">
         <div class="creative-agent-toolbar">
           <span class="creative-agent-brand" aria-hidden="true"><WorkbenchIcon name="sparkles" /></span>
@@ -530,7 +549,10 @@ function openResult(action) {
               <img :src="att.url" alt="" />
             </button>
           </div>
-          <p v-if="message.text">{{ message.text }}</p>
+          <details v-if="message.role === 'user' && message.text?.length > 550" class="agent-transcript-long-message">
+            <summary>{{ message.text.slice(0, 96) }}…</summary><p>{{ message.text }}</p>
+          </details>
+          <p v-else-if="message.text">{{ message.text }}</p>
           <div v-if="message.images?.length" class="creative-agent-message-images" :class="{ 'is-multi': message.images.length > 1 }">
             <button v-for="(image, index) in message.images" :key="image.url + index" class="creative-agent-message-image" type="button"
               :aria-label="`查看${image.label || '图片'}`" @click="preview = image">
@@ -538,19 +560,14 @@ function openResult(action) {
               <span v-if="image.label">{{ image.label }}</span>
             </button>
           </div>
-          <section v-for="action in message.actions" :key="action.id" class="creative-agent-action">
-            <header>
-              <div><strong>{{ action.label }}</strong><small v-if="action.scope">{{ action.scope }}</small></div>
-              <span v-if="!action.projects && actionStatusLabel(action)" class="creative-agent-status" :data-status="action.status"
-                :data-review="action.reviewStatus || (action.status === 'DONE' && action.canReview ? 'PENDING' : undefined)">{{ actionStatusLabel(action) }}</span>
-            </header>
+          <CreativeAgentTaskCard v-for="action in message.actions" :key="action.id" class="creative-agent-action"
+            :action="action" :status-label="actionStatusLabel(action)" @open-shot="id => openResult({ ...action, segmentId: id, step: 'shots' })" @use-prompt="useQuickPrompt">
             <ul v-if="action.projects?.length" class="creative-agent-projects">
               <li v-for="project in action.projects" :key="project.id">
                 <RouterLink :to="{ name: 'project-detail', params: { projectId: project.id } }">{{ project.title }}</RouterLink>
               </li>
             </ul>
             <p v-else-if="action.projects" class="creative-agent-empty-projects">暂无项目</p>
-            <details v-if="action.text && (action.status === 'PROPOSED' || action.retryToken)"><summary>查看内容</summary><p>{{ action.text }}</p></details>
             <small v-if="action.characterId && action.status !== 'DONE'">角色档案已保存</small>
             <div v-if="action.photoResearch" class="creative-agent-photo-source">
               <a v-if="action.photoResearch.page" :href="action.photoResearch.page" target="_blank" rel="noopener noreferrer"
@@ -576,15 +593,19 @@ function openResult(action) {
               <img :src="action.asset.url" alt="" loading="lazy" />
             </button>
             <video v-if="action.asset?.mediaType === 'video'" :src="action.asset.url" controls playsinline preload="metadata"></video>
-            <footer v-if="action.status === 'PROPOSED'">
+            <footer v-if="action.status === 'PROPOSED' && !action.autoStarting">
               <button type="button" :disabled="busy" @click="decide([action], 'cancel')">取消</button>
               <button class="primary" type="button" :disabled="busy" @click="decide([action], 'confirm')">{{ confirming === action.id ? '正在提交…' : `确认${action.label}` }}</button>
+            </footer>
+            <footer v-else-if="action.status === 'RUNNING' && action.episodeId">
+              <button type="button" @click="openResult(action)">打开工作台</button>
             </footer>
             <footer v-else-if="action.status === 'DONE' && action.canReview && !action.reviewStatus" class="creative-agent-review-actions">
               <button type="button" class="creative-agent-reject" :disabled="busy" @click="decide([action], 'reject')">拒绝</button>
               <button class="primary" type="button" :disabled="busy" @click="decide([action], 'accept')">{{ action.destination === 'episode_cover' ? '接受为封面' : '接受' }}</button>
             </footer>
             <footer v-else-if="action.retryToken">
+              <button v-if="action.episodeId" type="button" @click="openResult(action)">打开工作台</button>
               <button v-if="action.characterId && action.reviewStatus !== 'REJECTED'" type="button" @click="openResult(action)">打开角色设定</button>
               <button class="primary" type="button" :disabled="busy" @click="decide([action], 'retry')">{{ confirming === action.id ? '正在重试…' : '重试' }}</button>
             </footer>
@@ -594,7 +615,7 @@ function openResult(action) {
               <button v-if="action.asset?.mediaType === 'image' && action.asset.id" type="button" @click="openCreativeAgent({ ...action.asset, label: action.label })">引用这张图</button>
               <button v-if="action.episodeId" type="button" @click="openResult(action)">打开工作台</button>
             </footer>
-          </section>
+          </CreativeAgentTaskCard>
           <footer v-if="proposals(message).length > 1 || confirming === message.id" class="creative-agent-confirm-all">
             <button class="primary" type="button" :disabled="busy" @click="decide(proposals(message), 'confirm', message.id)">{{ confirming === message.id ? '正在提交…' : '全部确认' }}</button>
           </footer>
@@ -609,15 +630,20 @@ function openResult(action) {
           </div>
           <p>{{ optimistic.text }}</p>
         </article>
+        <p v-if="creativeAgentHandoff?.status === 'submitting'" class="agent-task-handoff agent-task-running" role="status">
+          <span class="agent-task-spinner" aria-hidden="true"></span>正在提交创作任务
+        </p>
+        <p v-else-if="creativeAgentHandoff?.status === 'failed'" class="agent-task-handoff creative-agent-error" role="alert">{{ creativeAgentHandoff.error }}</p>
         <p v-if="sending" class="creative-agent-thinking" role="status">正在思考…</p>
       </div>
       <div v-if="feedback" class="creative-agent-feedback" role="alert">
         <p class="creative-agent-error">{{ feedback }}</p>
         <div class="creative-agent-feedback-actions">
           <button v-if="retryableSend" class="creative-agent-retry" type="button" :disabled="busy || uploading" @click="submitMessage(retryableSend)">重试</button>
-          <button v-if="feedback.includes('AI 接口')" class="ai-settings-link" type="button" @click="openAiSettings">打开 AI 接口</button>
+          <button v-if="(feedback || creativeAgentHandoff?.error || '').includes('AI 接口')" class="ai-settings-link" type="button" @click="openAiSettings">打开 AI 接口</button>
         </div>
       </div>
+      <div id="agent-home-intake" class="agent-home-intake"></div>
       <form class="creative-agent-composer" @submit.prevent="send">
         <div v-if="creativeAgentAttachments.length" class="creative-agent-attachments">
           <div v-for="att in creativeAgentAttachments" :key="att.id" class="creative-agent-attachment">

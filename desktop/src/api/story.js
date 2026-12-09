@@ -563,6 +563,7 @@ export const storyApi = {
   aiWriteSegments: (episodeId, payload) =>
     request(`/api/story/episodes/${episodeId}/segments/ai-write`, { method: 'POST', body: JSON.stringify(payload) }),
   agentChats: () => request('/api/story/creative-agent'),
+  submitAgentTask: payload => request('/api/story/creative-agent/submissions', { method: 'POST', body: JSON.stringify(payload) }),
   createAgentChat: () => request('/api/story/creative-agent', { method: 'POST' }),
   agentChat: (id) => request(`/api/story/creative-agent/${id}`),
   sendAgentMessage: (id, payload) =>

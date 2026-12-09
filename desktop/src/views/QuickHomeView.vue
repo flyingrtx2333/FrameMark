@@ -8,7 +8,6 @@ import { authApi, clearStorySession, hasStorySession, storyApi, storySession } f
 import AuthOverlay from '@/components/AuthOverlay.vue'
 import ProjectIdeaComposer from '@/components/ProjectIdeaComposer.vue'
 import StylePickerDialog from '@/components/StylePickerDialog.vue'
-import CreativeGenerationPreview from '@/components/CreativeGenerationPreview.vue'
 import StoryAppChrome from '@/components/StoryAppChrome.vue'
 import StorySelect from '@/components/StorySelect.vue'
 import { videoModelOption } from '@/utils/labels.js'
@@ -16,6 +15,7 @@ import AutodlVideoInputs from '@/components/AutodlVideoInputs.vue'
 import QuickConversationVideo from '@/components/QuickConversationVideo.vue'
 import QuickVideoProgress from '@/components/QuickVideoProgress.vue'
 import ComicCreationPanel from '@/components/ComicCreationPanel.vue'
+import { creativeAgentOpen, openCreativeAgent, submitCreativeAgentTask, quickPromptDraft } from '@/composables/creativeAgent.js'
 import { aiSettingsRevision } from '@/composables/aiSettings.js'
 import { detectTargetDuration } from '@/utils/creation.js'
 import { localVideoThumbnailUrl } from '@/utils/videoThumbnail.js'
@@ -23,7 +23,6 @@ import { lockedStyleVersions } from '@/utils/styleVersions.js'
 import {
   orderQuickConversationVideos,
   quickConversationRequestAssets,
-  snapshotQuickConversationAttachments,
   upsertQuickConversationVideo,
 } from '@/utils/quickConversation.js'
 
@@ -64,7 +63,6 @@ const quickAutodlEditor = ref('')
 const quickVideo = ref(null)
 const quickConversationVideos = ref([])
 const quickConversation = ref(null)
-const quickSubmission = ref(null)
 const quickConversationLoaded = ref(!isAuthenticated.value)
 const quickConversationLoadingOlder = ref(false)
 const quickConversationHasMore = ref(false)
@@ -75,9 +73,6 @@ const quickAttachments = ref([])
 const quickResourceMenuOpen = ref(false)
 const quickDragging = ref(false)
 const quickUploading = ref(false)
-const creationProgress = ref('')
-const creationProgressValue = ref(0)
-const creationPreview = ref(null)
 const savingProject = ref(false)
 const updatingProjectStatus = ref(false)
 const deletingProject = ref(false)
@@ -90,7 +85,6 @@ const authRedirect = ref('')
 const authExpired = ref(false)
 const homeEntryReady = ref(false)
 const error = ref('')
-const creationIssue = ref(null)
 const projectError = ref('')
 const keyword = ref('')
 const appliedProjectSearch = ref('')
@@ -189,7 +183,7 @@ const quickDurationOptions = computed(() => {
     .map((duration) => ({ value: duration, label: `${duration}秒` }))
 })
 const quickVideoActive = computed(() => ['PENDING', 'SUBMITTING', 'QUEUED', 'RUNNING'].includes(String(quickVideo.value?.status || '')))
-const quickConversationEmpty = computed(() => !quickConversationVideos.value.length && !quickSubmission.value)
+const quickConversationEmpty = computed(() => !quickConversationVideos.value.length)
 const showQuickHeroTitle = computed(() => quickConversationEmpty.value && (!isAuthenticated.value || quickConversationLoaded.value))
 const showQuickWelcome = computed(() => quickConversationEmpty.value && (!isAuthenticated.value || quickConversationLoaded.value))
 const quickAttachmentCounts = computed(() => quickAttachments.value.reduce((counts, attachment) => {
@@ -413,17 +407,21 @@ function setHomeMode(mode) {
   selectCreationEntry(mode === 'quick' ? 'quick' : 'idea')
 }
 function selectCreationEntry(entry) {
+  if (entry !== 'idea' && !isAuthenticated.value) {
+    openAuth('login', `/?mode=${entry}`)
+    return
+  }
   creationEntry.value = entry
+  if (entry !== 'idea') openCreativeAgent()
   if (entry === 'quick') void loadQuickMode()
 }
-function openComicProject(episode) {
-  window.dispatchEvent(new CustomEvent('story:projects-updated'))
-  router.push({ name: 'studio', params: { episodeId: episode.id }, query: { step: 'shots' } })
-}
-watch(() => route.query.mode, mode => selectCreationEntry(mode === 'quick' ? 'quick' : 'idea'))
+watch([() => route.query.mode, isAuthenticated], ([mode, signedIn]) => {
+  if (route.name === 'home' && ['quick', 'comic'].includes(mode) && signedIn) {
+    selectCreationEntry(mode)
+  }
+}, { immediate: true })
 watch(homeMode, () => {
   error.value = ''
-  creationIssue.value = null
   quickError.value = ''
   if (homeMode.value === 'quick') void loadQuickMode()
 })
@@ -454,28 +452,57 @@ async function readScriptFiles(files) {
 }
 async function startHomeCreation() {
   const script = importedScript.value.trim()
-  if (script.length < 2) return createProjectFromIdea()
-  if (creatingFromIdea.value) return
+  const idea = creativeIdea.value.trim()
+  if (creatingFromIdea.value || (script.length < 2 && !canStartCreation.value)) return
   if (!isAuthenticated.value) { openAuth('login', '/'); return }
+  const imported = script.length >= 2
+  const resources = new Map(sourceProjectCharacterVersions().map(item => [item.characterId || item.name, item]))
+  for (const item of creativeCharacters.value) {
+    const description = item.character.description || item.version.identity_prompt || ''
+    resources.set(item.character.id, {
+      characterVersionId: item.version.id,
+      name: item.character.name,
+      description: item.mode === 'variant' ? `${description}。本集造型：${item.outfit}` : description,
+    })
+  }
+  const characterContexts = [...resources.values()].slice(0, 20)
+  const attachments = [...creativeAttachments.value]
+  const options = {
+    title: imported ? scriptFilename.value.split('.').slice(0, -1).join('.').trim().slice(0, 120) || '新建短剧' : '新建短剧',
+    summary: imported ? idea : '',
+    brief: imported ? '' : buildCreativeBrief(idea, characterContexts, [...sourceProjectScenes(), ...creativeScenes.value]),
+    aspectRatio: creativeAspectRatio.value,
+    targetDurationSeconds: creativeTargetDuration.value,
+    segmentDurationSeconds: creativeSegmentDuration.value,
+    styleVersionId: creativeStyleId.value || null,
+    characterVersionIds: characterContexts.map(item => item.characterVersionId).filter(Boolean),
+    characterOutfits: imported ? [] : creativeCharacters.value.filter(item => item.mode === 'variant').map(item => ({
+      name: item.character.name, versionId: item.version.id, outfit: item.outfit,
+    })).slice(0, 20),
+  }
   creatingFromIdea.value = true
   error.value = ''
-  creationIssue.value = null
   try {
-    const created = await storyApi.createProject({
-      title: scriptFilename.value.slice(0, scriptFilename.value.lastIndexOf('.')).slice(0, 120) || '新建短剧',
-      importedScript: script,
-      summary: creativeIdea.value.trim().slice(0, 1000),
-      entryMode: 'IMPORT',
-      aspectRatio: creativeAspectRatio.value,
-      targetDurationSeconds: creativeDuration.value,
-      styleVersionId: creativeStyleId.value || null,
+    await submitCreativeAgentTask(imported ? 'import_script' : 'create_story', imported ? script : idea, async () => {
+      const referenceAssetIds = []
+      const videoReferenceAssetIds = []
+      for (const attachment of attachments) {
+        attachment.assetId ||= (await storyApi.uploadMedia(attachment.file,
+          attachment.mediaType === 'video' ? 'segment_video_reference_source' : 'project_reference')).id
+        const ids = attachment.mediaType === 'video' ? videoReferenceAssetIds : referenceAssetIds
+        ids.push(attachment.assetId)
+      }
+      return { ...options, referenceAssetIds, videoReferenceAssetIds }
     })
-    window.dispatchEvent(new CustomEvent('story:projects-updated'))
     clearAttachedScript()
-    await router.push({ name: 'studio', params: { episodeId: created.id }, query: { step: 'script' } })
-  } catch (requestError) {
-    error.value = requestError.message
-  } finally { creatingFromIdea.value = false }
+    clearCreativeAttachments()
+    clearCreativeResources()
+    creativeIdea.value = ''
+  } catch (reason) {
+    error.value = reason.message
+  } finally {
+    creatingFromIdea.value = false
+  }
 }
 
 function syncQuickModelSettings() {
@@ -513,55 +540,56 @@ function toggleQuickAdvanced() {
   if (quickAdvancedOpen.value) quickResourceMenuOpen.value = false
 }
 
-async function polishQuickPrompt() {
-  if (!isAuthenticated.value) {
-    openAuth('login', '/')
-    return
+async function prepareQuickReferences(attachments) {
+  const referenceAssetIds = []
+  const referenceQuickVideoIds = []
+  for (const attachment of attachments) {
+    if (attachment.sourceQuickVideoId) {
+      referenceQuickVideoIds.push(attachment.sourceQuickVideoId)
+      continue
+    }
+    attachment.assetId ||= (await storyApi.uploadMedia(attachment.file,
+      attachment.mediaType === 'video' ? 'segment_video_reference_source' : 'quick_video_reference')).id
+    referenceAssetIds.push(attachment.assetId)
   }
-  const originalPrompt = quickPrompt.value.trim()
-  if (originalPrompt.length < 2 || quickPolishing.value || quickGenerating.value) return
+  return { referenceAssetIds, referenceQuickVideoIds }
+}
+
+function quickPromptOptions() {
+  return {
+    modelName: quickModelName.value,
+    aspectRatio: quickAspectRatio.value,
+    durationSeconds: Number(quickDuration.value),
+    referenceImageCount: quickAttachmentCounts.value.image,
+    referenceVideoCount: quickAttachmentCounts.value.video,
+  }
+}
+
+async function polishQuickPrompt() {
+  if (!isAuthenticated.value) { openAuth('login', '/'); return }
+  const text = quickPrompt.value.trim()
+  if (text.length < 2 || quickPolishing.value || quickGenerating.value) return
   quickPolishing.value = true
   quickError.value = ''
+  const options = quickPromptOptions()
+  const attachments = [...quickAttachments.value]
   try {
-    const referenceAssetIds = []
-    const referenceQuickVideoIds = []
-    for (const attachment of quickAttachments.value) {
-      if (attachment.sourceQuickVideoId) {
-        referenceQuickVideoIds.push(attachment.sourceQuickVideoId)
-        continue
-      }
-      if (!attachment.assetId) {
-        const assetType = attachment.mediaType === 'video'
-          ? 'segment_video_reference_source'
-          : 'quick_video_reference'
-        const uploaded = await storyApi.uploadMedia(attachment.file, assetType)
-        attachment.assetId = uploaded.id
-      }
-      referenceAssetIds.push(attachment.assetId)
-    }
-    const result = await storyApi.polishQuickVideo({
-      prompt: originalPrompt,
-      aspectRatio: quickAspectRatio.value,
-      durationSeconds: Number(quickDuration.value),
-      modelName: quickModelName.value || 'AutoDL-MiniMax-H3',
-      referenceImageCount: quickAttachmentCounts.value.image,
-      referenceVideoCount: quickAttachmentCounts.value.video,
-      referenceAssetIds,
-      referenceQuickVideoIds,
-    })
-    const polishedPrompt = String(result?.prompt || '').trim()
-    if (!polishedPrompt) throw new Error('提示词优化未返回内容')
-    quickPrompt.value = polishedPrompt
-    quickPromptOptimizationAudit.value = {
-      id: String(result?.auditId || '').trim(),
-      prompt: polishedPrompt,
-    }
-  } catch (requestError) {
-    quickError.value = requestError.message || '提示词优化失败'
+    await submitCreativeAgentTask('polish_prompt', text, async () => ({ ...options, ...await prepareQuickReferences(attachments) }))
+  } catch (reason) {
+    quickError.value = reason.message
   } finally {
     quickPolishing.value = false
   }
 }
+
+watch([quickPromptDraft, () => route.name], ([draft, page]) => {
+  if (!draft || page !== 'home') return
+  selectCreationEntry('quick')
+  quickPrompt.value = draft.prompt
+  quickPromptOptimizationAudit.value = { id: draft.auditId || '', prompt: draft.prompt }
+  quickPromptDraft.value = null
+  void nextTick(() => quickInput.value?.focus())
+}, { immediate: true })
 
 function toggleQuickResourceMenu() {
   quickResourceMenuOpen.value = !quickResourceMenuOpen.value
@@ -702,100 +730,45 @@ async function loadQuickMode(force = false) {
 }
 
 async function generateQuickVideo() {
-  if (!isAuthenticated.value) {
-    openAuth('login', '/')
-    return
-  }
+  if (!isAuthenticated.value) { openAuth('login', '/'); return }
   if (!canGenerateQuickVideo.value) return
   quickGenerating.value = true
-  quickUploading.value = false
   quickError.value = ''
-  const submittedPrompt = quickPrompt.value.trim()
+  const text = quickPrompt.value.trim()
   const submittedAutoOptimizePrompt = quickAutoOptimizePrompt.value && !quickLocalH3.value && !quickVgenv.value
-  const submittedOptimizationAuditId = quickPromptOptimizationAudit.value.prompt === submittedPrompt
-    ? quickPromptOptimizationAudit.value.id
-    : ''
-  const submittedReferences = snapshotQuickConversationAttachments(quickAttachments.value, quickAudioUrls.value)
-  quickSubmission.value = {
-    prompt: submittedPrompt,
-    status: quickAttachments.value.length ? 'UPLOADING' : 'SUBMITTING',
-    error: '',
-    ...submittedReferences,
-  }
-  scrollQuickConversation()
+  const submittedOptimizationAuditId = quickPromptOptimizationAudit.value.prompt === text
+    ? quickPromptOptimizationAudit.value.id : ''
+  const attachments = [...quickAttachments.value]
   try {
-    quickUploading.value = true
-    quickSubmission.value = {
-      prompt: submittedPrompt,
-      status: quickAttachments.value.length ? 'UPLOADING' : 'SUBMITTING',
-      error: '',
-      ...submittedReferences,
-    }
-    const referenceAssetIds = []
-    const referenceQuickVideoIds = []
-    for (const attachment of quickAttachments.value) {
-      if (attachment.sourceQuickVideoId) {
-        referenceQuickVideoIds.push(attachment.sourceQuickVideoId)
-        continue
-      }
-      if (!attachment.assetId) {
-        const assetType = attachment.mediaType === 'video'
-          ? 'segment_video_reference_source'
-          : 'quick_video_reference'
-        const uploaded = await storyApi.uploadMedia(attachment.file, assetType)
-        attachment.assetId = uploaded.id
-      }
-      referenceAssetIds.push(attachment.assetId)
-    }
-    quickUploading.value = false
-    quickSubmission.value = {
-      prompt: submittedPrompt,
-      status: 'SUBMITTING',
-      error: '',
-      ...submittedReferences,
-    }
     const autodlWorkflowId = quickAudioUrls.value.length
       ? 'minimax_h3_image_audio_to_video_v2_15s'
       : (quickAttachmentCounts.value.image
           ? (Number(quickDuration.value) > 10 ? 'minimax_h3_lightx2v_v5_15s' : 'minimax_h3_lightx2v_v5')
           : 'minimax_h3_lightx2v_no_pic')
-    quickVideo.value = await storyApi.generateQuickVideo({
-      prompt: submittedPrompt,
+    const payload = {
+      ...quickPromptOptions(),
       autoOptimizePrompt: submittedAutoOptimizePrompt,
       ...(submittedOptimizationAuditId ? { promptOptimizationAuditId: submittedOptimizationAuditId } : {}),
-      modelName: quickModelName.value,
       resolution: quickResolution.value,
-      durationSeconds: Number(quickDuration.value),
-      aspectRatio: quickAspectRatio.value,
       generateAudio: selectedQuickModel.value?.supports_audio !== false,
-      referenceImageCount: quickAttachmentCounts.value.image,
-      referenceVideoCount: quickAttachmentCounts.value.video,
       ...(selectedQuickModel.value?.provider_key === 'autodl' ? {
         workflowId: autodlWorkflowId,
         referenceAudioUrls: quickAudioUrls.value,
         seed: autodlWorkflowId === 'minimax_h3_lightx2v_no_pic' ? null : quickSeed.value,
       } : {}),
-      referenceAssetIds,
-      referenceQuickVideoIds,
-      confirmCost: true,
-    })
-    quickSubmission.value = null
-    mergeQuickConversationVideo(quickVideo.value)
+    }
+
+    await submitCreativeAgentTask('quick_video', text, async () => ({ ...payload, ...await prepareQuickReferences(attachments) }))
     quickPrompt.value = ''
     quickPromptOptimizationAudit.value = { id: '', prompt: '' }
     quickAdvancedOpen.value = false
     quickAudioUrls.value = []
     quickSeed.value = null
     clearQuickAttachments()
-    window.dispatchEvent(new CustomEvent('story:quick-videos-updated'))
-    scheduleQuickPolling()
-  } catch (requestError) {
-    quickError.value = requestError.message
-    quickSubmission.value = { prompt: submittedPrompt, status: 'FAILED', error: requestError.message || '生成任务提交失败', ...submittedReferences }
-    scrollQuickConversation()
-    if (requestError.status === 409) await loadQuickMode(true)
+    selectCreationEntry('idea')
+  } catch (reason) {
+    quickError.value = reason.message
   } finally {
-    quickUploading.value = false
     quickGenerating.value = false
   }
 }
@@ -1174,312 +1147,6 @@ function buildCreativeBrief(idea, characterContexts, sceneContexts) {
   return `${idea}\n\n连续创作约束：\n${context.join('\n')}\n沿用角色不得改名或改变身份；剧情需要新人物或新场景时才新增。`.slice(0, 20000)
 }
 
-async function prepareCreativeCharacterVersions(shouldStoreInArk, projectId) {
-  const prepared = []
-  for (let index = 0; index < creativeCharacters.value.length; index += 1) {
-    const item = creativeCharacters.value[index]
-    if (item.mode !== 'variant') {
-      prepared.push({
-        characterId: item.character.id,
-        characterVersionId: item.version.id,
-        name: item.character.name,
-        description: item.character.description || item.version.identity_prompt || '',
-      })
-      continue
-    }
-    const start = 9 + (index / Math.max(1, creativeCharacters.value.length)) * 9
-    const end = 9 + ((index + 1) / Math.max(1, creativeCharacters.value.length)) * 9
-    setCreationProgress(start, `正在为 ${item.character.name} 创建换装版本`)
-    const version = await storyApi.createCharacterVersion(item.character.id, {
-      roleType: item.version.role_type || 'MAJOR',
-      identityPrompt: `${item.version.identity_prompt || item.character.description}。保持同一人物的脸型、五官、年龄、发型与身份特征，只调整本版造型：${item.outfit}`.slice(0, 3000),
-    })
-    await waitForAgentJob(await storyApi.generateCharacterView(version.id, 'turnaround', projectId), {
-      start,
-      end: end - 1,
-      fallback: `正在生成 ${item.character.name} 的换装角色图`,
-    })
-    const lockedVersion = await storyApi.lockCharacterVersion(version.id, { createVirtualAsset: shouldStoreInArk })
-    if (shouldStoreInArk) {
-      try {
-        const assetJob = lockedVersion.virtual_asset_job || await storyApi.createCharacterVirtualAsset(version.id)
-        await waitForAgentJob(assetJob, {
-          start: end - 1,
-          end,
-          fallback: `正在入库 ${item.character.name} 的新版本`,
-        })
-      } catch {
-        // 私域素材可稍后补录，不阻断剧本与分镜创建。
-      }
-    } else {
-      setCreationProgress(end, `${item.character.name} 的新版本已创建`)
-    }
-    prepared.push({
-      characterId: item.character.id,
-      characterVersionId: version.id,
-      name: item.character.name,
-      description: version.identity_prompt || item.character.description || '',
-    })
-  }
-  const byCharacter = new Map(sourceProjectCharacterVersions().map((item) => [item.characterId || item.name, item]))
-  prepared.forEach((item) => byCharacter.set(item.characterId || item.name, item))
-  return [...byCharacter.values()]
-}
-
-function wait(delay) {
-  return new Promise((resolve) => window.setTimeout(resolve, delay))
-}
-
-function setCreationProgress(progress, message) {
-  const numeric = Number(progress)
-  if (Number.isFinite(numeric)) creationProgressValue.value = Math.max(creationProgressValue.value, Math.min(100, numeric))
-  if (message) creationProgress.value = message
-}
-
-async function waitForAgentJob(job, { start = 0, end = 100, fallback = '正在执行创作工具', onUpdate } = {}) {
-  let current = job
-  while (true) {
-    const taskProgress = Math.max(0, Math.min(100, Number(current.progress) || 0))
-    const genericMessage = !current.message || ['等待处理','正在处理','处理完成'].includes(current.message)
-    setCreationProgress(start + ((end - start) * taskProgress / 100), genericMessage ? fallback : current.message)
-    onUpdate?.(current)
-    if (!['PENDING', 'RUNNING'].includes(current.status)) break
-    await wait(1200)
-    current = await storyApi.job(current.id)
-  }
-  if (current.status === 'FAILED') throw new Error(current.error_message || `${fallback}失败`)
-  return current
-}
-
-async function createProjectCharacters(episode, shouldStoreInArk) {
-  const casts = (episode.cast || []).filter((cast) => cast.role_type !== 'EXTRA' && cast.resolution_status !== 'MATCHED')
-  const issues = []
-  for (let index = 0; index < casts.length; index += 1) {
-    const cast = casts[index]
-    const preview = creationPreview.value.characters.find(item => item.id === cast.id)
-    const start = 42 + (index / Math.max(1, casts.length)) * 22
-    const end = 42 + ((index + 1) / Math.max(1, casts.length)) * 22
-    try {
-      preview.state = 'running'
-      setCreationProgress(start, `角色工具 ${index + 1}/${casts.length} · 正在创建 ${cast.extracted_name}`)
-      const completed = await waitForAgentJob(
-        await storyApi.generateCastCharacter(episode.id, cast.id),
-        { start, end: end - 2, fallback: `正在创建角色 ${cast.extracted_name}` },
-      )
-      const versionId = completed.result_json?.character_version_id
-      preview.imageUrl = completed.result_json?.face_url || ''
-      preview.state = preview.imageUrl ? 'ready' : 'pending'
-      if (shouldStoreInArk && versionId) {
-        try {
-          setCreationProgress(end - 2, `角色工具 ${index + 1}/${casts.length} · 正在入库私域素材`)
-          await waitForAgentJob(
-            await storyApi.createCharacterVirtualAsset(versionId),
-            { start: end - 2, end, fallback: `正在入库 ${cast.extracted_name}` },
-          )
-        } catch (requestError) {
-          issues.push(`${cast.extracted_name}私域素材：${requestError.message}`)
-        }
-      } else {
-        setCreationProgress(end, `角色工具 ${index + 1}/${casts.length} · 已创建角色`)
-      }
-    } catch (requestError) {
-      preview.state = 'failed'
-      issues.push(`${cast.extracted_name}：${requestError.message}`)
-    }
-  }
-  return issues
-}
-
-function projectScenePlans(episode) {
-  const planned = episode.script_record?.ai_metadata_json?.scenes
-  const plans = Array.isArray(planned) ? planned : []
-  const bySceneKey = new Map(plans.map((scene) => [String(scene.scene_id || ''), scene]))
-  const grouped = new Map()
-  for (const segment of episode.segments || []) {
-    const sceneKey = String(segment.scene_key || `scene-${segment.scene_order || segment.segment_index}`)
-    if (!grouped.has(sceneKey)) grouped.set(sceneKey, [])
-    grouped.get(sceneKey).push(segment)
-  }
-  return [...grouped.entries()].map(([sceneKey, segments], index) => {
-    const plan = bySceneKey.get(sceneKey) || {}
-    const first = segments[0] || {}
-    return {
-      sceneKey,
-      segments,
-      timeOfDay: plan.time_of_day || first.time_of_day || '',
-      name: String(plan.name || first.location || `场景 ${index + 1}`).slice(0, 120),
-      description: String(plan.description || `${first.location || ''} ${first.time_of_day || ''}`).trim().slice(0, 1000),
-      prompt: [
-        plan.description,
-        plan.location || first.location,
-        plan.time_of_day || first.time_of_day,
-        '影视场景空镜参考图，保持空间结构、陈设、光线、色调和材质清晰稳定，不出现人物、文字、水印或标识。',
-      ].filter(Boolean).join('，').slice(0, 3000),
-    }
-  })
-}
-
-function normalizedResourceName(value) {
-  return String(value || '').replace(/[\s·・_\-—]+/g, '').toLowerCase()
-}
-
-function preferredSceneForPlan(plan, preferredScenes) {
-  const planName = normalizedResourceName(plan.name)
-  return preferredScenes.find((item) => {
-    const sceneName = normalizedResourceName(item.scene.name)
-    return sceneName && (sceneName === planName || sceneName.includes(planName) || planName.includes(sceneName))
-  }) || null
-}
-
-async function createProjectScenes(plans, aspectRatio, preferredScenes, projectId) {
-  const issues = []
-  for (let index = 0; index < plans.length; index += 1) {
-    const plan = plans[index]
-    const preview = creationPreview.value.scenes[index]
-    const start = 77 + (index / Math.max(1, plans.length)) * 19
-    const end = 77 + ((index + 1) / Math.max(1, plans.length)) * 19
-    try {
-      preview.state = 'running'
-      const preferred = preferredSceneForPlan(plan, preferredScenes)
-      setCreationProgress(start, `场景工具 ${index + 1}/${plans.length} · 正在创建 ${plan.name}`)
-      const draft = {
-        name: plan.name,
-        description: plan.description,
-        prompt: plan.prompt,
-        aspectRatio,
-        timeOfDay:plan.timeOfDay,
-        source: 'AI_GENERATED',
-      }
-      const version = preferred?.version?.id
-        ? await storyApi.createSceneVersion(preferred.scene.id,draft)
-        : (await storyApi.createLibraryScene(draft)).versions?.[0]
-      if (!version?.id) throw new Error('场景版本创建失败')
-      const completed = await waitForAgentJob(
-        await storyApi.generateScene(version.id, {
-          projectId,referenceVersionId:preferred?.version?.id,reuseReference:true,
-          sceneContext:plan.segments[0]?.description?.slice(0,1600),
-        }),
-        { start: start + 1, end: end - 3, fallback: `正在生成场景 ${plan.name}` },
-      )
-      await storyApi.lockScene(version.id)
-      setCreationProgress(end - 2, `场景工具 ${index + 1}/${plans.length} · 正在绑定分镜`)
-      for (const segment of plan.segments) await storyApi.bindSegmentScene(segment.id, version.id)
-      preview.imageUrl = completed.result_json?.reference_url || ''
-      preview.state = preview.imageUrl ? 'ready' : 'pending'
-      setCreationProgress(end, `场景工具 ${index + 1}/${plans.length} · 已完成`)
-    } catch (requestError) {
-      preview.state = 'failed'
-      issues.push(`${plan.name}：${requestError.message}`)
-    }
-  }
-  return issues
-}
-
-async function createProjectFromIdea() {
-  if (!canStartCreation.value) return
-  if (!isAuthenticated.value) {
-    openAuth('login', '/')
-    return
-  }
-  const idea = creativeIdea.value.trim()
-  const targetDuration = creativeTargetDuration.value
-  creatingFromIdea.value = true
-  creationPreview.value = { section:'script', script:'', shots:[], characters:[], scenes:[] }
-  error.value = ''
-  creationIssue.value = null
-  creationProgressValue.value = 4
-  creationProgress.value = '正在分析创意与时长'
-  let created = null
-  let failedStep = '剧本'
-  try {
-    created = await storyApi.createProject({
-      title: '新建短剧',
-      summary: idea.slice(0, 1000),
-      genre: '剧情短剧',
-      idea,
-      entryMode: 'AI_CREATE',
-      aspectRatio: creativeAspectRatio.value,
-      targetDurationSeconds: targetDuration,
-      segmentDurationSeconds: creativeSegmentDuration.value,
-      styleVersionId: creativeStyleId.value || null,
-    })
-    window.dispatchEvent(new CustomEvent('story:projects-updated'))
-    if (creativeAttachments.value.length) {
-      setCreationProgress(8, `正在上传 ${creativeAttachments.value.length} 个参考素材`)
-      for (const attachment of creativeAttachments.value) {
-        await storyApi.uploadMedia(
-          attachment.file,
-          attachment.mediaType === 'video' ? 'segment_video_reference_source' : 'project_reference',
-          created.project?.id || '',
-        )
-      }
-    }
-    const preparedCharacters = await prepareCreativeCharacterVersions(false, created.project.id)
-    const preferredSceneMap = new Map()
-    ;[...sourceProjectScenes(), ...creativeScenes.value].forEach((item) => preferredSceneMap.set(item.version.id, item))
-    const preferredScenes = [...preferredSceneMap.values()]
-    const creativeBrief = buildCreativeBrief(idea, preparedCharacters, preferredScenes)
-    setCreationProgress(18, '正在生成剧本')
-    const job = await storyApi.generateScript(created.id, {
-      brief: creativeBrief,
-      initialScriptOnly: true,
-      targetDurationSeconds: targetDuration,
-      segmentDurationSeconds: creativeSegmentDuration.value,
-      characterVersionIds: preparedCharacters.map((item) => item.characterVersionId),
-    })
-    await waitForAgentJob(job, {
-      start: 18, end: 40, fallback: '正在生成剧本',
-      onUpdate: (task) => {
-        if (task.result_json?.content) creationPreview.value.script = task.result_json.content
-      },
-    })
-    setCreationProgress(41, '正在读取剧本工具输出')
-    const episode = await storyApi.episode(created.id)
-    window.dispatchEvent(new CustomEvent('story:projects-updated'))
-    creationPreview.value.script = episode.script
-    creationPreview.value.characters = (episode.cast || []).filter(item => item.role_type !== 'EXTRA').map(item => ({
-      id:item.id, name:item.extracted_name, imageUrl:item.face_url || '', state:item.face_url ? 'ready' : 'pending',
-    }))
-    creationPreview.value.section = creationPreview.value.characters.length ? 'characters' : 'shots'
-    const characterIssues = await createProjectCharacters(episode, false)
-    failedStep = '分镜'
-    setCreationProgress(65, '正在生成分镜')
-    await waitForAgentJob(await storyApi.generateStoryboard(episode.id, {
-      initialOnly: true,
-      targetDurationSeconds: targetDuration,
-      segmentDurationSeconds: creativeSegmentDuration.value,
-    }), { start:65, end:76, fallback:'正在生成分镜' })
-    const storyboard = await storyApi.episode(episode.id)
-    creationPreview.value.shots = storyboard.segments || []
-    const agentIssues = [...characterIssues]
-    setCreationProgress(98, '正在整理项目素材')
-    clearCreativeAttachments()
-    clearCreativeResources()
-    if (agentIssues.length) {
-      await loadProjects()
-      creationIssue.value = { episodeId: created.id, step: 'assets', summary: '项目已创建，部分素材生成失败', details: agentIssues.slice(0, 3) }
-      return
-    }
-    setCreationProgress(100, '项目、角色与分镜已创建')
-    await router.push({ name: 'studio', params: { episodeId: created.id } })
-  } catch (requestError) {
-    if (created) {
-      creationIssue.value = {
-        episodeId: created.id, step: failedStep === '分镜' ? 'shots' : 'script',
-        summary: `项目已创建，${failedStep}生成失败`, details: [requestError.message],
-      }
-      await loadProjects()
-    } else {
-      error.value = requestError.message
-    }
-  } finally {
-    creatingFromIdea.value = false
-    creationPreview.value = null
-    creationProgress.value = ''
-    creationProgressValue.value = 0
-  }
-}
-
 async function loadProjects() {
   if (!isAuthenticated.value || loading.value || projectLoading.value) return
   projectLoading.value = true
@@ -1718,7 +1385,6 @@ function logout() {
   creativeLibraryRequests.clear()
   quickVideo.value = null
   quickConversationVideos.value = []
-  quickSubmission.value = null
   quickConversationLoaded.value = true
   quickConversationLoadingOlder.value = false
   quickConversationHasMore.value = false
@@ -1744,23 +1410,26 @@ function logout() {
 
     <section class="story-home-main">
       <section v-if="!isProjectLibrary" class="story-home-hero">
-          <header v-if="!creationPreview" class="creation-ai-heading">
+          <header class="creation-ai-heading">
             <h1>今天想创作什么短剧？</h1>
           </header>
-          <div class="creation-slate" :class="{ 'is-generating': creationPreview, 'is-submode': creationEntry === 'comic' || homeMode === 'quick' }">
+          <div class="creation-slate" :class="{ 'is-submode': creationEntry === 'comic' || homeMode === 'quick' }">
             <div v-if="creationEntry === 'comic' || homeMode === 'quick'" class="creation-submode-bar">
               <span>{{ creationEntry === 'comic' ? '漫画转漫剧' : '快速生成' }}</span>
               <button type="button" :disabled="creatingComic || quickGenerating" @click="selectCreationEntry('idea')">返回 AI 对话</button>
             </div>
 
-          <ComicCreationPanel v-if="creationEntry === 'comic'" @busy="creatingComic = $event" @created="openComicProject" />
+          <Teleport v-if="creationEntry === 'comic'" defer to="#agent-home-intake" :disabled="!creativeAgentOpen">
+            <section v-show="creativeAgentOpen" class="agent-home-intake-card" aria-label="漫画转漫剧">
+              <header><strong>漫画转漫剧</strong><button type="button" :disabled="creatingComic" aria-label="收起漫画设置" @click="selectCreationEntry('idea')"><WorkbenchIcon name="close" /></button></header>
+              <ComicCreationPanel @busy="creatingComic = $event" @submitted="selectCreationEntry('idea')" />
+            </section>
+          </Teleport>
           <div v-show="homeMode === 'professional' && creationEntry !== 'comic'" class="story-home-creator">
             <ProjectIdeaComposer
               ref="creativeInput"
               v-model="creativeIdea"
               :busy="creatingFromIdea"
-              :progress-message="creationProgress"
-              :progress-value="creationProgressValue"
               :target-duration="creativeTargetDuration"
               :segment-duration="creativeSegmentDuration"
               :duration-detected="Boolean(detectedCreativeDuration)"
@@ -1794,27 +1463,10 @@ function logout() {
               @mode:select="selectCreationEntry"
               @submit="startHomeCreation"
             >
-              <template v-if="creationPreview" #generation-preview>
-                <CreativeGenerationPreview :preview="creationPreview" />
-              </template>
               <template #submit-icon><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 19V5m0 0-6 6m6-6 6 6" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" /></svg></template>
               <template #footer-tools><div class="creation-home-specs"><StorySelect v-model="creativeAspectRatio" aria-label="首页画幅" :options="[{value:'16:9',label:'16:9'},{value:'9:16',label:'9:16'}]" /><StorySelect v-model="creativeDuration" aria-label="首页目标时长" :options="[30,60,90].map(value=>({value,label:`${value} 秒`}))" /></div></template>
             </ProjectIdeaComposer>
-            <div v-if="error || creationIssue" class="creation-feedback" :class="{ 'has-project': creationIssue && !error }">
-              <div class="creation-feedback__message" role="alert">
-                <span class="creation-feedback__icon">
-                  <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 6v7m0 4h.01" /></svg>
-                </span>
-                <div>
-                  <p v-if="error">{{ error }}</p>
-                  <template v-else>
-                    <strong>{{ creationIssue.summary }}</strong>
-                    <ul><li v-for="(detail, index) in creationIssue.details" :key="index">{{ detail }}</li></ul>
-                  </template>
-                </div>
-              </div>
-              <RouterLink v-if="creationIssue && !error" :to="{ name: 'studio', params: { episodeId: creationIssue.episodeId }, query: { step: creationIssue.step } }">打开项目</RouterLink>
-            </div>
+            <p v-if="error" class="quick-message error" role="alert">{{ error }}</p>
           </div>
           <div v-show="homeMode === 'quick'" class="creation-inline-quick">
           <section ref="quickConversation" class="story-quick-chat" aria-label="快速生成对话" aria-live="polite" @scroll.passive="onQuickConversationScroll">
@@ -1866,37 +1518,12 @@ function logout() {
               </article>
             </template>
 
-            <template v-if="quickSubmission">
-              <article class="story-quick-chat-message is-user is-entering">
-                <div>
-                  <section v-if="quickConversationRequestAssets(quickSubmission).length" class="story-quick-chat-request-assets" aria-label="本次请求参考素材">
-                    <header><strong>参考素材</strong><small>{{ quickConversationRequestAssets(quickSubmission).length }} 项</small></header>
-                    <div>
-                      <a v-for="(asset, index) in quickConversationRequestAssets(quickSubmission)" :key="`${asset.id}-${index}`" :href="asset.url" target="_blank" rel="noopener noreferrer" :title="`查看${asset.typeLabel}：${asset.label}`">
-                        <img v-if="asset.mediaType === 'image'" :src="asset.url" :alt="asset.label" />
-                        <video v-else-if="asset.mediaType === 'video'" :src="asset.url" muted playsinline preload="metadata"></video>
-                        <span v-else class="story-quick-chat-request-assets__audio" aria-hidden="true">
-                          <svg viewBox="0 0 24 24"><path d="M9 18V5l11-2v13M9 8l11-2" /><ellipse cx="6" cy="18" rx="3" ry="2" /><ellipse cx="17" cy="16" rx="3" ry="2" /></svg>
-                        </span>
-                        <span><small>{{ asset.typeLabel }}</small><strong>{{ asset.label }}</strong><em v-if="asset.durationSeconds">{{ asset.durationSeconds }} 秒</em></span>
-                      </a>
-                    </div>
-                  </section>
-                  <p>{{ quickSubmission.prompt }}</p>
-                </div>
-              </article>
-              <article class="story-quick-chat-message is-assistant is-entering">
-                <span class="story-quick-chat-avatar" aria-hidden="true">✦</span>
-                <div class="story-quick-chat-reply">
-                  <div v-if="quickSubmission.status !== 'FAILED'" class="story-quick-chat-processing">
-                    <header><i></i><strong>{{ quickSubmission.status === 'OPTIMIZING' ? '正在自动优化提示词' : (quickSubmission.status === 'UPLOADING' ? '正在上传参考素材' : '正在提交生成任务') }}</strong></header>
-                  </div>
-                  <div v-else class="story-quick-chat-failed"><strong>提交失败</strong><span>{{ quickSubmission.error }}</span></div>
-                </div>
-              </article>
-            </template>
+
           </section>
 
+          <Teleport v-if="homeMode === 'quick'" defer to="#agent-home-intake" :disabled="!creativeAgentOpen">
+            <section v-show="creativeAgentOpen" class="agent-home-intake-card" aria-label="快速生成">
+              <header><strong>快速生成</strong><button type="button" :disabled="quickGenerating" aria-label="收起快速生成设置" @click="selectCreationEntry('idea')"><WorkbenchIcon name="close" /></button></header>
           <form
             class="story-quick-composer"
             :class="{ dragging: quickDragging }"
@@ -1989,17 +1616,20 @@ function logout() {
               <button class="story-quick-submit" type="submit" :disabled="!canGenerateQuickVideo">
                 <i v-if="quickGenerating"></i>
                 <svg v-else viewBox="0 0 24 24" aria-hidden="true"><path d="m5 12 14-7-4 14-3-5-7-2Z" /></svg>
-                <span>{{ quickSubmission?.status === 'OPTIMIZING' ? '优化中' : (quickUploading ? '上传中' : (quickGenerating ? '提交中' : '生成')) }}</span>
+                <span>{{ quickGenerating ? '提交中…' : '生成' }}</span>
               </button>
             </footer>
           </form>
+            <p v-if="quickError" class="quick-message error" role="alert">{{ quickError }}</p>
+            </section>
+          </Teleport>
 
-          <p v-if="quickError && !quickSubmission" class="quick-message error story-quick-message">{{ quickError }}</p>
+
           </div>
 
 
           </div>
-        <div v-if="homeMode === 'professional' && creationEntry !== 'comic' && !creationPreview" class="story-home-inspirations">
+        <div v-if="homeMode === 'professional' && creationEntry !== 'comic'" class="story-home-inspirations">
           <span>灵感示例</span>
           <button v-for="item in inspirationPrompts" :key="item.label" type="button" :title="item.prompt" @click="useInspiration(item.prompt)">{{ item.label }}</button>
         </div>
