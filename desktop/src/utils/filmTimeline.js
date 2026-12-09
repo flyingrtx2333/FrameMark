@@ -1,12 +1,16 @@
 export const filmSpeedPresets = [.25, .5, .75, 1, 1.25, 1.5, 2, 3, 4]
 
-export function initialFilmClips(segments) {
+export function filmSourceDuration(segment) {
+  return Number(segment.video?.actual_duration_seconds || segment.video?.duration_seconds || segment.duration_seconds || 5)
+}
+
+export function initialFilmClips(segments, sourceDuration = filmSourceDuration) {
   return segments.filter(segment => segment.video?.output_url).map(segment => ({
     id: segment.id,
     segmentId: segment.id,
     kind: 'video',
     start: 0,
-    end: Number(segment.video.duration_seconds || segment.duration_seconds || 5),
+    end: sourceDuration(segment),
     speed: 1,
     volume: 1,
     muted: false,

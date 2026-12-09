@@ -2,7 +2,7 @@
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import WorkbenchIcon from './WorkbenchIcon.vue'
 const props = defineProps({ src: String, poster: String, label: { type: String, default: '视频预览' }, film: Boolean, compact: Boolean, trackFrames: Boolean, timeline: Object, motion: Object })
-const emit = defineEmits(['timeupdate', 'ended', 'error', 'frame', 'seek', 'playback'])
+const emit = defineEmits(['timeupdate', 'ended', 'error', 'frame', 'seek', 'playback', 'metadata'])
 const root = ref(null)
 const video = ref(null)
 const playing = ref(false)
@@ -67,7 +67,7 @@ async function toggle() {
   else await play()
 }
 async function play() {
-  if (clipEnded || (clip.value && video.value?.currentTime >= clip.value.end)) {
+  if (clipEnded || video.value?.currentTime >= clip.value?.end) {
     clipEnded = false
     if (clip.value) seek(clip.value.start)
   }
@@ -91,8 +91,9 @@ function seek(value) {
 }
 function updateTime() {
   currentTime.value = video.value.currentTime
-  if (clip.value && currentTime.value >= clip.value.end) {
-    emit('timeupdate', clip.value.end)
+  const end = clip.value?.end
+  if (end != null && end < duration.value && currentTime.value >= end) {
+    emit('timeupdate', end)
     if (!video.value.paused) finish()
     return
   }
@@ -119,6 +120,7 @@ function stopTrackingFrames() {
 function loadMetadata() {
   const media = video.value
   duration.value = Number.isFinite(media.duration) ? media.duration : 0
+  emit('metadata', props.src, duration.value)
   if (media.videoWidth && media.videoHeight) aspect.value = media.videoWidth / media.videoHeight
   media.playbackRate = clip.value?.speed || rate.value
   media.volume = Math.max(0, Math.min(1, clip.value?.volume ?? 1))

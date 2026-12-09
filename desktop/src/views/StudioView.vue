@@ -27,6 +27,7 @@ import StylePickerDialog from '@/components/StylePickerDialog.vue'
 import FrameLibraryGrid from '@/components/FrameLibraryGrid.vue'
 import { creativeAgentContext, draggedFilmstripPreview, filmstripReferenceMime as filmstripMime, openCreativeAgent } from '@/composables/creativeAgent.js'
 import { useWorkbench } from '@/composables/useWorkbench.js'
+import { useFilmSourceDurations } from '@/composables/useFilmSourceDurations.js'
 import { aiSettingsRevision, openAiSettings } from '@/composables/aiSettings.js'
 import { usesArkCharacterAssets, characterImageReferenceCount } from '@/utils/videoCharacterReferences.js'
 import { formatBillingAmount } from '@/utils/billingUnits.js'
@@ -673,7 +674,10 @@ const quickFilmCutId = ref('')
 const quickFilmSaving = ref(false)
 const quickFilmBackup = ref('')
 const quickFilmError = ref('')
-const baseFilmClips = computed(() => initialFilmClips(completedVideoSegments.value))
+const { sourceDuration: filmSegmentDuration, recordDuration: recordFilmSourceDuration } = useFilmSourceDurations(
+  () => activeStep.value === 'film' ? completedVideoSegments.value.map(segment => segment.video.output_url) : [],
+)
+const baseFilmClips = computed(() => initialFilmClips(completedVideoSegments.value, filmSegmentDuration))
 const inlineFilmClips = computed(() => {
   const byId = new Map(completedVideoSegments.value.map(segment => [segment.id, segment]))
   const draft = wb.data.film?.clips ?? baseFilmClips.value
@@ -704,9 +708,6 @@ const filmExportClips = computed(() => {
   const duration = Number(output.duration_seconds)
   return clips.length && Math.abs(duration - total) <= 0.05 ? clips : [{ label: '合并成片', duration }]
 })
-function filmSegmentDuration(segment) {
-  return Number(segment.video?.duration_seconds || segment.duration_seconds || 5)
-}
 const filmTimeline = computed(() => {
   let duration = 0
   const inline = !inlineFilmEnabled.value ? [] : sceneFilter.value && !wb.data.film?.clips && !previewExport.value
@@ -6625,8 +6626,8 @@ onBeforeUnmount(() => {
           <div v-if="!previewExport" class="workbench-film-preview">
             <StoryVideoPlayer v-if="currentFilmClip" ref="filmPlayer" :src="currentFilmClip.segment.video.output_url"
               :poster="timelinePreview(currentFilmClip.segment) || undefined"
-              :timeline="{ offset: currentFilmClip.start, duration: filmTimeline.duration, clip: inlineFilmEnabled ? { id: currentFilmClip.id, start: currentFilmClip.trimStart || 0, end: currentFilmClip.end, speed: currentFilmClip.speed || 1, muted: currentFilmClip.muted, volume: currentFilmClip.volume } : undefined }" :motion="filmMotion" film
-              @timeupdate="updateFilmPreview" @playback="filmPlayback = $event" @seek="seekFilmPreview" @ended="advanceFilmPreview" v-slot="{ videoArea }">
+              :timeline="{ offset: currentFilmClip.start, duration: filmTimeline.duration, clip: inlineFilmEnabled ? { id: currentFilmClip.id, start: currentFilmClip.trimStart || 0, end: wb.data.film?.clips ? currentFilmClip.end : undefined, speed: currentFilmClip.speed || 1, muted: currentFilmClip.muted, volume: currentFilmClip.volume } : undefined }" :motion="filmMotion" film
+              @metadata="recordFilmSourceDuration" @timeupdate="updateFilmPreview" @playback="filmPlayback = $event" @seek="seekFilmPreview" @ended="advanceFilmPreview" v-slot="{ videoArea }">
               <FilmPreviewCaptions :cues="filmActiveCaptions" :area="videoArea" />
             </StoryVideoPlayer>
             <audio v-if="currentFilmClip" ref="filmSound" src="/film-sfx/whip.wav" preload="auto" @loadedmetadata="syncFilmSound"></audio>

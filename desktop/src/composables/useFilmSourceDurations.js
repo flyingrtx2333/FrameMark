@@ -1,0 +1,53 @@
+import { reactive, watch } from 'vue'
+import { filmSourceDuration } from '@/utils/filmTimeline.js'
+
+export function useFilmSourceDurations(sources) {
+  const durations = reactive(new Map())
+
+  function recordDuration(url, seconds) {
+    if (url && Number.isFinite(seconds) && seconds > 0) durations.set(url, seconds)
+  }
+
+  function sourceDuration(segment) {
+    return durations.get(segment.video?.output_url)
+      ?? filmSourceDuration(segment)
+  }
+
+  // Read one file header at a time while the short film page is open.
+  watch(sources, (urls, _, onCleanup) => {
+    const pending = [...new Set(urls)].filter(url => !durations.has(url))
+    if (!pending.length) return
+    const media = document.createElement('video')
+    media.preload = 'metadata'
+    let index = 0
+    let timer
+
+    function readNext() {
+      clearTimeout(timer)
+      while (index < pending.length && durations.has(pending[index])) index++
+      if (index === pending.length) {
+        media.removeAttribute('src')
+        media.load()
+        return
+      }
+      media.src = pending[index++]
+      timer = setTimeout(readNext, 8000)
+    }
+
+    media.onloadedmetadata = () => {
+      if (media.currentSrc !== media.src) return
+      recordDuration(pending[index - 1], media.duration)
+      readNext()
+    }
+    media.onerror = readNext
+    onCleanup(() => {
+      clearTimeout(timer)
+      media.onloadedmetadata = media.onerror = null
+      media.removeAttribute('src')
+      media.load()
+    })
+    readNext()
+  }, { immediate: true })
+
+  return { sourceDuration, recordDuration }
+}
