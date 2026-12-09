@@ -20,41 +20,46 @@ async function prepareCharacterSheet(ffmpeg, image) {
   const invalid = () => new Error('三视图需要纯白背景和互相分开的正、侧、背三个全身视图，请重新生成')
   if (!header || width < 192 || height < 128 || width / height < 1.25 || pixels.length !== width * height * 3) throw invalid()
 
-  const blank = new Uint8Array(width * height)
-  const queue = new Uint32Array(blank.length)
-  let last = 0
-  function addBackground(index) {
-    if (blank[index]) return
+  const size = width * height
+  const edges = []
+  for (let x = 0; x < width; x++) edges.push(x, (height - 1) * width + x)
+  for (let y = 1; y < height - 1; y++) edges.push(y * width, y * width + width - 1)
+
+  function isLightNeutral(index) {
     const at = index * 3
-    const minimum = Math.min(pixels[at], pixels[at + 1], pixels[at + 2])
-    const maximum = Math.max(pixels[at], pixels[at + 1], pixels[at + 2])
-    if (minimum < 204 || maximum - minimum > 28) return
-    blank[index] = 1
-    queue[last++] = index
-  }
-  for (let x = 0; x < width; x++) {
-    addBackground(x)
-    addBackground((height - 1) * width + x)
-  }
-  for (let y = 0; y < height; y++) {
-    addBackground(y * width)
-    addBackground(y * width + width - 1)
-  }
-  for (let first = 0; first < last; first++) {
-    const index = queue[first], x = index % width
-    if (x) addBackground(index - 1)
-    if (x < width - 1) addBackground(index + 1)
-    if (index >= width) addBackground(index - width)
-    if (index + width < blank.length) addBackground(index + width)
+    const red = pixels[at], green = pixels[at + 1], blue = pixels[at + 2]
+    const minimum = Math.min(red, green, blue)
+    return minimum >= 204 && Math.max(red, green, blue) - minimum <= 28
   }
 
+  function connectedToEdges(matches) {
+    const mask = new Uint8Array(size)
+    const queue = new Uint32Array(size)
+    let count = 0
+    function add(index) {
+      if (mask[index] || !matches(index)) return
+      mask[index] = 1
+      queue[count++] = index
+    }
+    for (const index of edges) add(index)
+    for (let first = 0; first < count; first++) {
+      const index = queue[first], x = index % width
+      if (x) add(index - 1)
+      if (x < width - 1) add(index + 1)
+      if (index >= width) add(index - width)
+      if (index + width < size) add(index + width)
+    }
+    return { mask, count }
+  }
+
+  // The broad mask locates the three views. It may include highlights on pale clothing.
+  const { mask: blank, count: backgroundArea } = connectedToEdges(isLightNeutral)
   const columnCounts = new Uint32Array(width)
-  for (let i = 0; i < blank.length; i++) {
-    if (blank[i]) pixels.fill(255, i * 3, i * 3 + 3)
-    else columnCounts[i % width] += 1
+  for (let i = 0; i < size; i++) {
+    if (!blank[i]) columnCounts[i % width] += 1
   }
   const edgeLimit = Math.max(4, Math.floor(height * 0.05))
-  if (last < blank.length * 0.24 || columnCounts[0] > edgeLimit || columnCounts[width - 1] > edgeLimit) throw invalid()
+  if (backgroundArea < size * 0.24 || columnCounts[0] > edgeLimit || columnCounts[width - 1] > edgeLimit) throw invalid()
   function gutter(expected, minX, maxX) {
     const radius = width * 0.14
     const start = Math.max(Math.ceil(expected - radius), minX, 1)
@@ -101,7 +106,28 @@ async function prepareCharacterSheet(ffmpeg, image) {
     if (box.bottom - box.top < height * 0.36 || box.right - box.left < width * 0.025) throw invalid()
     return box
   })
-  const { left, right, top, bottom } = views[0]
+  // Restrict whitening to colours sampled from the backdrop, with no path through other highlights.
+  const backdropEdges = edges.filter(isLightNeutral)
+  if (backdropEdges.length) {
+    const backdrop = [0, 1, 2].map(channel => {
+      const samples = backdropEdges.map(index => pixels[index * 3 + channel]).sort((a, b) => a - b)
+      return samples[Math.floor(samples.length / 2)]
+    })
+    const { mask: backdropMask } = connectedToEdges(index => {
+      const at = index * 3
+      return backdrop.every((colour, channel) => Math.abs(pixels[at + channel] - colour) <= 5)
+    })
+    for (let i = 0; i < size; i++) {
+      if (backdropMask[i]) pixels.fill(255, i * 3, i * 3 + 3)
+    }
+  }
+  // Keep some of the original contour around the front view when cropping its reference.
+  const front = views[0]
+  const margin = Math.max(4, Math.ceil((front.bottom - front.top + 1) * .035))
+  const left = Math.max(0, front.left - margin)
+  const right = Math.min(firstSplit - 1, front.right + margin)
+  const top = Math.max(0, front.top - margin)
+  const bottom = Math.min(height - 1, front.bottom + margin)
   const personWidth = right - left + 1, personHeight = bottom - top + 1
   const portraitHeight = Math.ceil(Math.max(personHeight * 1.14, personWidth * 1.75))
   const portraitWidth = Math.ceil(portraitHeight * 2 / 3)
