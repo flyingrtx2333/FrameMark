@@ -36,6 +36,13 @@ class Domain {
     const episodes = this.store.list('episode',id).map(item => ({item, shots:this.store.list('segment',item.id)}))
     project.episodes = episodes.map(({item, shots}) => ({...item,segment_count:shots.length}))
     if (!project.cover_url && !project.cover_video_url) {
+      const latestPoster = episodes
+        .map(({ item }) => this.store.list('cover', item.id).findLast(cover => cover.url))
+        .filter(Boolean)
+        .sort((a, b) => String(b.created_at).localeCompare(String(a.created_at)))[0]
+      if (latestPoster) project.cover_url = latestPoster.url
+    }
+    if (!project.cover_url && !project.cover_video_url) {
       const shots = episodes.sort((a,b) => a.item.episode_no - b.item.episode_no)
         .flatMap(({shots}) => shots.sort((a,b) => a.segment_index - b.segment_index))
       let pending = false

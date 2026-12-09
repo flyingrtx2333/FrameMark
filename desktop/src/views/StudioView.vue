@@ -43,6 +43,7 @@ import CreatorAccount from '@/components/CreatorAccount.vue'
 import ThemeToggle from '@/components/ThemeToggle.vue'
 import SceneGenerationModal from '@/components/SceneGenerationModal.vue'
 import StorySelect from '@/components/StorySelect.vue'
+import WorkbenchCoverPanel from '@/components/WorkbenchCoverPanel.vue'
 import AutodlVideoInputs from '@/components/AutodlVideoInputs.vue'
 import { jobLabel, roleLabel, statusLabel, styleLabel } from '@/utils/labels.js'
 import VideoModelMark from '@/components/VideoModelMark.vue'
@@ -274,6 +275,7 @@ watch(
 )
 
 const project = computed(() => episode.value?.project || {})
+const savingProjectAspect = ref(false)
 const projectVideoStats = computed(() => {
   const stats = project.value?.video_generation_stats
   if (stats) {
@@ -2896,12 +2898,16 @@ async function addFilmSubtitles() {
 }
 
 async function updateProjectAspectRatio(aspectRatio) {
-  if (!project.value?.id || !aspectRatio || aspectRatio === project.value.aspect_ratio) return
+  const id = project.value.id
+  if (!id || !aspectRatio || aspectRatio === project.value.aspect_ratio || savingProjectAspect.value) return
+  savingProjectAspect.value = true
   try {
-    const updated = await storyApi.updateProject(project.value.id, { aspectRatio })
-    project.value = { ...project.value, aspect_ratio: updated?.aspect_ratio || aspectRatio }
+    const updated = await storyApi.updateProject(id, { aspectRatio })
+    if (project.value.id === id) project.value.aspect_ratio = updated?.aspect_ratio || aspectRatio
   } catch (requestError) {
-    error.value = requestError.message || '更新画幅失败'
+    if (project.value.id === id) error.value = requestError.message || '更新画幅失败'
+  } finally {
+    savingProjectAspect.value = false
   }
 }
 
@@ -6067,8 +6073,49 @@ onBeforeUnmount(() => {
         </div>
 
         <template v-if="activeStep === 'script'">
-          <header class="workspace-header workbench-script-heading"><h1>项目设置</h1><div><h2>{{ scriptOverview ? '剧本总览' : episode.title || `第 ${episode.episode_no} 集` }}</h2><StorySelect :model-value="project.aspect_ratio || '16:9'" :options="[{value:'16:9',label:'16:9 横屏'},{value:'9:16',label:'9:16 竖屏'},{value:'1:1',label:'1:1 方屏'}]" aria-label="项目画幅" @update:model-value="updateProjectAspectRatio" /><button type="button" @click="openCoverDesigner">{{ latestCoverPoster ? '更新封面' : '生成封面' }}</button><button v-if="!scriptOverview" type="button" @click="wb.openHistory('script')">历史版本</button></div></header>
-          <div class="workbench-script-layout"><aside class="workbench-directory"><header><strong>剧本正文</strong><button type="button" @click="wb.newEpisode" aria-label="＋ 新建剧集"><WorkbenchIcon name="plus" /><span>新建剧集</span></button></header><button :class="{active:scriptOverview}" type="button" @click="router.replace({query:{...route.query,view:'overview'}})"><WorkbenchIcon name="file" /><span>剧本总览</span></button><template v-for="item in project.episodes?.length ? project.episodes : [episode]" :key="item.id"><button :class="{active:!scriptOverview && item.id === episode.id}" type="button" @click="item.id===episode.id ? focusScriptScene({location:''}) : router.push({name:'studio',params:{episodeId:item.id},query:{step:'script'}})"><WorkbenchIcon name="file" /><span>{{ item.title || `第${item.episode_no}集` }}</span><small v-if="item.status==='APPROVED' || (item.id===episode.id && segments.length)">已确认</small></button><template v-if="!scriptOverview && item.id===episode.id"><button v-for="group in sceneGroups" :key="group.sceneKey" class="workbench-directory-scene" type="button" @click="focusScriptScene(group)">• 场次 {{ group.sceneOrder }} · {{ group.location }}</button></template></template><button type="button" :aria-expanded="showPlan" @click="showPlan = !showPlan">时长与拆分设置 {{ showPlan ? '−' : '+' }}</button><button v-if="!scriptOverview && segments.length" type="button" :disabled="jobRunning" :aria-pressed="scriptMode === 'AI_CREATE'" @click="scriptMode = scriptMode === 'AI_CREATE' ? 'IMPORT' : 'AI_CREATE'">{{ scriptMode === 'AI_CREATE' ? '返回剧本' : 'AI 创作' }}</button></aside><section class="workbench-script-content"><article v-if="scriptOverview" class="wb-script-overview" aria-label="剧本总览"><p v-if="originalIdea && episode.script" class="wb-script-overview-text">{{ episode.script }}</p><template v-else><p>【剧本】<br />{{ project.title }}</p><p>【剧情概述】<br />{{ project.summary || '暂无剧情概述' }}</p><p>【人物介绍】<br /><template v-for="item in projectCast" :key="item.id">{{ item.extracted_name }}：{{ item.description || roleLabel(item.role_type) }}<br /></template></p></template></article><template v-else>
+          <header class="workspace-header workbench-script-heading">
+            <h1>项目设置</h1>
+            <div class="workbench-project-aspect">
+              <span>画幅</span>
+              <StorySelect :model-value="project.aspect_ratio || '16:9'" :options="[{ value: '16:9', label: '16:9 横屏' }, { value: '9:16', label: '9:16 竖屏' }, { value: '1:1', label: '1:1 方屏' }]" aria-label="项目画幅" :disabled="savingProjectAspect"
+                @update:model-value="updateProjectAspectRatio" />
+            </div>
+          </header>
+          <div class="workbench-script-layout">
+            <div class="workbench-script-sidebar">
+              <WorkbenchCoverPanel :poster="latestCoverPoster" :project-cover="project.cover_url" :output="completedExport"
+                :fallback-frame="segments[0]?.frame_url" @preview="imagePreview = $event" @design="openCoverDesigner" />
+              <aside class="workbench-directory">
+                <header>
+                  <strong>剧本正文</strong>
+                  <button type="button" aria-label="＋ 新建剧集" @click="wb.newEpisode"><WorkbenchIcon name="plus" /><span>新建剧集</span></button>
+                </header>
+                <button :class="{ active: scriptOverview }" type="button" @click="router.replace({ query: { ...route.query, view: 'overview' } })">
+                  <WorkbenchIcon name="file" /><span>剧本总览</span>
+                </button>
+                <template v-for="item in project.episodes?.length ? project.episodes : [episode]" :key="item.id">
+                  <button :class="{ active: !scriptOverview && item.id === episode.id }" type="button"
+                    @click="item.id === episode.id ? focusScriptScene({ location: '' }) : router.push({ name: 'studio', params: { episodeId: item.id }, query: { step: 'script' } })">
+                    <WorkbenchIcon name="file" /><span>{{ item.title || `第${item.episode_no}集` }}</span>
+                    <small v-if="item.status === 'APPROVED' || (item.id === episode.id && segments.length)">已确认</small>
+                  </button>
+                  <template v-if="!scriptOverview && item.id === episode.id">
+                    <button v-for="group in sceneGroups" :key="group.sceneKey" class="workbench-directory-scene" type="button" @click="focusScriptScene(group)">
+                      • 场次 {{ group.sceneOrder }} · {{ group.location }}
+                    </button>
+                  </template>
+                </template>
+                <button type="button" :aria-expanded="showPlan" @click="showPlan = !showPlan">时长与拆分设置 {{ showPlan ? '−' : '+' }}</button>
+                <button v-if="!scriptOverview && segments.length" type="button" :disabled="jobRunning" :aria-pressed="scriptMode === 'AI_CREATE'"
+                  @click="scriptMode = scriptMode === 'AI_CREATE' ? 'IMPORT' : 'AI_CREATE'">{{ scriptMode === 'AI_CREATE' ? '返回剧本' : 'AI 创作' }}</button>
+              </aside>
+            </div>
+            <section class="workbench-script-content">
+              <header class="workbench-script-controls">
+                <h2>{{ scriptOverview ? '剧本总览' : episode.title || `第 ${episode.episode_no} 集` }}</h2>
+                <button v-if="!scriptOverview" type="button" @click="wb.openHistory('script')"><WorkbenchIcon name="history" />历史版本</button>
+              </header>
+              <article v-if="scriptOverview" class="wb-script-overview" aria-label="剧本总览"><p v-if="originalIdea && episode.script" class="wb-script-overview-text">{{ episode.script }}</p><template v-else><p>【剧本】<br />{{ project.title }}</p><p>【剧情概述】<br />{{ project.summary || '暂无剧情概述' }}</p><p>【人物介绍】<br /><template v-for="item in projectCast" :key="item.id">{{ item.extracted_name }}：{{ item.description || roleLabel(item.role_type) }}<br /></template></p></template></article><template v-else>
           <div v-if="!segments.length" class="mode-switch"><button :class="{ active: scriptMode === 'IMPORT' }" type="button" @click="scriptMode = 'IMPORT'">导入现有剧本</button><button :class="{ active: scriptMode === 'AI_CREATE' }" type="button" @click="scriptMode = 'AI_CREATE'">从角色库 AI 创作</button></div>
 
           <div v-if="scriptMode === 'IMPORT'" class="script-stage">
@@ -6086,7 +6133,9 @@ onBeforeUnmount(() => {
           </div>
 
 
-          </template></section></div>
+              </template>
+            </section>
+          </div>
         </template>
 
         <template v-else-if="activeStep === 'assets'">
