@@ -6,6 +6,7 @@ const {randomUUID}=require('node:crypto')
 const {promisify}=require('node:util')
 const {sshArgs}=require('./local-h3.cjs')
 const {validUpscaleHost}=require('./video-upscale.cjs')
+const {transitionWindows,renderTransitions,mixTransitionSounds}=require('./film-transitions.cjs')
 const children=new Set()
 const exec=promisify(execFile)
 
@@ -60,7 +61,7 @@ async function exportFilm({episode,film,store,directory,ffmpeg,onProgress}) {
   try {
     for(const [index,clip] of clips.entries()){
       if(clip.kind&&clip.kind!=='video')throw new Error('此版本的成片导出仅支持视频片段')
-      if(clip.transform&&Object.entries(clip.transform).some(([key,value])=>key==='keyframes'?Object.values(value||{}).some(frames=>frames?.length):['x','y','rotation'].includes(key)?Number(value)!==0:key==='scale'?Number(value)!==100:key==='opacity'?Number(value)!==100:Boolean(value)))throw new Error('此版本暂不支持导出变换或关键帧，请恢复默认变换后导出；草稿已保留')
+      if(clip.transform&&Object.entries(clip.transform).some(([key,value])=>key==='keyframes'?Object.values(value||{}).some(frames=>frames?.length):['x','y','rotation'].includes(key)?Number(value)!==0:key==='scale'?Number(value)!==100:key==='opacity'?Number(value)!==100:key==='blend'?value!=='normal':Boolean(value)))throw new Error('此版本暂不支持导出变换或关键帧，请恢复默认变换后导出；草稿已保留')
       const segment=episode.segments.find(item=>item.id===clip.segmentId),asset=clip.mediaId&&store.get(clip.mediaId)
       const saved = clip.exportId && store.get(clip.exportId)
       const savedUrl = saved?.job_type === 'VIDEO_EXPORT' && saved.episode_id === episode.id && saved.status === 'DONE'
@@ -90,7 +91,7 @@ async function exportFilm({episode,film,store,directory,ffmpeg,onProgress}) {
       const filterComplex=audio?`${videoFilter};[0:a:0]asetpts=PTS-STARTPTS,${tempo.join(',')},apad=whole_dur=${padDuration}[a]`:videoFilter
       const extraInputs=audio?[]:['-f','lavfi','-i','anullsrc=channel_layout=stereo:sample_rate=48000']
       const mapArgs=audio?['-map','[v]','-map','[a]']:['-map','[v]','-map','1:a:0']
-      await run(ffmpeg,['-y','-nostdin',...inputArgs,...extraInputs,'-filter_complex',filterComplex,...mapArgs,'-r','30','-shortest','-c:v','libx264','-preset','fast','-crf','20','-c:a','aac','-ar','48000','-movflags','+faststart',output],seconds=>{
+      await run(ffmpeg,['-y','-nostdin',...inputArgs,...extraInputs,'-filter_complex',filterComplex,...mapArgs,'-r','30','-shortest','-c:v','libx264','-preset','fast','-crf','20','-c:a','aac','-ar','48000','-ac','2','-movflags','+faststart',output],seconds=>{
         const fraction=Math.max(0,Math.min(0.96,seconds/Math.max(0.1,expectedLength)))
         report(2+((index+fraction)/clips.length)*86,clipLabel)
       })
@@ -105,10 +106,19 @@ async function exportFilm({episode,film,store,directory,ffmpeg,onProgress}) {
         label: asset?.name || '',
       })
     }
+    const durations=timeline.map(item=>item.duration_seconds)
+    const windows=transitionWindows(clips,durations,film?.transitions)
+    if(windows.length){
+      report(89,'正在渲染甩镜转场')
+      await renderTransitions(run,ffmpeg,paths,durations,windows,width,height,30)
+    }
+    const sounds=windows.filter(item=>item.sound)
     report(90,'正在拼接成片')
     const outputName=randomUUID()+'.mp4',output=path.join(directory,'media',outputName),list=path.join(temporary,'clips.txt')
     await fs.writeFile(list,paths.map(filename=>`file '${filename.replace(/'/g,"'\\''")}'`).join('\n'))
-    await run(ffmpeg,['-y','-nostdin','-f','concat','-safe','0','-i',list,'-c','copy','-movflags','+faststart',output])
+    const merged=sounds.length?path.join(temporary,'merged.mp4'):output
+    await run(ffmpeg,['-y','-nostdin','-f','concat','-safe','0','-i',list,'-c','copy','-movflags','+faststart',merged])
+    if(sounds.length)await mixTransitionSounds(run,ffmpeg,merged,sounds,temporary,output)
     const finalProbe=await probeMedia(ffmpeg,output)
     const stat=await fs.stat(output);store.put('media',{url:'/media/'+outputName,name:outputName,mime_type:'video/mp4',size:stat.size})
     return {output_url:'/media/'+outputName,duration_seconds:Math.round((finalProbe.duration||duration)*100)/100,width,height,timeline}
