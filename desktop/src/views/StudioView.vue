@@ -1111,9 +1111,10 @@ function applyEpisodePayloadInPlace(payload) {
 }
 
 async function refreshEpisodeInPlace() {
-  if (!episode.value?.id) return
-  const payload = await storyApi.episode(episode.value.id)
-  applyEpisodePayloadInPlace(payload)
+  const id = episode.value?.id
+  if (!id) return
+  const payload = await storyApi.episode(id)
+  if (episode.value?.id === id) applyEpisodePayloadInPlace(payload)
 }
 
 async function run(action) {
@@ -5690,6 +5691,13 @@ watchEffect(() => {
 
 async function syncAgentWorkspace(event) {
   const action = event.detail
+  if (action?.tool === 'set_project_aspect_ratio') {
+    if (action.projectId !== project.value.id) return
+    try {
+      await Promise.all([refreshEpisodeInPlace(), wb.loadDocument()])
+    } catch (reason) { error.value = reason.message }
+    return
+  }
   if (action?.episodeId !== episode.value?.id) return
   const id = action.episodeId
   if (action.tool === 'storyboard' || action.tool === 'insert_shots') {

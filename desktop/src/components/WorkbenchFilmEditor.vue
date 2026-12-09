@@ -1,5 +1,5 @@
 <script setup>
-import { computed, nextTick, onBeforeUnmount, onMounted, ref } from 'vue'
+import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import WorkbenchOverlay from './WorkbenchOverlay.vue'
 import { storyApi } from '@/api/story.js'
 import { filmTextStyles, timecode, transformAt } from '@/utils/filmTextStyles.js'
@@ -35,7 +35,26 @@ function checkpoint(){const value=JSON.stringify(historySnapshot());if(undoStack
 function setDocument(value){clips.value=copy(value.clips||[]);text.value=value.text||'';texts.value=copy(value.texts||[]);audio.value=copy(value.audio||[]);ratio.value=value.ratio||props.episode.project.aspect_ratio;fps.value=value.fps||30;background.value=value.background||'#000000';cover.value=value.cover||0;selectedKind.value='clip';selected.value=clips.value[0]?.id||'';activeClipId.value=selected.value;seekTimeline(Math.min(position.value,total.value))}
 function undo(){if(!undoStack.value.length)return;redoStack.value.push(JSON.stringify(historySnapshot()));restoreHistory(JSON.parse(undoStack.value.pop()));changed()}
 function redo(){if(!redoStack.value.length)return;undoStack.value.push(JSON.stringify(historySnapshot()));restoreHistory(JSON.parse(redoStack.value.pop()));changed()}
-async function save(){pendingWrites++;saving.value=true;const value=snapshot();const operation=writeQueue.catch(()=>{}).then(async()=>{if(JSON.stringify(props.wb.data.film||{})===JSON.stringify(value))return;if(!revisionSaved){await props.wb.saveRevision('film','剪辑前自动备份');revisionSaved=true}const next=copy(props.wb.data);next.film=value;await props.wb.persist(next)});writeQueue=operation;try{await operation;error.value=''}catch(reason){error.value=reason.message}finally{pendingWrites--;saving.value=pendingWrites>0}}
+async function save(){
+  pendingWrites++
+  saving.value=true
+  const value=snapshot(), projectRatio=props.episode.project.aspect_ratio
+  const operation=writeQueue.catch(()=>{}).then(async()=>{
+    if(JSON.stringify(props.wb.data.film||{})===JSON.stringify(value))return
+    if(!revisionSaved){
+      await props.wb.saveRevision('film','剪辑前自动备份')
+      revisionSaved=true
+    }
+    if(projectRatio!==props.episode.project.aspect_ratio)value.ratio=ratio.value
+    const next=copy(props.wb.data)
+    next.film=value
+    await props.wb.persist(next)
+  })
+  writeQueue=operation
+  try{await operation;error.value=''}
+  catch(reason){error.value=reason.message}
+  finally{pendingWrites--;saving.value=pendingWrites>0}
+}
 function changed(){clearTimeout(timer);timer=setTimeout(save,500)}
 function add(item){checkpoint();if(item.kind==='audio'){audio.value.push({id:crypto.randomUUID(),mediaId:item.mediaId||item.id,offset:position.value,start:0,end:Number(item.duration||5),volume:1,muted:false,fadeIn:0,fadeOut:0});selectedKind.value='audio';selected.value=audio.value.at(-1).id}else{const clip={id:crypto.randomUUID(),...(item.mediaId||(!item.segmentId&&!item.exportId&&item.id)?{mediaId:item.mediaId||item.id}:item.exportId?{exportId:item.exportId}:{segmentId:item.segmentId}),kind:item.kind,start:0,end:Number(item.duration||5),volume:1,muted:false,speed:1,transform:{scale:100,x:0,y:0,rotation:0,opacity:100,blend:'normal',keyframes:{}}};clips.value.push(clip);selectClip(clip)}changed()}
 function selectClip(clip){selectedKind.value='clip';selected.value=clip.id;activeClipId.value=clip.id;position.value=offsetOf(clip);syncPlayback(true)}
@@ -69,6 +88,7 @@ async function exportFilm(){clearTimeout(timer);await save();if(!error.value)emi
 function keyboard(event){if(/INPUT|TEXTAREA|SELECT/.test(event.target.tagName)||restoreCandidate.value)return;if((event.ctrlKey||event.metaKey)&&event.key.toLowerCase()==='z'){event.preventDefault();event.shiftKey?redo():undo()}else if(event.code==='Space'){event.preventDefault();play()}else if(event.key==='Delete'||event.key==='Backspace'){event.preventDefault();remove()}}
 onMounted(async()=>{document.addEventListener('keydown',keyboard);await refreshLibrary();await nextTick();if(monitor.value){observer=new ResizeObserver(([entry])=>monitorSize.value={width:entry.contentRect.width,height:entry.contentRect.height});observer.observe(monitor.value)}})
 onBeforeUnmount(()=>{clearTimeout(timer);cancelAnimationFrame(animation);window.removeEventListener('pointermove',resize);window.removeEventListener('pointerup',finishResize);document.removeEventListener('keydown',keyboard);observer?.disconnect();for(const audio of audioPlayers.values())audio.pause()})
+watch(()=>props.episode.project.aspect_ratio,value=>{ratio.value=value},{flush:'sync'})
 </script>
 <template>
 <WorkbenchOverlay title="剪辑" kind="fullscreen" @close="close"><template #heading><button type="button" class="wb-film-back" @click="close">‹ 返回视频制作</button><span class="wb-film-save-state">{{ saving?'正在保存草稿…':error?'草稿未保存':'草稿已自动保存' }}</span><button class="primary" type="button" :disabled="saving||!clips.length" @click="exportFilm">导出 ↑</button></template>

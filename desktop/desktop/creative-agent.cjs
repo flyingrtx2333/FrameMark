@@ -1,5 +1,5 @@
 const { randomUUID } = require('node:crypto')
-const { requireText, shotLayout, characterReferenceUrl } = require('./domain.cjs')
+const { requireText, shotLayout, characterReferenceUrl, projectAspectRatios } = require('./domain.cjs')
 const { shotNumbers } = require('./shot-numbers.mjs')
 const { normalizeShotImageMention, hasShotImageMention, shotImageMention, shotImageMentionNameFor } = require('./shot-image-mention.mjs')
 const { characterNameIndex, conciseShotGuidance } = require('./shot-prompt.cjs')
@@ -9,6 +9,7 @@ const { describeCue, planSubtitleEdits } = require('./subtitle-cues.cjs')
 const tools = {
   list_projects: { label: '我的项目', fields: '无参数，读取已有项目' },
   create_project: { label: '新建项目', fields: 'name=项目名，text=项目简介或想法（可空）' },
+  set_project_aspect_ratio: { label: '修改项目画幅', fields: `ratio=${projectAspectRatios.join('、')} 中的一项`, needs: 'episode' },
   apply_script: { label: '应用剧本', fields: 'text=完整剧本，可直接预览和应用', needs: 'episode' },
   storyboard: { label: '生成分镜', fields: 'text=分镜生成要求，只用于空的分镜列表', needs: 'episode' },
   insert_shots: { label: '插入分镜', fields: 'afterShot=插入位置前一镜的界面镜头号，shots=[{text:简洁的单镜剧情与表演,duration:整数秒}]', needs: 'episode' },
@@ -87,6 +88,7 @@ function creativeAgent({ store, domain, ai, invoke, job, failure, imageAsset, im
     ]
     const summary = episode ? {
       project: episode.project.title,
+      aspectRatio: episode.project.aspect_ratio || '16:9',
       idea: limit(episode.project.idea || episode.project.summary, 2500),
       style,
       episode: episode.title,
@@ -287,6 +289,16 @@ function creativeAgent({ store, domain, ai, invoke, job, failure, imageAsset, im
       return { id: randomUUID(), tool: raw.tool, label: tool.label, status: 'DONE', result: { projects } }
     }
     const { episode, shot } = context
+    if (raw.tool === 'set_project_aspect_ratio') {
+      if (!episode) throw failure('请先打开要修改的项目', 422)
+      if (!projectAspectRatios.includes(raw.ratio)) throw failure(`请选择项目画幅 ${projectAspectRatios.join('、')}`, 422)
+      const previousRatio = episode.project.aspect_ratio || '16:9'
+      return {
+        id: randomUUID(), tool: raw.tool, label: tool.label, status: 'PROPOSED',
+        scope: `${episode.project.title} · ${previousRatio === raw.ratio ? raw.ratio : `${previousRatio} → ${raw.ratio}`}`,
+        episodeId: episode.id, projectId: episode.project_id, ratio: raw.ratio, previousRatio,
+      }
+    }
     if (raw.tool === 'edit_subtitles') {
       const track = requireSubtitleTrack(context.subtitleTrack)
       const { edits, preview } = planSubtitleEdits(track.cues, raw.edits, track.durationSeconds, failure)
@@ -353,7 +365,7 @@ function creativeAgent({ store, domain, ai, invoke, job, failure, imageAsset, im
     if (raw.tool === 'character' && raw.look && !look) throw failure('找不到指定的角色造型，请使用工作区中的角色和造型名称', 422)
     if (isShotImage && !text) throw failure('请补充要生成或修改的画面内容', 422)
     if (['apply_script', 'apply_shot_prompt', 'scene', 'video', 'image'].includes(raw.tool) && !text) return null
-    const ratio = ['16:9', '9:16', '1:1'].includes(raw.ratio) ? raw.ratio : episode?.project.aspect_ratio || '16:9'
+    const ratio = projectAspectRatios.includes(raw.ratio) ? raw.ratio : undefined
     const referenceAssetId = isShotImage ? shotReference?.asset.id
       : isScene && raw.source != null ? resolveShotImageSource(raw.source, 'generate', context, attachmentList, previousImageId, visualImages).asset.id
       : raw.reference === 'none' ? null : raw.reference === 'previous' ? previousImageId : attachmentId
@@ -462,7 +474,7 @@ function creativeAgent({ store, domain, ai, invoke, job, failure, imageAsset, im
     const deleted = segmentId && layout && !layout.labels.has(segmentId)
     const retryToken = deleted ? undefined : action.task?.id || action.attemptId || id
     const reviewStatus = action.reviewStatus || null
-    const canReview = !['list_projects', 'create_project', 'add_shot_image', 'edit_subtitles'].includes(tool)
+    const canReview = !['list_projects', 'create_project', 'add_shot_image', 'edit_subtitles', 'set_project_aspect_ratio'].includes(tool)
     const details = { id, label, scope: layout ? shotScope(action, layout) : scope, text, status, error, episodeId, segmentId, tool,
       shotNumber: layout ? layout.labels.get(segmentId) : action.shotNumber,
       originalShotNumber: layout && layout.labels.get(segmentId) !== action.shotNumber ? action.shotNumber : undefined,
@@ -721,6 +733,7 @@ function creativeAgent({ store, domain, ai, invoke, job, failure, imageAsset, im
       `create_project 的 name 使用以下命名要求。\n${projectTitleGuidance}`,
       autoConfirm ? '本轮已选择全部确认。回复简述即将提交的操作及目标，不要求用户再确认。' : '有工具操作时，回复提示用户预览并确认。',
       '用户查询已有项目时调用 list_projects，首页也可用。当前工作区为空只表示未打开项目。项目列表由工具直接展示，无需确认；只有 list_projects 操作时 reply 置空。',
+      context.episode && '用户要求改变当前整个项目的画幅时，用 set_project_aspect_ratio。该操作调整全部剧集的画幅和剪辑画布，后续生成沿用新画幅。已有图像、视频和导出保留原规格。本轮先提交画幅修改，确认后再按要求重新生成。缺少目标画幅时先询问。',
       'shot 填界面镜头号，格式为“场次-镜头”。“1-3”指第 1 场第 3 镜；范围用“到”“至”表示，比如“镜头 1-1 到 1-3”。需要镜头且支持省略 shot 的工具默认使用当前镜头。',
       '续改对话中某次场景图或分镜图时，用已绑定目标的历史操作 actionId 填 continueActionId，它会定位原来的镜头，即使镜头已重编号或工作区选中了别的镜头。历史里的 formerShot 是操作创建时的镜头号，shot 是它的当前编号。目标明确但旧操作没有绑定时直接填当前镜头号；用户改了目标也用 shot。',
       '将现成图片原样添加或保存到工作区的分镜图，用 add_shot_image。用户没指定镜头时，省略 shot，使用发送时选中的镜头；不要沿用历史镜头。只有用户明确要求生成或修改画面才用 shot_image。修改镜头提示词用 apply_shot_prompt。',
@@ -825,8 +838,9 @@ function creativeAgent({ store, domain, ai, invoke, job, failure, imageAsset, im
   }
 
   async function execute(action) {
-    const { tool, text, name, ratio, episodeId, segmentId, attachmentId } = action
+    const { tool, text, name, episodeId, segmentId, attachmentId } = action
     const episode = episodeId && domain.episode(episodeId)
+    const ratio = action.ratio || episode?.project.aspect_ratio || '16:9'
     const segment = segmentId && episode?.segments.find(item => item.id === segmentId)
     if (segmentId && !segment) throw failure('镜头已删除或移出当前剧集', 409)
     if (action.scriptBefore !== undefined && action.scriptBefore !== (episode.script || '')
@@ -843,6 +857,10 @@ function creativeAgent({ store, domain, ai, invoke, job, failure, imageAsset, im
       case 'create_project': {
         const created = domain.createProject({ title: name, summary: text, idea: text, aspectRatio: ratio })
         return { result: { episodeId: created.id, step: 'script' } }
+      }
+      case 'set_project_aspect_ratio': {
+        domain.saveProjectAspectRatio(action.projectId, action.ratio, action.previousRatio)
+        return { result: { projectId: action.projectId, aspectRatio: action.ratio } }
       }
       case 'apply_script': {
         const rollback = { script: episode.script || '' }

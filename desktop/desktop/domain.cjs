@@ -2,6 +2,8 @@ const { randomUUID } = require('node:crypto')
 const { shotPromptDialogue, shotPromptMentionedCharacterIds, shotPromptCharacterIds } = require('./shot-prompt.cjs')
 const { characterReferenceUrl } = require('./character-reference.mjs')
 
+const projectAspectRatios = ['16:9', '9:16', '1:1']
+
 function castNames(cast) {
   return [cast.extracted_name, ...(Array.isArray(cast.aliases) ? cast.aliases : [])].filter(Boolean)
 }
@@ -136,6 +138,26 @@ class Domain {
     this.require(projectId,'project')
     const episode=this.store.put('episode',{project_id:projectId,title:title||`第${this.store.list('episode',projectId).length+1}集`,episode_no:this.store.list('episode',projectId).length+1,script:'',status:'DRAFT'},projectId)
     return this.episode(episode.id)
+  }
+  saveProjectAspectRatio(projectId, ratio, previousRatio) {
+    if (!projectAspectRatios.includes(ratio)) throw Object.assign(new Error('请选择有效的项目画幅'), { status: 422 })
+    return this.store.transaction(() => {
+      const project = this.require(projectId, 'project')
+      const currentRatio = project.aspect_ratio || '16:9'
+      if (currentRatio !== ratio && currentRatio !== previousRatio) {
+        throw Object.assign(new Error('项目画幅已更新，请重新提出修改要求'), { status: 409 })
+      }
+      if (project.aspect_ratio !== ratio) this.store.put('project', { ...project, aspect_ratio: ratio })
+      for (const episode of this.store.list('episode', projectId)) {
+        const workbench = this.store.get('workbench-' + episode.id)
+        const film = workbench?.data?.film
+        if (!film?.ratio || film.ratio === ratio) continue
+        this.store.put('workbench', {
+          ...workbench, revision: workbench.revision + 1,
+          data: { ...workbench.data, film: { ...film, ratio } },
+        }, episode.id)
+      }
+    })
   }
   saveScript(episodeId,body) {
     const episode=this.require(episodeId,'episode')
@@ -396,4 +418,4 @@ class Domain {
     return copy ? this.segment(fresh) : this.episode(episodeId)
   }
 }
-module.exports = { Domain, splitScript, snake, requireText, shotLayout, characterReferenceUrl }
+module.exports = { Domain, splitScript, snake, requireText, shotLayout, characterReferenceUrl, projectAspectRatios }
