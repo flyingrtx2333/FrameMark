@@ -1286,6 +1286,9 @@ async function startServer({directory,staticDirectory,vault,port=0,ffmpeg,fetchP
       throw failure('开启自动优化需要先配置文本模型，或关闭自动优化',422)
     }
     const {plan,referenceAssets,signature,shotImages} = cloudVideoInput(segment,data,prompt,model)
+    if (providerKey === 'vgenv' && data.expectedModelTier != null && data.expectedModelTier !== plan.tier) {
+      throw failure('vgenv 档位已更改，请重新打开生成确认', 409)
+    }
     if (data.referenceSignature && data.referenceSignature !== signature) throw failure('视频参考素材已变更，请重新确认提示词',409)
     const video = store.put('video',{
       segment_id:segment?.id || null, episode_id:segment?.episode_id || null, project_id:segment?.project_id || null,
@@ -1516,7 +1519,10 @@ async function startServer({directory,staticDirectory,vault,port=0,ffmpeg,fetchP
     if(p==='/api/story/wallet/video-estimate'){
       const provider=cloudProviderForModel(data.modelName)
       if (provider) {
-        return {sufficient:Boolean((await vault.load())[provider.key]),billing_mode:'BYOK',provider_name:provider.model.display_name}
+        return {
+          sufficient:Boolean((await vault.load())[provider.key]), billing_mode:'BYOK', provider_name:provider.model.display_name,
+          ...(provider.model.provider_key === 'vgenv' ? { model_tier:preferredVgenvTier() } : {}),
+        }
       }
       return {sufficient:true,billing_mode:data.modelName===h3ModelName?'LOCAL_H3':'BYOK',estimated_cost_cny:null,reserve_amount:null}
     }
