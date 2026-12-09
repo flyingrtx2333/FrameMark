@@ -6,6 +6,7 @@ import WorkbenchIcon from '@/components/WorkbenchIcon.vue'
 import { formatCnyCredits } from '@/utils/billingUnits.js'
 import { localH3ProgressLabel } from '@/utils/videoProgress.js'
 import { localVideoThumbnailUrl } from '@/utils/videoThumbnail.js'
+import { normalizeVideoModelName, vgenvModelName, vgenvTiers } from '../../desktop/vgenv-model.mjs'
 import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 
@@ -222,9 +223,14 @@ function statusText(status) {
   })[status] || status
 }
 
-function modelLabel(modelName) {
+function modelLabel(record) {
+  const modelName = normalizeVideoModelName(record.model_name)
   if (modelName === 'FrameMark-H3-Q3') return '本地 MiniMax H3 Q3'
   if (modelName === 'MiniMax-H3') return '优云智算 MiniMax H3'
+  if (modelName === vgenvModelName) {
+    const label = vgenvTiers.find(option => option.value === record.generation_tier)?.label
+    return ['vgenv · MiniMax H3 Base', label].filter(Boolean).join(' · ')
+  }
   return options.value.models?.find((item) => item.model_name === modelName)?.display_name || modelName
 }
 
@@ -349,7 +355,7 @@ function logout() {
                 <small v-if="hasPromptOptimization(record)"><i>{{ optimizationStatusText(record.prompt_optimization_status) }}</i> 原始：{{ record.original_prompt_snapshot }}</small>
               </span>
             </button>
-            <div class="generation-record-spec"><strong :title="modelLabel(record.model_name)">{{ modelLabel(record.model_name) }}</strong><span>{{ formatRecordSpec(record) }}</span><small v-if="localH3ProgressLabel(record)">{{ localH3ProgressLabel(record) }}</small></div>
+            <div class="generation-record-spec"><strong :title="modelLabel(record)">{{ modelLabel(record) }}</strong><span>{{ formatRecordSpec(record) }}</span><small v-if="localH3ProgressLabel(record)">{{ localH3ProgressLabel(record) }}</small></div>
             <div class="generation-record-balance" :class="{ pending: ['待结算', '未记录'].includes(balanceLabel(record)) }">
               <span>{{ balanceLabel(record) }}</span><small v-if="balanceDetail(record)">{{ balanceDetail(record) }}</small>
             </div>
@@ -372,7 +378,7 @@ function logout() {
             <div v-else><i v-if="isActive(previewRecord.status)"></i><strong>{{ statusText(previewRecord.status) }}</strong><span v-if="localH3ProgressLabel(previewRecord)">{{ localH3ProgressLabel(previewRecord) }}</span><span v-if="previewRecord.error_message">{{ previewRecord.error_message }}</span></div>
           </div>
         </div>
-        <dl><div><dt>来源</dt><dd>{{ recordSource(previewRecord) }}{{ previewRecord.edit ? ' · 剪辑版' : '' }}</dd></div><div><dt>模型</dt><dd>{{ modelLabel(previewRecord.model_name) }}</dd></div><div><dt>规格</dt><dd>{{ formatRecordSpec(previewRecord) }}</dd></div><div><dt>计费方式</dt><dd>{{ balanceText(previewRecord) }}</dd></div></dl>
+        <dl><div><dt>来源</dt><dd>{{ recordSource(previewRecord) }}{{ previewRecord.edit ? ' · 剪辑版' : '' }}</dd></div><div><dt>模型</dt><dd>{{ modelLabel(previewRecord) }}</dd></div><div><dt>规格</dt><dd>{{ formatRecordSpec(previewRecord) }}</dd></div><div><dt>计费方式</dt><dd>{{ balanceText(previewRecord) }}</dd></div></dl>
         <template v-if="hasPromptOptimization(previewRecord)">
           <div class="history-preview-prompt is-original"><span>原始提示词</span><p>{{ previewRecord.original_prompt_snapshot }}</p></div>
           <div class="history-preview-prompt is-optimized"><span>优化后提示词</span><p>{{ previewRecord.prompt_snapshot }}</p></div>

@@ -7,6 +7,7 @@ import StorySelect from '@/components/StorySelect.vue'
 import H3MachineStatus from '@/components/H3MachineStatus.vue'
 import { storyApi } from '@/api/story.js'
 import { aiSettingsRevision } from '@/composables/aiSettings.js'
+import { videoProviderLogo } from '@/utils/labels.js'
 
 defineEmits(['close'])
 
@@ -24,13 +25,13 @@ const customModels = ref({})
 const textFeedback = ref(null)
 const videoFeedback = ref(null)
 const videoBackends = [
-  { value:'h3-split', label:'本地 ComfyUI · 双机', logo:'/provider-logos/comfyui.png' },
-  { value:'h3-single', label:'本地 ComfyUI · 单机', logo:'/provider-logos/comfyui.png' },
-  { value:'compshare', label:'优云智算 · MiniMax H3', logo:'/provider-logos/compshare.png' },
-  { value:'autodl', label:'AutoDL · MiniMax H3', logo:'/provider-logos/autodl.png' },
-  { value:'vgenv', label:'vgenv.com · MiniMax H3 Base', logo:'/provider-logos/vgenv.png' },
-  { value:'ark', label:'方舟 API', logo:'/provider-logos/ark.png' },
-]
+  { value:'h3-split', label:'本地 ComfyUI · 双机' },
+  { value:'h3-single', label:'本地 ComfyUI · 单机' },
+  { value:'compshare', label:'优云智算 · MiniMax H3' },
+  { value:'autodl', label:'AutoDL · MiniMax H3' },
+  { value:'vgenv', label:'vgenv.com · MiniMax H3 Base' },
+  { value:'ark', label:'方舟 API' },
+].map(option => ({ ...option, logo: videoProviderLogo(option.value) }))
 const manualModel = '__custom_model__'
 const textModelFields = [
   { key:'textModel', group:'text', label:'文本模型', placeholder:'选择文本模型' },

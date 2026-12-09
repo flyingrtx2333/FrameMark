@@ -5,7 +5,8 @@ import { computed, ref, watch } from 'vue'
 import WorkbenchOverlay from './WorkbenchOverlay.vue'
 import StorySelect from './StorySelect.vue'
 import { shotPresets } from '@/utils/shotPresets.js'
-import { videoModelIcon, videoModelOption } from '@/utils/labels.js'
+import { videoModelOption } from '@/utils/labels.js'
+import VideoModelMark from '@/components/VideoModelMark.vue'
 const props = defineProps({ wb: { type: Object, required: true }, episode: { type: Object, required: true }, shot: { type: Object, default: null }, models: { type: Array, default: () => [] } })
 const emit = defineEmits(['reextract', 'batch', 'insert-preset', 'select-model', 'apply-media', 'select-library'])
 const uploadInput = ref(null)
@@ -76,7 +77,7 @@ function selectPreset(item) { const index = props.wb.presetSelection.findIndex(v
     </template>
   </WorkbenchOverlay>
 
-  <WorkbenchOverlay v-if="wb.modal === 'models'" title="视频模型" width="580px" @close="wb.close"><input v-model="wb.modelSearch" class="wb-model-search" type="search" placeholder="搜索模型" /><div class="wb-model-list"><button v-for="model in currentModels" :key="model.model_name" :class="{ active: wb.modelName === model.model_name }" type="button" @click="$emit('select-model', model)"><div><strong class="model-option-label"><WorkbenchIcon :name="videoModelIcon(model)" class="model-option-icon" /><span>{{ model.display_name || model.model_name }}</span></strong><small>{{ (model.resolutions || []).join(' / ') }}</small></div><i>{{ wb.modelName === model.model_name ? '✓' : '›' }}</i></button></div><div v-if="!currentModels.length" class="wb-empty">暂无匹配模型</div></WorkbenchOverlay>
+  <WorkbenchOverlay v-if="wb.modal === 'models'" title="视频模型" width="580px" @close="wb.close"><input v-model="wb.modelSearch" class="wb-model-search" type="search" placeholder="搜索模型" /><div class="wb-model-list"><button v-for="model in currentModels" :key="model.model_name" :class="{ active: wb.modelName === model.model_name }" type="button" @click="$emit('select-model', model)"><div><strong class="model-option-label"><VideoModelMark :model="model" /><span>{{ model.display_name || model.model_name }}</span></strong><small>{{ (model.resolutions || []).join(' / ') }}</small></div><i>{{ wb.modelName === model.model_name ? '✓' : '›' }}</i></button></div><div v-if="!currentModels.length" class="wb-empty">暂无匹配模型</div></WorkbenchOverlay>
 
   <WorkbenchOverlay v-if="wb.modal === 'mediaResult'" title="素材处理结果" width="800px" @close="wb.close"><div class="wb-media-result"><audio v-if="wb.assetMedia?.kind === 'audio' || wb.assetMedia?.mime_type?.startsWith('audio/')" :src="wb.assetMedia.url" controls></audio><video v-else :src="wb.assetMedia?.url" controls playsinline></video><a :href="wb.assetMedia?.url" target="_blank" rel="noopener" download>下载素材</a></div><template v-if="wb.assetMedia?.kind === 'video'" #footer><button type="button" @click="wb.close">关闭</button><button class="primary" type="button" :disabled="wb.busy" @click="wb.applyMedia">应用至当前镜头</button></template></WorkbenchOverlay>
 

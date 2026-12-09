@@ -9,7 +9,8 @@ const { libraryId, readProductionRules, normalizeProductionRules, applicableRule
 const { aiClient } = require('./ai.cjs')
 const { inspectBatch, referenceChoices, comicImages } = require('./comic.cjs')
 const { createLocalH3, localConfig, validateConfig, isLocal, model: h3Model, modelName: h3ModelName } = require('./local-h3.cjs')
-const { createCloudH3, providerFor, cloudProviderForModel, videoPlan, defaultVgenvTier, vgenvTiers, vgenvModels } = require('./cloud-h3.cjs')
+const { createCloudH3, providerFor, cloudProviderForModel, videoPlan } = require('./cloud-h3.cjs')
+const { defaultVgenvTier, vgenvTiers, vgenvModelName, vgenvTierForModel } = require('./vgenv-model.mjs')
 const { createMinimaxContextIr, normalizeBaseUrl: normalizeMinimaxBaseUrl, DEFAULT_MINIMAX_BASE_URL } = require('./minimax-context-ir.cjs')
 const { validateH3Prompt, validateH3Input, removeRetentionAnalysis, comicH3Prompt, h3RewriteRequest, h3ActionGuidance, h3RewriteResult, referenceFields, textFields } = require('./h3-prompt.cjs')
 const { creativeScriptRequest, castExtractionRequest, parseCreativeScript, projectTitleGuidance, parseProjectTitle } = require('./creative-script.cjs')
@@ -520,9 +521,8 @@ async function startServer({directory,staticDirectory,vault,port=0,ffmpeg,fetchP
       .includes(video.local_h3_config?.videoBackend))
     return {...config, videoBackend: config.h3LocalBackend || previous?.local_h3_config.videoBackend || 'h3-split'}
   }
-  function preferredVgenvModel(config) {
-    return vgenvModels.find(model => model.tier === config.vgenvTier)
-      || vgenvModels.find(model => model.tier === defaultVgenvTier)
+  function preferredVgenvTier(config = settings()) {
+    return vgenvTiers.find(tier => tier.value === config.vgenvTier)?.value || defaultVgenvTier
   }
   function videoModels(keys = {}) {
     const config = localConfig(settings())
@@ -532,17 +532,15 @@ async function startServer({directory,staticDirectory,vault,port=0,ffmpeg,fetchP
       validateConfig(local)
       models.push({...h3Model,display_name:`${h3Model.display_name} · ${local.videoBackend === 'h3-single' ? '单机' : '双机'}`})
     } catch { /* An invalid local setup does not hide cloud models. */ }
-    for (const key of ['compshare','autodl']) {
+    for (const key of ['compshare','autodl','vgenv']) {
       const provider = providerFor(key)
       if (keys[provider.key] || config.videoBackend === key) models.push(provider.model)
     }
-    if (keys.vgenvApiKey || config.videoBackend === 'vgenv') models.push(...vgenvModels)
     if (config.videoModel && !models.some(model => model.model_name === config.videoModel)) {
       models.push({model_name:config.videoModel,display_name:config.videoModel,provider_key:'ark',resolutions:['480p','720p','1080p'],
         duration_seconds:[4,5,6,7,8,9,10,12,15],aspect_ratios:['16:9','9:16','1:1'],supports_audio:true})
     }
-    const preferred = isLocal(config) ? h3ModelName : config.videoBackend === 'vgenv'
-      ? preferredVgenvModel(config).model_name : providerFor(config.videoBackend)?.model.model_name || config.videoModel
+    const preferred = isLocal(config) ? h3ModelName : providerFor(config.videoBackend)?.model.model_name || config.videoModel
     const model = models.find(item=>item.model_name===preferred) || models[0]
     return {models, default_model:model?.model_name || '', default_resolution:model?.provider_key === 'ark' ? '720p' : '480p',
       credential_mode:model?.provider_key === 'local-h3' ? 'LOCAL_H3' : 'BYOK'}
@@ -1243,7 +1241,8 @@ async function startServer({directory,staticDirectory,vault,port=0,ffmpeg,fetchP
       duration:Number(data.durationSeconds || segment?.duration_seconds || 5),
       ratio:data.aspectRatio || (segment ? domain.project(segment.project_id).aspect_ratio : '9:16'),
       images:urls,videos:[...new Set(videos)],audio:[...new Set(audio)],
-      first,last,seed:data.seed,generateAudio:data.generateAudio,tier:model.tier,
+      first,last,seed:data.seed,generateAudio:data.generateAudio,
+      tier:providerKey === 'vgenv' ? preferredVgenvTier() : undefined,
     })
     const reference_assets_json = [
       ...(first ? [{url:first,media_type:'image',purpose:'frame_input',mode:'STRICT_FIRST_FRAME',frame_role:'first',source_key:data.firstFrameInput?.sourceKey}] : []),
@@ -1275,7 +1274,7 @@ async function startServer({directory,staticDirectory,vault,port=0,ffmpeg,fetchP
       return { label, kind:item.media_type, url:item.url, role, name:item.name || item.label || name || label, purpose,
         ...(item.shot_image_number ? { shot_image_number:item.shot_image_number } : {}) }
     })
-    const signature = createHash('sha256').update(JSON.stringify([providerKey,plan.duration,plan.ratio,plan.resolution,references,...(plan.tier ? [plan.tier] : [])])).digest('hex')
+    const signature = createHash('sha256').update(JSON.stringify([providerKey,plan.duration,plan.ratio,plan.resolution,references])).digest('hex')
     return { plan, referenceAssets:reference_assets_json, references, signature, shotImages }
   }
   function generateCloudVideo(segment, data, quick, prompt, model) {
@@ -1306,7 +1305,7 @@ async function startServer({directory,staticDirectory,vault,port=0,ffmpeg,fetchP
     if (episode?.comic_enrich && !episode.comic_analysis_complete) throw failure('请先完成漫画解析', 409)
     const prompt=requireText(data.prompt||segment?.video_prompt,'视频提示词')
     const config = localConfig(settings())
-    const selectedModel = data.modelName || (config.videoBackend === 'vgenv' ? preferredVgenvModel(config).model_name : '')
+    const selectedModel = data.modelName || (config.videoBackend === 'vgenv' ? vgenvModelName : '')
     const provider = cloudProviderForModel(selectedModel)
     if (provider) {
       if (!(await vault.load())[provider.key]) throw failure('请在「AI 接口」保存 '+provider.model.display_name+' 密钥',422)
@@ -1393,7 +1392,7 @@ async function startServer({directory,staticDirectory,vault,port=0,ffmpeg,fetchP
         }
         return {
           ...localConfig(settings()),
-          vgenvTier:preferredVgenvModel(settings()).tier,
+          vgenvTier:preferredVgenvTier(),
           vgenvTiers,
           upscaleHost:settings().upscaleHost||defaultUpscaleHost,
           speechHost:settings().speechHost||defaultUpscaleHost,
@@ -2244,7 +2243,7 @@ async function startServer({directory,staticDirectory,vault,port=0,ffmpeg,fetchP
         })
         .filter(video => !keyword || [video.project_title, video.prompt_snapshot, video.original_prompt_snapshot]
           .some(value => String(value || '').toLowerCase().includes(keyword)))
-      function generationProvider(video) {
+      function generationProviderInfo(video) {
         let original = video
         const seen = new Set([video.id])
         while (original.edit?.source_video_id || original.upscale?.source_video_id) {
@@ -2253,10 +2252,14 @@ async function startServer({directory,staticDirectory,vault,port=0,ffmpeg,fetchP
           seen.add(source.id)
           original = source
         }
-        return original.cloud_h3_provider || cloudProviderForModel(original.model_name)?.model.provider_key
+        const provider = original.cloud_h3_provider || cloudProviderForModel(original.model_name)?.model.provider_key
           || (String(original.model_name || '').startsWith('优云 ') ? 'compshare' : undefined)
+        return {
+          generation_provider: provider,
+          generation_tier: provider === 'vgenv' ? original.request_json?.tier || vgenvTierForModel(original.model_name) : undefined,
+        }
       }
-      return { items: items.slice(offset, offset + limit).map(video => ({ ...video, generation_provider: generationProvider(video) })), total: items.length }
+      return { items: items.slice(offset, offset + limit).map(video => ({ ...video, ...generationProviderInfo(video) })), total: items.length }
     }
     if(p==='/api/story/quick-videos'){if(method==='POST')return generateVideo(null,data,true);return store.list('video','quick')}
     if(parts[2]==='quick-videos'&&parts[3]&&parts.length===4){

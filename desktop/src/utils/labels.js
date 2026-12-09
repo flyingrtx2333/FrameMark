@@ -27,12 +27,36 @@ const VIDEO_MODEL_ICONS = new Map([
   ['vgenv', 'play'],
 ])
 
+const VIDEO_PROVIDER_LOGOS = new Map([
+  ['h3-split', '/provider-logos/comfyui.png'],
+  ['h3-single', '/provider-logos/comfyui.png'],
+  ['local-h3', '/provider-logos/comfyui.png'],
+  ['compshare', '/provider-logos/compshare.png'],
+  ['autodl', '/provider-logos/autodl.png'],
+  ['vgenv', '/provider-logos/vgenv.png'],
+  ['ark', '/provider-logos/ark.png'],
+])
+const VIDEO_MODEL_PROVIDERS = new Map([
+  ['FrameMark-H3-Q3', 'local-h3'],
+  ['MiniMax-H3', 'compshare'],
+  ['AutoDL-MiniMax-H3', 'autodl'],
+  ['vgenv-base', 'vgenv'],
+])
+
+export function videoProviderLogo(provider) {
+  return VIDEO_PROVIDER_LOGOS.get(provider)
+}
+
+export function videoModelLogo(model) {
+  return videoProviderLogo(model?.provider_key) || videoProviderLogo(VIDEO_MODEL_PROVIDERS.get(model?.model_name))
+}
+
 export function videoModelIcon(model) {
   return VIDEO_MODEL_ICONS.get(model?.model_name) || VIDEO_MODEL_ICONS.get(model?.provider_key) || 'play'
 }
 
 export function videoModelOption(model) {
-  return { value: model.model_name, label: model.display_name || model.model_name, icon: videoModelIcon(model) }
+  return { value: model.model_name, label: model.display_name || model.model_name, logo: videoModelLogo(model), icon: videoModelIcon(model) }
 }
 
 const ROLE_LABELS = {

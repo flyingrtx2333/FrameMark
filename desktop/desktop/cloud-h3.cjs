@@ -1,4 +1,5 @@
 const { setTimeout: delay } = require('node:timers/promises')
+const { defaultVgenvTier, vgenvModelName, vgenvTiers, normalizeVideoModelName } = require('./vgenv-model.mjs')
 
 const specs = {
   compshare: {
@@ -33,7 +34,7 @@ const specs = {
     submit: '/v3/videos',
     query: '/v3/videos/',
     model: {
-      model_name: 'vgenv-base', display_name: 'vgenv · MiniMax H3 Base', provider_key: 'vgenv',
+      model_name: vgenvModelName, display_name: 'vgenv · MiniMax H3 Base', provider_key: 'vgenv',
       resolutions: ['480p', '768p'],
       duration_seconds: Array.from({ length: 12 }, (_, i) => i + 4),
       aspect_ratios: ['16:9', '9:16', '1:1', '21:9', '4:3', '3:4', '3:2', '2:3'],
@@ -41,21 +42,6 @@ const specs = {
     },
   },
 }
-
-const defaultVgenvTier = 'fast'
-const vgenvTiers = [
-  { value: 'swift', label: '极速' },
-  { value: 'fast', label: '快速' },
-  { value: 'standard', label: '标准' },
-  { value: 'enhanced', label: '增强' },
-  { value: 'quality', label: '高质量' },
-]
-const vgenvModels = vgenvTiers.map(({ value, label }) => ({
-  ...specs.vgenv.model,
-  model_name: value === defaultVgenvTier ? specs.vgenv.model.model_name : `vgenv-base-${value}`,
-  display_name: `${specs.vgenv.model.display_name} · ${label}`,
-  tier: value,
-}))
 
 const mime = {
   '.png': 'image/png', '.jpg': 'image/jpeg', '.jpeg': 'image/jpeg', '.webp': 'image/webp',
@@ -66,9 +52,8 @@ const MiB = 1024 * 1024
 const inputError = message => Object.assign(new Error(message), { status: 422 })
 const providerFor = key => Object.hasOwn(specs, key) ? specs[key] : undefined
 function cloudProviderForModel(name) {
-  const vgenvModel = vgenvModels.find(model => model.model_name === name)
-  return vgenvModel ? { ...specs.vgenv, model: vgenvModel }
-    : Object.values(specs).find(provider => provider.model.model_name === name)
+  const modelName = normalizeVideoModelName(name)
+  return Object.values(specs).find(provider => provider.model.model_name === modelName)
 }
 const safeCode = code => typeof code === 'string' && /^[A-Z0-9_]{1,80}$/.test(code) ? `（${code}）` : ''
 
@@ -306,4 +291,4 @@ function createCloudH3(fetchRequest, readAsset) {
   return { balance, testVgenv, quoteVgenv, prepare, submit, waitForVideo, close: () => controller.abort() }
 }
 
-module.exports = { createCloudH3, providerFor, cloudProviderForModel, videoPlan, defaultVgenvTier, vgenvTiers, vgenvModels }
+module.exports = { createCloudH3, providerFor, cloudProviderForModel, videoPlan }

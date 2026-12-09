@@ -39,7 +39,9 @@ import ThemeToggle from '@/components/ThemeToggle.vue'
 import SceneGenerationModal from '@/components/SceneGenerationModal.vue'
 import StorySelect from '@/components/StorySelect.vue'
 import AutodlVideoInputs from '@/components/AutodlVideoInputs.vue'
-import { jobLabel, roleLabel, statusLabel, styleLabel, videoModelIcon } from '@/utils/labels.js'
+import { jobLabel, roleLabel, statusLabel, styleLabel } from '@/utils/labels.js'
+import VideoModelMark from '@/components/VideoModelMark.vue'
+import { normalizeVideoModelName } from '../../desktop/vgenv-model.mjs'
 
 const route = useRoute()
 const router = useRouter()
@@ -733,7 +735,7 @@ watch(aiSettingsRevision, async (revision) => {
   imageOptions.value = image
   for (const [id, settings] of Object.entries(segmentSettings.value)) {
     if (options.models.some(model => model.model_name === settings.modelName)) continue
-    settings.modelName = options.models.find(model => model.model_name === project.value.default_video_model_name)?.model_name
+    settings.modelName = options.models.find(model => model.model_name === normalizeVideoModelName(project.value.default_video_model_name))?.model_name
       || options.default_model || options.models[0]?.model_name || ''
     onModelChange(id)
   }
@@ -812,7 +814,7 @@ async function load({ showLoading = false } = {}) {
         referenceMode: savedMode || (hasNamedCharacters(segment) ? 'CONSISTENT' : generatedMode),
       }]
     }))
-    const projectDefaultModel = payload.project?.default_video_model_name
+    const projectDefaultModel = normalizeVideoModelName(payload.project?.default_video_model_name)
     const defaultModel = options.models?.some((model) => model.model_name === projectDefaultModel)
       ? projectDefaultModel
       : (options.default_model || options.models?.[0]?.model_name || '')
@@ -820,6 +822,7 @@ async function load({ showLoading = false } = {}) {
       const savedSettings = segmentSettings.value[segment.id] || {}
       const draftVideoSettings = segment.video_settings_json || {}
       const modelName = [savedSettings.modelName, draftVideoSettings.model_name, segment.video?.model_name, defaultModel]
+        .map(normalizeVideoModelName)
         .find(name => options.models?.some(item => item.model_name === name)) || defaultModel
       const model = options.models?.find((item) => item.model_name === modelName)
       const resolution = [savedSettings.resolution, draftVideoSettings.resolution, segment.video?.resolution, modelName === projectDefaultModel ? payload.project.default_video_resolution : undefined,
@@ -6146,7 +6149,7 @@ onBeforeUnmount(() => {
                         <div class="wb-menu-wrap" data-wb-menu @keydown.esc.stop="wb.menu = ''; $event.currentTarget.querySelector('button')?.focus()">
                           <button class="wb-model-trigger" type="button" :disabled="Boolean(savingVideoModelId)" aria-haspopup="menu" :aria-expanded="wb.menu === 'model'" :title="modelLabel(segmentSettings[segment.id].modelName)" @click="toggleWorkbenchModelMenu">
                             <span class="model-option-label">
-                              <WorkbenchIcon :name="videoModelIcon(modelForSegment(segment.id))" class="model-option-icon" />
+                              <VideoModelMark :model="modelForSegment(segment.id)" />
                               <span>{{ modelLabel(segmentSettings[segment.id].modelName) }}</span>
                             </span>
                             <WorkbenchIcon name="chevron" />
@@ -6155,7 +6158,7 @@ onBeforeUnmount(() => {
                             <button v-for="model in videoOptions.models" :key="model.model_name" type="button" role="menuitemradio"
                               :aria-checked="segmentSettings[segment.id].modelName === model.model_name" @click="selectWorkbenchModel(model); wb.menu = ''">
                               <span class="model-option-label">
-                                <WorkbenchIcon :name="videoModelIcon(model)" class="model-option-icon" />
+                                <VideoModelMark :model="model" />
                                 <span>{{ model.display_name || model.label || model.model_name }}</span>
                               </span>
                               <span v-if="segmentSettings[segment.id].modelName === model.model_name" aria-hidden="true">✓</span>
