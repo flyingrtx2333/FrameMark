@@ -1,5 +1,6 @@
 <script setup>
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
+import WorkbenchIcon from './WorkbenchIcon.vue'
 
 const props = defineProps({
   modelValue: { type: [String, Number], default: '' },
@@ -157,7 +158,11 @@ onBeforeUnmount(() => {
       @keydown="onKeydown"
     >
       <slot name="trigger">
-        <span :class="{ placeholder: !selectedOption }">{{ selectedOption?.label || placeholder }}</span>
+        <span v-if="selectedOption?.icon" class="model-option-label">
+          <WorkbenchIcon :name="selectedOption.icon" class="model-option-icon" />
+          <span>{{ selectedOption.label }}</span>
+        </span>
+        <span v-else :class="{ placeholder: !selectedOption }">{{ selectedOption?.label || placeholder }}</span>
         <i aria-hidden="true"></i>
       </slot>
     </button>
@@ -176,7 +181,12 @@ onBeforeUnmount(() => {
             @mouseenter="activeIndex = index"
             @click="selectOption(option)"
           >
-            <span>{{ option.label }}</span><i v-if="sameValue(option.value, modelValue)" aria-hidden="true">✓</i>
+            <span v-if="option.icon" class="model-option-label">
+              <WorkbenchIcon :name="option.icon" class="model-option-icon" />
+              <span>{{ option.label }}</span>
+            </span>
+            <span v-else>{{ option.label }}</span>
+            <i v-if="sameValue(option.value, modelValue)" aria-hidden="true">✓</i>
           </button>
           <div v-if="!normalizedOptions.length" class="story-select__empty">暂无可选项</div>
         </div>

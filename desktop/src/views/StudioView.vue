@@ -39,7 +39,7 @@ import ThemeToggle from '@/components/ThemeToggle.vue'
 import SceneGenerationModal from '@/components/SceneGenerationModal.vue'
 import StorySelect from '@/components/StorySelect.vue'
 import AutodlVideoInputs from '@/components/AutodlVideoInputs.vue'
-import { jobLabel, roleLabel, statusLabel, styleLabel } from '@/utils/labels.js'
+import { jobLabel, roleLabel, statusLabel, styleLabel, videoModelIcon } from '@/utils/labels.js'
 
 const route = useRoute()
 const router = useRouter()
@@ -6134,7 +6134,27 @@ onBeforeUnmount(() => {
                       </div>
                     </div>
                     <div class="workbench-generation-controls">
-                      <div class="wb-generation-spec"><div class="wb-menu-wrap" data-wb-menu @keydown.esc.stop="wb.menu = ''; $event.currentTarget.querySelector('button')?.focus()"><button class="wb-model-trigger" type="button" :disabled="Boolean(savingVideoModelId)" aria-haspopup="menu" :aria-expanded="wb.menu === 'model'" :title="modelLabel(segmentSettings[segment.id].modelName)" @click="toggleWorkbenchModelMenu"><span>{{ modelLabel(segmentSettings[segment.id].modelName) }}</span><WorkbenchIcon name="chevron" /></button><div v-if="wb.menu === 'model'" class="wb-model-menu" role="menu" aria-label="视频模型" @keydown="onWorkbenchModelKeydown"><button v-for="model in videoOptions.models" :key="model.model_name" type="button" role="menuitemradio" :aria-checked="segmentSettings[segment.id].modelName === model.model_name" @click="selectWorkbenchModel(model); wb.menu = ''"><span>{{ model.display_name || model.label || model.model_name }}</span><span v-if="segmentSettings[segment.id].modelName === model.model_name" aria-hidden="true">✓</span></button></div></div><div class="wb-menu-wrap" data-wb-menu><button type="button" aria-label="视频规格" :aria-expanded="wb.menu === 'spec'" :title="`${project.aspect_ratio} / ${segmentSettings[segment.id].resolution.toUpperCase()} · ${segmentSettings[segment.id].durationSeconds} 秒`" @click="wb.toggleMenu('spec')"><span>{{ project.aspect_ratio }} / {{ segmentSettings[segment.id].resolution.toUpperCase() }} · {{ segmentSettings[segment.id].durationSeconds }}s</span><WorkbenchIcon name="chevron" /></button><div v-if="wb.menu === 'spec'" class="wb-spec-popover"><strong>视频规格</strong><label class="wb-field">画面比例<span>{{ project.aspect_ratio }}</span></label><label class="wb-field">分辨率<StorySelect v-model="segmentSettings[segment.id].resolution" aria-label="选择视频分辨率" :options="(modelForSegment(segment.id)?.resolutions || []).map(value => ({value,label:value.toUpperCase()}))" /></label><label class="wb-field">视频时长<StorySelect :model-value="segmentSettings[segment.id].durationSeconds" aria-label="视频生成时长" :disabled="Boolean(savingSegmentDurationId)" :options="shotDurationOptions(segment)" @update:model-value="updateSegmentDuration(segment, $event)" /></label><label><input v-model="segmentSettings[segment.id].generateAudio" type="checkbox" />生成声音</label><label><input v-model="segmentSettings[segment.id].usePreviousTail" type="checkbox" @change="onVideoReferenceChange(segment.id)" />衔接上一镜头尾帧</label></div></div></div>
+                      <div class="wb-generation-spec">
+                        <div class="wb-menu-wrap" data-wb-menu @keydown.esc.stop="wb.menu = ''; $event.currentTarget.querySelector('button')?.focus()">
+                          <button class="wb-model-trigger" type="button" :disabled="Boolean(savingVideoModelId)" aria-haspopup="menu" :aria-expanded="wb.menu === 'model'" :title="modelLabel(segmentSettings[segment.id].modelName)" @click="toggleWorkbenchModelMenu">
+                            <span class="model-option-label">
+                              <WorkbenchIcon :name="videoModelIcon(modelForSegment(segment.id))" class="model-option-icon" />
+                              <span>{{ modelLabel(segmentSettings[segment.id].modelName) }}</span>
+                            </span>
+                            <WorkbenchIcon name="chevron" />
+                          </button>
+                          <div v-if="wb.menu === 'model'" class="wb-model-menu" role="menu" aria-label="视频模型" @keydown="onWorkbenchModelKeydown">
+                            <button v-for="model in videoOptions.models" :key="model.model_name" type="button" role="menuitemradio"
+                              :aria-checked="segmentSettings[segment.id].modelName === model.model_name" @click="selectWorkbenchModel(model); wb.menu = ''">
+                              <span class="model-option-label">
+                                <WorkbenchIcon :name="videoModelIcon(model)" class="model-option-icon" />
+                                <span>{{ model.display_name || model.label || model.model_name }}</span>
+                              </span>
+                              <span v-if="segmentSettings[segment.id].modelName === model.model_name" aria-hidden="true">✓</span>
+                            </button>
+                          </div>
+                        </div>
+                        <div class="wb-menu-wrap" data-wb-menu><button type="button" aria-label="视频规格" :aria-expanded="wb.menu === 'spec'" :title="`${project.aspect_ratio} / ${segmentSettings[segment.id].resolution.toUpperCase()} · ${segmentSettings[segment.id].durationSeconds} 秒`" @click="wb.toggleMenu('spec')"><span>{{ project.aspect_ratio }} / {{ segmentSettings[segment.id].resolution.toUpperCase() }} · {{ segmentSettings[segment.id].durationSeconds }}s</span><WorkbenchIcon name="chevron" /></button><div v-if="wb.menu === 'spec'" class="wb-spec-popover"><strong>视频规格</strong><label class="wb-field">画面比例<span>{{ project.aspect_ratio }}</span></label><label class="wb-field">分辨率<StorySelect v-model="segmentSettings[segment.id].resolution" aria-label="选择视频分辨率" :options="(modelForSegment(segment.id)?.resolutions || []).map(value => ({value,label:value.toUpperCase()}))" /></label><label class="wb-field">视频时长<StorySelect :model-value="segmentSettings[segment.id].durationSeconds" aria-label="视频生成时长" :disabled="Boolean(savingSegmentDurationId)" :options="shotDurationOptions(segment)" @update:model-value="updateSegmentDuration(segment, $event)" /></label><label><input v-model="segmentSettings[segment.id].generateAudio" type="checkbox" />生成声音</label><label><input v-model="segmentSettings[segment.id].usePreviousTail" type="checkbox" @change="onVideoReferenceChange(segment.id)" />衔接上一镜头尾帧</label></div></div></div>
                   <div class="wb-generation-tools">
                     <button type="button" aria-label="镜头预设" @click="wb.modal = 'presets'"><WorkbenchIcon name="settings" /></button>
                   </div>

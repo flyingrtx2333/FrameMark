@@ -11,6 +11,7 @@ import StylePickerDialog from '@/components/StylePickerDialog.vue'
 import CreativeGenerationPreview from '@/components/CreativeGenerationPreview.vue'
 import StoryAppChrome from '@/components/StoryAppChrome.vue'
 import StorySelect from '@/components/StorySelect.vue'
+import { videoModelOption } from '@/utils/labels.js'
 import AutodlVideoInputs from '@/components/AutodlVideoInputs.vue'
 import QuickConversationVideo from '@/components/QuickConversationVideo.vue'
 import QuickVideoProgress from '@/components/QuickVideoProgress.vue'
@@ -173,10 +174,7 @@ const quickModels = computed(() => quickOptions.value.models || [])
 const selectedQuickModel = computed(() => quickModels.value.find((item) => item.model_name === quickModelName.value) || null)
 const quickLocalH3 = computed(() => selectedQuickModel.value?.provider_key === 'local-h3')
 const quickVideoReferenceLimit = computed(() => quickLocalH3.value ? 1 : 3)
-const quickModelSelectOptions = computed(() => quickModels.value.map((model) => ({
-  value: model.model_name,
-  label: model.display_name || model.model_name,
-})))
+const quickModelSelectOptions = computed(() => quickModels.value.map(videoModelOption))
 const quickResolutionOptions = computed(() => (selectedQuickModel.value?.resolutions || []).map((resolution) => ({
   value: resolution,
   label: String(resolution).toUpperCase(),

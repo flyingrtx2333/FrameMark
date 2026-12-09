@@ -17,6 +17,23 @@ const STATUS_LABELS = {
   SUCCEEDED: '已完成',
 }
 
+const VIDEO_MODEL_ICONS = new Map([
+  ['FrameMark-H3-Q3', 'monitor'],
+  ['MiniMax-H3', 'cloud'],
+  ['AutoDL-MiniMax-H3', 'server'],
+  ['local-h3', 'monitor'],
+  ['compshare', 'cloud'],
+  ['autodl', 'server'],
+])
+
+export function videoModelIcon(model) {
+  return VIDEO_MODEL_ICONS.get(model?.model_name) || VIDEO_MODEL_ICONS.get(model?.provider_key) || 'play'
+}
+
+export function videoModelOption(model) {
+  return { value: model.model_name, label: model.display_name || model.model_name, icon: videoModelIcon(model) }
+}
+
 const ROLE_LABELS = {
   PROTAGONIST: '主角',
   MAJOR: '主要角色',
