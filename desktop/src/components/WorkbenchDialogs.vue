@@ -13,6 +13,7 @@ const uploadInput = ref(null)
 const importInput = ref(null)
 const presets = computed(() => (shotPresets[props.wb.presetTab] || []).filter(item => item[0].includes(props.wb.presetSearch)))
 const assetUrl = computed(() => props.wb.assetMedia?.url || props.wb.asset?.url || props.wb.asset?.face_url || props.wb.asset?.selectedScene?.reference_url || '')
+const assetVariants = computed(() => props.wb.assetVariants())
 const kindName = computed(() => ({ character: '角色', scene: '场景', prop: '道具' })[props.wb.assetKind] || '素材')
 const currentModels = computed(() => props.models.filter(item => `${item.display_name || item.model_name}`.toLowerCase().includes(props.wb.modelSearch.toLowerCase())))
 const appearanceGroups = computed(() => Object.values(props.episode.segments.reduce((groups,item)=>{ const key=item.scene_order || 1; (groups[key] ||= {id:key,name:item.location || `第 ${key} 场`,ids:[]}).ids.push(item.id);return groups },{})))
@@ -49,7 +50,55 @@ function selectPreset(item) { const index = props.wb.presetSelection.findIndex(v
 
   <WorkbenchOverlay v-if="wb.modal === 'batch'" :title="`批量生成${wb.batchType === 'asset' ? '素材' : wb.batchType === 'video' ? '视频' : wb.batchType === 'position' ? '站位图' : wb.batchType === 'frame' ? '分镜图' : '故事板'}`" width="660px" :busy="wb.busy" @close="wb.close"><header class="wb-selection-heading"><span>选择{{ wb.batchType === 'asset' ? '素材' : '镜头' }}（已选择 {{ wb.selected.length }} 个）</span><button type="button" @click="wb.selected = (wb.batchType === 'asset' ? wb.batchAssets : episode.segments).map(item => item.id || item.sceneKey)">全选</button><button type="button" @click="wb.selected = []">取消选择</button></header><div class="wb-batch-shots"><section v-for="group in batchGroups" :key="group.key"><h3 v-if="group.name">{{ group.name }}</h3><label v-for="item in group.items" :key="item.id || item.sceneKey"><input :checked="wb.selected.includes(item.id || item.sceneKey)" type="checkbox" @change="wb.toggleSelection(item.id || item.sceneKey)" /><strong>{{ wb.batchType === 'asset' ? (item.extracted_name || item.name || item.location) : `镜头 ${wb.shotLabel(item)}` }}</strong><small>{{ item.location }}</small><span>{{ (wb.batchType === 'asset' ? (item.face_url || item.url || item.selectedScene?.reference_url) : wb.batchType === 'video' ? item.video?.output_url : item.frame_url) ? '已生成' : '未生成' }}</span></label></section></div><p v-if="wb.error" class="wb-error" role="alert">{{ wb.error }}</p><template #footer><StorySelect v-if="wb.batchType === 'video'" v-model="wb.modelName" placeholder="沿用各镜头模型" :options="models.map(videoModelOption)" aria-label="批量生成模型" /><span>{{ wb.selected.length }} 个镜头</span><button v-if="wb.pendingJobs.length" type="button" @click="wb.cancelPending">取消生成</button><button class="primary" type="button" :disabled="wb.busy || !wb.selected.length" @click="$emit('batch', wb.batchType)"><span>下一步</span><WorkbenchIcon name="upload" /></button></template></WorkbenchOverlay>
 
-  <WorkbenchOverlay v-if="wb.modal === 'asset'" :title="wb.assetName || `新增${kindName}`" kind="drawer" width="min(960px,80vw)" :busy="wb.busy" @close="wb.close"><template #heading><button v-if="wb.pendingJobs.some(job => job.job_type !== 'CHARACTER_IMAGE')" type="button" @click="wb.cancelPending">取消生成</button><button v-if="wb.assetKind==='character' && wb.asset?.id" type="button" @click="wb.openAppearances">编辑出镜场次</button><button v-if="assetUrl" type="button" :disabled="wb.busy" @click="wb.downloadAsset">下载</button><button v-if="assetUrl" type="button" @click="wb.imageEditor={asset:wb.asset,kind:wb.assetKind,url:assetUrl,name:wb.assetName}">图片编辑</button></template><div class="wb-asset-editor"><div class="wb-asset-image-layout"><div class="wb-asset-editor-preview"><img v-if="assetUrl" :src="assetUrl" :alt="wb.assetName" /><span v-else>▧</span><button type="button" aria-label="上传素材图片" @click="uploadInput.click()">⇧</button></div><aside class="wb-asset-variants"><strong>当前素材</strong><button v-for="(item,index) in wb.assetVariants()" :key="item.url" :class="{active:assetUrl===item.url}" type="button" @click="wb.chooseAssetVariant(item)"><img :src="item.url" :alt="item.name || `版本 ${index+1}`" /><span>{{ item.name || `版本 ${index+1}` }}</span></button><button type="button" @click="wb.newAssetVariant">＋ 新建{{ wb.assetKind === 'character' ? '造型' : wb.assetKind === 'scene' ? '视角' : '状态' }}</button></aside></div><input ref="uploadInput" type="file" hidden accept="image/jpeg,image/png,image/webp" @change="wb.uploadAsset($event.target.files[0])" /><div class="wb-asset-editor-form"><label class="wb-field">{{ kindName }}名称<input v-model="wb.assetName" maxlength="100" /></label><label class="wb-field">版本名称<input v-model="wb.assetVariantName" maxlength="100" placeholder="可选" /></label><label class="wb-field">{{ kindName }}描述<textarea v-model="wb.assetPrompt" rows="6" :placeholder="`描述${kindName}的外观、材质和细节`"></textarea></label><div class="wb-asset-editor-actions"><button type="button" @click="wb.openLibrary">＋ 素材参考图</button><button type="button" :disabled="!wb.assetPrompt.trim() || wb.busy" @click="wb.ask(wb.assetKind === 'character' ? '生成角色三视图' : '生成素材图片', '将根据当前设定出图，费用由图像服务商结算。', wb.generateAsset)">{{ wb.busy ? '生成中…' : (wb.assetKind === 'character' ? '生成三视图' : '生成图片 ↑') }}</button></div><p v-if="wb.error" class="wb-error" role="alert">{{ wb.error }}</p></div></div><template #footer><button type="button" @click="wb.close">取消</button><button class="primary" type="button" :disabled="wb.busy || !wb.assetName.trim()" @click="wb.saveAsset">确认{{ kindName }}</button></template></WorkbenchOverlay>
+  <WorkbenchOverlay v-if="wb.modal === 'asset'" :title="wb.assetName || `新增${kindName}`" kind="drawer"
+    width="min(960px,80vw)" :busy="wb.busy" @close="wb.close">
+    <template #heading>
+      <button v-if="wb.pendingJobs.some(job => job.job_type !== 'CHARACTER_IMAGE')" type="button" @click="wb.cancelPending">取消生成</button>
+      <button v-if="wb.assetKind === 'character' && wb.asset?.id" type="button" @click="wb.openAppearances">编辑出镜场次</button>
+      <button v-if="assetUrl" type="button" :disabled="wb.busy" @click="wb.downloadAsset">下载</button>
+      <button v-if="assetUrl" type="button" @click="wb.imageEditor = { asset: wb.asset, kind: wb.assetKind, url: assetUrl, name: wb.assetName }">图片编辑</button>
+    </template>
+    <div class="wb-asset-editor">
+      <div class="wb-asset-image-layout" :class="{ 'is-empty': !assetUrl }">
+        <div class="wb-asset-editor-preview">
+          <img v-if="assetUrl" :src="assetUrl" :alt="wb.assetName" />
+          <span v-else aria-hidden="true">▧</span>
+          <button type="button" aria-label="上传素材图片" @click="uploadInput.click()">⇧</button>
+        </div>
+        <aside class="wb-asset-variants">
+          <strong>当前素材</strong>
+          <button type="button" @click="wb.newAssetVariant">＋ 新建{{ wb.assetKind === 'character' ? '造型' : wb.assetKind === 'scene' ? '视角' : '状态' }}</button>
+          <div v-if="assetVariants.length" class="wb-asset-variant-list">
+            <button v-for="(item, index) in assetVariants" :key="item.url" :class="{ active: assetUrl === item.url }"
+              type="button" @click="wb.chooseAssetVariant(item)">
+              <img :src="item.url" :alt="item.name || `版本 ${index + 1}`" />
+              <span>{{ item.name || `版本 ${index + 1}` }}</span>
+            </button>
+          </div>
+        </aside>
+      </div>
+      <input ref="uploadInput" type="file" hidden accept="image/jpeg,image/png,image/webp" @change="wb.uploadAsset($event.target.files[0])" />
+      <div class="wb-asset-editor-form">
+        <label class="wb-field">{{ kindName }}名称<input v-model="wb.assetName" maxlength="100" /></label>
+        <label class="wb-field">版本名称<input v-model="wb.assetVariantName" maxlength="100" placeholder="可选" /></label>
+        <label class="wb-field wb-asset-description">{{ kindName }}描述
+          <textarea v-model="wb.assetPrompt" rows="4" :placeholder="`描述${kindName}的外观、材质和细节`"></textarea>
+        </label>
+        <p v-if="wb.error" class="wb-error" role="alert">{{ wb.error }}</p>
+      </div>
+    </div>
+    <template #footer>
+      <div class="wb-asset-editor-actions">
+        <button type="button" @click="wb.openLibrary">＋ 素材参考图</button>
+        <button type="button" :disabled="!wb.assetPrompt.trim() || wb.busy"
+          @click="wb.ask(wb.assetKind === 'character' ? '生成角色三视图' : '生成素材图片', '将根据当前设定出图，费用由图像服务商结算。', wb.generateAsset)">{{ wb.busy ? '生成中…' : (wb.assetKind === 'character' ? '生成三视图' : '生成图片 ↑') }}</button>
+      </div>
+      <div class="wb-asset-editor-actions">
+        <button type="button" @click="wb.close">取消</button>
+        <button class="primary" type="button" :disabled="wb.busy || !wb.assetName.trim()" @click="wb.saveAsset">确认{{ kindName }}</button>
+      </div>
+    </template>
+  </WorkbenchOverlay>
 
   <WorkbenchOverlay v-if="wb.modal === 'appearances'" title="编辑出镜场次" width="760px" :busy="wb.busy" @close="wb.modal='asset'"><header class="wb-selection-heading"><strong>{{ wb.assetName }}</strong><button type="button" @click="wb.appearanceSelection=episode.segments.map(item=>item.id)">全选</button><button type="button" @click="wb.appearanceSelection=[]">清空</button></header><div class="wb-import-preview"><table><thead><tr><th>出镜剧集</th><th v-for="group in appearanceGroups" :key="group.id">第 {{ group.id }} 场</th></tr></thead><tbody><tr><th><label><input type="checkbox" :checked="!!episode.segments.length && wb.appearanceSelection.length===episode.segments.length" :indeterminate="wb.appearanceSelection.length>0 && wb.appearanceSelection.length<episode.segments.length" @change="wb.toggleAppearances(episode.segments.map(item=>item.id),$event.target.checked)" />{{ episode.title }}</label></th><td v-for="group in appearanceGroups" :key="group.id"><label><input type="checkbox" :checked="group.ids.every(id=>wb.appearanceSelection.includes(id))" :indeterminate="group.ids.some(id=>wb.appearanceSelection.includes(id)) && !group.ids.every(id=>wb.appearanceSelection.includes(id))" @change="wb.toggleAppearances(group.ids,$event.target.checked)" />{{ group.name }}</label></td></tr></tbody></table></div><p v-if="wb.error" class="wb-error" role="alert">{{ wb.error }}</p><template #footer><button type="button" @click="wb.modal='asset'">取消</button><button class="primary" type="button" :disabled="wb.busy" @click="wb.saveAppearances">确认</button></template></WorkbenchOverlay>
 
