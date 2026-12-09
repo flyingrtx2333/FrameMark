@@ -4369,7 +4369,7 @@ main:has(> .story-platform-header) { --app-rail-width:0px; --story-rail-width:0p
 .story-project-card-status { margin-inline-start:auto; padding:2px 8px; border-radius:var(--radius-xs); background:var(--color-surface-strong); color:var(--color-text-secondary); font-weight:600; white-space:nowrap; }
 .story-project-card-status[data-status='completed'] { background:color-mix(in srgb,var(--color-success) 14%,var(--color-surface)); color:var(--color-success); }
 .story-project-copy > p { overflow:hidden; text-overflow:ellipsis; white-space:nowrap; margin:12px 0 0; color:var(--color-text-muted); font-size:12px; }
-.app-chrome-page:has(> .story-platform-header) .library-main { max-width:1824px; margin:0 auto; padding-top:104px; }
+.app-chrome-page:has(> .story-platform-header) .library-main { max-width:1824px; margin:0 auto; padding-top:72px; }
 .app-chrome-page:has(> .story-platform-header) .library-topbar { position:relative; top:auto; height:auto; min-height:36px; padding:0 32px; border:0; background:transparent; box-shadow:none; }
 .app-chrome-page:has(> .story-platform-header) .library-content { max-width:none; padding:16px 32px 48px; }
 .app-chrome-page:has(> .story-platform-header) .library-heading h1,.app-chrome-page:has(> .story-platform-header) .generation-history-heading h1 { font-size:18px; }
@@ -4465,9 +4465,9 @@ main:has(> .story-platform-header) .create-project-panel.project-rename-panel { 
 .character-library-page:has(> .story-platform-header) .character-library-topbar-filter,.scene-library-page:has(> .story-platform-header) .scene-library-topbar-filter { flex:0 0 180px; width:180px; }
 .character-library-page:has(> .story-platform-header) .library-topbar > .new-project-button,.scene-library-page:has(> .story-platform-header) .library-topbar > .library-topbar-actions { margin-left:auto; }
 .preset-style-library-page:has(> .story-platform-header) .library-topbar { justify-content:space-between; }
-.app-chrome-page:has(> .story-platform-header):is(.character-library-page,.scene-library-page,.preset-style-library-page) .library-content { position:relative; padding-top:30px; }
+.app-chrome-page:has(> .story-platform-header):is(.character-library-page,.scene-library-page,.preset-style-library-page) .library-content { position:relative; padding-top:12px; }
 .app-chrome-page:has(> .story-platform-header) .story-asset-types { margin-bottom:22px; }
-.character-library-page:has(> .story-platform-header) .character-library-heading { position:absolute; top:30px; right:32px; display:flex; align-items:center; gap:14px; margin:0; min-height:30px; }
+.character-library-page:has(> .story-platform-header) .character-library-heading { position:absolute; top:12px; right:32px; display:flex; align-items:center; gap:14px; margin:0; min-height:30px; }
 .character-library-page:has(> .story-platform-header) .character-library-heading > div:first-child,.scene-library-page:has(> .story-platform-header) .style-library-heading,.preset-style-library-page:has(> .story-platform-header) .preset-style-heading { display:none; }
 .character-library-page:has(> .story-platform-header) .character-account-scope { display:inline-flex; align-items:center; min-height:28px; margin:0; padding:0; border:0; background:transparent; }
 .character-library-page:has(> .story-platform-header) .character-account-scope span { font-size:11px; }

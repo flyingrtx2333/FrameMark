@@ -6542,6 +6542,13 @@ onBeforeUnmount(() => {
                   <div v-if="!segment.pending_local_video && videoHasPlayableOutput(segment.video)" class="shot-video-preview">
                     <StoryVideoPlayer :key="segment.video.id" class="shot-video-player" :src="segment.video.output_url" :poster="segmentVideoPoster(segment.video, segment) || undefined" film compact track-frames @frame="(media, time) => drawFilmstripFrame(segment, media, time)">
                       <div class="wb-video-tools" role="group" aria-label="分镜视频操作">
+                        <button v-if="videoUpscaleTargets(segment.video).length" type="button"
+                          :aria-label="`超分到 ${videoUpscaleTargets(segment.video)[0]}P`"
+                          :title="`超分到 ${videoUpscaleTargets(segment.video)[0]}P`"
+                          :disabled="Boolean(batchUpscaling) || jobRunning"
+                          @click="wb.ask(`超分到 ${videoUpscaleTargets(segment.video)[0]}P`, `将镜头 ${wb.shotLabel(segment)} 当前视频超分辨率到 ${videoUpscaleTargets(segment.video)[0]}P，并自动设为当前采用版本？`, () => { void runBatchUpscale([segment], videoUpscaleTargets(segment.video)[0]) })">
+                          <WorkbenchIcon name="sparkles" />
+                        </button>
                         <button type="button" aria-label="剪辑视频" title="剪辑视频" @click="openVideoHistory(segment)"><WorkbenchIcon name="scissors" /></button>
                         <button type="button" aria-label="提取音频片段" title="提取音频片段" @click="wb.ask('提取音频片段', '提取当前分镜开头最多 5 秒的音频？', () => wb.mediaOperation('extract_audio', segment))"><WorkbenchIcon name="audio" /></button>
                         <button type="button" aria-label="重新生成视频" :title="videoGenerationBlockReason(segment) || '重新生成视频'" :disabled="Boolean(videoGenerationBlockReason(segment))" @click="openVideoConfirmation(segment)"><WorkbenchIcon name="reset" /></button>

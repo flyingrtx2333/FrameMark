@@ -654,19 +654,12 @@ function logout() {
                 <span v-for="project in character.projects.slice(0, 2)" :key="project.id" :title="project.title">{{ project.title }}</span>
                 <b v-if="character.projects.length > 2">+{{ character.projects.length - 2 }}</b>
               </div>
-              <footer v-if="version && !preset" class="character-card__actions">
-                <template v-if="version.status === 'LOCKED'">
-                  <button type="button" :disabled="jobRunning" @click="createNextCharacterVersion(character)">新建版本</button>
-                  <button v-if="character.identity_source !== 'REAL_PERSON' && !['ACTIVE', 'PROCESSING'].includes(version.ark_asset?.status)"
-                    class="primary" type="button" :disabled="jobRunning" @click="createVirtualAsset(version, character.name)">{{ version.ark_asset ? '重新创建素材' : '创建素材' }}</button>
-                </template>
-                <template v-else>
-                  <label v-if="version.face_url" class="character-card__upload">
-                    更换图<input type="file" accept="image/*" :disabled="jobRunning" @change="uploadCharacterView(version, 'face', $event)" />
-                  </label>
-                  <button type="button" :disabled="jobRunning" @click="generateCharacterView(version)">生成三视图</button>
-                  <button class="character-card__set-current" type="button" :disabled="jobRunning || !version.face_url" @click="lockCharacter(version)">设为当前版本</button>
-                </template>
+              <footer v-if="version && !preset && version.status !== 'LOCKED'" class="character-card__actions">
+                <label v-if="version.face_url" class="character-card__upload">
+                  更换图<input type="file" accept="image/*" :disabled="jobRunning" @change="uploadCharacterView(version, 'face', $event)" />
+                </label>
+                <button type="button" :disabled="jobRunning" @click="generateCharacterView(version)">生成三视图</button>
+                <button class="character-card__set-current" type="button" :disabled="jobRunning || !version.face_url" @click="lockCharacter(version)">设为当前版本</button>
               </footer>
             </div>
           </article>
