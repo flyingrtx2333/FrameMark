@@ -6076,10 +6076,20 @@ onBeforeUnmount(() => {
         <template v-if="activeStep === 'script'">
           <header class="workspace-header workbench-script-heading">
             <h1>项目设置</h1>
-            <div class="workbench-project-aspect">
-              <span>画幅</span>
-              <StorySelect :model-value="project.aspect_ratio || '16:9'" :options="[{ value: '16:9', label: '16:9 横屏' }, { value: '9:16', label: '9:16 竖屏' }, { value: '1:1', label: '1:1 方屏' }]" aria-label="项目画幅" :disabled="savingProjectAspect"
-                @update:model-value="updateProjectAspectRatio" />
+            <div class="workbench-project-options">
+              <div class="workbench-project-option">
+                <span>画幅</span>
+                <StorySelect :model-value="project.aspect_ratio || '16:9'" :options="[{ value: '16:9', label: '16:9 横屏' }, { value: '9:16', label: '9:16 竖屏' }, { value: '1:1', label: '1:1 方屏' }]" aria-label="项目画幅" :disabled="savingProjectAspect"
+                  @update:model-value="updateProjectAspectRatio" />
+              </div>
+              <div class="workbench-project-option">
+                <span id="project-style-label">画面风格</span>
+                <button class="workbench-project-style" type="button" aria-labelledby="project-style-label project-style-value"
+                  :title="currentStyle?.style_name || '未指定'" @click="openStylePicker">
+                  <img v-if="currentStyle?.reference_url" :src="currentStyle.reference_url" alt="" />
+                  <span id="project-style-value">{{ currentStyle?.style_name || '未指定' }}</span><WorkbenchIcon name="chevron" />
+                </button>
+              </div>
             </div>
           </header>
           <div class="workbench-script-layout">
@@ -6140,8 +6150,8 @@ onBeforeUnmount(() => {
         </template>
 
         <template v-else-if="activeStep === 'assets'">
-          <header class="workbench-toolbar"><div class="workbench-toolbar-start"><StorySelect v-model="sceneFilter" :options="sceneFilterOptions" aria-label="筛选场次" /><nav class="workbench-asset-tabs" aria-label="资料库类型"><button v-for="tab in [{key:'characters',label:'角色',count:projectCast.length},{key:'scenes',label:'场景',count:workbenchScenes.length},{key:'props',label:'道具',count:wb.props.length},{key:'frames',label:'分镜图',count:filteredLibraryFrames.length},{key:'videos',label:'分镜视频',count:filteredLibraryVideos.length}]" :key="tab.key" :class="{ active: assetTab === tab.key }" type="button" @click="assetTab = tab.key"><span>{{ tab.label }}</span><small>{{ tab.count }}</small></button></nav></div><div class="workspace-header-actions"><template v-if="!isMediaLibraryTab"><button type="button" @click="wb.modal = 'reextract'" aria-label="↶ 重新提取"><WorkbenchIcon name="reset" /><span>重新提取</span></button><button type="button" @click="openWorkbenchAssetBatch" aria-label="☷ 批量生成"><WorkbenchIcon name="batch" /><span>批量生成</span></button><button type="button" @click="openStylePicker">全局画风</button><button type="button" @click="openWorkbenchImageEditor">画布编辑</button></template><template v-else><nav class="wb-tabs" aria-label="资料范围"><button :class="{ active: libraryProjectOnly }" type="button" @click="libraryProjectOnly = true">本项目</button><button :class="{ active: !libraryProjectOnly }" type="button" @click="libraryProjectOnly = false">全部项目</button></nav><input v-model="librarySearch" class="wb-library-search" type="search" :placeholder="assetTab === 'videos' ? '搜索镜头、模型或提示词' : '搜索镜头或场景'" aria-label="搜索资料库" /></template></div></header>
-          <button v-if="!isMediaLibraryTab" class="workbench-style-label" type="button" @click="openStylePicker">● 风格：{{ currentStyle?.style_name || '未指定风格' }}</button>
+          <header class="workbench-toolbar"><div class="workbench-toolbar-start"><StorySelect v-model="sceneFilter" :options="sceneFilterOptions" aria-label="筛选场次" /><nav class="workbench-asset-tabs" aria-label="资料库类型"><button v-for="tab in [{key:'characters',label:'角色',count:projectCast.length},{key:'scenes',label:'场景',count:workbenchScenes.length},{key:'props',label:'道具',count:wb.props.length},{key:'frames',label:'分镜图',count:filteredLibraryFrames.length},{key:'videos',label:'分镜视频',count:filteredLibraryVideos.length}]" :key="tab.key" :class="{ active: assetTab === tab.key }" type="button" @click="assetTab = tab.key"><span>{{ tab.label }}</span><small>{{ tab.count }}</small></button></nav></div><div class="workspace-header-actions"><template v-if="!isMediaLibraryTab"><button type="button" @click="wb.modal = 'reextract'" aria-label="↶ 重新提取"><WorkbenchIcon name="reset" /><span>重新提取</span></button><button type="button" @click="openWorkbenchAssetBatch" aria-label="☷ 批量生成"><WorkbenchIcon name="batch" /><span>批量生成</span></button><button type="button" @click="openWorkbenchImageEditor">画布编辑</button></template><template v-else><nav class="wb-tabs" aria-label="资料范围"><button :class="{ active: libraryProjectOnly }" type="button" @click="libraryProjectOnly = true">本项目</button><button :class="{ active: !libraryProjectOnly }" type="button" @click="libraryProjectOnly = false">全部项目</button></nav><input v-model="librarySearch" class="wb-library-search" type="search" :placeholder="assetTab === 'videos' ? '搜索镜头、模型或提示词' : '搜索镜头或场景'" aria-label="搜索资料库" /></template></div></header>
+          <p v-if="!isMediaLibraryTab" class="workbench-style-label">● 风格：{{ currentStyle?.style_name || '未指定风格' }}</p>
           <WorkbenchMediaLibraryGrid v-if="assetTab === 'frames'" :wb="wb" kind="frame" :items="filteredLibraryFrames"
             :shots="segments" :current-shot="currentShot" :episode-id="episode?.id || ''" :loading="libraryMediaLoading" :busy="referencingLibraryItem"
             @preview="item => imagePreview = { src: item.url, title: item.title || '分镜图', meta: item.location || item.project_title || '' }"
@@ -6266,13 +6276,9 @@ onBeforeUnmount(() => {
                     @drop="dropPromptReference(segment, $event)"
                   >
                     <div class="wb-prompt-tools">
-                      <div class="wb-shot-style">
-                        <span>画面风格</span>
-                        <button type="button" aria-label="更换画面风格" :title="currentStyle?.style_name || '未指定'" @click="openStylePicker">
-                          <img v-if="currentStyle?.reference_url" :src="currentStyle.reference_url" alt="" />
-                          <span>{{ currentStyle?.style_name || '未指定' }}</span><WorkbenchIcon name="chevron" />
-                        </button>
-                      </div>
+                      <button class="wb-shot-preset-button" type="button" @click="wb.modal = 'presets'">
+                        <WorkbenchIcon name="settings" />镜头预设
+                      </button>
                       <div class="wb-prompt-commands">
                         <button v-if="aiPromptHistory[segment.id]" type="button" @click="openAiPromptProposal(segment)">查看候选</button>
                         <button type="button" :disabled="jobRunning" @click="recognizeShotReferences(segment)" title="把正文中的本镜素材名关联为 @ 引用">智能识别</button>
@@ -6512,9 +6518,6 @@ onBeforeUnmount(() => {
                           </div>
                         </div>
                         <div class="wb-menu-wrap" data-wb-menu><button type="button" aria-label="视频规格" :aria-expanded="wb.menu === 'spec'" :title="`${project.aspect_ratio} / ${segmentSettings[segment.id].resolution.toUpperCase()} · ${segmentSettings[segment.id].durationSeconds} 秒`" @click="wb.toggleMenu('spec')"><span>{{ project.aspect_ratio }} / {{ segmentSettings[segment.id].resolution.toUpperCase() }} · {{ segmentSettings[segment.id].durationSeconds }}s</span><WorkbenchIcon name="chevron" /></button><div v-if="wb.menu === 'spec'" class="wb-spec-popover"><strong>视频规格</strong><label class="wb-field">画面比例<span>{{ project.aspect_ratio }}</span></label><label class="wb-field">分辨率<StorySelect v-model="segmentSettings[segment.id].resolution" aria-label="选择视频分辨率" :options="(modelForSegment(segment.id)?.resolutions || []).map(value => ({value,label:value.toUpperCase()}))" /></label><label class="wb-field">视频时长<StorySelect :model-value="segmentSettings[segment.id].durationSeconds" aria-label="视频生成时长" :disabled="Boolean(savingSegmentDurationId)" :options="shotDurationOptions(segment)" @update:model-value="updateSegmentDuration(segment, $event)" /></label><label><input v-model="segmentSettings[segment.id].generateAudio" type="checkbox" />生成声音</label><label><input v-model="segmentSettings[segment.id].usePreviousTail" type="checkbox" @change="onVideoReferenceChange(segment.id)" />衔接上一镜头尾帧</label></div></div></div>
-                  <div class="wb-generation-tools">
-                    <button type="button" aria-label="镜头预设" @click="wb.modal = 'presets'"><WorkbenchIcon name="settings" /></button>
-                  </div>
                   <div class="video-action-row"><button class="video-generate" :aria-label="videoHasPlayableOutput(segment.video) ? '重新生成视频' : '生成视频'" :disabled="Boolean(videoGenerationBlockReason(segment))" :title="videoGenerationBlockReason(segment) || videoQuoteLabel" type="button" @click="openVideoConfirmation(segment)"><span>{{ videoQuoteLabel }}</span><i aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M12 19V5m-6 6 6-6 6 6" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" /></svg></i></button></div></div>
                     <p v-if="promptOptimizationErrors[segment.id]" class="wb-error wb-prompt-optimization-error" role="alert">
                       {{ promptOptimizationErrors[segment.id] }}

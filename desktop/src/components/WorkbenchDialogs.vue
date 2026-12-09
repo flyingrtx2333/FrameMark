@@ -122,7 +122,7 @@ function selectPreset(item) { const index = props.wb.presetSelection.findIndex(v
     <template #footer>
       <span>已选 {{ wb.presetSelection.map(item => item[0]).join('、') || '暂未选择' }}</span>
       <button type="button" @click="wb.close">取消</button>
-      <button class="primary" type="button" :disabled="!wb.presetSelection.length" @click="$emit('insert-preset', wb.presetSelection)">插入到脚本</button>
+      <button class="primary" type="button" :disabled="!wb.presetSelection.length" @click="$emit('insert-preset', wb.presetSelection)">插入到提示词</button>
     </template>
   </WorkbenchOverlay>
 
