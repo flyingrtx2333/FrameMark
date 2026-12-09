@@ -21,17 +21,37 @@ export function filmSpeed(value, fallback) {
   return Number.isFinite(value) ? Math.max(.25, Math.min(4, Math.round(value * 100) / 100)) : fallback
 }
 
-export function filmWhipFrame(cut, time) {
-  if (!cut || Math.abs(cut.time - time) >= cut.half || cut.half < .05) return { strength: 0, direction: 0 }
-  return {
-    strength: (1 - Math.abs(time - cut.time) / cut.half) ** 2,
-    direction: (cut.effect.direction === 'left' ? -1 : 1) * (time < cut.time ? 1 : -1),
+export const filmTransitions = [
+  { type: 'whip', label: '甩镜', icon: '⇆' },
+  { type: 'dip-black', label: '淡黑', icon: '◐' },
+  { type: 'flash', label: '白闪', icon: '✦' },
+  { type: 'zoom', label: '推近', icon: '⊕' },
+  { type: 'blur', label: '柔焦', icon: '◌' },
+]
+export const filmTransitionInfo = effect => filmTransitions.find(item => item.type === (effect?.type || 'whip'))
+
+export function filmTransitionFrame(cut, time) {
+  if (!cut || cut.half < .05) return null
+  const weight = 1 - Math.abs(time - cut.time) / cut.half
+  if (weight <= 0) return null
+  const entering = time >= cut.time
+  const strength = weight ** 2
+  switch (cut.effect.type || 'whip') {
+    case 'dip-black': return { veil: '#000', opacity: weight }
+    case 'flash': return { veil: '#fff', opacity: weight }
+    case 'zoom': return { scale: 1 + (entering ? .38 : .65) * strength }
+    case 'blur': return { blur: .025 * strength }
+    default: {
+      const direction = (cut.effect.direction === 'left' ? -1 : 1) * (entering ? -1 : 1)
+      return { shift: direction * .10 * strength, scale: 1 + .28 * strength, blur: strength > .1 ? .014 * strength : 0 }
+    }
   }
 }
 
 export function syncFilmWhipSound(element, cut, time, playing, force = false) {
   if (!element || element.readyState < 1) return
-  if (!playing || !cut?.effect.sound) { element.pause(); return }
+  const effect = cut?.effect
+  if (!playing || !effect || !(effect.sound ?? (!effect.type || effect.type === 'whip'))) { element.pause(); return }
   const rate = element.duration / (2 * cut.half)
   const target = (time - (cut.time - cut.half)) * rate
   element.playbackRate = rate

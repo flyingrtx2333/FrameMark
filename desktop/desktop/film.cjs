@@ -113,7 +113,7 @@ async function exportFilm({episode,film,store,directory,ffmpeg,onProgress}) {
     const durations=timeline.map(item=>item.duration_seconds)
     const windows=transitionWindows(clips,durations,film?.transitions)
     if(windows.length){
-      report(89,'正在渲染甩镜转场')
+      report(89,'正在渲染转场')
       await renderTransitions(run,ffmpeg,paths,durations,windows,width,height,30)
     }
     const sounds=windows.filter(item=>item.sound)

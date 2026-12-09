@@ -22,15 +22,28 @@ const controlDuration = computed(() => props.timeline?.duration ?? duration.valu
 const clip = computed(() => props.timeline?.clip)
 const controlTime = computed(() => Math.min(controlDuration.value,
   (props.timeline?.offset ?? 0) + Math.max(0, currentTime.value - (clip.value?.start ?? 0)) / (clip.value?.speed || 1)))
-const motionStyle = computed(() => {
-  const strength = props.motion?.strength
+const videoArea = computed(() => {
   const media = video.value
-  if (!strength || !media) return
+  if (!props.motion || !media) return null
   const width = Math.min(media.clientWidth, media.clientHeight * aspect.value)
+  const height = width / aspect.value
+  return { width, height, left: media.offsetLeft + (media.clientWidth - width) / 2,
+    top: media.offsetTop + (media.clientHeight - height) / 2 }
+})
+const motionStyle = computed(() => {
+  const motion = props.motion
+  const width = videoArea.value?.width
+  if (!motion || !width) return
   return {
-    transform: `translateX(${props.motion.direction * .10 * strength * width}px) scale(${1 + .28 * strength})`,
-    filter: strength > .1 ? `blur(${Math.min(8, width * .015) * strength}px)` : undefined,
+    transform: motion.shift || motion.scale ? `translateX(${(motion.shift || 0) * width}px) scale(${motion.scale || 1})` : undefined,
+    filter: motion.blur ? `blur(${width * motion.blur}px)` : undefined,
   }
+})
+const veilStyle = computed(() => {
+  const area = videoArea.value
+  if (!area || !props.motion?.veil) return null
+  return { left: `${area.left}px`, top: `${area.top}px`, width: `${area.width}px`, height: `${area.height}px`,
+    background: props.motion.veil, opacity: props.motion.opacity }
 })
 let clipEnded = false
 watch([playing, muted], ([playing, muted]) => emit('playback', { playing, muted }), { flush: 'sync' })
@@ -47,7 +60,7 @@ async function toggle() {
   else await play()
 }
 async function play() {
-  if (clipEnded) {
+  if (clipEnded || (clip.value && video.value?.currentTime >= clip.value.end)) {
     clipEnded = false
     if (clip.value) seek(clip.value.start)
   }
@@ -178,7 +191,7 @@ function finish() {
 watch(() => props.src, () => { stopTrackingFrames(); pendingSeek = null; clipEnded = false; playing.value = false; currentTime.value = 0; duration.value = 0; aspect.value = 16 / 9; failed.value = false; menu.value = false })
 watch(() => clip.value?.id, () => { clipEnded = false })
 watch(() => clip.value?.speed, value => { if (video.value) video.value.playbackRate = value || rate.value })
-defineExpose({ seek, play, playing })
+defineExpose({ seek, play, playing, pause: () => video.value?.pause() })
 </script>
 
 <template>
@@ -186,6 +199,7 @@ defineExpose({ seek, play, playing })
     <video ref="video" :src="src" :poster="poster" :style="motionStyle" :muted="muted || Boolean(clip?.muted)" playsinline preload="metadata" @click="toggle" @loadedmetadata="loadMetadata" @timeupdate="updateTime"
       @loadeddata="reportFrame()" @seeked="reportFrame()" @play="playing = true; failed = false; trackNextFrame()"
       @pause="playing = false; stopTrackingFrames()" @ended="finish" @error="failed = true; emit('error')"></video>
+    <i v-if="veilStyle" class="film-transition-veil" :style="veilStyle" aria-hidden="true"></i>
     <slot />
     <p v-if="failed" class="story-video-player__error" role="status">视频暂时无法播放<button type="button" @click="failed = false; video.load()">重试</button></p>
     <p v-if="fullscreenError" class="story-video-player__fullscreen-status" role="status">无法切换全屏，请重试</p>

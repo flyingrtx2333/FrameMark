@@ -1,9 +1,10 @@
 <script setup>
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import WorkbenchOverlay from './WorkbenchOverlay.vue'
+import FilmTransitionFields from './FilmTransitionFields.vue'
 import { storyApi } from '@/api/story.js'
 import { filmTextStyles, timecode, transformAt } from '@/utils/filmTextStyles.js'
-import { filmClipDuration as duration, filmSpeed, filmSpeedPresets as speedPresets, filmWhipFrame, initialFilmClips, syncFilmWhipSound } from '@/utils/filmTimeline.js'
+import { filmClipDuration as duration, filmSpeed, filmSpeedPresets as speedPresets, filmTransitionFrame, filmTransitionInfo, initialFilmClips, syncFilmWhipSound } from '@/utils/filmTimeline.js'
 const props=defineProps({wb:{type:Object,required:true},episode:{type:Object,required:true}}),emit=defineEmits(['close','export','edit'])
 const copy=value=>JSON.parse(JSON.stringify(value))
 const tab=ref('media'),mediaScope=ref('story'),mediaType=ref('all'),search=ref(''),selected=ref(''),selectedKind=ref('clip'),activeClipId=ref('')
@@ -40,7 +41,7 @@ const cuts=computed(()=>{
     return [{left,right,time,pixels,effect,half}]
   })
 })
-const currentCut=computed(()=>selectedKind.value==='transition'?cuts.value.find(cut=>cut.left.id===selected.value&&cut.effect):null)
+const currentCut=computed(()=>selectedKind.value==='transition'?cuts.value.find(cut=>cut.left.id===selected.value):null)
 const activeCut=computed(()=>{
   if(!transitions.value.length)return null
   return cuts.value.find(cut=>cut.effect&&cut.half>=.05&&Math.abs(cut.time-position.value)<cut.half)
@@ -53,13 +54,13 @@ const previewVideos=computed(()=>{
 const activeSubtitles=computed(()=>subtitles.value?.filter(cue=>position.value>=cue.start&&position.value<cue.end)||[])
 const activeTexts=computed(()=>texts.value.filter(item=>position.value>=item.start&&position.value<=item.end))
 const visualTransform=computed(()=>transformAt(selectedClip.value?.transform,clipTime.value))
+const motion=computed(()=>filmTransitionFrame(activeCut.value,position.value))
 const videoStyle=computed(()=>{
-  const {strength,direction:sign}=filmWhipFrame(activeCut.value,position.value)
   const {width,height}=monitorSize.value
   const {x,y,rotation,scale,opacity,blend}=visualTransform.value
   return {
-    transform:`translate(${(x/100+sign*.10*strength)*width}px,${y*height/100}px) rotate(${rotation}deg) scale(${scale/100*(1+.28*strength)})`,
-    filter:strength>.1?`blur(${Math.min(8, width*.015)*strength}px)`:undefined,
+    transform:`translate(${(x/100+(motion.value?.shift||0))*width}px,${y*height/100}px) rotate(${rotation}deg) scale(${scale/100*(motion.value?.scale||1)})`,
+    filter:motion.value?.blur?`blur(${width*motion.value.blur}px)`:undefined,
     opacity:opacity/100,
     mixBlendMode:blend,
   }
@@ -104,26 +105,23 @@ function changed(){
   clearTimeout(timer);timer=setTimeout(save,500)
 }
 function selectCut(cut){
-  if(!cut.effect){
-    checkpoint()
-    transitions.value.push({fromClipId:cut.left.id,toClipId:cut.right.id,direction:'left',duration:.4,sound:true})
-    changed()
-  }
   selectedKind.value='transition'
   selected.value=cut.left.id
   seekTimeline(Math.max(offsetOf(cut.left),cut.time-.55))
 }
-function editTransition(key,value){
-  const effect=currentCut.value?.effect
-  if(!effect||effect[key]===value)return
+function editTransition(changes){
+  const cut=currentCut.value
+  if(!cut)return
   checkpoint()
-  effect[key]=value
+  const effect=cut.effect||{fromClipId:cut.left.id,toClipId:cut.right.id,direction:'left',duration:.4}
+  if(cut.effect)Object.assign(effect,changes)
+  else transitions.value.push({...effect,...changes})
   changed()
 }
 function previewTransition(){
   const cut=currentCut.value
-  if(!cut)return
-  seekTimeline(Math.max(offsetOf(cut.left),cut.time-.55))
+  if(!cut?.effect)return
+  seekTimeline(Math.max(offsetOf(cut.left),cut.time-cut.effect.duration/2-.3))
   if(!playing.value)play()
 }
 function add(item){checkpoint();if(item.kind==='audio'){audio.value.push({id:crypto.randomUUID(),mediaId:item.mediaId||item.id,offset:position.value,start:0,end:Number(item.duration||5),volume:1,muted:false,fadeIn:0,fadeOut:0});selectedKind.value='audio';selected.value=audio.value.at(-1).id}else{const clip={id:crypto.randomUUID(),...(item.mediaId||(!item.segmentId&&!item.exportId&&item.id)?{mediaId:item.mediaId||item.id}:item.exportId?{exportId:item.exportId}:{segmentId:item.segmentId}),kind:item.kind,start:0,end:Number(item.duration||5),volume:1,muted:false,speed:1,transform:{scale:100,x:0,y:0,rotation:0,opacity:100,blend:'normal',keyframes:{}}};clips.value.push(clip);selectClip(clip)}changed()}
@@ -195,13 +193,11 @@ watch(()=>props.episode.project.aspect_ratio,value=>{ratio.value=value},{flush:'
 <template v-else-if="tab==='text'"><div class="wb-film-text-presets"><button v-for="item in filmTextStyles" :key="item.name" type="button" :aria-label="`添加${item.name}`" @click="addText(item)"><span :style="{color:item.color,background:item.background,textShadow:item.glow?`0 0 8px ${item.color}`:undefined,fontFamily:item.font==='serif'?'serif':item.font==='mono'?'monospace':undefined}">{{ item.sample }}</span><small>{{ item.name }}</small></button></div><label class="wb-field">字幕文本<textarea v-model="text" rows="4" @focus="checkpoint" @change="changed"></textarea></label></template>
 <template v-else><label class="wb-field">宽高比<select v-model="ratio" @focus="checkpoint" @change="changed"><option v-for="value in ['16:9','9:16','1:1','4:3','3:4']" :key="value">{{ value }}</option></select></label><label class="wb-field">帧率<select v-model.number="fps" @focus="checkpoint" @change="changed"><option v-for="value in [24,25,30,60]" :key="value" :value="value">{{ value }} fps</option></select></label><label class="wb-field">背景<input v-model="background" type="color" @focus="checkpoint" @change="changed" /></label></template>
 </aside>
-<section class="wb-film-editor-player"><header>播放器 - 主场景</header><div ref="monitor" :style="{aspectRatio:ratio.replace(':','/'),background}" class="wb-film-monitor"><video v-for="clip in previewVideos" v-show="clip.id===selectedClip?.id" :key="clip.id" :ref="element=>element?videoPlayers.set(clip.id,element):videoPlayers.delete(clip.id)" :src="source(clip).url" :style="clip.id===selectedClip?.id?videoStyle:undefined" playsinline preload="auto" @loadedmetadata="loaded(clip,$event.target)"></video><img v-if="source(selectedClip)?.kind==='image'" :src="source(selectedClip).url" :style="videoStyle" alt="当前片段" /><span v-else-if="!source(selectedClip)">暂无片段</span><p v-if="text" class="wb-film-legacy-text">{{ text }}</p><div v-if="activeSubtitles.length" class="film-preview-captions"><span v-for="cue in activeSubtitles" :key="cue.id">{{ cue.text }}</span></div><button v-for="item in activeTexts" :key="item.id" class="wb-film-text-overlay" :class="{active:selectedKind==='text'&&selected===item.id}" type="button" :style="{left:`${item.x}%`,top:`${item.y}%`,background:item.background||'transparent',opacity:item.opacity}" @click="selectText(item)"><span :style="textStyle(item)">{{ item.text }}</span></button></div><nav><input :value="timecode(position,fps)" aria-label="播放时间码" class="wb-film-timecode" @change="editTime" /><span>/ {{ timecode(total,fps) }}</span><button type="button" :disabled="!clips.length" :aria-label="playing?'暂停':'播放'" @click="play">{{ playing?'Ⅱ':'▶' }}</button><select aria-label="快捷比例" :value="ratio" @change="checkpoint();ratio=$event.target.value;changed()"><option v-for="value in ['16:9','9:16','1:1','4:3','3:4']" :key="value">{{ value }}</option></select></nav><input v-if="selectedClip" type="range" :value="selectedClip.start+clipTime*(selectedClip.speed||1)" :min="selectedClip.start" :max="selectedClip.end" step=".04" aria-label="片段播放位置" @input="seek" /><p v-if="error" class="wb-error" role="alert">{{ error }}</p></section>
+<section class="wb-film-editor-player"><header>播放器 - 主场景</header><div ref="monitor" :style="{aspectRatio:ratio.replace(':','/'),background}" class="wb-film-monitor"><video v-for="clip in previewVideos" v-show="clip.id===selectedClip?.id" :key="clip.id" :ref="element=>element?videoPlayers.set(clip.id,element):videoPlayers.delete(clip.id)" :src="source(clip).url" :style="clip.id===selectedClip?.id?videoStyle:undefined" playsinline preload="auto" @loadedmetadata="loaded(clip,$event.target)"></video><img v-if="source(selectedClip)?.kind==='image'" :src="source(selectedClip).url" :style="videoStyle" alt="当前片段" /><span v-else-if="!source(selectedClip)">暂无片段</span><i v-if="motion?.veil" class="film-transition-veil" :style="{background:motion.veil,opacity:motion.opacity}" aria-hidden="true"></i><p v-if="text" class="wb-film-legacy-text">{{ text }}</p><div v-if="activeSubtitles.length" class="film-preview-captions"><span v-for="cue in activeSubtitles" :key="cue.id">{{ cue.text }}</span></div><button v-for="item in activeTexts" :key="item.id" class="wb-film-text-overlay" :class="{active:selectedKind==='text'&&selected===item.id}" type="button" :style="{left:`${item.x}%`,top:`${item.y}%`,background:item.background||'transparent',opacity:item.opacity}" @click="selectText(item)"><span :style="textStyle(item)">{{ item.text }}</span></button></div><nav><input :value="timecode(position,fps)" aria-label="播放时间码" class="wb-film-timecode" @change="editTime" /><span>/ {{ timecode(total,fps) }}</span><button type="button" :disabled="!clips.length" :aria-label="playing?'暂停':'播放'" @click="play">{{ playing?'Ⅱ':'▶' }}</button><select aria-label="快捷比例" :value="ratio" @change="checkpoint();ratio=$event.target.value;changed()"><option v-for="value in ['16:9','9:16','1:1','4:3','3:4']" :key="value">{{ value }}</option></select></nav><input v-if="selectedClip" type="range" :value="selectedClip.start+clipTime*(selectedClip.speed||1)" :min="selectedClip.start" :max="selectedClip.end" step=".04" aria-label="片段播放位置" @input="seek" /><p v-if="error" class="wb-error" role="alert">{{ error }}</p></section>
 <aside class="wb-film-properties"><header>草稿参数</header><template v-if="currentCut">
-  <strong>甩镜转场</strong>
-  <label class="wb-field">方向<select :value="currentCut.effect.direction" @change="editTransition('direction',$event.target.value)"><option value="left">向左</option><option value="right">向右</option></select></label>
-  <label class="wb-field">时长<select :value="currentCut.effect.duration" @change="editTransition('duration',Number($event.target.value))"><option v-for="seconds in [.2,.3,.4,.5,.6,.7,.8]" :key="seconds" :value="seconds">{{ seconds.toFixed(1) }} 秒</option></select></label>
-  <label><input :checked="currentCut.effect.sound" type="checkbox" @change="editTransition('sound',$event.target.checked)" /> 风切音效</label>
-  <div class="wb-film-transition-actions"><button type="button" @click="previewTransition">预览转场</button><button type="button" @click="remove">移除转场</button></div>
+  <div class="wb-film-transition-actions">
+    <FilmTransitionFields :effect="currentCut.effect" @change="editTransition" @preview="previewTransition" @remove="remove" />
+  </div>
 </template>
 <template v-else-if="currentText"><label class="wb-field">文本内容<textarea v-model="currentText.text" @focus="checkpoint" @change="changed"></textarea></label><label v-for="[key,label] in [['start','开始（秒）'],['end','结束（秒）'],['fontSize','字号'],['x','水平位置'],['y','垂直位置']]" :key="key" class="wb-field">{{ label }}<input v-model.number="currentText[key]" type="number" @focus="checkpoint" @change="changed" /></label><label class="wb-field">字体<select v-model="currentText.font" @focus="checkpoint" @change="changed"><option value="sans">无衬线</option><option value="serif">衬线</option><option value="mono">等宽</option></select></label><label class="wb-field">颜色<input v-model="currentText.color" type="color" @focus="checkpoint" @change="changed" /></label><label class="wb-field">描边<input v-model="currentText.stroke" type="color" @focus="checkpoint" @change="changed" /><input v-model.number="currentText.strokeWidth" type="number" min="0" max="12" @focus="checkpoint" @change="changed" /></label><label class="wb-field">透明度<input v-model.number="currentText.opacity" type="range" min="0" max="1" step=".05" @pointerdown="checkpoint" @change="changed" /></label><label><input v-model="currentText.glow" type="checkbox" @pointerdown="checkpoint" @keydown.space="checkpoint" @change="changed" />发光</label><label class="wb-field">渐变色<input :value="currentText.gradient||currentText.color" type="color" @focus="checkpoint" @input="currentText.gradient=$event.target.value;changed()" /><button type="button" @click="checkpoint();currentText.gradient=null;changed()">清除渐变</button></label><label class="wb-field">文字背景<input :value="currentText.background||'#000000'" type="color" @focus="checkpoint" @input="currentText.background=$event.target.value;changed()" /><button type="button" @click="checkpoint();currentText.background=null;changed()">透明背景</button></label></template>
 <template v-else-if="currentAudio"><strong>音轨属性</strong><label v-for="[key,label] in [['offset','时间线位置（秒）'],['start','开始（秒）'],['end','结束（秒）'],['fadeIn','淡入（秒）'],['fadeOut','淡出（秒）']]" :key="key" class="wb-field">{{ label }}<input v-model.number="currentAudio[key]" type="number" min="0" step=".04" @focus="checkpoint" @change="changed" /></label><label class="wb-field">音量<input v-model.number="currentAudio.volume" type="range" min="0" max="1" step=".05" @pointerdown="checkpoint" @input="syncPlayback()" @change="changed" /></label><label><input v-model="currentAudio.muted" type="checkbox" @pointerdown="checkpoint" @keydown.space="checkpoint" @change="syncPlayback();changed()" />静音</label></template>
@@ -218,7 +214,7 @@ watch(()=>props.episode.project.aspect_ratio,value=>{ratio.value=value},{flush:'
   </fieldset>
   <details open><summary>变换</summary><label v-for="[key,label,min,max] in [['scale','缩放',1,400],['x','位置 X',-200,200],['y','位置 Y',-200,200],['rotation','旋转',-3600,3600],['opacity','透明度',0,100]]" :key="key" class="wb-film-transform"><button type="button" :aria-label="`切换${label}关键帧`" :aria-pressed="!!selectedClip.transform?.keyframes?.[key]" @click="toggleKeyframe(key)">◇</button><span>{{ label }}</span><input :value="visualTransform[key]" type="number" :min="min" :max="max" :aria-label="label" @focus="checkpoint" @change="setTransform(key,$event.target.value)" /></label><label class="wb-field">混合模式<select :value="selectedClip.transform?.blend||'normal'" @focus="checkpoint" @change="ensureTransform().blend=$event.target.value;changed()"><option v-for="[key,name] in [['normal','正常'],['multiply','正片叠底'],['screen','滤色'],['overlay','叠加'],['darken','变暗'],['lighten','变亮']]" :key="key" :value="key">{{ name }}</option></select></label></details><details open><summary>片段属性</summary><label class="wb-field">开始（秒）<input v-model.number="selectedClip.start" type="number" min="0" :max="selectedClip.end-.04" step=".04" @focus="checkpoint" @change="normalizeClip" /></label><label class="wb-field">结束（秒）<input v-model.number="selectedClip.end" type="number" :min="selectedClip.start+.04" :max="selectedClip.kind==='image'||selectedClip.kind==='color'?900:source(selectedClip)?.duration||900" step=".04" @focus="checkpoint" @change="normalizeClip" /></label><label class="wb-field">音量<input v-model.number="selectedClip.volume" type="range" min="0" max="1" step=".05" @pointerdown="checkpoint" @input="applyAudio" @change="changed" /></label><label><input v-model="selectedClip.muted" type="checkbox" @pointerdown="checkpoint" @keydown.space="checkpoint" @change="applyAudio();changed()" />静音</label><button v-if="selectedClip.segmentId&&source(selectedClip)?.kind==='video'" type="button" @click="$emit('edit',episode.segments.find(item=>item.id===selectedClip.segmentId))">精确裁剪</button></details></template></aside>
 <section class="wb-film-editor-timeline"><header><button type="button" aria-label="撤销剪辑" :disabled="!undoStack.length" @click="undo">↶</button><button type="button" aria-label="重做剪辑" :disabled="!redoStack.length" @click="redo">↷</button><button type="button" :disabled="selectedKind!=='clip'||!selectedClip" @click="focusClipSpeed">变速</button><button type="button" :disabled="!clips.length||!!currentCut" @click="split">✂ 分割</button><button type="button" :disabled="!clips.length||!!currentCut" @click="duplicate">复制</button><button type="button" :disabled="!clips.length" @click="remove">删除</button><button :aria-pressed="snapping" type="button" @click="snapping=!snapping">吸附</button><button type="button" @click="setCover">{{ cover?'更新封面':'设置封面' }}</button><label>缩放<input v-model.number="zoom" type="range" min=".5" max="3" step=".1" /></label><span>{{ total.toFixed(2) }}s</span></header><div class="wb-film-timeline-scroll"><div class="wb-film-time-ruler"><span v-for="index in Math.ceil(total/5)+1" :key="index" :style="{width:`${100*zoom}px`}">{{ (index-1)*5 }}s</span></div><input type="range" :value="position" min="0" :max="total||1" :step="1/fps" aria-label="时间轴播放头" @input="seekTimeline($event.target.value)" /><div v-if="cuts.length" class="wb-film-cut-track" role="group" aria-label="片段转场">
-  <button v-for="cut in cuts" :key="cut.left.id" type="button" :style="{left:`${cut.pixels}px`}" :class="{applied:cut.effect}" :aria-pressed="currentCut?.left.id===cut.left.id" :aria-label="cut.effect?'编辑甩镜转场':'添加甩镜转场'" :title="cut.effect?'编辑甩镜转场':'添加甩镜转场'" @click="selectCut(cut)">{{ cut.effect?'⇆':'+' }}</button>
+  <button v-for="cut in cuts" :key="cut.left.id" type="button" :style="{left:`${cut.pixels}px`}" :class="{applied:cut.effect}" :aria-pressed="currentCut?.left.id===cut.left.id" :aria-label="cut.effect ? `编辑${filmTransitionInfo(cut.effect)?.label || ''}转场` : '添加转场'" :title="cut.effect ? `编辑${filmTransitionInfo(cut.effect)?.label || ''}转场` : '添加转场'" @click="selectCut(cut)">{{ cut.effect ? filmTransitionInfo(cut.effect)?.icon : '+' }}</button>
 </div><div class="wb-film-clips"><button v-for="(clip,index) in clips" :key="clip.id" :class="{active:selectedKind==='clip'&&selectedClip?.id===clip.id}" :style="{width:`${Math.max(1,duration(clip)*20*zoom)}px`}" type="button" draggable="true" @dragstart="dragIndex=index" @dragover.prevent @drop.prevent="drop(index)" @click="selectClip(clip)"><span class="wb-film-resize-handle is-left" @pointerdown="startResize($event,clip,'start')"></span><img v-if="source(clip)?.poster||source(clip)?.kind==='image'" :src="source(clip).poster||source(clip).url" alt="" /><span>{{ source(clip)?.name||'片段' }} · {{ duration(clip).toFixed(1) }}s</span><small v-if="(clip.speed||1)!==1" class="wb-film-clip-speed">{{ clip.speed }}×</small><span class="wb-film-resize-handle is-right" @pointerdown="startResize($event,clip,'end')"></span></button></div><div v-for="item in texts" :key="item.id" class="wb-film-text-track"><button :class="{active:selected===item.id}" type="button" :style="{marginLeft:`${item.start*20*zoom}px`,width:`${Math.max(1,(item.end-item.start)*20*zoom)}px`}" @click="selectText(item)">T {{ item.text }}</button></div><div v-for="item in audio" :key="item.id" class="wb-film-audio-track"><button :class="{active:selected===item.id}" type="button" :style="{marginLeft:`${item.offset*20*zoom}px`,width:`${Math.max(1,(item.end-item.start)*20*zoom)}px`}" @click="selected=item.id;selectedKind='audio'">♩ {{ imported.find(asset=>asset.id===item.mediaId)?.name||'音频' }}</button></div><div v-if="!audio.length" class="wb-film-audio-track">♩ 原声轨道</div></div></section>
 </div>
 </WorkbenchOverlay>
