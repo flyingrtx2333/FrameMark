@@ -26,6 +26,7 @@ const { formatShotFrameMentions, formatShotImageMention, hasShotImageMention, re
 const { shotNumbers } = require('./shot-numbers.mjs')
 const { parseSubRip, serializeSubRip, planSubtitleEdits } = require('./subtitle-cues.cjs')
 const presets = require('./style-presets.json')
+const styleFamilies = new Map(presets.filter(preset => preset.family).map(preset => [preset.key, preset.family]))
 
 const types = {'.html':'text/html; charset=utf-8','.js':'text/javascript; charset=utf-8','.css':'text/css; charset=utf-8','.json':'application/json','.svg':'image/svg+xml','.webp':'image/webp','.png':'image/png','.jpg':'image/jpeg','.jpeg':'image/jpeg','.gif':'image/gif','.mp4':'video/mp4','.webm':'video/webm','.mp3':'audio/mpeg','.wav':'audio/wav','.woff2':'font/woff2','.srt':'text/plain; charset=utf-8'}
 const filmAudioTypes = {'.mp3':'audio/mpeg','.wav':'audio/wav','.m4a':'audio/mp4','.aac':'audio/aac','.flac':'audio/flac','.ogg':'audio/ogg','.opus':'audio/ogg'}
@@ -1623,7 +1624,10 @@ async function startServer({directory,staticDirectory,vault,port=0,ffmpeg,fetchP
         const media = kind==='scene' && data.referenceMediaId ? selectedCastImage({faceMediaId:data.referenceMediaId}) : null
         return domain.createLibrary(kind,media ? {...data,referenceUrl:media.url,imageStyle:media.image_style,sceneMethod:media.scene_method,sceneSource:media.scene_source} : data)
       }
-      return domain.library(kind)
+      const items = domain.library(kind)
+      return kind === 'style' ? items.map(style => ({
+        ...style, family: styleFamilies.get(style.preset_key),
+      })) : items
     }
     if(['characters','scene-library','style-library'].includes(parts[2])&&parts[3]){
       const kind=parts[2]==='characters'?'character':parts[2]==='scene-library'?'scene':'style',id=parts[3]

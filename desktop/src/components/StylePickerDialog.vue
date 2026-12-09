@@ -22,6 +22,7 @@ const categories = [
   { key: 'real', label: '真人' },
   { key: '3d', label: '3D' },
   { key: '2d', label: '2D' },
+  { key: 'anime', label: '日漫' },
 ]
 const favoritesKey = computed(() => `story-style-favorites:${props.profile.tenant_id || ''}:${props.profile.id || ''}`)
 const favorites = ref([])
@@ -46,8 +47,10 @@ const filteredVersions = computed(() => props.versions.filter((version) => {
   if (category.value === 'mine' && version.isPreset) return false
   if (category.value === 'favorites' && !favorites.value.includes(version.id)) return false
   if (['real', '3d', '2d'].includes(category.value) && version.category !== category.value) return false
+  if (category.value === 'anime' && version.family !== 'anime') return false
   return !query.value || [
     version.styleName,
+    version.family === 'anime' ? '日漫 日系动画 日本动画 anime' : '',
     version.styleDescription,
     version.prompt,
     styleLabel(version.preset_key),
@@ -79,9 +82,9 @@ const onKeydown = useDialogFocus(panel, { close, busy: () => props.busy })
         <div v-if="filteredVersions.length || showNoStyle" class="wb-style-picker-grid">
           <article v-for="version in filteredVersions" :key="version.id" :class="{ active: selectedId === version.id }">
             <button class="wb-style-picker-select" :disabled="busy" :aria-pressed="selectedId === version.id" type="button" :aria-label="`选择${version.styleName}`" @click="emit('select', version.id)">
-              <img v-if="version.reference_url" :src="version.reference_url" alt="" />
+              <img v-if="version.reference_url" :src="version.reference_url" alt="" loading="lazy" decoding="async" />
               <WorkbenchIcon v-else name="image" />
-              <strong>{{ version.styleName }}</strong>
+              <strong :title="version.styleName">{{ version.styleName }}</strong>
             </button>
             <button class="wb-style-picker-favorite" type="button" :aria-label="`${favorites.includes(version.id) ? '取消收藏' : '收藏'}${version.styleName}`" :aria-pressed="favorites.includes(version.id)" @click="toggleFavorite(version.id)"><WorkbenchIcon name="star" /></button>
           </article>

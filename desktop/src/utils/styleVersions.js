@@ -8,6 +8,7 @@ export function lockedStyleVersions(styles) {
       reference_url: version.reference_url || style.preview_url,
       preset_key: version.preset_key || style.preset_key,
       category: style.preset_category || '',
+      family: style.family,
       isPreset: Boolean(style.is_preset),
     })))
 }

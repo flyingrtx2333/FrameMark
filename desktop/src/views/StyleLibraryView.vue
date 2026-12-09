@@ -22,15 +22,18 @@ const categories = [
   { value: 'real', label: '真人' },
   { value: '2d', label: '2D' },
   { value: '3d', label: '3D' },
+  { value: 'anime', label: '日漫' },
 ]
 
 const visibleStyles = computed(() => {
   const query = keyword.value.trim().toLowerCase()
   return styles.value.filter((style) => {
-    if (category.value !== 'all' && style.preset_category !== category.value) return false
+    if (category.value === 'anime') {
+      if (style.family !== 'anime') return false
+    } else if (category.value !== 'all' && style.preset_category !== category.value) return false
     if (!query) return true
     const version = style.versions?.[0]
-    return `${style.name || ''} ${style.description || ''} ${version?.prompt || ''}`.toLowerCase().includes(query)
+    return `${style.name || ''} ${style.description || ''} ${version?.prompt || ''} ${style.family === 'anime' ? '日漫 日系动画 日本动画 anime' : ''}`.toLowerCase().includes(query)
   })
 })
 
@@ -103,7 +106,7 @@ function logout() {
         <section v-else-if="visibleStyles.length" class="preset-style-grid">
           <article v-for="style in visibleStyles" :key="style.id" class="preset-style-card" :style="paletteStyle(style)">
             <button class="preset-style-visual" type="button" @click="previewStyle(style)">
-              <img v-if="style.preview_url || style.versions?.[0]?.reference_url" :src="style.preview_url || style.versions[0].reference_url" :alt="style.name" />
+              <img v-if="style.preview_url || style.versions?.[0]?.reference_url" :src="style.preview_url || style.versions[0].reference_url" :alt="style.name" loading="lazy" decoding="async" />
               <span v-else class="preset-style-mood" aria-hidden="true"><i></i><b></b><em></em></span>
               <small>{{ categoryLabel(style.preset_category) }}</small>
               <strong>{{ style.name }}</strong>

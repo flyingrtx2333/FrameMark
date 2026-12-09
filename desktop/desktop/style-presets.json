@@ -88,7 +88,8 @@
       "#355b87",
       "#e8a36d",
       "#f4e8c9"
-    ]
+    ],
+    "family": "anime"
   },
   {
     "key": "chinese-animation",
@@ -117,6 +118,183 @@
     ]
   },
   {
+    "key": "anime-cel-modern",
+    "name": "现代赛璐璐",
+    "preview_url": "/style-presets/anime-cel-modern.webp",
+    "category": "2d",
+    "family": "anime",
+    "description": "清晰线稿和分层色块，适合当代青春、群像和校园日漫",
+    "prompt": "现代日系二维赛璐璐动画，细而稳定的角色描线，清晰的平涂色块和两级硬边阴影，玻璃与天空有克制的亮部，人物用简洁的面部色块塑形，背景用清透冷色拉开空气透视",
+    "palette": [
+      "#387d9f",
+      "#70a78c",
+      "#cf5146"
+    ]
+  },
+  {
+    "key": "anime-retro-cel",
+    "name": "90 年代赛璐璐",
+    "preview_url": "/style-presets/anime-retro-cel.webp",
+    "category": "2d",
+    "family": "anime",
+    "description": "手绘背景、胶片颗粒和复古色彩，适合年代都市与冒险",
+    "prompt": "90 年代日系手绘赛璐璐动画，手描粗细线条，大片实色阴影，水粉背景笔触与微弱胶片颗粒，暖琥珀与紫蓝夜色，暗部用少量有层次的色块，保留手绘轮廓的不规则感",
+    "palette": [
+      "#282747",
+      "#b95d37",
+      "#ebb683"
+    ]
+  },
+  {
+    "key": "anime-shonen-action",
+    "name": "热血动作日漫",
+    "preview_url": "/style-presets/anime-shonen-action.webp",
+    "category": "2d",
+    "family": "anime",
+    "description": "速度线、强透视和夸张动作，适合竞技与冒险",
+    "prompt": "日系少年动作动画，强透视和大幅度前缩，动作有清楚的预备姿势、发力和收势，粗细变化的墨线，硬边赛璐璐阴影，局部速度线与冲击线突出运动方向，服饰与脸型保持一致",
+    "palette": [
+      "#20464d",
+      "#bd472f",
+      "#f5d8a7"
+    ]
+  },
+  {
+    "key": "anime-shojo-romance",
+    "name": "少女漫画风",
+    "preview_url": "/style-presets/anime-shojo-romance.webp",
+    "category": "2d",
+    "family": "anime",
+    "description": "轻盈描线、透亮柔色和表情特写，适合恋爱与校园故事",
+    "prompt": "日系少女漫画动画，纤细有弹性的线稿，富有神采的眼睛与细腻表情，透明柔色和浅暖逆光，粉紫与乳白色调，情绪特写可用淡淡花瓣、散景或留白强化氛围",
+    "palette": [
+      "#af83a7",
+      "#e0a9bc",
+      "#f6ddbb"
+    ]
+  },
+  {
+    "key": "anime-slice-of-life",
+    "name": "日常系动画",
+    "preview_url": "/style-presets/anime-slice-of-life.webp",
+    "category": "2d",
+    "family": "anime",
+    "description": "柔和室内光、干净色块和生活细节，适合轻喜剧与治愈短片",
+    "prompt": "日系日常系二维动画，细线轮廓和少量暖色赛璐璐阴影，人物姿态自然松弛，描绘生活道具和小动作，柔和窗光与暖米色调，画面空间清爽，运镜安静",
+    "palette": [
+      "#6f8050",
+      "#b88b59",
+      "#f3deb2"
+    ]
+  },
+  {
+    "key": "anime-mecha-cel",
+    "name": "手绘机甲动画",
+    "preview_url": "/style-presets/anime-mecha-cel.webp",
+    "category": "2d",
+    "family": "anime",
+    "description": "机械线稿、冷色装甲与暖色指示光，适合科幻机甲故事",
+    "prompt": "手绘二维机甲动画，机体结构用精确线稿交代，硬边多面装甲分色与机械关节可读，角色和机械使用相同的赛璐璐光影，冷青钢色配局部琥珀灯，利用低机位和人物比例强化尺度",
+    "palette": [
+      "#253746",
+      "#527587",
+      "#d89b54"
+    ]
+  },
+  {
+    "key": "anime-urban-thriller",
+    "name": "都市悬疑日漫",
+    "preview_url": "/style-presets/anime-urban-thriller.webp",
+    "category": "2d",
+    "family": "anime",
+    "description": "低饱和冷色、深影和写实人形，适合悬疑与都市剧情",
+    "prompt": "日系都市悬疑二维动画，写实人体比例与细笔轮廓，冷青灰色和低调光线，深色平涂暗部，局部琥珀色灯光，利用斜向透视、前景遮挡和留白制造紧张感",
+    "palette": [
+      "#182732",
+      "#45646b",
+      "#bc854a"
+    ]
+  },
+  {
+    "key": "manga-monochrome",
+    "name": "黑白网点漫画",
+    "preview_url": "/style-presets/manga-monochrome.webp",
+    "category": "2d",
+    "family": "anime",
+    "description": "墨线、排线与网点纸，适合黑白动态漫和心理戏",
+    "prompt": "日式黑白漫画动态分镜，黑墨笔触，清晰的实黑剪影与纸白反差，以网点和交叉排线表达灰阶，保留纸面纤维，优先突出表情和空间层次，画面无上色、无对白框、无文字",
+    "palette": [
+      "#171719",
+      "#777571",
+      "#e8e5d8"
+    ]
+  },
+  {
+    "key": "ink-wash-2d",
+    "name": "国风水墨动画",
+    "preview_url": "/style-presets/ink-wash-2d.webp",
+    "category": "2d",
+    "description": "浓淡墨晕、宣纸肌理和留白，适合山水与东方寓言",
+    "prompt": "中国水墨二维动画，宣纸墨晕、干湿笔触和浓淡层次，远景用淡墨及留白铺陈，近景用焦墨勾出人物和草木，少量朱砂点色，动作延续墨边的柔和扩散",
+    "palette": [
+      "#282e2b",
+      "#948f7a",
+      "#b7714d"
+    ]
+  },
+  {
+    "key": "gongbi-2d",
+    "name": "国风工笔动画",
+    "preview_url": "/style-presets/gongbi-2d.webp",
+    "category": "2d",
+    "description": "细线勾勒、矿物设色与古典纹样，适合古装与民俗故事",
+    "prompt": "中国工笔二维动画，细劲墨线勾勒人物与衣纹，矿物色薄染叠加，石青石绿、朱砂与米色为主，绢本肌理细微，发饰与纹样有稳定细节，空间以屏风式层次和建筑轮廓组织",
+    "palette": [
+      "#416f68",
+      "#b74d39",
+      "#e7d0a5"
+    ]
+  },
+  {
+    "key": "watercolor-storybook",
+    "name": "水彩绘本动画",
+    "preview_url": "/style-presets/watercolor-storybook.webp",
+    "category": "2d",
+    "description": "透明水彩、纸纹和晕染边缘，适合童话与温情故事",
+    "prompt": "手绘水彩绘本动画，透明叠染与边缘积色，高光通过留纸形成，冷压水彩纸纹可见，轮廓柔和不靠锐利描边，采用清浅色板和简洁形体，角色轮廓连续稳定",
+    "palette": [
+      "#679b9b",
+      "#d78070",
+      "#e9cc78"
+    ]
+  },
+  {
+    "key": "western-flat-animation",
+    "name": "欧美平涂动画",
+    "preview_url": "/style-presets/western-flat-animation.webp",
+    "category": "2d",
+    "description": "几何造型、对比色与弹性动作，适合夸张喜剧",
+    "prompt": "欧美平涂二维动画，鲜明几何剪影和夸张脸型，粗细有节奏的线条，珊瑚红、薄荷绿和芥末黄等有限色板，动作采用挤压拉伸和清晰定格，背景陈设简化为有层次的色块",
+    "palette": [
+      "#b94335",
+      "#60a795",
+      "#e9b450"
+    ]
+  },
+  {
+    "key": "pixel-animation",
+    "name": "像素动画",
+    "preview_url": "/style-presets/pixel-animation.webp",
+    "category": "2d",
+    "description": "清晰像素格、限色与抖色阴影，适合复古游戏感故事",
+    "prompt": "32 位街机质感像素动画，统一低分辨率像素网格，最近邻锐利边缘、阶梯形轮廓、抖色过渡和有限色板，剪影可读，物体运动遵循同一像素尺度，保留低分辨率像素感",
+    "palette": [
+      "#40315e",
+      "#2e9c9a",
+      "#f4a674"
+    ]
+  },
+  {
     "key": "stylized-3d",
     "name": "3D 动画电影",
     "preview_url": "/style-presets/stylized-3d.webp",
@@ -140,6 +318,110 @@
       "#5e4034",
       "#c07955",
       "#e7c78f"
+    ]
+  },
+  {
+    "key": "chinese-semi-real-3d",
+    "name": "国漫半写实 3D",
+    "preview_url": "/style-presets/chinese-semi-real-3d.webp",
+    "category": "3d",
+    "description": "写实比例、东方脸型与古风衣料，适合仙侠和玄幻",
+    "prompt": "国漫半写实三维动画，准写实人体比例、雅致理想化面部，布料层叠和发束细节清晰，丝绸玉石金属材质有区别，云雾体积光与山水大气透视丰富层次，宽画面保留空间纵深",
+    "palette": [
+      "#2f493f",
+      "#7b8e6e",
+      "#d9b477"
+    ]
+  },
+  {
+    "key": "photoreal-cg-3d",
+    "name": "电影写实 CG",
+    "preview_url": "/style-presets/photoreal-cg-3d.webp",
+    "category": "3d",
+    "description": "物理材质与真实光照，适合近未来、科幻和严肃叙事",
+    "prompt": "电影级写实三维 CG，真实人物比例和皮肤微表面，基于物理的金属、磨损、织物和水滴材质，光照与反射遵循空间结构，环境体积光克制，电影摄影景深，整体色彩严谨",
+    "palette": [
+      "#132a31",
+      "#6a7572",
+      "#ca8e4a"
+    ]
+  },
+  {
+    "key": "chibi-toy-3d",
+    "name": "Q 版玩具 3D",
+    "preview_url": "/style-presets/chibi-toy-3d.webp",
+    "category": "3d",
+    "description": "大头小身、圆润轮廓和哑光玩具质感，适合轻喜剧与儿童动画",
+    "prompt": "Q 版三维玩具动画，大头小身的固定比例，圆润形体与清晰表情，柔和哑光乙烯材质，简明桃粉薄荷色板，棚拍式软光与轻微接触阴影，道具保持同一玩具尺度",
+    "palette": [
+      "#a5b9a0",
+      "#edaf9c",
+      "#e2b772"
+    ]
+  },
+  {
+    "key": "cel-shaded-3d",
+    "name": "三渲二动画",
+    "preview_url": "/style-presets/cel-shaded-3d.webp",
+    "category": "3d",
+    "description": "三维空间和二维描边，适合动作、科幻与街头题材",
+    "prompt": "三维场景与角色采用二维卡通渲染，稳定的深色轮廓线、两到三级硬边阴影及高饱和局部色块，保留三维透视、遮挡关系和流畅运镜，材质以简洁的漫反射和图案为主",
+    "palette": [
+      "#253352",
+      "#238eaa",
+      "#e87843"
+    ]
+  },
+  {
+    "key": "low-poly-3d",
+    "name": "低多边形 3D",
+    "preview_url": "/style-presets/low-poly-3d.webp",
+    "category": "3d",
+    "description": "块面清晰、几何简洁，适合风格化冒险和轻量场景",
+    "prompt": "低多边形三维动画，保留可见的平面多边形分面，简化形体，平面着色与受控色板，松绿、赭土和粉橘色为主，少量柔和的环境遮蔽，人物和布景采用一致的简洁几何语言",
+    "palette": [
+      "#336760",
+      "#8fae86",
+      "#e5a678"
+    ]
+  },
+  {
+    "key": "felt-stop-motion-3d",
+    "name": "毛毡定格动画",
+    "preview_url": "/style-presets/felt-stop-motion-3d.webp",
+    "category": "3d",
+    "description": "羊毛纤维、缝线和实体微缩布景，适合温暖的童话",
+    "prompt": "针毡毛绒定格动画，羊毛纤维、缝线和布料触感可见，微缩实体布景搭配柔和窗光与微距镜头，人物以略有停顿的逐格手作节奏运动，布景和木制小物保留物理尺度感",
+    "palette": [
+      "#617251",
+      "#b79b66",
+      "#e2b95d"
+    ]
+  },
+  {
+    "key": "puppet-stop-motion-3d",
+    "name": "木偶定格动画",
+    "preview_url": "/style-presets/puppet-stop-motion-3d.webp",
+    "category": "3d",
+    "description": "木纹、偶关节和布料服装，适合民间故事与舞台感短片",
+    "prompt": "手工木偶定格动画，清晰可见的木纹、雕刻痕迹与偶关节，手缝粗布服饰和实体微缩布景，实景灯的暖色照到木偶表面，逐格姿态明确，保留舞台和手工模型的空间感",
+    "palette": [
+      "#392d3e",
+      "#735040",
+      "#d69b5d"
+    ]
+  },
+  {
+    "key": "paper-diorama-3d",
+    "name": "立体纸艺动画",
+    "preview_url": "/style-presets/paper-diorama-3d.webp",
+    "category": "3d",
+    "description": "折纸、纸板切边和层叠光影，适合寓言、奇幻与创意短片",
+    "prompt": "立体纸艺微缩动画，角色和布景由折纸与分层卡纸构成，锐利折线、纸板切口和纸纤维清晰，柔和侧光呈现纸层之间的接触阴影，有限色板，手工模型比例与折线结构保持稳定",
+    "palette": [
+      "#416f5e",
+      "#c6705a",
+      "#e3cca2"
     ]
   }
 ]
