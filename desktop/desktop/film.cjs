@@ -6,7 +6,8 @@ const {randomUUID}=require('node:crypto')
 const {promisify}=require('node:util')
 const {sshArgs}=require('./local-h3.cjs')
 const {validUpscaleHost}=require('./video-upscale.cjs')
-const {transitionWindows,renderTransitions,mixTransitionSounds}=require('./film-transitions.cjs')
+const {serializeSubRip}=require('./subtitle-cues.cjs')
+const {transitionWindows,renderTransitions,addTransitionAudio}=require('./film-transitions.cjs')
 const children=new Set()
 const exec=promisify(execFile)
 
@@ -44,7 +45,7 @@ function probeMedia(executable,filename){
 function hasAudio(executable,filename){return probeMedia(executable,filename).then(info=>info.hasAudio)}
 async function exportFilm({episode,film,store,directory,ffmpeg,onProgress}) {
   if(!ffmpeg)throw new Error('本地视频引擎未安装')
-  if(film?.texts?.length||film?.audio?.length||film?.text)throw new Error('此版本支持片段裁切、排序、倍速与合并；文字和附加音轨请先移除再导出。草稿已保留。')
+  if(film?.texts?.length||film?.text)throw new Error('导出前请移除文字图层。字幕轨可直接导出。')
   const explicitClips=Boolean(film?.clips)
   const clips=film?.clips||episode.segments.filter(item=>item.video?.output_url).map(item=>({segmentId:item.id,start:0,end:item.video.duration_seconds||item.duration_seconds,speed:1,volume:1,full:true}))
   if(!clips.length)throw new Error('请先导入或生成视频')
@@ -119,14 +120,76 @@ async function exportFilm({episode,film,store,directory,ffmpeg,onProgress}) {
     report(90,'正在拼接成片')
     const outputName=randomUUID()+'.mp4',output=path.join(directory,'media',outputName),list=path.join(temporary,'clips.txt')
     await fs.writeFile(list,paths.map(filename=>`file '${filename.replace(/'/g,"'\\''")}'`).join('\n'))
-    const merged=sounds.length?path.join(temporary,'merged.mp4'):output
+    const layers=Boolean(sounds.length||film?.audio?.length||film?.subtitles?.length)
+    const merged=layers?path.join(temporary,'merged.mp4'):output
     await run(ffmpeg,['-y','-nostdin','-f','concat','-safe','0','-i',list,'-c','copy','-movflags','+faststart',merged])
-    if(sounds.length)await mixTransitionSounds(run,ffmpeg,merged,sounds,temporary,output)
+    if (film?.subtitles?.length) report(94,'正在添加字幕与混合音轨')
+    const captions=layers?await composeFilmTracks({ffmpeg,store,directory,episode,film,sounds,source:merged,output,temporary}):null
     const finalProbe=await probeMedia(ffmpeg,output)
     const stat=await fs.stat(output);store.put('media',{url:'/media/'+outputName,name:outputName,mime_type:'video/mp4',size:stat.size})
-    return {output_url:'/media/'+outputName,duration_seconds:Math.round((finalProbe.duration||duration)*100)/100,width,height,timeline}
+    return {output_url:'/media/'+outputName,duration_seconds:Math.round((finalProbe.duration||duration)*100)/100,width,height,timeline,...captions}
   }finally{await fs.rm(temporary,{recursive:true,force:true})}
 }
+const filmSubtitleStyle = `FontName=${process.platform === 'win32' ? 'Microsoft YaHei' : 'Hiragino Sans GB'},FontSize=15,Bold=1,Outline=1.5,Shadow=0,MarginV=18,Alignment=2`
+const filmSubtitleFilter = `subtitles=filename=captions.srt:force_style='${filmSubtitleStyle}'`
+
+function clipSubtitleCues(captions, duration) {
+  if (captions.length > 240) throw new Error('字幕最多 240 条')
+  return captions.flatMap(cue => {
+    const start = Math.max(0, Math.round(Number(cue.start) * 1000))
+    const end = Math.min(Math.round(Number(cue.end) * 1000), Math.round(duration * 1000))
+    const text = String(cue.text || '').trim()
+    return Number.isFinite(start) && Number.isFinite(end) && start < end && text
+      ? [{ start_ms:start, end_ms:end, text:text.slice(0,500) }] : []
+  }).sort((left,right) => left.start_ms-right.start_ms)
+}
+
+async function composeFilmTracks({ffmpeg,store,directory,episode,film,sounds,source,output,temporary}) {
+  const args=['-y','-nostdin','-i',source]
+  const filters=[], labels=['[0:a]']
+  const tracks=film?.audio || []
+  if(tracks.length>30)throw new Error('附加音轨最多 30 段')
+  const assets=new Map(store.list('film-asset',episode.id).map(asset=>[asset.id,asset]))
+  let inputIndex=1
+  for(const track of tracks){
+    if(track.muted)continue
+    const asset=assets.get(track.mediaId)
+    if(asset?.kind!=='audio')throw new Error('音频素材不存在，请重新导入')
+    const start=Number(track.start),end=Number(track.end),offset=Number(track.offset ?? 0)
+    const volume=Number(track.volume ?? 1)
+    if(![start,end,offset,volume].every(Number.isFinite)||start<0||end<=start||end>900||offset<0||offset>3600||volume<0||volume>1)throw new Error('附加音轨参数无效')
+    args.push('-i',path.join(directory,'media',path.basename(asset.url)))
+    const length=end-start
+    const fadeIn=Math.min(length,Math.max(0,Number(track.fadeIn)||0))
+    const fadeOut=Math.min(length,Math.max(0,Number(track.fadeOut)||0))
+    const label=`[track${inputIndex}]`
+    const chain=[`atrim=start=${start}:end=${end}`,'asetpts=PTS-STARTPTS',`volume=${volume}`]
+    if(fadeIn)chain.push(`afade=t=in:d=${fadeIn}`)
+    if(fadeOut)chain.push(`afade=t=out:st=${length-fadeOut}:d=${fadeOut}`)
+    chain.push('aresample=48000',`adelay=${Math.round(offset*48000)}S:all=1`)
+    filters.push(`[${inputIndex}:a]${chain.join(',')}${label}`)
+    labels.push(label)
+    inputIndex++
+  }
+  if(sounds.length)labels.push(...await addTransitionAudio(args,filters,inputIndex,sounds,temporary))
+  let audioMap='0:a:0'
+  if(labels.length>1){
+    filters.push(`${labels.join('')}amix=inputs=${labels.length}:duration=first:normalize=0,alimiter=limit=0.95:level=0:latency=1[a]`)
+    args.push('-filter_complex_threads','1','-filter_complex',filters.join(';'))
+    audioMap='[a]'
+  }
+  const duration=(await probeMedia(ffmpeg,source)).duration
+  const cues=clipSubtitleCues(film?.subtitles||[],duration)
+  await run(ffmpeg,[...args,'-map','0:v:0','-map',audioMap,'-c:v','copy',
+    '-c:a',labels.length>1?'aac':'copy','-movflags','+faststart',output],null,temporary)
+  if(!cues.length)return null
+  const srt=serializeSubRip(cues.map(cue=>({startSeconds:cue.start_ms/1000,endSeconds:cue.end_ms/1000,text:cue.text})))
+  const saved=await saveSubtitles(srt,directory,store)
+  const burned=await burnFilmSubtitles({source:output,subtitle:saved.subtitle_url,duration,directory,store,ffmpeg})
+  return {...saved,...burned,subtitle_base_url:'/media/'+path.basename(output),subtitle_cues:cues,
+    subtitle_cue_count:cues.length,subtitle_source:'edited',subtitle_status:'READY'}
+}
+
 async function exportStoryboardPreview({episode,settings,images,subtitles,store,directory,ffmpeg,onProgress}) {
   if (!ffmpeg) throw new Error('本地视频引擎未安装')
   const [width,height] = episode.project.aspect_ratio === '9:16' ? [480,854] : episode.project.aspect_ratio === '1:1' ? [480,480] : [854,480]
@@ -295,12 +358,10 @@ async function burnFilmSubtitles({ source, subtitle, duration, directory, store,
   const temporary = await fs.mkdtemp(path.join(directory, 'subtitles-'))
   try {
     await fs.copyFile(path.join(directory, 'media', path.basename(subtitle)), path.join(temporary, 'captions.srt'))
-    const font = process.platform === 'win32' ? 'Microsoft YaHei' : 'PingFang SC'
-    const style = `FontName=${font},FontSize=15,Bold=1,Outline=1.5,Shadow=0,MarginV=18,Alignment=2`
     const output = path.join(temporary, 'output.mp4')
     onProgress?.({ progress: 1, message: '正在添加字幕' })
     await run(ffmpeg, [
-      '-y', '-nostdin', '-i', source, '-vf', `subtitles=filename=captions.srt:force_style='${style}'`,
+      '-y', '-nostdin', '-i', source, '-vf', filmSubtitleFilter,
       '-map', '0:v:0', '-map', '0:a?', '-c:v', 'libx264', '-preset', 'fast', '-crf', '17',
       '-pix_fmt', 'yuv420p', '-fps_mode', 'passthrough', '-enc_time_base', '-1',
       '-c:a', 'copy', '-movflags', '+faststart', output,

@@ -4862,6 +4862,25 @@ button:has(> .story-close-icon) { display:inline-flex; align-items:center; justi
 .film-inline-cuts > button:is(.applied,[aria-pressed="true"]) { border-color:var(--color-accent); color:var(--color-accent); }
 .production-workbench:has(.film-inline-tools) .workbench-film-preview { height:max(250px,calc(100svh - 378px)); }
 .production-workbench:has(.film-inline-tools) .episode-export-player > .story-video-player { height:max(250px,calc(100svh - 428px)); }
+.production-workbench .episode-production-track.has-film-tracks { --timeline-origin:106px; height:auto; min-height:236px; padding-top:158px; }
+.has-film-tracks .film-timeline-playhead { height:auto; bottom:0; }
+.film-detail-tracks { width:calc(var(--timeline-origin) + var(--timeline-length) * var(--timeline-second)); min-width:100%; }
+.film-detail-track { position:relative; min-height:calc(var(--track-rows) * 31px + 7px); border-top:1px solid var(--color-border-subtle); background:var(--color-surface-soft); }
+.film-track-label { position:sticky; z-index:4; left:0; display:flex; align-items:center; justify-content:space-between; gap:6px; width:calc(var(--timeline-origin) - 8px); height:37px; padding:4px 8px; border-right:1px solid var(--color-border-subtle); background:var(--color-surface); font-size:var(--font-size-control); white-space:nowrap; }
+.film-track-label button { width:24px; min-width:0; min-height:24px; height:24px; padding:0; border-radius:5px; font-size:13px; line-height:1; }
+.film-layer-bar { position:absolute; top:calc(5px + var(--layer-row) * 31px); left:calc(var(--timeline-origin) + var(--layer-start) * var(--timeline-second)); width:calc(var(--layer-length) * var(--timeline-second)); min-width:0; min-height:0; height:26px; overflow:hidden; padding:0 4px; border:1px solid var(--color-border); border-radius:4px; background:var(--color-surface-raised); color:var(--color-text); text-align:left; text-overflow:ellipsis; white-space:nowrap; font-size:var(--font-size-xs); }
+.film-detail-track--audio .film-layer-bar { background:color-mix(in srgb, #258e73 17%, var(--color-surface-raised)); }
+.film-detail-track--subtitle .film-layer-bar { background:color-mix(in srgb, #4384db 17%, var(--color-surface-raised)); }
+.film-layer-bar[aria-pressed="true"] { border-color:var(--color-accent); }
+.film-layer-bar.is-muted { opacity:.55; }
+.film-track-editor { gap:8px; padding:6px 12px; border-bottom:1px solid var(--color-border-subtle); font-size:var(--font-size-xs); }
+.film-track-editor button { min-height:28px; padding:0 8px; font-size:var(--font-size-xs); }
+.film-track-caption-input textarea { width:clamp(132px,23vw,320px); min-height:34px; padding:4px 6px; resize:vertical; }
+.film-track-error { margin:6px 12px; }
+.film-preview-captions { position:absolute; z-index:1; right:8%; bottom:max(66px,16%); left:8%; display:grid; justify-items:center; gap:3px; color:#fff; font-size:clamp(13px,1.5vw,20px); font-weight:650; line-height:1.45; text-align:center; text-shadow:-1px -1px 2px #000,1px 1px 3px #000; pointer-events:none; white-space:pre-wrap; }
+.wb-film-monitor .film-preview-captions { bottom:8%; }
+.production-workbench:has(.has-film-tracks) .workbench-film-preview { height:max(235px,calc(100svh - 452px)); }
+.production-workbench:has(.has-film-tracks) .episode-export-player > .story-video-player { height:max(235px,calc(100svh - 502px)); }
 .film-timeline-ruler { position:absolute; left:var(--timeline-origin); top:12px; width:calc(var(--timeline-length) * var(--timeline-second)); height:24px; background:repeating-linear-gradient(to right,var(--color-border-strong) 0 1px,transparent 1px var(--timeline-second)) left bottom / 100% 5px no-repeat; }
 .film-timeline-ruler > span { position:absolute; left:calc(var(--timeline-offset) * var(--timeline-second)); top:0; font-size:var(--font-size-xs); color:var(--color-text-muted); }
 .film-timeline-playhead { position:absolute; z-index:2; left:calc(var(--timeline-origin) + var(--timeline-offset) * var(--timeline-second)); top:30px; height:122px; width:1px; background:var(--color-text); pointer-events:none; }

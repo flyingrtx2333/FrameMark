@@ -40,7 +40,7 @@ async function renderTransitions(run, ffmpeg, paths, durations, windows, width, 
   }
 }
 
-async function mixTransitionSounds(run, ffmpeg, source, sounds, directory, output) {
+async function addTransitionAudio(args, filters, inputIndex, sounds, directory) {
   const sample = path.join(directory, 'whip.wav')
   try {
     await fs.copyFile(path.join(__dirname, '../dist/film-sfx/whip.wav'), sample)
@@ -50,16 +50,14 @@ async function mixTransitionSounds(run, ffmpeg, source, sounds, directory, outpu
   }
   const inputs = sounds.map((_, index) => `[in${index}]`)
   const outputs = sounds.map((_, index) => `[whip${index}]`)
-  const filters = [sounds.length === 1 ? '[1:a]anull[in0]' : `[1:a]asplit=${sounds.length}${inputs.join('')}`]
+  args.push('-i', sample)
+  filters.push(sounds.length === 1 ? `[${inputIndex}:a]anull[in0]` : `[${inputIndex}:a]asplit=${sounds.length}${inputs.join('')}`)
   for (const [index, { time, half }] of sounds.entries()) {
     const rate = Math.round(24000 * .4 / (2 * half))
     const delay = Math.round((time - half) * 48000)
     filters.push(`${inputs[index]}asetrate=${rate},aresample=48000,volume=0.55,adelay=${delay}S${outputs[index]}`)
   }
-  filters.push(`[0:a]${outputs.join('')}amix=inputs=${sounds.length + 1}:duration=first:normalize=0,alimiter=limit=0.95:level=0:latency=1[a]`)
-  await run(ffmpeg, ['-y', '-nostdin', '-i', source, '-i', sample, '-filter_complex_threads', '1',
-    '-filter_complex', filters.join(';'), '-map', '0:v:0', '-map', '[a]',
-    '-c:v', 'copy', '-c:a', 'aac', '-movflags', '+faststart', output])
+  return outputs
 }
 
-module.exports = { transitionWindows, renderTransitions, mixTransitionSounds }
+module.exports = { transitionWindows, renderTransitions, addTransitionAudio }

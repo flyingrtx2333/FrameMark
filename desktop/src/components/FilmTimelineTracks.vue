@@ -1,0 +1,237 @@
+<script setup>
+import { computed, onBeforeUnmount, ref, watch } from 'vue'
+import { storyApi } from '@/api/story.js'
+
+const props = defineProps({
+  episodeId: String,
+  film: Object,
+  output: Object,
+  duration: Number,
+  editDuration: Number,
+  position: Number,
+  editPosition: Number,
+  playing: Boolean,
+  muted: Boolean,
+  editable: Boolean,
+  save: { type: Function, required: true },
+})
+const emit = defineEmits(['seek'])
+const scrollContainer = ref(null), uploadInput = ref(null), loadingAudio = ref(false)
+const audioAssets = ref([]), inheritedSubtitles = ref([]), editor = ref(null), error = ref('')
+const players = new Map()
+const audio = computed(() => props.film?.audio || [])
+const subtitles = computed(() => props.film?.subtitles ?? inheritedSubtitles.value)
+const activeCaptions = computed(() => subtitles.value.filter(cue => props.position >= cue.start && props.position < cue.end))
+const fitDuration = computed(() => Math.min(900, props.editDuration))
+const assetById = computed(() => new Map(audioAssets.value.map(asset => [asset.id, asset])))
+const audioName = item => assetById.value.get(item.mediaId)?.name || '音频'
+const roundTime = time => Math.round(time * 1000) / 1000
+const currentEditTime = () => roundTime(Math.max(0, Math.min(props.editPosition, fitDuration.value - .05)))
+
+function parseSubRip(source) {
+  const seconds = value => {
+    const parts = value.trim().split(' ')[0].replace(',', '.').split(':').map(Number)
+    return parts.length === 3 ? parts[0] * 3600 + parts[1] * 60 + parts[2] : NaN
+  }
+  return source.replaceAll('\r\n', '\n').trim().split(/\n\s*\n/).flatMap((block, index) => {
+    const lines = block.split('\n')
+    const time = lines.findIndex(line => line.includes('-->'))
+    if (time < 0) return []
+    const [start, end] = lines[time].split('-->').map(seconds)
+    const text = lines.slice(time + 1).join('\n').trim()
+    return Number.isFinite(start) && end > start && text ? [{ id: `srt-${index}`, start, end, text }] : []
+  })
+}
+
+watch([() => props.episodeId, () => props.output, () => props.film?.subtitles], async ([id, output, draft], _, cleanup) => {
+  inheritedSubtitles.value = []
+  if (!id || draft !== undefined || !output) return
+  if (Array.isArray(output.subtitle_cues)) {
+    inheritedSubtitles.value = output.subtitle_cues.map((cue, index) => ({
+      id: `srt-${index}`, start: cue.start_ms / 1000, end: cue.end_ms / 1000, text: cue.text,
+    }))
+    return
+  }
+  if (!output.subtitle_url) return
+  const controller = new AbortController()
+  cleanup(() => controller.abort())
+  try {
+    const response = await fetch(output.subtitle_url, { signal: controller.signal })
+    if (!response.ok) throw new Error('无法读取成片字幕')
+    inheritedSubtitles.value = parseSubRip(await response.text())
+  } catch (reason) {
+    if (reason.name !== 'AbortError') error.value = '无法读取成片字幕'
+  }
+}, { immediate: true })
+
+watch([() => props.episodeId, () => audio.value.map(item => item.mediaId).join(' ')], async ([id, mediaIds], [previousId] = [], cleanup) => {
+  if (id !== previousId) audioAssets.value = []
+  if (!id || !mediaIds || audio.value.every(item => assetById.value.has(item.mediaId))) return
+  let current = true
+  cleanup(() => { current = false })
+  try {
+    const result = await storyApi.workbenchFilmAssets(id)
+    if (current) audioAssets.value = (result.items || []).filter(asset => asset.kind === 'audio')
+  } catch (reason) {
+    if (current) error.value = reason.message
+  }
+}, { immediate: true })
+
+// Pack overlapping clips into another row while preserving their positions on the shared ruler.
+function layout(items, start, length) {
+  const ends = []
+  const bars = items.map(item => ({ item, start: start(item), length: length(item) }))
+    .filter(bar => bar.start >= 0 && bar.start < props.duration && bar.length > 0)
+    .sort((left, right) => left.start - right.start)
+    .map(bar => {
+      const lane = ends.findIndex(end => end <= bar.start + .0001)
+      const row = lane < 0 ? ends.length : lane
+      ends[row] = bar.start + bar.length
+      return { ...bar, row, length: Math.min(bar.length, props.duration - bar.start) }
+    })
+  return { bars, rows: Math.max(1, ends.length) }
+}
+const audioLayout = computed(() => layout(audio.value, item => item.offset, item => item.end - item.start))
+const subtitleLayout = computed(() => layout(subtitles.value, item => item.start, item => item.end - item.start))
+const tracks = computed(() => [
+  { kind: 'audio', name: '音轨', add: '导入音频', layout: audioLayout.value },
+  { kind: 'subtitle', name: '字幕轨', add: '添加字幕片段', layout: subtitleLayout.value },
+])
+
+function selectItem(kind, item, time) {
+  error.value = ''
+  if (props.editable) editor.value = { kind, item: { ...item }, adding: false }
+  emit('seek', time)
+}
+function addSubtitle() {
+  if (subtitles.value.length >= 240) { error.value = '字幕最多 240 条'; return }
+  const start = currentEditTime()
+  editor.value = { kind: 'subtitle', adding: true, item: { id: crypto.randomUUID(), start, end: roundTime(Math.min(fitDuration.value, start + 2.5)), text: '' } }
+  error.value = ''
+}
+async function uploadAudio(event) {
+  const file = event.target.files?.[0]
+  event.target.value = ''
+  if (!file) return
+  if (audio.value.length >= 30) { error.value = '音轨最多 30 段'; return }
+  loadingAudio.value = true
+  error.value = ''
+  const owner = props.episodeId, offset = currentEditTime()
+  try {
+    const asset = await storyApi.uploadWorkbenchFilmAsset(owner, file, 'audio')
+    if (props.episodeId !== owner) return
+    const duration = Math.min(Number(asset.duration || asset.duration_seconds) || 0, fitDuration.value - offset)
+    if (duration < .01) throw new Error('音频太短，或时间线没有剩余空间')
+    const item = { id: crypto.randomUUID(), mediaId: asset.id, offset, start: 0, end: Math.floor(duration * 1000) / 1000, volume: 1, muted: false, fadeIn: 0, fadeOut: 0 }
+    audioAssets.value = [...audioAssets.value, asset]
+    if (await props.save(film => { film.audio = [...(film.audio || []), item] })) selectItem('audio', item, offset)
+  } catch (reason) {
+    if (props.episodeId === owner) error.value = reason.message
+  } finally {
+    loadingAudio.value = false
+  }
+}
+async function saveEditor(remove = false) {
+  if (!editor.value || !props.editable) return
+  const { kind, item } = editor.value
+  const isAudio = kind === 'audio'
+  const cues = subtitles.value.map(cue => ({ ...cue }))
+  const value = { ...item }
+  if (!remove) {
+    if (isAudio) {
+      const maximum = Number(assetById.value.get(value.mediaId)?.duration || audio.value.find(item => item.id === value.id)?.end)
+      if (![value.offset, value.start, value.end, value.volume].every(Number.isFinite) ||
+          value.offset < 0 || value.offset >= fitDuration.value || value.start < 0 || value.start >= value.end ||
+          value.end > maximum + .001 || value.volume < 0 || value.volume > 1) {
+        error.value = '请检查音频位置、裁剪时间和音量'
+        return
+      }
+      value.offset = roundTime(value.offset)
+      value.start = roundTime(value.start)
+      value.end = Math.min(roundTime(value.end), roundTime(value.start + fitDuration.value - value.offset))
+      if (value.end <= value.start) { error.value = '音频片段太短'; return }
+    } else {
+      value.text = value.text.trim()
+      if (!value.text || !Number.isFinite(value.start) || !Number.isFinite(value.end) ||
+          value.start < 0 || value.end > fitDuration.value + .001 || value.end - value.start < .01) {
+        error.value = '请输入字幕，并检查起止时间'
+        return
+      }
+      value.start = roundTime(value.start)
+      value.end = roundTime(value.end)
+    }
+  }
+  error.value = ''
+  if (await props.save(film => {
+    const key = isAudio ? 'audio' : 'subtitles'
+    const list = (isAudio ? film.audio || [] : cues).filter(item => item.id !== value.id)
+    film[key] = remove ? list : [...list, value]
+  })) {
+    editor.value = null
+    if (!remove) emit('seek', isAudio ? value.offset : value.start)
+  }
+}
+function syncAudio() {
+  for (const track of audio.value) {
+    const media = players.get(track.id)
+    if (!media || media.readyState < 1) continue
+    const elapsed = props.position - track.offset
+    if (props.output || !props.playing || props.muted || track.muted || elapsed < 0 || elapsed >= track.end - track.start) {
+      media.pause()
+      continue
+    }
+    const time = track.start + elapsed
+    const inGain = track.fadeIn ? Math.min(1, elapsed / track.fadeIn) : 1
+    const outGain = track.fadeOut ? Math.min(1, (track.end - time) / track.fadeOut) : 1
+    media.volume = Math.max(0, Math.min(1, (track.volume ?? 1) * inGain * outGain))
+    if (media.paused || Math.abs(media.currentTime - time) > .18) media.currentTime = time
+    if (media.paused) media.play().catch(() => {})
+  }
+}
+watch([audio, () => props.position, () => props.playing, () => props.muted, () => props.output], syncAudio)
+onBeforeUnmount(() => { for (const player of players.values()) player.pause() })
+defineExpose({ scrollContainer, activeCaptions })
+</script>
+
+<template>
+  <form v-if="editor" class="film-track-editor film-inline-fields" @submit.prevent="saveEditor()">
+    <strong>{{ editor.kind === 'audio' ? audioName(editor.item) : '字幕片段' }}</strong>
+    <template v-if="editor.kind === 'audio'">
+      <label>位置（秒）<input v-model.number="editor.item.offset" type="number" min="0" :max="fitDuration" step=".001" required /></label>
+      <label>音频起点（秒）<input v-model.number="editor.item.start" type="number" min="0" step=".001" required /></label>
+      <label>音频终点（秒）<input v-model.number="editor.item.end" type="number" min=".001" step=".001" required /></label>
+      <label>音量 <input v-model.number="editor.item.volume" type="range" min="0" max="1" step=".01" /> {{ Math.round(editor.item.volume * 100) }}%</label>
+      <label><input v-model="editor.item.muted" type="checkbox" /> 静音</label>
+    </template>
+    <template v-else>
+      <label class="film-track-caption-input">字幕 <textarea v-model="editor.item.text" rows="2" maxlength="500" required /></label>
+      <label>开始（秒）<input v-model.number="editor.item.start" type="number" min="0" :max="fitDuration" step=".001" required /></label>
+      <label>结束（秒）<input v-model.number="editor.item.end" type="number" min=".01" :max="fitDuration" step=".001" required /></label>
+    </template>
+    <button type="submit" :disabled="!editable">保存</button>
+    <button v-if="!editor.adding" type="button" :disabled="!editable" @click="saveEditor(true)">移除</button>
+    <button type="button" @click="editor = null; error = ''">取消</button>
+  </form>
+  <p v-if="error" class="wb-error film-track-error" role="alert">{{ error }}</p>
+  <div ref="scrollContainer" class="episode-production-track has-film-tracks">
+    <slot />
+    <div class="film-detail-tracks" :style="{ '--timeline-length': Math.max(120, Math.ceil(duration / 10) * 10) }">
+      <div v-for="track in tracks" :key="track.kind" class="film-detail-track" :class="`film-detail-track--${track.kind}`"
+        :style="{ '--track-rows': track.layout.rows }" :aria-label="track.name" role="group">
+        <div class="film-track-label">
+          <span>{{ track.name }}</span>
+          <button type="button" :aria-label="track.add" :title="track.add" :disabled="!editable || loadingAudio"
+            @click="track.kind === 'audio' ? uploadInput.click() : addSubtitle()">＋</button>
+        </div>
+        <button v-for="bar in track.layout.bars" :key="bar.item.id" type="button" class="film-layer-bar"
+          :style="{ '--layer-start': bar.start, '--layer-length': bar.length, '--layer-row': bar.row }"
+          :class="{ 'is-muted': bar.item.muted }" :aria-pressed="editor?.item.id === bar.item.id"
+          :title="track.kind === 'audio' ? audioName(bar.item) : bar.item.text"
+          @click="selectItem(track.kind, bar.item, bar.start)">{{ track.kind === 'audio' ? audioName(bar.item) : bar.item.text }}</button>
+      </div>
+    </div>
+  </div>
+  <input ref="uploadInput" type="file" hidden accept="audio/*,.wav,.mp3,.m4a,.aac,.flac,.ogg,.opus" @change="uploadAudio" />
+  <audio v-for="item in audio" :key="item.id" :ref="element => element ? players.set(item.id, element) : players.delete(item.id)"
+    :src="assetById.get(item.mediaId)?.url" preload="auto" @loadedmetadata="syncAudio"></audio>
+</template>

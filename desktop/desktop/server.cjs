@@ -28,6 +28,8 @@ const { parseSubRip, serializeSubRip, planSubtitleEdits } = require('./subtitle-
 const presets = require('./style-presets.json')
 
 const types = {'.html':'text/html; charset=utf-8','.js':'text/javascript; charset=utf-8','.css':'text/css; charset=utf-8','.json':'application/json','.svg':'image/svg+xml','.webp':'image/webp','.png':'image/png','.jpg':'image/jpeg','.jpeg':'image/jpeg','.gif':'image/gif','.mp4':'video/mp4','.webm':'video/webm','.mp3':'audio/mpeg','.wav':'audio/wav','.woff2':'font/woff2','.srt':'text/plain; charset=utf-8'}
+const filmAudioTypes = {'.mp3':'audio/mpeg','.wav':'audio/wav','.m4a':'audio/mp4','.aac':'audio/aac','.flac':'audio/flac','.ogg':'audio/ogg','.opus':'audio/ogg'}
+Object.assign(types, filmAudioTypes)
 const failure = (message,status=400) => Object.assign(new Error(message),{status})
 const equal = (a,b) => {const left=Buffer.from(a||''),right=Buffer.from(b||'');return left.length===right.length&&timingSafeEqual(left,right)}
 const sameProvider = (left,right) => URL.canParse(left) && URL.canParse(right) && new URL(left).origin === new URL(right).origin
@@ -166,7 +168,9 @@ async function startServer({directory,staticDirectory,vault,port=0,ffmpeg,fetchP
   }
   function filmSubtitleSource(exported) {
     const sourceId = exported.payload_json?.subtitleSourceId
-    return sourceId ? requireFilmExport(exported.episode_id, sourceId) : exported
+    const source = sourceId ? requireFilmExport(exported.episode_id, sourceId) : exported
+    const baseUrl = source.result_json.subtitle_base_url
+    return baseUrl ? { ...source, result_json: { ...source.result_json, output_url: baseUrl } } : source
   }
   function recognizeExportSubtitles(source, onProgress) {
     const media = h3Asset(source.result_json.output_url, 'video')
@@ -213,7 +217,7 @@ async function startServer({directory,staticDirectory,vault,port=0,ffmpeg,fetchP
     const { cues } = planSubtitleEdits(track.cues, edits, track.durationSeconds, failure)
     const { saveSubtitles, burnFilmSubtitles } = require('./film.cjs')
     return job(episodeId, 'VIDEO_EXPORT', async (_current, update) => {
-      const result = { ...source.result_json, subtitle_source: 'edited', subtitle_cue_count: cues.length }
+      const result = { ...source.result_json, subtitle_source: 'edited', subtitle_cue_count: cues.length, subtitle_cues: cues.map(cue => ({start_ms: Math.round(cue.startSeconds * 1000), end_ms: Math.round(cue.endSeconds * 1000), text: cue.text})) }
       if (!cues.length) return { ...result, subtitle_status: 'EMPTY', subtitle_url: null, burned_subtitle_url: null }
       const subtitle = await saveSubtitles(serializeSubRip(cues), directory, store)
       const video = await burnFilmSubtitles({
@@ -232,7 +236,7 @@ async function startServer({directory,staticDirectory,vault,port=0,ffmpeg,fetchP
       const form=await request.formData(),file=form.get('file')
       if(!file||typeof file.arrayBuffer!=='function')throw failure('请选择文件',422)
       const extension=path.extname(file.name).toLowerCase()
-      if(!['.png','.jpg','.jpeg','.webp','.gif','.mp4','.webm','.mp3','.wav','.json','.txt','.md'].includes(extension))throw failure('不支持此文件格式',422)
+      if(!['.png','.jpg','.jpeg','.webp','.gif','.mp4','.webm','.json','.txt','.md'].includes(extension) && !Object.hasOwn(filmAudioTypes, extension))throw failure('不支持此文件格式',422)
       return {file,bytes:Buffer.from(await file.arrayBuffer()),extension}
     }
     if(!bytes.length)return {}
@@ -1923,7 +1927,25 @@ async function startServer({directory,staticDirectory,vault,port=0,ffmpeg,fetchP
             return generateCharacterSheet(identity,style,reference,update)
           })
         }
-        if(parts[5]==='film-assets'){if(method==='POST'){const media=await upload(data);return store.put('film-asset',{...media,episode_id:id,kind:data.file.type.startsWith('image/')?'image':data.file.type.startsWith('audio/')?'audio':'video'},id)}return {items:store.list('film-asset',id)}}
+        if (parts[5] === 'film-assets') {
+          if (method !== 'POST') return {items:store.list('film-asset',id)}
+          const isAudio = Object.hasOwn(filmAudioTypes, data.extension)
+          if (url.searchParams.get('kind') === 'audio' && !isAudio) throw failure('请选择音频文件',422)
+          let duration
+          if (isAudio) {
+            if (!ffmpeg) throw failure('本地音频引擎未安装',503)
+            const scratch = await fsp.mkdtemp(path.join(directory,'audio-import-'))
+            try {
+              const source = path.join(scratch, 'audio'+data.extension)
+              await fsp.writeFile(source,data.bytes)
+              const info = await require('./film.cjs').probeMedia(ffmpeg,source)
+              if (!info.hasAudio || !info.duration || info.duration > 900) throw failure('无法读取音频，或音频超过 15 分钟',422)
+              duration = info.duration
+            } finally { await fsp.rm(scratch,{recursive:true,force:true}) }
+          }
+          const media=await upload(data)
+          return store.put('film-asset',{...media,episode_id:id,kind:isAudio?'audio':media.mime_type.startsWith('image/')?'image':'video',duration},id)
+        }
         if (parts[5] === 'film-exports') {
           return { items: store.list('job', id).filter(item => item.job_type === 'VIDEO_EXPORT' && item.status === 'DONE').map(item => ({
             ...item, ...item.result_json, url: item.result_json?.output_url, kind: 'video', exportId: item.id,

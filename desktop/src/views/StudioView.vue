@@ -17,6 +17,7 @@ import WorkbenchMediaLibraryGrid from '@/components/WorkbenchMediaLibraryGrid.vu
 import WorkbenchImageEditor from '@/components/WorkbenchImageEditor.vue'
 import WorkbenchVoice from '@/components/WorkbenchVoice.vue'
 import WorkbenchFilmEditor from '@/components/WorkbenchFilmEditor.vue'
+import FilmTimelineTracks from '@/components/FilmTimelineTracks.vue'
 import { filmClipDuration, filmSpeed, filmSpeedPresets, filmWhipFrame, initialFilmClips, syncFilmWhipSound } from '@/utils/filmTimeline.js'
 import StoryboardPreview from '@/components/StoryboardPreview.vue'
 import StylePickerDialog from '@/components/StylePickerDialog.vue'
@@ -760,6 +761,21 @@ const filmPlayheadOffset = computed(() => {
   return clip ? clip.start + Math.min(filmPlayhead.value, clip.duration) : 0
 })
 watch([activeFilmCut, filmPlayheadOffset, filmPlayback, activeStep], syncFilmSound)
+const filmTrackEditDuration = computed(() => inlineFilmEnabled.value
+  ? inlineFilmClips.value.reduce((duration, clip) => duration + filmClipDuration(clip), 0)
+  : filmTimeline.value.duration)
+const filmTrackEditPosition = computed(() => {
+  const current = currentFilmClip.value
+  if (!current || previewExport.value || !sceneFilter.value || wb.data.film?.clips) return filmPlayheadOffset.value
+  let time = filmPlayheadOffset.value - current.start
+  for (const clip of inlineFilmClips.value) {
+    if (clip.id === current.id) break
+    time += filmClipDuration(clip)
+  }
+  return time
+})
+const filmActiveCaptions = computed(() => filmTrack.value?.activeCaptions || [])
+
 function filmTimeLabel(seconds) { return `${String(Math.floor(seconds / 60)).padStart(2, '0')}:${String(seconds % 60).padStart(2, '0')}` }
 function filmClipTitle(clip) {
   return clip.segment ? `镜头 ${wb.shotLabel(clip.segment)}` : clip.label
@@ -883,7 +899,7 @@ function previewInlineFilmCut(play = true) {
 }
 watch(() => previewExport.value?.output_url, () => { filmExportTime.value = 0 })
 watch(filmPlayheadOffset, () => {
-  const track = filmTrack.value
+  const track = filmTrack.value?.scrollContainer
   const playhead = track?.querySelector('.film-timeline-playhead')
   if (!playhead) return
   const position = playhead.offsetLeft
@@ -6512,12 +6528,16 @@ onBeforeUnmount(() => {
             <StoryVideoPlayer v-if="currentFilmClip" ref="filmPlayer" :src="currentFilmClip.segment.video.output_url"
               :poster="timelinePreview(currentFilmClip.segment) || undefined"
               :timeline="{ offset: currentFilmClip.start, duration: filmTimeline.duration, clip: inlineFilmEnabled ? { id: currentFilmClip.id, start: currentFilmClip.trimStart || 0, end: currentFilmClip.end, speed: currentFilmClip.speed || 1, muted: currentFilmClip.muted, volume: currentFilmClip.volume } : undefined }" :motion="filmMotion" film
-              @timeupdate="updateFilmPreview" @playback="filmPlayback = $event" @seek="seekFilmPreview" @ended="advanceFilmPreview" />
+              @timeupdate="updateFilmPreview" @playback="filmPlayback = $event" @seek="seekFilmPreview" @ended="advanceFilmPreview">
+              <div v-if="filmActiveCaptions.length" class="film-preview-captions"><span v-for="cue in filmActiveCaptions" :key="cue.id">{{ cue.text }}</span></div>
+            </StoryVideoPlayer>
             <audio v-if="currentFilmClip" ref="filmSound" src="/film-sfx/whip.wav" preload="auto" @loadedmetadata="syncFilmSound"></audio>
             <div v-else class="workbench-film-empty"><span>▷</span><strong>{{ segments.length ? '暂无可播放镜头' : '暂无镜头' }}</strong><button type="button" @click="openWorkbenchStep('shots')">进入分镜制作</button></div>
           </div>
           <section v-if="previewExport" class="episode-export-result">
-            <div class="episode-export-player" :class="`ratio-${project.aspect_ratio.replace(':','-')}`"><StoryVideoPlayer ref="filmPlayer" :key="previewExport.output_url" :src="previewExport.output_url" film @timeupdate="filmExportTime = $event" /></div>
+            <div class="episode-export-player" :class="`ratio-${project.aspect_ratio.replace(':','-')}`"><StoryVideoPlayer ref="filmPlayer" :key="previewExport.output_url" :src="previewExport.output_url" film @timeupdate="filmExportTime = $event">
+                <div v-if="!previewExport.burned_subtitle_url && filmActiveCaptions.length" class="film-preview-captions"><span v-for="cue in filmActiveCaptions" :key="cue.id">{{ cue.text }}</span></div>
+              </StoryVideoPlayer></div>
             <a v-if="latestCoverPoster" class="episode-cover-latest" :href="latestCoverPoster.url" target="_blank" rel="noopener"><img :src="latestCoverPoster.url" alt="最新成片封面" /><span><small>最新封面</small><strong>{{ latestCoverPoster.title }}</strong><em>{{ Number(latestCoverPoster.frame_time_seconds || 0).toFixed(2) }} 秒画面</em></span><b>查看大图</b></a>
           </section>
           <section v-if="filmTimeline.clips.length" class="episode-production-timeline">
@@ -6537,7 +6557,11 @@ onBeforeUnmount(() => {
               </div>
               <p v-if="quickFilmError" class="wb-error" role="alert">{{ quickFilmError }}</p>
             </div>
-            <div ref="filmTrack" class="episode-production-track">
+            <FilmTimelineTracks ref="filmTrack" :key="episode.id" :episode-id="episode.id" :film="wb.data.film" :output="previewExport"
+              :duration="filmTimeline.duration" :edit-duration="filmTrackEditDuration"
+              :position="filmPlayheadOffset" :edit-position="filmTrackEditPosition"
+              :playing="filmPlayback.playing" :muted="filmPlayback.muted"
+              :editable="wb.ready && inlineFilmEnabled && !quickFilmSaving" :save="saveQuickFilm" @seek="seekFilmPreview">
               <div class="film-timeline-ruler" :style="{ '--timeline-length': Math.max(120, filmTimelineTicks.at(-1)) }">
                 <span v-for="tick in filmTimelineTicks" :key="tick" :style="{ '--timeline-offset': tick }">{{ filmTimeLabel(tick) }}</span>
               </div>
@@ -6554,7 +6578,7 @@ onBeforeUnmount(() => {
                 <span><img v-if="clip.segment && timelinePreview(clip.segment)" :src="timelinePreview(clip.segment)" alt="" @error="onShotPosterError" /><b v-else><WorkbenchIcon name="play" /></b></span>
                 <div><strong>{{ filmClipTitle(clip) }}</strong><em>{{ clip.speed && clip.speed !== 1 ? `${clip.speed}× · ` : '' }}{{ formatVideoEditSecond(clip.duration) }} 秒</em></div>
               </button>
-            </div>
+            </FilmTimelineTracks>
           </section><button class="wb-video-history-tab" type="button" @click="wb.openHistory('film')"><span>历史记录</span><WorkbenchIcon name="history" /></button>
 
         </template>
