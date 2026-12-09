@@ -107,7 +107,10 @@ const sortedProjects = computed(() => projects.value
     ? String(a.title).localeCompare(String(b.title), 'zh-CN')
     : compareNewestProject(a, b)))
 const recentProjects = computed(() => [...projects.value].sort(compareNewestProject).slice(0, 4))
-const listedProjects = computed(() => isProjectLibrary.value ? sortedProjects.value : recentProjects.value)
+const listedProjects = computed(() => {
+  const list = isProjectLibrary.value ? sortedProjects.value : recentProjects.value
+  return [...list].sort((a, b) => Number(Boolean(b.pinned)) - Number(Boolean(a.pinned)))
+})
 function projectDate(project){const value=project.updated_at||project.created_at;if(!value)return '';const date=new Date(value);return Number.isNaN(date.getTime())?'':date.toLocaleString('zh-CN',{year:'numeric',month:'2-digit',day:'2-digit',hour:'2-digit',minute:'2-digit',hour12:false})}
 const user = ref(storySession())
 const projects = ref([])
@@ -149,8 +152,6 @@ const professionalInspirationPrompts = [
   '盗墓探险队的地下世界',
   '机甲驾驶员对抗外星入侵',
   '古代权谋斗争与家族纷争',
-  '校园青春爱情故事',
-  '末日废土求生之旅',
 ].map((prompt) => ({ label: prompt, prompt }))
 const quickInspirationPrompts = [
   { label: '雨夜回眸', prompt: '无字幕，雨夜街头，一名红衣女子撑伞停下脚步，缓缓回头望向镜头，霓虹灯倒映在积水中，镜头从水面倒影向上抬升并轻微推进，电影感，真实光影' },
@@ -1608,6 +1609,23 @@ async function saveProjectChanges() {
   }
 }
 
+async function toggleProjectPin(project, event) {
+  if (updatingProjectStatus.value) return
+  const trigger = event.currentTarget.closest('[data-project-menu]')?.querySelector('button')
+  projectMenu.value = ''
+  trigger?.focus()
+  updatingProjectStatus.value = true
+  projectError.value = ''
+  try {
+    const updated = await storyApi.updateProject(project.id, { pinned: !project.pinned })
+    projects.value = projects.value.map(item => item.id === project.id ? { ...item, ...updated, pinned: !project.pinned } : item)
+  } catch (requestError) {
+    projectError.value = requestError.message || '更新项目置顶状态失败'
+  } finally {
+    updatingProjectStatus.value = false
+  }
+}
+
 async function toggleProjectCompletion(project, event) {
   if (updatingProjectStatus.value) return
   const trigger = event.currentTarget.closest('[data-project-menu]')?.querySelector('button')
@@ -2024,6 +2042,10 @@ function logout() {
               <div v-if="isProjectLibrary" class="story-home-project-card__tools" :class="{ 'is-open': projectMenu === project.id }" data-project-menu @keydown.esc.stop="projectMenu = ''; $event.currentTarget.querySelector('button')?.focus()">
                 <button type="button" aria-label="项目操作" aria-haspopup="menu" :aria-expanded="projectMenu === project.id" @click.stop="toggleProjectMenu(project.id, $event)"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12h.01M12 12h.01M19 12h.01" stroke-width="3" /></svg></button>
                 <div v-if="projectMenu === project.id" class="story-project-menu" role="menu" aria-label="项目操作" @keydown="onProjectMenuKeydown">
+                  <button type="button" role="menuitem" :aria-disabled="updatingProjectStatus" @click.stop="toggleProjectPin(project, $event)">
+                    <svg class="wb-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 17v5M9 10.76a2 2 0 0 1-1.11 1.79l-1.78.9A2 2 0 0 0 5 15.24V16a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1v-.76a2 2 0 0 0-1.11-1.79l-1.78-.9A2 2 0 0 1 15 10.76V7a1 1 0 0 1 1-1 2 2 0 0 0 0-4H8a2 2 0 0 0 0 4 1 1 0 0 1 1 1Z" /></svg>
+                    <span>{{ project.pinned ? '取消置顶' : '置顶项目' }}</span>
+                  </button>
                   <button type="button" role="menuitem" @click.stop="openEditProject(project, true)"><WorkbenchIcon name="edit" /><span>重命名</span></button>
                   <button type="button" role="menuitem" @click.stop="openEditProject(project)"><WorkbenchIcon name="file" /><span>编辑项目</span></button>
                   <button type="button" role="menuitem" :aria-disabled="updatingProjectStatus" @click.stop="toggleProjectCompletion(project, $event)">
@@ -2038,7 +2060,7 @@ function logout() {
             <div v-if="isProjectLibrary" class="story-project-copy">
               <h3>{{ project.title }}</h3>
               <div class="story-project-card-meta">
-                <span>{{ project.episode_count ?? project.episodes?.length ?? 0 }} 集<span v-if="projectDate(project)"> · {{ projectDate(project) }}</span></span>
+                <span><b v-if="project.pinned" class="story-project-card-pin">置顶</b>{{ project.episode_count ?? project.episodes?.length ?? 0 }} 集<span v-if="projectDate(project)"> · {{ projectDate(project) }}</span></span>
                 <span class="story-project-card-status" :data-status="projectStatusKey(project)">{{ projectStatusLabels[projectStatusKey(project)] }}</span>
               </div>
               <p v-if="project.summary">{{ project.summary }}</p>

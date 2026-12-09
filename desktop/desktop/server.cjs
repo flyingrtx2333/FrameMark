@@ -1973,6 +1973,19 @@ async function startServer({directory,staticDirectory,vault,port=0,ffmpeg,fetchP
       const id=parts[3],segment=domain.require(id,'segment'),suffix=parts[4]
       if(!suffix){if(method==='PATCH')return domain.saveSegment(id,data);if(method==='DELETE'){store.delete(id);const remaining=store.list('segment',segment.episode_id).sort((a,b)=>a.segment_index-b.segment_index);remaining.forEach((item,index)=>domain.saveSegment(item.id,{segmentIndex:index+1}));return domain.episode(segment.episode_id)}}
       if(suffix==='copy'&&method==='POST')return domain.newSegment(segment.episode_id,{afterSegmentId:id},segment)
+      if(suffix==='wash-frame'&&method==='POST'){
+        const media = h3Asset(data.url, 'image')
+        const bytes = await fsp.readFile(media.file)
+        const project = domain.project(segment.project_id)
+        const ratio = project.aspect_ratio || '16:9'
+        const size = ratio === '9:16' ? '1024x1536' : ratio === '1:1' ? '1024x1024' : '1536x1024'
+        const washPrompt = '对参考图进行高清洗图重绘：严格保持原图的构图、机位、人物站位、外貌神态、服装道具与光影关系不变；彻底去除视频压缩伪影、运动模糊、涂抹感与噪点，恢复原生高清静图的皮肤质感、衣物纹理与清晰边缘。'
+        const saved = await ai.image(washPrompt, {
+          size,
+          references: [{ bytes, filename: path.basename(media.file), mimeType: media.mime_type || 'image/png' }],
+        })
+        return { media: saved }
+      }
       if(suffix==='characters'){
         const ids=new Set(segment.character_ids||[]), manual=new Set(segment.manual_character_ids||[])
         const excluded = new Set(domain.excludedShotCharacters(segment))
