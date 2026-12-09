@@ -1575,6 +1575,10 @@ html[data-theme='dark'] .studio-alert.pending { color: #f3e7c9; }
 .creative-agent-message-images.is-multi { grid-template-columns:repeat(2,minmax(0,1fr)); }
 .creative-agent-message-image { position:relative; display:block; width:100%; max-width:240px; max-height:200px; overflow:hidden; padding:0; border:1px solid var(--color-border-subtle); border-radius:9px; background:var(--color-media); line-height:0; cursor:pointer; }
 .creative-agent-message-images.is-multi .creative-agent-message-image { max-width:none; aspect-ratio:16 / 10; }
+.creative-agent-photo-source { display:flex; align-items:center; gap:6px; min-width:0; font-size:12px; color:var(--color-text-muted); }
+.creative-agent-photo-source a { overflow:hidden; text-overflow:ellipsis; white-space:nowrap; color:var(--color-text-secondary); text-decoration:underline; text-underline-offset:2px; }
+.creative-agent-photo-source button { display:grid; place-items:center; width:26px; height:26px; min-height:26px; flex:none; padding:0; }
+.creative-agent-photo-source svg { width:14px; height:14px; }
 .creative-agent-action-inputs { display:flex; flex-wrap:wrap; gap:8px; }
 .creative-agent-action-reference { position:relative; max-width:100%; }
 .creative-agent-remove-reference { position:absolute; top:5px; right:5px; display:grid; place-items:center; width:28px; height:28px; min-height:0; padding:0; border:1px solid rgb(255 255 255 / .28); border-radius:7px; background:rgb(16 18 22 / .82); color:#fff; }

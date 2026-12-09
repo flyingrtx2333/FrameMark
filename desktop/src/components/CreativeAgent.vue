@@ -549,6 +549,14 @@ function openResult(action) {
             <p v-else-if="action.projects" class="creative-agent-empty-projects">暂无项目</p>
             <details v-if="action.text && (action.status === 'PROPOSED' || action.retryToken)"><summary>查看内容</summary><p>{{ action.text }}</p></details>
             <small v-if="action.characterId && action.status !== 'DONE'">角色档案已保存</small>
+            <div v-if="action.photoResearch" class="creative-agent-photo-source">
+              <a v-if="action.photoResearch.page" :href="action.photoResearch.page" target="_blank" rel="noopener noreferrer"
+                :title="[action.photoResearch.title, action.photoResearch.author, action.photoResearch.license].filter(Boolean).join(' · ')">实拍参考 · {{ action.photoResearch.title }}</a>
+              <span v-else>{{ action.photoResearch.status === 'unavailable' ? '实拍检索暂不可用' : '未找到匹配的实拍参考' }}</span>
+              <button v-if="action.photoResearch.page && action.status === 'PROPOSED'" type="button" :disabled="busy"
+                aria-label="移除实拍参考" title="移除实拍参考"
+                @click="decide([action], 'remove_reference', null, 'public')"><WorkbenchIcon name="close" /></button>
+            </div>
             <p v-if="action.error" class="creative-agent-error">{{ action.error }}</p>
             <div v-if="action.editReferenceAsset || action.sceneReferenceAsset || action.sourceAsset && !action.asset" class="creative-agent-action-inputs">
               <div v-for="image in [action.sourceAsset, action.editReferenceAsset, action.sceneReferenceAsset].filter(Boolean)" :key="image.referenceKey" class="creative-agent-action-reference">

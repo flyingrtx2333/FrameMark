@@ -16,16 +16,17 @@ function metadataText(value) {
   return String(value?.value || '').replace(/<[^>]*>/g,' ').replace(/\s+/g,' ').trim().slice(0,400)
 }
 
-async function findCommonsImages(query, fetchPublic) {
+async function findCommonsImages(query, fetchPublic, { forResearch = false } = {}) {
   const params = new URLSearchParams({
-    action:'query',format:'json',generator:'search',gsrsearch:query,gsrnamespace:'6',gsrlimit:'8',
-    prop:'imageinfo',iiprop:'url|mime|extmetadata',iiurlwidth:'1280',
+    action:'query',format:'json',generator:'search',gsrsearch:query,gsrnamespace:'6',gsrlimit:forResearch ? '6' : '8',
+    prop:'imageinfo',iiprop:forResearch ? 'url|mime|size|extmetadata' : 'url|mime|extmetadata',iiurlwidth:forResearch ? '500' : '1280',
     iiextmetadatafilter:'Artist|LicenseShortName|LicenseUrl|ImageDescription',
   })
   const response = await fetchPublic(`${commons}/w/api.php?${params}`,requestOptions())
   if (!response.ok) throw new Error('公共图库暂不可用')
   const result = await response.json()
-  return Object.values(result.query?.pages || {}).flatMap(file => {
+  if (result.error) throw new Error('公共图库搜索失败')
+  return Object.values(result.query?.pages || {}).sort((a,b) => (a.index || 0) - (b.index || 0)).flatMap(file => {
     const image = file.imageinfo?.[0]
     const data = image?.extmetadata || {}
     const title = file.title
@@ -33,8 +34,10 @@ async function findCommonsImages(query, fetchPublic) {
     const author = metadataText(data.Artist)
     const license_url = safeUrl(data.LicenseUrl?.value,'creativecommons.org')
     const page = safeUrl(image?.descriptionurl,'commons.wikimedia.org')
-    const url = safeUrl(image?.thumburl || image?.url,'upload.wikimedia.org')
+    const useOriginal = forResearch && image?.size > 0 && image.size <= 2*1024*1024
+    const url = safeUrl((useOriginal ? image?.url : image?.thumburl) || image?.url,'upload.wikimedia.org')
     const permitted = /^(CC0|Public domain)$/i.test(license) || (/^CC BY [\d.]+$/i.test(license) && author && license_url)
+      || (forResearch && license.startsWith('CC BY-SA ') && author && license_url)
     return permitted && page && url && mimeExtensions[image.mime]
       ? [{title,description:metadataText(data.ImageDescription),author,license,license_url,page,url}]
       : []
@@ -63,7 +66,7 @@ async function loadCommonsReference(item, fetchPublic) {
   return {bytes:Buffer.concat(chunks),mimeType,filename:'scene-reference'+mimeExtensions[mimeType]}
 }
 
-async function renderScene({ai, name, description, instruction, style, aspectRatio, reference, source, update, fetchPublic = fetch}) {
+async function renderScene({ai, name, description, instruction, style, aspectRatio, reference, source, update, fetchPublic = fetch, searchPublic = true}) {
   let plan = {}
   try {
     plan = JSON.parse(await ai.text([
@@ -75,7 +78,7 @@ async function renderScene({ai, name, description, instruction, style, aspectRat
     // The scene still uses the supplied description, style and reference if text planning is unavailable.
   }
   const query = typeof plan.query === 'string' ? plan.query.trim() : ''
-  if (!reference && query.length >= 2 && query.length <= 72 && /^[\p{L}\p{N} .·,，'-]+$/u.test(query)) {
+  if (searchPublic && !reference && query.length >= 2 && query.length <= 72 && /^[\p{L}\p{N} .·,，'-]+$/u.test(query)) {
     update({progress:30,message:'正在查找公开场景参考'})
     try {
       const candidates = await findCommonsImages(query,fetchPublic)
@@ -108,4 +111,4 @@ async function renderScene({ai, name, description, instruction, style, aspectRat
   return {media,method,source,prompt}
 }
 
-module.exports = { renderScene }
+module.exports = { renderScene, findCommonsImages, loadCommonsReference }

@@ -80,7 +80,7 @@ function aiClient(settings, credentials, saveMedia, localImage) {
     { type: 'image_url', image_url: { url: await localImage(url) } },
   ], json, true)
   async function visionWithUsage(prompt, images, json = false) {
-    const urls = await Promise.all(images.map(image => localImage(image.url)))
+    const urls = await Promise.all(images.map(image => image.dataUrl || localImage(image.url)))
     const content = [{ type: 'text', text: prompt }]
     for (const [index, { id, label }] of images.entries()) {
       content.push({ type: 'text', text: `图片 ${id}（${label}）` }, { type: 'image_url', image_url: { url: urls[index] } })

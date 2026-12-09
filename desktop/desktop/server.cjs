@@ -297,12 +297,12 @@ async function startServer({directory,staticDirectory,vault,port=0,ffmpeg,fetchP
 
   const agent = creativeAgent({
     store, domain, ai, job, failure, imageAsset: shotReferenceImage, imageInput: shotImageInput,
-    readFilmSubtitles, editFilmSubtitles,
+    readFilmSubtitles, editFilmSubtitles, fetchPublic,
     invoke: (pathname, data, options) => route('POST', { pathname }, data, options),
     projectStyle: projectVisualStyle, videoModels, bindGeneratedFrame,
     generateVideo: (segmentId, data, quick) => generateVideo(segmentId, data, quick, true),
   })
-  async function produceSceneImage({projectId,name,description,instruction,aspectRatio,timeOfDay,referenceVersionId,referenceMediaId,reuse}, update) {
+  async function produceSceneImage({projectId,name,description,instruction,aspectRatio,timeOfDay,referenceVersionId,referenceMediaId,reuse,searchPublic}, update) {
     const style = projectId ? projectVisualStyle(projectId) : ''
     const normalize = value => String(value || '').normalize('NFKC').replace(/[\s·/]+/g,'').toLowerCase()
     const localReference = projectId && !referenceVersionId && !referenceMediaId
@@ -326,7 +326,7 @@ async function startServer({directory,staticDirectory,vault,port=0,ffmpeg,fetchP
     const source = sourceVersion
       ? {...sourceVersion.scene_source,reference_version_id:sourceVersion.id}
       : sourceMedia?.scene_source
-    const result = await renderScene({ai,name,description,instruction,style,aspectRatio,reference,source,update,fetchPublic})
+    const result = await renderScene({ai,name,description,instruction,style,aspectRatio,reference,source,update,fetchPublic,searchPublic})
     const fields = {image_style:style,scene_method:result.method,scene_source:result.source,provider_prompt:result.prompt}
     store.put('media',{...result.media,...fields})
     return {...result.media,...fields,reference_url:result.media.url,output_url:result.media.url}
@@ -1388,7 +1388,7 @@ async function startServer({directory,staticDirectory,vault,port=0,ffmpeg,fetchP
     store.put('video',{...video,job_id:task.id},quick?'quick':segmentId)
     return video
   }
-  async function route(method,url,data,{deferFrameBinding=false}={}) {
+  async function route(method,url,data,{deferFrameBinding=false,searchPublic=true}={}) {
     const p=url.pathname,parts=p.split('/').filter(Boolean)
     if (parts[2] === 'creative-agent') {
       const [, , , chatId, action, actionId] = parts
@@ -1910,7 +1910,7 @@ async function startServer({directory,staticDirectory,vault,port=0,ffmpeg,fetchP
           return job(id,'SCENE_IMAGE',(_initial,update)=>produceSceneImage({
             projectId:episode.project_id,name:requireText(data.name||data.prompt,'场景名称',4000),
             instruction:requireText(data.prompt,'场景描述',4000),aspectRatio:data.aspectRatio,
-            referenceVersionId:data.referenceVersionId,referenceMediaId:data.referenceMediaIds?.[0],
+            referenceVersionId:data.referenceVersionId,referenceMediaId:data.referenceMediaIds?.[0],searchPublic,
           },update), target ? { segment_id: target.id, deferred_frame_binding: true, append: true } : undefined)
         }
         if(parts[5]==='media'&&method==='POST'&&data.operation==='image'&&data.targetKind==='character'){
@@ -2233,7 +2233,7 @@ async function startServer({directory,staticDirectory,vault,port=0,ffmpeg,fetchP
           sceneCue,
           instruction,
           ...characterReferences.map((character, index) => `第 ${index + inputImages.length + 1} 张图提供新增角色 ${character.extracted_name} 的外貌与服装。`),
-        ].filter(Boolean).join('\n') : data.useInstructionOnly === true ? [instruction, sceneCue].filter(Boolean).join('\n')
+        ].filter(Boolean).join('\n') : data.useInstructionOnly === true ? [appendProjectStyle(instruction, segment.project_id), sceneCue].filter(Boolean).join('\n')
           : `${appendProductionRules(opening, rules)}\n\n最终画面只呈现所选瞬间的可见内容，保留场景和衣物本身的文字。去掉分格、动作连环示意、边框、镜头编号、时间码、标题、字幕及制作说明。`
         const append = data.append === true
         const inProgress = store.list('job', segment.episode_id).some(item => item.job_type === 'STORYBOARD_FIRST_FRAME'
