@@ -374,6 +374,7 @@ export const storyApi = {
   listAiModels: (connection) => request('/api/local/models', { method: 'POST', body: JSON.stringify(connection) }),
   readAiKey: (kind) => request('/api/local/settings/key', { method: 'POST', body: JSON.stringify({kind}) }),
   testTextConnection: (connection = {}) => request('/api/local/test', { method: 'POST', body: JSON.stringify(connection) }),
+  testVgenvConnection: (vgenvApiKey) => request('/api/local/vgenv/test', { method: 'POST', body: JSON.stringify({ vgenvApiKey }) }),
   productionRules: () => request('/api/local/production-rules'),
   saveProductionRules: (payload) => request('/api/local/production-rules', {
     method: 'PUT', body: JSON.stringify(payload),

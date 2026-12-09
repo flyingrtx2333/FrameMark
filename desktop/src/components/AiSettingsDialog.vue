@@ -21,6 +21,7 @@ const providerModels = ref(null)
 const savedTextOrigin = ref('')
 const customModels = ref({})
 const textFeedback = ref(null)
+const videoFeedback = ref(null)
 const manualModel = '__custom_model__'
 const textModelFields = [
   { key:'textModel', group:'text', label:'文本模型', placeholder:'选择文本模型' },
@@ -56,7 +57,7 @@ let modelRequest = 0
 async function load() {
   const saved = await storyApi.aiSettings()
   savedTextOrigin.value = originOf(saved.baseUrl)
-  config.value = { textReasoningEffort: '', imageBackend: 'openai', imageBaseUrl: '', imageHost: 'encode-host', imagePort: 8194, comfyImageModel: 'juggernautXL_juggXIByRundiffusion.safetensors', minimaxBaseUrl: 'https://api.minimaxi.com', useMinimaxIr: false, ...saved, apiKey: '', imageApiKey: '', videoApiKey: '', compshareApiKey: '', autodlApiKey: '', minimaxApiKey: '' }
+  config.value = { textReasoningEffort: '', imageBackend: 'openai', imageBaseUrl: '', imageHost: 'encode-host', imagePort: 8194, comfyImageModel: 'juggernautXL_juggXIByRundiffusion.safetensors', minimaxBaseUrl: 'https://api.minimaxi.com', useMinimaxIr: false, ...saved, apiKey: '', imageApiKey: '', videoApiKey: '', compshareApiKey: '', autodlApiKey: '', vgenvApiKey: '', minimaxApiKey: '' }
 }
 
 async function loadInitialSettings() {
@@ -82,6 +83,7 @@ async function run(type, request) {
     await request()
   } catch (reason) {
     if (type === 'save') error.value = reason.message
+    else if (type === 'vgenv-test') videoFeedback.value = { message:reason.message, error:true }
     else textFeedback.value = { message:reason.message, error:true }
   } finally {
     action.value = ''
@@ -130,6 +132,7 @@ function save() {
     config.value.videoApiKey = ''
     config.value.compshareApiKey = ''
     config.value.autodlApiKey = ''
+    config.value.vgenvApiKey = ''
     config.value.minimaxApiKey = ''
     aiSettingsRevision.value++
     machineStatusRevision.value++
@@ -147,6 +150,14 @@ function test() {
   })
 }
 
+function testVgenv() {
+  return run('vgenv-test', async () => {
+    videoFeedback.value = null
+    await storyApi.testVgenvConnection(config.value.vgenvApiKey)
+    videoFeedback.value = { message:'vgenv 接口连接成功', error:false }
+  })
+}
+
 onMounted(loadInitialSettings)
 </script>
 
@@ -158,11 +169,12 @@ onMounted(loadInitialSettings)
         <section aria-labelledby="settings-video-heading">
           <h2 id="settings-video-heading">视频生成</h2>
           <label>默认运行模式
-            <select v-model="config.videoBackend">
+            <select v-model="config.videoBackend" @change="videoFeedback = null">
               <option value="h3-split">本地 ComfyUI · 双机</option>
               <option value="h3-single">本地 ComfyUI · 单机</option>
               <option value="compshare">优云智算 · MiniMax H3</option>
               <option value="autodl">AutoDL · MiniMax H3</option>
+              <option value="vgenv">vgenv.com · MiniMax H3 Base</option>
               <option value="ark">方舟 API</option>
             </select>
           </label>
@@ -173,6 +185,16 @@ onMounted(loadInitialSettings)
           </template>
           <AiKeyField v-else-if="config.videoBackend==='compshare'" v-model="config.compshareApiKey" kind="compshare" label="优云智算 H3 API Key" :saved="config.hasCompshareApiKey" :masked="config.maskedKeys?.compshare" />
           <AiKeyField v-else-if="config.videoBackend==='autodl'" v-model="config.autodlApiKey" kind="autodl" label="AutoDL API Token" :saved="config.hasAutodlApiKey" :masked="config.maskedKeys?.autodl" />
+          <template v-else-if="config.videoBackend==='vgenv'">
+            <AiKeyField v-model="config.vgenvApiKey" kind="vgenv" label="vgenv 项目 API Key" :saved="config.hasVgenvApiKey" :masked="config.maskedKeys?.vgenv" @update:model-value="videoFeedback = null" />
+            <div class="desktop-settings-actions">
+              <button type="button" :disabled="!config.hasVgenvApiKey && !config.vgenvApiKey.trim()" @click="testVgenv">
+                {{ action === 'vgenv-test' ? '正在测试…' : '测试连接' }}
+              </button>
+            </div>
+            <p v-if="videoFeedback" class="desktop-ai-text-feedback" :class="{ 'wb-error':videoFeedback.error }"
+              :role="videoFeedback.error ? 'alert' : 'status'">{{ videoFeedback.message }}</p>
+          </template>
           <template v-else-if="localVideo">
             <div v-if="config.videoBackend==='h3-split'" class="desktop-settings-columns desktop-machine-fields">
               <label>编码机 SSH 主机<input v-model.trim="config.h3EncodeHost" required /></label>

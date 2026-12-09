@@ -27,6 +27,19 @@ const specs = {
       supports_audio: true, supports_first_last_frame: true, supports_video_reference: false,
     },
   },
+  vgenv: {
+    key: 'vgenvApiKey',
+    origin: 'https://api.vgenv.com',
+    submit: '/v3/videos',
+    query: '/v3/videos/',
+    model: {
+      model_name: 'vgenv-base', display_name: 'vgenv · MiniMax H3 Base', provider_key: 'vgenv',
+      resolutions: ['480p', '768p'],
+      duration_seconds: Array.from({ length: 12 }, (_, i) => i + 4),
+      aspect_ratios: ['16:9', '9:16', '1:1', '21:9', '4:3', '3:4', '3:2', '2:3'],
+      supports_audio: true, supports_first_last_frame: true, supports_video_reference: true,
+    },
+  },
 }
 
 const mime = {
@@ -38,6 +51,7 @@ const MiB = 1024 * 1024
 const inputError = message => Object.assign(new Error(message), { status: 422 })
 const providerFor = key => Object.hasOwn(specs, key) ? specs[key] : undefined
 const cloudProviderForModel = name => Object.values(specs).find(provider => provider.model.model_name === name)
+const safeCode = code => typeof code === 'string' && /^[A-Z0-9_]{1,80}$/.test(code) ? `（${code}）` : ''
 
 function compshareError(result, key) {
   const error = result?.error
@@ -57,8 +71,8 @@ function videoPlan(providerKey, { prompt, resolution, duration, ratio, images, v
   if (!model.resolutions.includes(resolution) || !model.duration_seconds.includes(duration) || !model.aspect_ratios.includes(ratio)) {
     throw inputError('所选云模型不支持当前清晰度、时长或画幅')
   }
-  const compshare = providerKey === 'compshare'
-  if (prompt.length > (compshare ? 7000 : 10000)) throw inputError('视频提示词超出服务商长度限制')
+  const promptLength = providerKey === 'vgenv' ? [...prompt.trim()].length : prompt.length
+  if (promptLength > ({ compshare: 7000, autodl: 10000, vgenv: 30000 })[providerKey]) throw inputError('视频提示词超出服务商长度限制')
   if (images.length > 9 || videos.length > 3 || audio.length > 3 || images.length + videos.length + audio.length > 12) {
     throw inputError('参考素材数量超出服务商限制')
   }
@@ -66,14 +80,19 @@ function videoPlan(providerKey, { prompt, resolution, duration, ratio, images, v
   if (first && (images.length || videos.length || audio.length)) throw inputError('首尾帧模式与普通参考素材不能混用')
   if (first && first === last) throw inputError('首帧和尾帧请选择不同的图片')
   if (audio.length && !images.length && !videos.length) throw inputError('请为参考音频配一张参考图')
-  if (!compshare) {
+  if (providerKey === 'vgenv') {
+    if (promptLength < 5) throw inputError('vgenv 视频提示词至少需要 5 个字符')
+    if (videos.length > 1 || audio.length > 2) throw inputError('vgenv 最多支持 1 个参考视频和 2 段参考音频')
+    if (seed != null && (!Number.isSafeInteger(seed) || seed < 0 || seed > 281474976710654)) throw inputError('vgenv 随机种子超出支持范围')
+  }
+  if (providerKey === 'autodl') {
     if (videos.length) throw inputError('当前 AutoDL 工作流不支持参考视频')
     if (first && !last) throw inputError('AutoDL 首尾帧模式需要两张图片')
     if (audio.length && (duration > 10 || ratio === '1:1')) throw inputError('AutoDL 音频驱动支持横屏或竖屏，最长 10 秒')
     if (seed != null && (!Number.isSafeInteger(seed) || seed < 1 || seed > 999999999999999)) throw inputError('AutoDL 随机种子超出支持范围')
   }
   let workflow
-  if (!compshare) {
+  if (providerKey === 'autodl') {
     if (first) workflow = 'minimax_h3_lightx2v'
     else if (audio.length) workflow = 'minimax_h3_image_audio_to_video_v2'
     else if (images.length) workflow = duration > 10 ? 'minimax_h3_lightx2v_v5_15s' : 'minimax_h3_lightx2v_v5'
@@ -86,20 +105,21 @@ function createCloudH3(fetchRequest, readAsset) {
   const controller = new AbortController()
   const signal = controller.signal
   const timeout = ms => AbortSignal.any([signal, AbortSignal.timeout(ms)])
-  async function request(providerKey, key, pathname, payload, idempotencyKey) {
+  async function request(providerKey, key, pathname, payload, idempotencyKey, method = payload ? 'POST' : 'GET') {
     const provider = providerFor(providerKey)
-    const headers = { Authorization: providerKey === 'compshare' ? 'Bearer ' + key : key, Accept: 'application/json' }
+    const headers = { Authorization: providerKey === 'autodl' ? key : 'Bearer ' + key, Accept: 'application/json' }
     if (payload) headers['Content-Type'] = 'application/json'
     if (idempotencyKey) headers['Idempotency-Key'] = idempotencyKey
     const response = await fetchRequest(provider.origin + pathname, {
-      method: payload ? 'POST' : 'GET', headers, body: payload, redirect: 'error', signal: timeout(60000),
+      method, headers, body: payload, redirect: 'error', signal: timeout(60000),
     })
     if (!response.ok) {
       const detail = providerKey === 'compshare' && idempotencyKey
         ? compshareError(await response.json().catch(() => null), key) : null
+      const providerCode = providerKey === 'vgenv' ? safeCode((await response.json().catch(() => null))?.code) : ''
       if (!response.bodyUsed) await response.body?.cancel()
-      const reason = [401,403].includes(response.status) ? '，请检查接口密钥及账户权限' : ''
-      const error = new Error(detail || `${provider.model.display_name} 接口返回 HTTP ${response.status}${reason}`)
+      const reason = [401,403].includes(response.status) ? '，请检查接口密钥及账户权限' : response.status === 402 ? '，项目余额不足' : ''
+      const error = new Error(detail || `${provider.model.display_name} 接口返回 HTTP ${response.status}${providerCode}${reason}`)
       error.rejected = response.status >= 400 && response.status < 500 && response.status !== 408
       throw error
     }
@@ -116,7 +136,35 @@ function createCloudH3(fetchRequest, readAsset) {
     return result.available_points
   }
 
-  async function prepare(providerKey, plan) {
+  async function testVgenv(key) {
+    const result = await request('vgenv', key, '/v1/credits')
+    if (!Array.isArray(result.data)) throw new Error('vgenv 未返回项目余额')
+  }
+
+  async function uploadVgenvAsset(url, kind, key) {
+    const { extension, bytes } = await readAsset(url, kind, limits[kind] * MiB)
+    const contentType = mime[extension] || (extension === '.wav' ? 'audio/wav' : '')
+    if (kind === 'video' ? contentType !== 'video/mp4' : !['audio/mpeg', 'audio/wav'].includes(contentType)) {
+      throw inputError('vgenv 的视频参考需用 MP4，音频参考需用 MP3 或 WAV')
+    }
+    const { asset, upload } = await request('vgenv', key, '/v1/assets/uploads', JSON.stringify({
+      fileName: 'reference' + extension, contentType, sizeBytes: bytes.length,
+    }))
+    if (!asset?.id || !upload?.url || !URL.canParse(upload.url)) throw new Error('vgenv 未返回素材上传地址')
+    const target = new URL(upload.url)
+    if (target.protocol !== 'https:' || target.username || target.password) throw new Error('vgenv 素材上传地址无效')
+    const headers = new Headers(upload.headers || {})
+    headers.delete('Authorization')
+    headers.delete('X-API-Key')
+    const uploaded = await fetchRequest(target.href, { method: 'PUT', headers, body: bytes, redirect: 'error', signal: timeout(120000) })
+    await uploaded.body?.cancel()
+    if (!uploaded.ok) throw new Error(`vgenv 素材上传失败（HTTP ${uploaded.status}）`)
+    const ready = await request('vgenv', key, '/v1/assets/' + encodeURIComponent(asset.id) + '/complete', undefined, undefined, 'POST')
+    if (ready.status !== 'ready') throw new Error('vgenv 素材未就绪')
+    return { asset_id: asset.id }
+  }
+
+  async function prepare(providerKey, plan, key) {
     let encodedBytes = 0
     async function media(url, kind) {
       if (kind === 'audio' && /^https:\/\/[^\s]+$/i.test(url)) {
@@ -124,7 +172,8 @@ function createCloudH3(fetchRequest, readAsset) {
         if (source.username || source.password) throw inputError('参考音频地址不能包含登录凭据')
         return source.href
       }
-      const { extension, bytes } = await readAsset(url, kind, limits[kind] * MiB)
+      const maxBytes = (providerKey === 'vgenv' && kind === 'image' ? 5 : limits[kind]) * MiB
+      const { extension, bytes } = await readAsset(url, kind, maxBytes)
       if (!mime[extension]) throw inputError('云模型参考素材格式不受支持')
       encodedBytes += Math.ceil(bytes.length / 3) * 4
       if (encodedBytes > 72 * MiB) throw inputError('参考素材合计太大，请缩小图片或缩短参考视频')
@@ -132,8 +181,8 @@ function createCloudH3(fetchRequest, readAsset) {
     }
     const images = [], videos = [], audio = []
     for (const url of plan.images) images.push(await media(url, 'image'))
-    for (const url of plan.videos) videos.push(await media(url, 'video'))
-    for (const url of plan.audio) audio.push(await media(url, 'audio'))
+    for (const url of plan.videos) videos.push(providerKey === 'vgenv' ? await uploadVgenvAsset(url, 'video', key) : await media(url, 'video'))
+    for (const url of plan.audio) audio.push(providerKey === 'vgenv' ? await uploadVgenvAsset(url, 'audio', key) : await media(url, 'audio'))
     const first = plan.first ? await media(plan.first, 'image') : null
     const last = plan.last ? await media(plan.last, 'image') : null
     let payload
@@ -150,6 +199,18 @@ function createCloudH3(fetchRequest, readAsset) {
       }
       payload = { model: 'MiniMax-H3', content, ratio: plan.ratio, duration: plan.duration,
         resolution: plan.resolution.toUpperCase(), use_context_ir: true, mute_audio: plan.generateAudio === false }
+    } else if (providerKey === 'vgenv') {
+      const item = url => ({ type: 'image_url', image_url: { url } })
+      payload = { model: 'base', tier: 'fast', prompt: plan.prompt, duration: plan.duration,
+        resolution: plan.resolution, aspect_ratio: plan.ratio, prompt_optimization: { mode: 'raw' } }
+      if (plan.seed != null) payload.seed = plan.seed
+      if (first) payload.frame_images = [
+        { ...item(first), frame_type: 'first_frame' },
+        ...(last ? [{ ...item(last), frame_type: 'last_frame' }] : []),
+      ]
+      if (images.length) payload.reference_images = images.map(item)
+      if (videos.length) payload.reference_video = videos[0]
+      if (audio.length) payload.reference_audios = audio
     } else {
       const suffix = { '16:9': '横', '9:16': '竖', '1:1': '(1:1)' }[plan.ratio]
       payload = { prompt: plan.prompt, duration: plan.duration, resolution: plan.resolution + suffix }
@@ -165,12 +226,12 @@ function createCloudH3(fetchRequest, readAsset) {
 
   async function submit(providerKey, key, plan, body, id) {
     const result = await request(providerKey, key, providerFor(providerKey).submit + (plan.workflow || ''), body,
-      providerKey === 'compshare' ? id : undefined)
+      providerKey === 'autodl' ? undefined : id)
     if (providerKey === 'compshare') {
       const error = compshareError(result, key)
       if (error) throw Object.assign(new Error(error), { rejected: true })
     }
-    const taskId = providerKey === 'compshare' ? result?.task_id : result.data?.task_id
+    const taskId = providerKey === 'vgenv' ? result?.id : providerKey === 'compshare' ? result?.task_id : result.data?.task_id
     if (!taskId) throw new Error('服务商未返回任务编号')
     return String(taskId)
   }
@@ -179,10 +240,10 @@ function createCloudH3(fetchRequest, readAsset) {
     for (;;) {
       try {
         const result = await request(providerKey, await readKey(), providerFor(providerKey).query + encodeURIComponent(taskId))
-        const task = providerKey === 'compshare' ? result.task || result : result.data
+        const task = providerKey === 'vgenv' ? result : providerKey === 'compshare' ? result.task || result : result.data
         const state = String(task?.status || '').toLowerCase()
         if (['succeeded', 'success', 'completed'].includes(state)) {
-          const url = providerKey === 'compshare' ? task.content?.url
+          const url = providerKey === 'vgenv' ? task.output?.url : providerKey === 'compshare' ? task.content?.url
             : task.results?.find(item => (item.type === 'video' || item.file_type === 'mp4') && item.url)?.url
           if (!url || !URL.canParse(url) || new URL(url).protocol !== 'https:') {
             throw Object.assign(new Error('服务商未返回可下载的视频地址'), {terminal:true})
@@ -203,9 +264,10 @@ function createCloudH3(fetchRequest, readAsset) {
           return {bytes,resolution:task.resolution,duration:task.duration,usage}
         }
         if (['failed', 'failure', 'error', 'cancelled', 'canceled', 'blocked'].includes(state)) {
-          throw Object.assign(new Error('服务商任务' + (state === 'blocked' ? '未通过审核' : '未完成')), { terminal: true })
+          const code = providerKey === 'vgenv' ? safeCode(task.error?.code) : ''
+          throw Object.assign(new Error('服务商任务' + (state === 'blocked' ? '未通过审核' : '未完成') + code), { terminal: true })
         }
-        onState(/queue|pending|waiting/.test(state) ? 'QUEUED' : 'RUNNING', '')
+        onState(/queue|pending|waiting|preparing/.test(state) ? 'QUEUED' : 'RUNNING', '')
       } catch (error) {
         if (error.terminal || signal.aborted) throw error
         onState(null, error.message)
@@ -215,7 +277,7 @@ function createCloudH3(fetchRequest, readAsset) {
       await delay(pollMs, undefined, { signal })
     }
   }
-  return { balance, prepare, submit, waitForVideo, close: () => controller.abort() }
+  return { balance, testVgenv, prepare, submit, waitForVideo, close: () => controller.abort() }
 }
 
 module.exports = { createCloudH3, providerFor, cloudProviderForModel, videoPlan }

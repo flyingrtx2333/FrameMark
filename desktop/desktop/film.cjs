@@ -341,6 +341,18 @@ async function videoThumbnail({ filename, output, ffmpeg }) {
     '-vf', 'scale=256:256:force_original_aspect_ratio=decrease:force_divisible_by=2,setsar=1,thumbnail=12',
     '-frames:v', '1', '-threads', '1', '-q:v', '3', '-update', '1', output])
 }
+async function muteVideo({ bytes, directory, ffmpeg }) {
+  const temporary = await fs.mkdtemp(path.join(directory, 'mute-video-'))
+  try {
+    const input = path.join(temporary, 'source.mp4')
+    const output = path.join(temporary, 'muted.mp4')
+    await fs.writeFile(input, bytes)
+    await run(ffmpeg, ['-y','-nostdin','-i',input,'-map','0:v:0','-c:v','copy','-an','-movflags','+faststart',output])
+    return await fs.readFile(output)
+  } finally {
+    await fs.rm(temporary, { recursive: true, force: true })
+  }
+}
 async function videoTailFrame({filename,output,ffmpeg}) {
   await run(ffmpeg,['-y','-nostdin','-sseof','-0.2','-i',filename,'-map','0:v:0','-an','-update','1','-q:v','2',output])
 }
@@ -389,4 +401,4 @@ async function editVideoClip({ filename, mode, startSeconds, endSeconds, totalDu
     await fs.rm(temporary, { recursive: true, force: true })
   }
 }
-module.exports={exportFilm,exportStoryboardPreview,recognizeFilmSubtitles,burnFilmSubtitles,saveSubtitles,extractAudio,referenceVideo,editVideoClip,probeMedia,videoThumbnail,videoTailFrame,cancelAll:()=>{for(const child of children)child.kill()}}
+module.exports={exportFilm,exportStoryboardPreview,recognizeFilmSubtitles,burnFilmSubtitles,saveSubtitles,extractAudio,referenceVideo,editVideoClip,probeMedia,videoThumbnail,videoTailFrame,muteVideo,cancelAll:()=>{for(const child of children)child.kill()}}

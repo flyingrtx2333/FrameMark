@@ -24,6 +24,7 @@ const VIDEO_MODEL_ICONS = new Map([
   ['local-h3', 'monitor'],
   ['compshare', 'cloud'],
   ['autodl', 'server'],
+  ['vgenv', 'play'],
 ])
 
 export function videoModelIcon(model) {

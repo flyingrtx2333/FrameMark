@@ -70,7 +70,7 @@ async function startServer({directory,staticDirectory,vault,port=0,ffmpeg,fetchP
   }
   const cloudH3 = createCloudH3(fetchCloudVideo, readCloudAsset)
   const minimaxContextIr = createMinimaxContextIr(readCloudAsset)
-  const providerKeys = {text:'apiKey', image:'imageApiKey', video:'videoApiKey', compshare:'compshareApiKey', autodl:'autodlApiKey', minimax:'minimaxApiKey'}
+  const providerKeys = {text:'apiKey', image:'imageApiKey', video:'videoApiKey', compshare:'compshareApiKey', autodl:'autodlApiKey', vgenv:'vgenvApiKey', minimax:'minimaxApiKey'}
   const pendingThumbnails = new Map()
   let thumbnailQueue = Promise.resolve()
   const saveMedia = async (bytes,extension,type,metadata) => {
@@ -528,7 +528,7 @@ async function startServer({directory,staticDirectory,vault,port=0,ffmpeg,fetchP
       validateConfig(local)
       models.push({...h3Model,display_name:`${h3Model.display_name} · ${local.videoBackend === 'h3-single' ? '单机' : '双机'}`})
     } catch { /* An invalid local setup does not hide cloud models. */ }
-    for (const key of ['compshare','autodl']) {
+    for (const key of ['compshare','autodl','vgenv']) {
       const provider = providerFor(key)
       if (keys[provider.key] || config.videoBackend === key) models.push(provider.model)
     }
@@ -1117,7 +1117,7 @@ async function startServer({directory,staticDirectory,vault,port=0,ffmpeg,fetchP
             '把以下内容整理为视频提示词，保留人物、对白和素材顺序，只输出提示词：\n' + video.prompt,
           )), '视频提示词')})
           : video.request_json
-        const body = await cloudH3.prepare(providerKey, plan)
+        const body = await cloudH3.prepare(providerKey, plan, key)
         if (providerKey === 'compshare' && await cloudH3.balance(key) <= 0) throw failure('优云智算可用积分不足', 422)
         if (!update({status:'SUBMITTING',phase:'submit',provider_prompt:plan.prompt})) return
         submissionStarted = true
@@ -1129,7 +1129,10 @@ async function startServer({directory,staticDirectory,vault,port=0,ffmpeg,fetchP
         update({ ...(status ? {status,phase:status==='QUEUED'?'waiting':'render'} : {}), error_message:message })
       }, cloudPollMs)
       if (closing || !store.get(video.id)) return
-      const media = await saveMedia(result.bytes,'.mp4','video/mp4')
+      const bytes = providerKey === 'vgenv' && !video.generate_audio
+        ? await require('./film.cjs').muteVideo({ bytes: result.bytes, directory, ffmpeg })
+        : result.bytes
+      const media = await saveMedia(bytes,'.mp4','video/mp4')
       let lastFrameUrl
       if (ffmpeg && video.segment_id) {
         const output = path.join(directory,'cloud-tail-'+video.id+'.jpg')
@@ -1215,7 +1218,7 @@ async function startServer({directory,staticDirectory,vault,port=0,ffmpeg,fetchP
     const frame = segment?.frame_url
     const urls = [...images.keys()]
     const frameIndex = data.useCurrentFrame && frame ? urls.indexOf(frame) : -1
-    if (providerKey === 'compshare' && characterImages.size) {
+    if (['compshare', 'vgenv'].includes(providerKey) && characterImages.size) {
       const mentions = new Map()
       for (const [name, character] of characterNameIndex(shot.characters)) {
         const image = characterImages.get(character.id)
@@ -1269,6 +1272,7 @@ async function startServer({directory,staticDirectory,vault,port=0,ffmpeg,fetchP
   }
   function generateCloudVideo(segment, data, quick, prompt, providerKey) {
     const provider = providerFor(providerKey)
+    if (providerKey === 'vgenv' && data.generateAudio === false && !ffmpeg) throw failure('本机媒体引擎不可用，无法移除视频声音', 422)
     const parent = segment?.id || 'quick'
     if (store.list('video',parent).some(videoPending)) throw failure('已有进行中的视频任务',409)
     if (quick && data.autoOptimizePrompt && (!settings().baseUrl || !settings().textModel)) {
@@ -1294,7 +1298,8 @@ async function startServer({directory,staticDirectory,vault,port=0,ffmpeg,fetchP
     if (episode?.comic_enrich && !episode.comic_analysis_complete) throw failure('请先完成漫画解析', 409)
     const prompt=requireText(data.prompt||segment?.video_prompt,'视频提示词')
     const config = localConfig(settings())
-    const provider = cloudProviderForModel(data.modelName)
+    const provider = data.modelName ? cloudProviderForModel(data.modelName)
+      : config.videoBackend === 'vgenv' ? providerFor('vgenv') : undefined
     if (provider) {
       if (!(await vault.load())[provider.key]) throw failure('请在「AI 接口」保存 '+provider.model.display_name+' 密钥',422)
       return generateCloudVideo(segment,data,quick,prompt,provider.model.provider_key)
@@ -1394,6 +1399,7 @@ async function startServer({directory,staticDirectory,vault,port=0,ffmpeg,fetchP
           hasVideoApiKey:Boolean(keys.videoApiKey),
           hasCompshareApiKey:Boolean(keys.compshareApiKey),
           hasAutodlApiKey:Boolean(keys.autodlApiKey),
+          hasVgenvApiKey:Boolean(keys.vgenvApiKey),
           hasMinimaxApiKey:Boolean(keys.minimaxApiKey),
           maskedKeys:{
             text:maskKey(keys.apiKey),
@@ -1401,6 +1407,7 @@ async function startServer({directory,staticDirectory,vault,port=0,ffmpeg,fetchP
             video:maskKey(keys.videoApiKey),
             compshare:maskKey(keys.compshareApiKey),
             autodl:maskKey(keys.autodlApiKey),
+            vgenv:maskKey(keys.vgenvApiKey),
             minimax:maskKey(keys.minimaxApiKey),
           },
         }
@@ -1483,6 +1490,11 @@ async function startServer({directory,staticDirectory,vault,port=0,ffmpeg,fetchP
       const connection = await textConnection(data)
       await ai.testText(connection).catch(error => { throw failure(error.message, 502) })
       return {ok:true}
+    }
+    if (p === '/api/local/vgenv/test' && method === 'POST') {
+      const key = typeof data.vgenvApiKey === 'string' && data.vgenvApiKey.trim() || await cloudKey(providerFor('vgenv'))
+      await cloudH3.testVgenv(key).catch(error => { throw failure(error.message, 502) })
+      return { ok: true }
     }
     if(p==='/api/story/compshare-h3/provider')return {configured:false,enabled:false}
     if(p==='/api/story/ai-credentials')return {configured:Boolean(settings().videoModel),enabled:true,credential_mode:'BYOK',validation_status:settings().videoModel?'CONFIGURED':'UNCONFIGURED'}

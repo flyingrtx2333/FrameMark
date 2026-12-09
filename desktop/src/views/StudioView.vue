@@ -219,7 +219,7 @@ function usesCompshareH3Direct(settings) {
 
 function usesCloudVideo(settings) {
   return videoOptions.value.models.some(model => model.model_name === settings?.modelName
-    && ['compshare', 'autodl'].includes(model.provider_key))
+    && ['compshare', 'autodl', 'vgenv'].includes(model.provider_key))
 }
 
 function supportsVideoReference(settings) {
@@ -344,7 +344,7 @@ const shotImageUsage = computed(() => {
   }
   const request = videoRequestSettings(shot, settings)
   const sceneUrl = shot.scene?.reference_url
-  if (['local-h3','compshare','autodl'].includes(model.provider_key) && !usesCompshareH3Direct(settings) && sceneUrl && sceneUrl === shot.frame_url
+  if (['local-h3','compshare','autodl','vgenv'].includes(model.provider_key) && !usesCompshareH3Direct(settings) && sceneUrl && sceneUrl === shot.frame_url
     && !shot.comic_source_asset_id) {
     return { scene: request.useCurrentFrame && request.useSceneReference ? 'shared' : 'preview',
       frame: request.useCurrentFrame ? 'reference' : 'preview' }
@@ -840,7 +840,7 @@ async function load({ showLoading = false } = {}) {
       const defaultUsePreviousTail = index > 0
         ? (Object.prototype.hasOwnProperty.call(draftVideoSettings, 'use_previous_tail')
           ? Boolean(draftVideoSettings.use_previous_tail)
-          : (segment.video ? videoUsesPreviousTail(segment.video) : (savedSettings.usePreviousTail ?? !['compshare','autodl'].includes(model?.provider_key))))
+          : (segment.video ? videoUsesPreviousTail(segment.video) : (savedSettings.usePreviousTail ?? !['compshare','autodl','vgenv'].includes(model?.provider_key))))
         : false
       const continuityMode = model?.provider_key === 'local-h3' ? 'REFERENCE' : (savedSettings.continuityMode
         || draftVideoSettings.continuity_mode
@@ -2028,7 +2028,7 @@ function usesSceneImage(segment, settings) {
   const url = segment.scene?.reference_url
   const provider = modelForSegment(segment.id)?.provider_key
   return Boolean(settings?.useSceneReference && url && (segment.comic_source_asset_id
-    || url !== segment.frame_url || usesCompshareH3Direct(settings) || !['local-h3','compshare','autodl'].includes(provider)))
+    || url !== segment.frame_url || usesCompshareH3Direct(settings) || !['local-h3','compshare','autodl','vgenv'].includes(provider)))
 }
 
 function promptReferenceCharacters(segment, settings = segmentSettings.value[segment.id]) {
@@ -4964,7 +4964,7 @@ function videoInputSummary(segment) {
     return `首帧 1/1 · 尾帧 ${settings.lastFrameUrl ? 1 : 0}/1`
   }
   const videoCount = segmentSettings.value[segment.id]?.useVideoReference ? 1 : 0
-  const videoLimit = modelForSegment(segment.id)?.provider_key === 'local-h3' ? 1 : 3
+  const videoLimit = ['local-h3', 'vgenv'].includes(modelForSegment(segment.id)?.provider_key) ? 1 : 3
   return `参考图 ${videoReferenceCount(segment)}/9 · 参考视频 ${videoCount}/${videoLimit}`
 }
 

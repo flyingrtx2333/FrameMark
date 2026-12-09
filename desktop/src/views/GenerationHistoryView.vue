@@ -229,7 +229,7 @@ function modelLabel(modelName) {
 }
 
 function recordProvider(record) {
-  return ({ compshare: '优云智算', autodl: 'AutoDL' })[record.generation_provider || record.cloud_h3_provider] || ''
+  return ({ compshare: '优云智算', autodl: 'AutoDL', vgenv: 'vgenv' })[record.generation_provider || record.cloud_h3_provider] || ''
 }
 
 function balanceLabel(record) {

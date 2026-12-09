@@ -173,7 +173,7 @@ const createForm = ref({
 const quickModels = computed(() => quickOptions.value.models || [])
 const selectedQuickModel = computed(() => quickModels.value.find((item) => item.model_name === quickModelName.value) || null)
 const quickLocalH3 = computed(() => selectedQuickModel.value?.provider_key === 'local-h3')
-const quickVideoReferenceLimit = computed(() => quickLocalH3.value ? 1 : 3)
+const quickVideoReferenceLimit = computed(() => ['local-h3', 'vgenv'].includes(selectedQuickModel.value?.provider_key) ? 1 : 3)
 const quickModelSelectOptions = computed(() => quickModels.value.map(videoModelOption))
 const quickResolutionOptions = computed(() => (selectedQuickModel.value?.resolutions || []).map((resolution) => ({
   value: resolution,
@@ -496,7 +496,9 @@ function applyQuickOptions(payload) {
   const models = quickOptions.value.models || []
   if (!models.some((model) => model.model_name === quickModelName.value)) {
     const autodlModel = models.find((model) => model.provider_key === 'autodl')
-    quickModelName.value = autodlModel?.model_name || quickOptions.value.default_model || models[0]?.model_name || ''
+    const preferred = models.find(model => model.model_name === quickOptions.value.default_model)
+    quickModelName.value = (preferred?.provider_key === 'vgenv' ? preferred.model_name : autodlModel?.model_name)
+      || preferred?.model_name || models[0]?.model_name || ''
   }
   syncQuickModelSettings()
 }
