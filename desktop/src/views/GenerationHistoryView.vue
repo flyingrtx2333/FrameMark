@@ -228,24 +228,49 @@ function modelLabel(modelName) {
   return options.value.models?.find((item) => item.model_name === modelName)?.display_name || modelName
 }
 
-function balanceText(record) {
-  if (record.billing_mode === 'LOCAL_H3') return '本地机器'
-  if(record.billing_mode === 'LOCAL')return '本机素材'
+function recordProvider(record) {
+  return ({ compshare: '优云智算', autodl: 'AutoDL' })[record.generation_provider || record.cloud_h3_provider] || ''
+}
+
+function balanceLabel(record) {
+  const provider = recordProvider(record)
+  if (record.edit || record.upscale) return provider || '本地处理'
   if (record.billing_status === 'NO_CHARGE_EDIT') return '免费剪辑'
+  if (record.billing_mode === 'LOCAL_H3' || record.billing_mode === 'LOCAL_GPU' || record.local_h3_config) return '本地机器'
   if (record.credential_mode === 'LOCAL_COMPSHARE' || record.billing_mode === 'LOCAL_COMPSHARE' || record.billing_status === 'LOCAL_COMPSHARE') {
-    return '历史自有优云智算'
+    return '优云智算'
   }
   if (record.credential_mode === 'PLATFORM_H3' || record.billing_status === 'PLATFORM_H3') {
     return '平台统一提供'
   }
   if (record.credential_mode === 'BYOK' || record.billing_mode === 'BYOK' || record.billing_status === 'BYOK') {
-    return '自有 API'
+    return provider || '自有 API'
   }
+  if (record.billing_mode === 'PROVIDER') return provider || '服务商计费'
+  if (record.billing_mode === 'LOCAL' || record.billing_mode === 'IMPORT') return provider || '本机素材'
   if (record.balance_consumed_cny !== null && record.balance_consumed_cny !== undefined) {
     return `${formatCnyCredits(record.balance_consumed_cny || 0)}`
   }
   if (record.status === 'FAILED' || record.billing_status === 'RELEASED') return '0 积分'
-  return '待结算'
+  return record.billing_mode ? '待结算' : '未记录'
+}
+
+function balanceDetail(record) {
+  const provider = recordProvider(record)
+  if (record.upscale) return '超分 · 无新增生成费用'
+  if (record.edit) return '剪辑 · 无新增生成费用'
+  if (provider && ['LOCAL', 'IMPORT'].includes(record.billing_mode)) return '来源素材 · 费用未记录'
+  if (provider && record.billing_mode === 'PROVIDER') return '服务商计费'
+  if (record.credential_mode === 'LOCAL_COMPSHARE' || record.billing_mode === 'LOCAL_COMPSHARE'
+    || record.billing_status === 'LOCAL_COMPSHARE'
+    || (provider && [record.billing_mode, record.credential_mode, record.billing_status].includes('BYOK'))) {
+    return '自有 API'
+  }
+  return ''
+}
+
+function balanceText(record) {
+  return [balanceLabel(record), balanceDetail(record)].filter(Boolean).join(' · ')
 }
 
 function formatDate(value) {
@@ -292,12 +317,12 @@ function logout() {
         <nav class="generation-state-tabs" aria-label="生成状态">
           <button v-for="item in filters" :key="item.value" :class="{ active: state === item.value }" type="button" @click="selectState(item.value)">{{ item.label }}</button>
         </nav>
-        <form class="generation-history-search" @submit.prevent="loadHistory(true)"><span>⌕</span><input v-model="keyword" maxlength="200" placeholder="搜索提示词" /><button type="submit">搜索</button></form>
+        <form class="generation-history-search" @submit.prevent="loadHistory(true)"><span>⌕</span><input v-model="keyword" maxlength="200" placeholder="搜索项目或提示词" /><button type="submit">搜索</button></form>
         <button type="button" :disabled="refreshing" @click="loadHistory()">{{ refreshing ? '正在刷新…' : '刷新' }}</button>
       </header>
 
       <div class="library-content generation-history-content">
-        <header class="generation-history-heading"><h1>生成历史</h1><span>共 {{ total }} 条</span></header>
+        <header class="generation-history-heading"><h1>生成记录</h1><span>共 {{ total }} 条</span></header>
         <H3MachineStatus />
 
         <p v-if="error" class="quick-message error">{{ error }}</p>
@@ -305,22 +330,29 @@ function logout() {
 
         <StoryLoading v-if="loading" compact message="正在读取生成记录" />
         <section v-else-if="records.length" class="generation-history-list">
-          <header><span>时间 / 状态</span><span>视频 / 提示词</span><span>生成规格</span><span>计费方式</span><span>操作</span></header>
+          <header><span>时间</span><span>状态</span><span>所属项目</span><span>视频</span><span>提示词</span><span>生成规格</span><span>计费方式</span><span>操作</span></header>
           <article v-for="record in records" :key="record.id">
-            <div class="generation-record-time"><span>{{ formatDate(record.created_at) }}</span><small>{{ recordSource(record) }}</small><i :class="record.status?.toLowerCase()">{{ statusText(record.status) }}</i><small v-if="record.billing_mode === 'LOCAL_H3'">{{ localH3ProgressLabel(record) }}</small></div>
+            <time class="generation-record-time" :datetime="record.created_at">{{ formatDate(record.created_at) }}</time>
+            <span class="generation-record-status" :class="record.status?.toLowerCase()">{{ statusText(record.status) }}</span>
+            <div class="generation-record-project" :title="record.project_title">
+              <strong>{{ record.project_title || '—' }}</strong>
+              <small v-if="record.segment_index">分镜 {{ record.segment_index }}</small>
+            </div>
+            <button class="generation-record-thumbnail" type="button" aria-label="查看视频记录" @click="openPreview(record)">
+              <WorkbenchIcon :name="record.output_url ? 'play' : 'image'" />
+              <img v-if="recordThumbnailUrl(record)" :key="recordThumbnailUrl(record)" :src="recordThumbnailUrl(record)"
+                alt="" loading="lazy" decoding="async" @error="onThumbnailError($event, record)" />
+            </button>
             <button class="generation-record-prompt" type="button" :title="record.prompt_snapshot || '查看视频详情'" @click="openPreview(record)">
-              <span class="generation-record-thumbnail" aria-hidden="true">
-                <WorkbenchIcon :name="record.output_url ? 'play' : 'image'" />
-                <img v-if="recordThumbnailUrl(record)" :key="recordThumbnailUrl(record)" :src="recordThumbnailUrl(record)"
-                  alt="" loading="lazy" decoding="async" @error="onThumbnailError($event, record)" />
-              </span>
               <span class="generation-record-copy">
                 <span>{{ record.prompt_snapshot || '查看视频详情' }}</span>
                 <small v-if="hasPromptOptimization(record)"><i>{{ optimizationStatusText(record.prompt_optimization_status) }}</i> 原始：{{ record.original_prompt_snapshot }}</small>
               </span>
             </button>
-            <div class="generation-record-spec"><strong>{{ modelLabel(record.model_name) }}</strong><span>{{ formatRecordSpec(record) }}</span></div>
-            <div class="generation-record-balance" :class="{ pending: balanceText(record) === '待结算' }">{{ balanceText(record) }}</div>
+            <div class="generation-record-spec"><strong :title="modelLabel(record.model_name)">{{ modelLabel(record.model_name) }}</strong><span>{{ formatRecordSpec(record) }}</span><small v-if="localH3ProgressLabel(record)">{{ localH3ProgressLabel(record) }}</small></div>
+            <div class="generation-record-balance" :class="{ pending: ['待结算', '未记录'].includes(balanceLabel(record)) }">
+              <span>{{ balanceLabel(record) }}</span><small v-if="balanceDetail(record)">{{ balanceDetail(record) }}</small>
+            </div>
             <div class="generation-record-actions"><button type="button" @click="openPreview(record)">查看</button><button v-if="record.source_type === 'SEGMENT'" type="button" @click="openRecordProject(record)">打开项目</button><button v-else type="button" @click="reuseRecord(record)">再次生成</button><button v-if="record.source_type !== 'SEGMENT'" class="danger" type="button" :disabled="isActive(record.status)" @click="deleteCandidate = record">删除</button></div>
           </article>
         </section>

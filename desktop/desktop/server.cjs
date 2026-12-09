@@ -1325,7 +1325,7 @@ async function startServer({directory,staticDirectory,vault,port=0,ffmpeg,fetchP
     const providerPrompt = appendProjectStyle(formatShotImageMention(prompt, frameIndex >= 0 ? `图片 ${frameIndex + 1}` : ''), segment?.project_id)
     data={...data,durationSeconds:Number(data.durationSeconds)||segment?.duration_seconds||5,referenceImageUrls:references,aspectRatio:data.aspectRatio||(segment?domain.project(segment.project_id).aspect_ratio:'16:9')}
     const productionRules = rulesFor('video', prompt, segment)
-    const video=store.put('video',{segment_id:segmentId||null,episode_id:segment?.episode_id||null,project_id:segment?.project_id||null,status:'QUEUED',version_no:quick?1:nextVideoVersion(segmentId),prompt,model_name:settings().videoModel,duration_seconds:Number(data.durationSeconds)||segment?.duration_seconds||5,aspect_ratio:data.aspectRatio||'16:9',resolution:data.resolution||'720p',output_url:'',request_json:data},quick?'quick':segmentId)
+    const video=store.put('video',{segment_id:segmentId||null,episode_id:segment?.episode_id||null,project_id:segment?.project_id||null,status:'QUEUED',version_no:quick?1:nextVideoVersion(segmentId),prompt,model_name:settings().videoModel,duration_seconds:Number(data.durationSeconds)||segment?.duration_seconds||5,aspect_ratio:data.aspectRatio||'16:9',resolution:data.resolution||'720p',output_url:'',request_json:data,billing_mode:'BYOK'},quick?'quick':segmentId)
     const task=job(segment?.episode_id,'VIDEO_GENERATE',async()=>{
       try {
         const optimized=quick&&data.autoOptimizePrompt?removeRetentionAnalysis(await ai.text('把以下内容整理为视频提示词，保留人物与对白，只输出提示词：\n'+providerPrompt)):providerPrompt
@@ -2197,9 +2197,40 @@ async function startServer({directory,staticDirectory,vault,port=0,ffmpeg,fetchP
     if(parts[2]==='videos'&&method==='GET')return domain.require(parts[3],'video')
     if(p==='/api/story/quick-videos/conversation')return {items:store.list('video','quick').reverse(),has_more:false,next_cursor:null}
     if(p==='/api/story/quick-videos/history'||p==='/api/story/generation-history'){
-      const state=url.searchParams.get('state')||'ALL',keyword=url.searchParams.get('keyword')||'',offset=Number(url.searchParams.get('offset'))||0,limit=Math.max(1,Math.min(100,Number(url.searchParams.get('limit'))||20))
-      const items=store.list('video').filter(item=>!item.copied_from_video_id).map(item=>{const segment=item.segment_id&&store.get(item.segment_id);return {...item,prompt_snapshot:item.prompt||segment?.video_prompt||'',source_type:item.segment_id?'SEGMENT':'QUICK',project_title:store.get(item.project_id)?.title,segment_index:segment?.segment_index,billing_mode:item.billing_mode||'BYOK'}}).filter(item=>(state==='ALL'||(state==='ACTIVE'?['PENDING','RUNNING','QUEUED'].includes(item.status):item.status===state))&&(!keyword||item.prompt_snapshot.includes(keyword)))
-      return {items:items.slice(offset,offset+limit),total:items.length}
+      const state = url.searchParams.get('state') || 'ALL'
+      const keyword = (url.searchParams.get('keyword') || '').trim().toLowerCase()
+      const offset = Number(url.searchParams.get('offset')) || 0
+      const limit = Math.max(1, Math.min(100, Number(url.searchParams.get('limit')) || 20))
+      const videos = store.list('video')
+      const videoById = new Map(videos.map(video => [video.id, video]))
+      const items = videos.filter(video => !video.copied_from_video_id
+        && (state === 'ALL' || (state === 'ACTIVE' ? videoPending(video) : video.status === state)))
+        .map(video => {
+          const segment = video.segment_id && store.get(video.segment_id)
+          return {
+            ...video,
+            prompt_snapshot: video.prompt_snapshot || video.prompt || segment?.video_prompt || '',
+            source_type: video.segment_id ? 'SEGMENT' : 'QUICK',
+            episode_id: video.episode_id || segment?.episode_id,
+            project_title: store.get(video.project_id || segment?.project_id)?.title,
+            segment_index: segment?.segment_index,
+          }
+        })
+        .filter(video => !keyword || [video.project_title, video.prompt_snapshot, video.original_prompt_snapshot]
+          .some(value => String(value || '').toLowerCase().includes(keyword)))
+      function generationProvider(video) {
+        let original = video
+        const seen = new Set([video.id])
+        while (original.edit?.source_video_id || original.upscale?.source_video_id) {
+          const source = videoById.get(original.edit?.source_video_id || original.upscale?.source_video_id)
+          if (!source || seen.has(source.id)) break
+          seen.add(source.id)
+          original = source
+        }
+        return original.cloud_h3_provider || cloudProviderForModel(original.model_name)?.model.provider_key
+          || (String(original.model_name || '').startsWith('优云 ') ? 'compshare' : undefined)
+      }
+      return { items: items.slice(offset, offset + limit).map(video => ({ ...video, generation_provider: generationProvider(video) })), total: items.length }
     }
     if(p==='/api/story/quick-videos'){if(method==='POST')return generateVideo(null,data,true);return store.list('video','quick')}
     if(parts[2]==='quick-videos'&&parts[3]&&parts.length===4){
