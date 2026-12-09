@@ -89,6 +89,7 @@ const authRedirect = ref('')
 const authExpired = ref(false)
 const homeEntryReady = ref(false)
 const error = ref('')
+const creationIssue = ref(null)
 const projectError = ref('')
 const keyword = ref('')
 const appliedProjectSearch = ref('')
@@ -422,6 +423,7 @@ function openComicProject(episode) {
 watch(() => route.query.mode, mode => selectCreationEntry(mode === 'quick' ? 'quick' : 'idea'))
 watch(homeMode, () => {
   error.value = ''
+  creationIssue.value = null
   quickError.value = ''
   if (homeMode.value === 'quick') void loadQuickMode()
 })
@@ -457,6 +459,7 @@ async function startHomeCreation() {
   if (!isAuthenticated.value) { openAuth('login', '/'); return }
   creatingFromIdea.value = true
   error.value = ''
+  creationIssue.value = null
   try {
     const created = await storyApi.createProject({
       title: scriptFilename.value.slice(0, scriptFilename.value.lastIndexOf('.')).slice(0, 120) || '新建短剧',
@@ -1378,6 +1381,7 @@ async function createProjectFromIdea() {
   creatingFromIdea.value = true
   creationPreview.value = { section:'script', script:'', shots:[], characters:[], scenes:[] }
   error.value = ''
+  creationIssue.value = null
   creationProgressValue.value = 4
   creationProgress.value = '正在分析创意与时长'
   let created = null
@@ -1448,14 +1452,17 @@ async function createProjectFromIdea() {
     clearCreativeResources()
     if (agentIssues.length) {
       await loadProjects()
-      error.value = `项目已创建，部分素材需要处理：${agentIssues.slice(0, 3).join('；')}`
+      creationIssue.value = { episodeId: created.id, step: 'assets', summary: '项目已创建，部分素材生成失败', details: agentIssues.slice(0, 3) }
       return
     }
     setCreationProgress(100, '项目、角色与分镜已创建')
     await router.push({ name: 'studio', params: { episodeId: created.id } })
   } catch (requestError) {
     if (created) {
-      error.value = `项目已创建，${failedStep}生成失败：${requestError.message}`
+      creationIssue.value = {
+        episodeId: created.id, step: failedStep === '分镜' ? 'shots' : 'script',
+        summary: `项目已创建，${failedStep}生成失败`, details: [requestError.message],
+      }
       await loadProjects()
     } else {
       error.value = requestError.message
@@ -1771,7 +1778,21 @@ function logout() {
               <template #submit-icon><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 19V5m0 0-6 6m6-6 6 6" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" /></svg></template>
               <template #footer-tools><div class="creation-home-specs"><StorySelect v-model="creativeAspectRatio" aria-label="首页画幅" :options="[{value:'16:9',label:'16:9'},{value:'9:16',label:'9:16'}]" /><StorySelect v-model="creativeDuration" aria-label="首页目标时长" :options="[30,60,90].map(value=>({value,label:`${value} 秒`}))" /></div></template>
             </ProjectIdeaComposer>
-            <p v-if="error" class="quick-message error">{{ error }}</p>
+            <div v-if="error || creationIssue" class="creation-feedback" :class="{ 'has-project': creationIssue && !error }">
+              <div class="creation-feedback__message" role="alert">
+                <span class="creation-feedback__icon">
+                  <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 6v7m0 4h.01" /></svg>
+                </span>
+                <div>
+                  <p v-if="error">{{ error }}</p>
+                  <template v-else>
+                    <strong>{{ creationIssue.summary }}</strong>
+                    <ul><li v-for="(detail, index) in creationIssue.details" :key="index">{{ detail }}</li></ul>
+                  </template>
+                </div>
+              </div>
+              <RouterLink v-if="creationIssue && !error" :to="{ name: 'studio', params: { episodeId: creationIssue.episodeId }, query: { step: creationIssue.step } }">打开项目</RouterLink>
+            </div>
           </div>
           <div v-show="homeMode === 'quick'" class="creation-inline-quick">
           <section ref="quickConversation" class="story-quick-chat" aria-label="快速生成对话" aria-live="polite" @scroll.passive="onQuickConversationScroll">

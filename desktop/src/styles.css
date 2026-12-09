@@ -4633,6 +4633,15 @@ button:has(> .story-close-icon) { display:inline-flex; align-items:center; justi
 .creation-home-specs > .story-select { width:82px; }
 .creation-home-specs .story-select > button { width:100%; min-width:0; height:32px; min-height:32px; padding:0 22px 0 10px; border:1px solid var(--color-border); border-radius:999px; background:var(--color-surface-soft); font-size:12px; }
 .story-home-page.is-creation-home .creation-slate .quick-message { margin:0; padding:0 24px 14px; }
+.creation-feedback { --feedback-color:var(--color-danger); display:flex; flex-wrap:wrap; align-items:center; justify-content:space-between; gap:8px 12px; margin:0 14px 12px; padding:10px 12px; border:1px solid color-mix(in srgb,var(--feedback-color) 22%,var(--color-border-subtle)); border-radius:12px; background:color-mix(in srgb,var(--feedback-color) 5%,var(--color-surface)); color:var(--color-text); font-size:12px; line-height:1.55; }
+.creation-feedback.has-project { --feedback-color:var(--color-warning); }
+.creation-feedback__message { min-width:min(100%,240px); flex:1; display:grid; grid-template-columns:22px minmax(0,1fr); align-items:start; gap:8px; overflow-wrap:anywhere; }
+.creation-feedback__icon { display:grid; width:22px; height:22px; place-items:center; border-radius:50%; background:color-mix(in srgb,var(--feedback-color) 12%,transparent); color:var(--feedback-color); }
+.creation-feedback__icon svg { width:15px; height:15px; fill:none; stroke:currentColor; stroke-width:2; stroke-linecap:round; }
+.creation-feedback p { margin:0; }
+.creation-feedback ul { display:grid; gap:2px; margin:0; padding:2px 0 0; list-style:none; color:var(--color-text-muted); }
+.creation-feedback > a { flex:none; padding:5px 9px; border-radius:7px; color:var(--color-text); font-weight:600; text-decoration:none; white-space:nowrap; }
+.creation-feedback > a:is(:hover,:focus-visible) { background:var(--color-nav-hover); }
 .is-creation-home .story-home-inspirations { width:min(760px,100%); margin:12px auto 0; padding:0; border-bottom:0; flex-wrap:wrap; justify-content:center; gap:8px; }
 .is-creation-home .story-home-inspirations > span { display:none; }
 .is-creation-home .story-home-inspirations button { flex:0 0 auto; min-height:32px; padding:0 14px; border-radius:999px; font-size:12px; background:var(--color-surface); }

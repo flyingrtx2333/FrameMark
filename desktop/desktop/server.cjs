@@ -148,7 +148,8 @@ async function startServer({directory,staticDirectory,vault,port=0,ffmpeg,fetchP
         update({ status: 'DONE', progress: 100, message: '处理完成', result_json: result })
         notifyAgentJob(initial.id, 'DONE')
       } catch (error) {
-        update({ status: 'FAILED', error_message: error.message, message: error.message })
+        update({ status: 'FAILED', error_message: error.message, message: error.message,
+          ...(error.providerError ? { provider_error: error.providerError } : {}) })
         notifyAgentJob(initial.id, 'FAILED', error.message)
       }
     })
@@ -328,7 +329,7 @@ async function startServer({directory,staticDirectory,vault,port=0,ffmpeg,fetchP
     if (closing) return false
     const message = String(error?.message || '')
     if (/请先在|请填写有效|接口地址需使用|本机媒体引擎不可用|参考图不能超过|参考图不存在|格式不支持/.test(message)) return false
-    const status = Number(message.match(/AI 服务返回 (\d{3})/)?.[1])
+    const status = error?.providerError?.status ?? Number(message.match(/AI 服务返回 (\d{3})/)?.[1])
     if (status && status >= 400 && status < 500 && status !== 429 && status !== 408) return false
     return /三视图需要纯白背景|角色设定图读取失败|图像接口未返回图片|生成结果下载失败|超时|连接失败/.test(message)
       || status === 429 || status === 408 || status >= 500

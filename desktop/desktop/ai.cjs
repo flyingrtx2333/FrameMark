@@ -19,14 +19,36 @@ async function fetchWithDiagnostics(url, options, label) {
   }
 }
 
-async function providerRequest(url, key, options = {}, textReasoningEffort) {
+function diagnosticValue(value) {
+  return typeof value === 'string' && /^[A-Za-z0-9_.\-[\]]{1,128}$/.test(value) ? value : undefined
+}
+
+async function providerRequest(url, key, { image = false, ...options } = {}, textReasoningEffort) {
   const response = await fetchWithDiagnostics(url, { ...options, headers: { ...(options.body instanceof FormData ? {} : { 'Content-Type':'application/json' }), ...(key ? { Authorization:`Bearer ${key}` } : {}), ...options.headers }, signal: options.signal || AbortSignal.timeout(180000) }, 'AI 接口')
   if (!response.ok) {
-    if (textReasoningEffort && [400, 422].includes(response.status)) {
-      const details = await response.json().catch(() => null)
-      if (details?.error?.param === 'reasoning_effort') throw new Error('当前文本接口不支持所选思考程度，可换一档或选择「模型默认」')
+    const invalid = [400, 422].includes(response.status)
+    const details = invalid && (textReasoningEffort || image) ? (await response.json().catch(() => null))?.error : null
+    if (textReasoningEffort && details?.param === 'reasoning_effort') {
+      throw new Error('当前文本接口不支持所选思考程度，可换一档或选择「模型默认」')
     }
-    throw Object.assign(new Error(`AI 服务返回 ${response.status}，请检查接口配置和服务额度`), { status: response.status })
+    let message = `AI 服务返回 ${response.status}，请检查接口配置和服务额度`
+    const providerError = image ? {
+      status: response.status,
+      code: diagnosticValue(details?.code),
+      type: diagnosticValue(details?.type),
+      param: diagnosticValue(details?.param),
+      requestId: diagnosticValue(response.headers.get('x-request-id')),
+    } : undefined
+    if (image && invalid) {
+      if (['moderation_blocked', 'content_policy_violation', 'image_content_policy_violation', 'safety_violations'].includes(providerError.code)) {
+        message = '图片未通过服务商内容审核'
+      } else if (providerError.param === 'size') {
+        message = '当前图片模型不支持请求的尺寸'
+      } else {
+        message = `生图请求被服务商拒绝（${response.status}）`
+      }
+    }
+    throw Object.assign(new Error(message), { status: response.status, providerError })
   }
   return response.json()
 }
@@ -148,7 +170,7 @@ function aiClient(settings, credentials, saveMedia, localImage) {
     body.set('mask', new Blob([mask], { type: 'image/png' }), 'mask.png')
     body.set('size', size)
     body.set('prompt', '只在透明遮罩区移除漫画对白气泡、文字、描边和尾巴，补全被遮住的线条、人物轮廓或背景。延续原漫画的线条、上色和光影，保持原图的构图、镜头和人物表情。保持未遮罩区域原样。')
-    const result = await providerRequest(endpoint(baseUrl, '/images/edits'), apiKey, { method: 'POST', body })
+    const result = await providerRequest(endpoint(baseUrl, '/images/edits'), apiKey, { method: 'POST', body, image: true })
     const item = result.data?.[0]
     if (item?.b64_json) {
       if (item.b64_json.length > 32 * 1024 * 1024) throw new Error('漫画修图结果过大')
@@ -187,7 +209,7 @@ function aiClient(settings, credentials, saveMedia, localImage) {
       for (const input of references) body.append(field, new Blob([input.bytes], { type: input.mimeType }), input.filename)
     }
     const route = references.length ? '/images/edits' : '/images/generations'
-    const result = await providerRequest(endpoint(baseUrl, route), apiKey, { method:'POST', body })
+    const result = await providerRequest(endpoint(baseUrl, route), apiKey, { method:'POST', body, image: true })
     const item = result.data?.[0]
     if (item?.b64_json) return persist(Buffer.from(item.b64_json,'base64'), '.png', 'image/png')
     if (item?.url) return download(item.url, persist)
