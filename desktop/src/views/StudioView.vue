@@ -2651,7 +2651,7 @@ function handleFilmExportAction() {
 
 function openExportConfirmation() {
   if (wb.data.film?.clips?.length) {
-    void exportWorkbenchFilm(wb.data.film)
+    void exportWorkbenchFilm(wb.data.film, { skipConfirm: true })
     return
   }
   if (!completedVideoSegments.value.length) {
@@ -2713,7 +2713,7 @@ function exportStoryboardText() {
   notice.value = `已导出 ${storyboardTextItems.value.length} 段分镜文本`
 }
 
-async function pollExportJob(job) {
+async function pollExportJob(job, { autoDownload = false } = {}) {
   if (!job?.id || pollingExportJobId.value === job.id) return
   const episodeId = job.episode_id || episode.value?.id
   const burnJob = Boolean(job.payload_json?.subtitleSourceId)
@@ -2736,6 +2736,9 @@ async function pollExportJob(job) {
     await load()
     activeStep.value = 'film'
     if (burnJob && !previewExport.value) productionPreview.value = { status: 'READY' }
+    if (autoDownload && !burnJob && completedExport.value?.output_url) {
+      window.open(exportedFilmDownloadUrl(completedExport.value), '_blank', 'noopener')
+    }
   } catch (requestError) {
     if (String(route.params.episodeId) === episodeId) {
       if (burnJob) subtitleBurnError.value = requestError.message
@@ -4036,35 +4039,43 @@ async function previewVideoEditSelection() {
   }
 }
 
-const batchUpscaling768 = ref(null)
-const upscalable480pSegments = computed(() => completedVideoSegments.value.filter(segment => {
+const batchUpscaling = ref(null)
+const videoResolutionHeight = segment => {
   const res = String(segment.video?.resolution || '').trim().toLowerCase()
-  return res === '480p' || Number.parseInt(res, 10) === 480
-}))
+  return Number.parseInt(res, 10) || 0
+}
+const upscalable480pSegments = computed(() => completedVideoSegments.value.filter(segment => videoResolutionHeight(segment) === 480))
+const upscalable1080pSegments = computed(() => {
+  if (!completedVideoSegments.value.length || upscalable480pSegments.value.length) return []
+  return completedVideoSegments.value.filter(segment => {
+    const h = videoResolutionHeight(segment)
+    return h >= 768 && h < 1080
+  })
+})
 
-function confirmBatchUpscale768() {
-  const targets = [...upscalable480pSegments.value]
-  if (!targets.length || batchUpscaling768.value) return
+function confirmBatchUpscale(targetHeight) {
+  const targets = targetHeight === 1080 ? [...upscalable1080pSegments.value] : [...upscalable480pSegments.value]
+  if (!targets.length || batchUpscaling.value) return
   wb.ask(
-    '批量超分到 768P',
-    `将当前 ${targets.length} 个 480P 分镜视频依次超分辨率到 768P，并自动设为各镜头当前采用版本？`,
-    () => runBatchUpscale768(targets),
+    `批量超分到 ${targetHeight}P`,
+    `将当前 ${targets.length} 个分镜视频依次超分辨率到 ${targetHeight}P，并自动设为各镜头当前采用版本？`,
+    () => runBatchUpscale(targets, targetHeight),
   )
 }
 
-async function runBatchUpscale768(targets) {
-  if (!targets.length || batchUpscaling768.value) return
+async function runBatchUpscale(targets, targetHeight) {
+  if (!targets.length || batchUpscaling.value) return
   const episodeId = episode.value?.id
-  batchUpscaling768.value = { total: targets.length, done: 0, failed: 0 }
+  batchUpscaling.value = { targetHeight, total: targets.length, done: 0, failed: 0 }
   error.value = ''
-  notice.value = `开始批量超分 ${targets.length} 个 480P 镜头到 768P…`
+  notice.value = `开始批量超分 ${targets.length} 个镜头到 ${targetHeight}P…`
   try {
     for (const segment of targets) {
       if (episode.value?.id !== episodeId) break
       const videoId = segment.video?.id
       if (!videoId) continue
       try {
-        let job = await storyApi.upscaleSegmentVideo(segment.id, videoId, 768)
+        let job = await storyApi.upscaleSegmentVideo(segment.id, videoId, targetHeight)
         activeJob.value = job
         while (['PENDING', 'RUNNING'].includes(job.status)) {
           await new Promise(resolve => window.setTimeout(resolve, 1200))
@@ -4075,21 +4086,21 @@ async function runBatchUpscale768(targets) {
           throw new Error(job.error_message || '视频超分失败')
         }
         await storyApi.selectSegmentVideo(segment.id, job.result_json.video_id)
-        batchUpscaling768.value.done += 1
+        batchUpscaling.value.done += 1
       } catch (shotError) {
-        batchUpscaling768.value.failed += 1
+        batchUpscaling.value.failed += 1
         error.value = `镜头 ${wb.shotLabel(segment)} 超分失败：${shotError.message || '未知错误'}`
       }
     }
     if (episode.value?.id === episodeId) {
       await load()
-      const { done, total, failed } = batchUpscaling768.value
+      const { done, total, failed } = batchUpscaling.value
       notice.value = failed
-        ? `768P 批量超分结束：成功 ${done}/${total}，失败 ${failed} 个`
-        : `已完成全部 ${done} 个 480P 镜头的 768P 超分`
+        ? `${targetHeight}P 批量超分结束：成功 ${done}/${total}，失败 ${failed} 个`
+        : `已完成全部 ${done} 个镜头的 ${targetHeight}P 超分`
     }
   } finally {
-    batchUpscaling768.value = null
+    batchUpscaling.value = null
   }
 }
 
@@ -5907,15 +5918,17 @@ function useWorkbenchVoice(segment, character) {
     notice.value = '角色参考音频已加入当前镜头'
   })
 }
-async function exportWorkbenchFilm(film) {
-  wb.ask('导出剪辑', `按当前时间线导出 ${film.clips.length} 个片段？`, async () => {
+async function exportWorkbenchFilm(film, { skipConfirm = false } = {}) {
+  const run = async () => {
     const snapshot = film.revision ? film : { ...film, revision: crypto.randomUUID() }
     if (!film.revision) await wb.persist({ ...wb.data, film: snapshot })
     const job = await storyApi.createVideoExport(episode.value.id, snapshot)
     wb.filmEditor = false
-    await pollExportJob(job)
+    await pollExportJob(job, { autoDownload: true })
     openWorkbenchStep('film')
-  })
+  }
+  if (skipConfirm) return run()
+  wb.ask('导出剪辑', `按当前时间线导出 ${film.clips.length} 个片段？`, run)
 }
 function closeStudioOverlay(event) {
   if(event.key!=='Escape'||event.defaultPrevented)return
@@ -6522,11 +6535,17 @@ onBeforeUnmount(() => {
             </div>
             <div class="workspace-header-actions film-workbench-actions">
               <span>{{ completedVideoSegments.length }}/{{ segments.length }} 已完成</span>
-              <button v-if="upscalable480pSegments.length || batchUpscaling768" type="button"
-                :disabled="Boolean(batchUpscaling768) || subtitleBurning || exportRunning || jobRunning"
-                @click="confirmBatchUpscale768">
+              <button v-if="upscalable480pSegments.length || batchUpscaling?.targetHeight === 768" type="button"
+                :disabled="Boolean(batchUpscaling) || subtitleBurning || exportRunning || jobRunning"
+                @click="confirmBatchUpscale(768)">
                 <WorkbenchIcon name="sparkles" />
-                <span>{{ batchUpscaling768 ? `超分中 ${batchUpscaling768.done}/${batchUpscaling768.total}` : `超到768P (${upscalable480pSegments.length})` }}</span>
+                <span>{{ batchUpscaling?.targetHeight === 768 ? `超分中 ${batchUpscaling.done}/${batchUpscaling.total}` : `超到768P (${upscalable480pSegments.length})` }}</span>
+              </button>
+              <button v-else-if="upscalable1080pSegments.length || batchUpscaling?.targetHeight === 1080" type="button"
+                :disabled="Boolean(batchUpscaling) || subtitleBurning || exportRunning || jobRunning"
+                @click="confirmBatchUpscale(1080)">
+                <WorkbenchIcon name="sparkles" />
+                <span>{{ batchUpscaling?.targetHeight === 1080 ? `超分中 ${batchUpscaling.done}/${batchUpscaling.total}` : `超到1080P (${upscalable1080pSegments.length})` }}</span>
               </button>
               <button type="button" :disabled="quickFilmSaving" @click="wb.filmEditor = true" aria-label="✂ 剪辑"><WorkbenchIcon name="scissors" /><span>剪辑</span></button>
               <button type="button" @click="exportWorkbenchDialogue">导出台词</button>

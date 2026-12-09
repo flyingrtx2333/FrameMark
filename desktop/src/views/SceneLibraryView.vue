@@ -452,20 +452,19 @@ function logout() {
       @drop.prevent="dropSceneOnLibrary"
     >
       <div v-if="sceneLibraryDragging" class="scene-library-page-drop" aria-hidden="true"><b>＋</b><strong>松开即可上传场景图片</strong><span>支持 JPG、PNG、WebP，最大 10 MB</span></div>
-      <header class="library-topbar">
-        <div class="scene-library-topbar-filter">
-          <StorySelect class="scene-library-desktop-filter" v-model="projectFilter" aria-label="按项目筛选场景" :options="projectFilterOptions" />
-          <div class="scene-library-mobile-filter" :class="{ active: projectFilter !== 'all' }">
-            <StorySelect class="scene-library-mobile-filter-select" v-model="projectFilter" aria-label="按项目筛选场景" :menu-min-width="240" :options="projectFilterOptions" />
-            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 6h16M7 12h10M10 18h4" /></svg>
-            <i v-if="projectFilter !== 'all'" aria-hidden="true"></i>
-          </div>
-        </div>
-        <form @submit.prevent="load"><span>⌕</span><input v-model="keyword" placeholder="搜索场景名称" /><button type="submit">搜索</button></form>
-        <div class="library-topbar-actions"><button type="button" @click="openCreate"><span>上传场景</span></button><button class="new-project-button" type="button" @click="openAiCreate"><b aria-hidden="true">＋</b><span>AI 生成场景</span></button></div>
-      </header>
-
       <div class="library-content"><AssetLibraryNav />
+        <header class="library-topbar">
+          <div class="scene-library-topbar-filter">
+            <StorySelect class="scene-library-desktop-filter" v-model="projectFilter" aria-label="按项目筛选场景" :options="projectFilterOptions" />
+            <div class="scene-library-mobile-filter" :class="{ active: projectFilter !== 'all' }">
+              <StorySelect class="scene-library-mobile-filter-select" v-model="projectFilter" aria-label="按项目筛选场景" :menu-min-width="240" :options="projectFilterOptions" />
+              <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 6h16M7 12h10M10 18h4" /></svg>
+              <i v-if="projectFilter !== 'all'" aria-hidden="true"></i>
+            </div>
+          </div>
+          <form @submit.prevent="load"><span>⌕</span><input v-model="keyword" placeholder="搜索场景名称" /><button type="submit">搜索</button></form>
+          <div class="library-topbar-actions"><button type="button" @click="openCreate"><span>上传场景</span></button><button class="new-project-button" type="button" @click="openAiCreate"><b aria-hidden="true">＋</b><span>AI 生成场景</span></button></div>
+        </header>
         <header class="library-heading style-library-heading">
           <div><h1>场景库</h1></div>
           <div class="library-stat"><span>场景</span><strong>{{ scenes.length }}</strong></div>

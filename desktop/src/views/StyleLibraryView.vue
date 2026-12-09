@@ -82,18 +82,17 @@ function logout() {
     <StoryAppChrome :tenant-name="user.tenant_name" @logout="logout" />
 
     <section class="library-main">
-      <header class="library-topbar preset-style-toolbar">
-        <div><span>风格库</span><i>/</i><strong>{{ user.tenant_name || '帧章创作空间' }}</strong></div>
-        <nav aria-label="风格分类">
-          <button v-for="item in categories" :key="item.value" :class="{ active: category === item.value }" type="button" @click="category = item.value">{{ item.label }}</button>
-        </nav>
-        <label>
-          <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="7" /><path d="m16 16 5 5" /></svg>
-          <input v-model="keyword" type="search" placeholder="搜索预设风格" />
-        </label>
-      </header>
-
       <div class="library-content preset-style-content"><AssetLibraryNav />
+        <header class="library-topbar preset-style-toolbar">
+          <div><span>风格库</span><i>/</i><strong>{{ user.tenant_name || '帧章创作空间' }}</strong></div>
+          <nav aria-label="风格分类">
+            <button v-for="item in categories" :key="item.value" :class="{ active: category === item.value }" type="button" @click="category = item.value">{{ item.label }}</button>
+          </nav>
+          <label>
+            <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="7" /><path d="m16 16 5 5" /></svg>
+            <input v-model="keyword" type="search" placeholder="搜索预设风格" />
+          </label>
+        </header>
         <header class="preset-style-heading">
           <h1>风格预设</h1>
           <span>{{ visibleStyles.length }} 种</span>

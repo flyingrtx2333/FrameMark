@@ -595,15 +595,14 @@ function logout() {
     </StoryAppChrome>
 
     <section class="library-main">
-      <header class="library-topbar character-library-topbar">
-        <div class="character-library-topbar-filter">
-          <StorySelect v-model="projectFilter" aria-label="按项目筛选角色" :options="projectFilterOptions" />
-        </div>
-        <form @submit.prevent><span>⌕</span><input v-model="keyword" placeholder="搜索角色名称" /><button type="submit">搜索</button></form>
-        <button class="new-project-button" type="button" @click="openCreate"><b aria-hidden="true">＋</b><span>新建角色</span></button>
-      </header>
-
       <div class="library-content"><AssetLibraryNav />
+        <header class="library-topbar character-library-topbar">
+          <div class="character-library-topbar-filter">
+            <StorySelect v-model="projectFilter" aria-label="按项目筛选角色" :options="projectFilterOptions" />
+          </div>
+          <form @submit.prevent><span>⌕</span><input v-model="keyword" placeholder="搜索角色名称" /><button type="submit">搜索</button></form>
+          <button class="new-project-button" type="button" @click="openCreate"><b aria-hidden="true">＋</b><span>新建角色</span></button>
+        </header>
         <header class="library-heading character-library-heading">
           <div><h1>角色库</h1></div>
           <div class="library-stat"><span>角色</span><strong>{{ ownedCharacterCount }}</strong></div>
