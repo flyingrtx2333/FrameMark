@@ -597,26 +597,20 @@ function logout() {
     <section class="library-main">
       <header class="library-topbar character-library-topbar">
         <nav class="character-source-tabs asset-source-tabs" aria-label="角色来源">
-          <button v-for="item in [{key:'mine',label:'我的素材'},{key:'project',label:'项目素材'},{key:'preset',label:'方舟预置'}]" :key="item.key" :class="{active:assetScope===item.key}" type="button" @click="selectAssetScope(item.key)">{{ item.label }}</button>
+          <button v-for="item in [{key:'mine',label:'我的素材'},{key:'project',label:'项目素材'}]" :key="item.key" :class="{active:assetScope===item.key}" type="button" @click="selectAssetScope(item.key)">{{ item.label }}</button>
         </nav>
         <div v-if="assetScope === 'project'" class="character-library-topbar-filter">
           <StorySelect v-model="projectFilter" aria-label="按项目筛选角色" :options="projectFilterOptions" />
         </div>
         <form @submit.prevent><span>⌕</span><input v-model="keyword" placeholder="搜索角色名称" /><button type="submit">搜索</button></form>
-        <button v-if="activeLibrary === 'owned'" class="new-project-button" type="button" @click="openCreate"><b aria-hidden="true">＋</b><span>新建角色</span></button>
-        <button v-else class="new-project-button" type="button" @click="openPresetImport"><b aria-hidden="true">＋</b><span>导入预置角色</span></button>
+        <button class="new-project-button" type="button" @click="openCreate"><b aria-hidden="true">＋</b><span>新建角色</span></button>
       </header>
 
       <div class="library-content"><AssetLibraryNav />
-        <header class="library-heading character-library-heading" :class="{ 'has-bulk-action': activeLibrary === 'owned' }">
+        <header class="library-heading character-library-heading">
           <div><h1>角色库</h1></div>
-          <button v-if="activeLibrary === 'owned'" class="character-bulk-asset-button" type="button" :disabled="jobRunning" @click="openBatchAssetConfirm"><span aria-hidden="true">✦</span><strong>一键创建所有私域素材</strong><b>{{ batchAssetSummary.eligible }}</b></button>
-          <div class="library-stat"><span>角色</span><strong>{{ activeLibrary === 'preset' ? presetCharacterCount : ownedCharacterCount }}</strong></div>
+          <div class="library-stat"><span>角色</span><strong>{{ ownedCharacterCount }}</strong></div>
           <div class="library-stat"><span>当前版本</span><strong>{{ currentVersionCount }}</strong></div>
-        <div v-if="activeLibrary === 'owned'" class="character-account-scope" :class="{ byok: credentialStatus.byok_enabled }">
-          <span>{{ currentArkAccountLabel }}</span>
-
-        </div>
         </header>
 
 

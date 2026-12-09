@@ -4,8 +4,7 @@ import { useRouter } from 'vue-router'
 import { clearStorySession } from '@/api/story.js'
 import AssetLibraryNav from '@/components/AssetLibraryNav.vue'
 import StoryAppChrome from '@/components/StoryAppChrome.vue'
-import { builtInMusic, musicLicense, musicMoods, referenceMusic } from '@/musicLibrary.js'
-import { copyPlainText } from '@/utils/clipboard.js'
+import { builtInMusic, musicMoods, referenceMusic } from '@/musicLibrary.js'
 
 const router = useRouter()
 const scope = ref('built-in')
@@ -51,15 +50,6 @@ watch(matches, visible => {
 })
 onBeforeUnmount(() => player.value?.pause())
 
-async function copyCredit(track) {
-  try {
-    await copyPlainText(`“${track.title}” — ${track.artist} (incompetech.com)\n${track.source}\nCC BY 4.0 · ${musicLicense}`)
-    feedback.value = '署名已复制'
-  } catch {
-    feedback.value = '复制失败，可从原曲页面复制署名'
-  }
-}
-
 function logout() {
   clearStorySession()
   router.replace({ name: 'home' })
@@ -88,7 +78,7 @@ function logout() {
           >{{ item }}</button>
         </nav>
         <p class="music-library-note" v-if="scope === 'built-in'">
-          20 秒试听 · <a :href="musicLicense" target="_blank" rel="noopener noreferrer">CC BY 4.0</a> · 使用时注明曲名和作者
+          20 秒试听
           <span role="status">{{ feedback }}</span>
         </p>
         <p class="music-library-note" v-else>
@@ -110,12 +100,8 @@ function logout() {
               </button>
               <progress max="20" :value="trackUrl === track.url ? elapsed : 0" :aria-label="`${track.title} 试听进度`"></progress>
             </div>
-            <div class="music-track-actions">
-              <template v-if="track.url">
-                <button type="button" @click="copyCredit(track)">复制署名</button>
-                <a :href="track.download" target="_blank" rel="noopener noreferrer">下载原曲</a>
-              </template>
-              <a :href="track.source" target="_blank" rel="noopener noreferrer">查看来源</a>
+            <div v-if="track.url" class="music-track-actions">
+              <a :href="track.download" target="_blank" rel="noopener noreferrer">下载原曲</a>
             </div>
           </li>
         </ul>
