@@ -1406,7 +1406,7 @@ async function startServer({directory,staticDirectory,vault,port=0,ffmpeg,fetchP
         return result
       }
       if (chatId && action === 'compact' && method === 'POST') return agent.compact(chatId)
-      if (chatId && action === 'actions' && actionId && method === 'POST') return agent.decide(chatId, actionId, data.decision, data.retryToken)
+      if (chatId && action === 'actions' && actionId && method === 'POST') return agent.decide(chatId, actionId, data.decision, data.retryToken, data.referenceKey)
       throw failure('对话操作不存在', 404)
     }
     if(p==='/api/auth/me'||p==='/api/story/profile'&&method==='GET')return getProfile()

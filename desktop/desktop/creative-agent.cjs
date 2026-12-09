@@ -466,14 +466,16 @@ function creativeAgent({ store, domain, ai, invoke, job, failure, imageAsset, im
 
   function visibleAction(action, layout) {
     const { id, label, scope, text, status, error, episodeId, segmentId, tool } = action
+    const removable = tool === 'shot_image' && status === 'PROPOSED'
     const sourceMedia = action.attachmentId ? store.get(action.attachmentId) : null
     const sourceAsset = sourceMedia?.url
-      ? { id: sourceMedia.id, url: sourceMedia.url, label: tool === 'add_shot_image' ? '原图' : action.referencePurpose === 'edit' ? '底图' : '参考图' }
+      ? { id: sourceMedia.id, url: sourceMedia.url, label: tool === 'add_shot_image' ? '原图' : action.referencePurpose === 'edit' ? '底图' : '参考图',
+        referenceKey: 'source', removable: removable && action.referencePurpose !== 'edit' }
       : null
     const editMedia = action.editReferenceId && store.get(action.editReferenceId)
-    const editReferenceAsset = editMedia?.url ? { id: editMedia.id, url: editMedia.url, label: '内容参考' } : null
+    const editReferenceAsset = editMedia?.url ? { id: editMedia.id, url: editMedia.url, label: '内容参考', referenceKey: 'edit', removable } : null
     const sceneMedia = action.sceneReferenceId && store.get(action.sceneReferenceId)
-    const sceneReferenceAsset = sceneMedia?.url ? { id: sceneMedia.id, url: sceneMedia.url, label: '场景参考' } : null
+    const sceneReferenceAsset = sceneMedia?.url ? { id: sceneMedia.id, url: sceneMedia.url, label: '场景参考', referenceKey: 'scene', removable } : null
     const deleted = segmentId && layout && !layout.labels.has(segmentId)
     const retryToken = deleted ? undefined : action.task?.id || action.attemptId || id
     const reviewStatus = action.reviewStatus || null
@@ -1059,12 +1061,27 @@ function creativeAgent({ store, domain, ai, invoke, job, failure, imageAsset, im
     })
   }
 
-  async function decide(chatId, actionId, decision, retryToken) {
+  async function decide(chatId, actionId, decision, retryToken, referenceKey) {
     const chat = domain.require(chatId, kind)
     const messageIndex = chat.messages.findIndex(message => message.actions?.some(item => item.id === actionId))
     const action = chat.messages[messageIndex]?.actions.find(item => item.id === actionId)
     if (!action) throw failure('找不到这个操作', 404)
-    if (!['confirm', 'cancel', 'retry', 'accept', 'reject', 'use_cover'].includes(decision)) throw failure('请选择有效操作', 422)
+    if (!['confirm', 'cancel', 'retry', 'accept', 'reject', 'use_cover', 'remove_reference'].includes(decision)) throw failure('请选择有效操作', 422)
+    if (decision === 'remove_reference') {
+      if (action.tool !== 'shot_image' || action.status !== 'PROPOSED' || executing.has(actionId)) {
+        throw failure('仅可修改待确认的分镜图参考', 409)
+      }
+      if (referenceKey === 'source' && action.referencePurpose !== 'edit') {
+        for (const field of ['attachmentId', 'referencePurpose', 'referenceShotNumber', 'referenceSegmentId', 'referenceKind', 'referenceImageNumber']) {
+          delete action[field]
+        }
+      } else if (referenceKey === 'edit') {
+        delete action.editReferenceId
+      } else if (referenceKey === 'scene') {
+        delete action.sceneReferenceId
+      } else throw failure('这张图片无法移除', 422)
+      return visibleChat(store.put(kind, chat))
+    }
     if (executing.has(actionId)) return visibleChat(chat)
     const current = visibleAction(action)
     if (decision === 'use_cover' || decision === 'accept' && action.destination === 'episode_cover') {

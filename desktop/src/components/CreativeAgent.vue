@@ -316,16 +316,16 @@ async function submitMessage(attempt) {
   }
 }
 
-async function decide(selected, decision, groupId) {
+async function decide(selected, decision, groupId, referenceKey) {
   if (busy.value || !chat.value) return
   const chatId = chat.value.id
-  confirming.value = groupId || selected[0].id
+  confirming.value = groupId || (referenceKey ? `reference-${selected[0].id}` : selected[0].id)
   error.value = ''
   const failures = []
   try {
     for (const action of selected) {
       try {
-        const updated = await storyApi.decideAgentAction(chatId, action.id, decision, action.retryToken)
+        const updated = await storyApi.decideAgentAction(chatId, action.id, decision, action.retryToken, referenceKey)
         applyChat(updated, { notify: true })
       } catch (reason) {
         failures.push(groupId ? `${action.scope || action.label}：${reason.message}` : reason.message)
@@ -551,11 +551,15 @@ function openResult(action) {
             <small v-if="action.characterId && action.status !== 'DONE'">角色档案已保存</small>
             <p v-if="action.error" class="creative-agent-error">{{ action.error }}</p>
             <div v-if="action.editReferenceAsset || action.sceneReferenceAsset || action.sourceAsset && !action.asset" class="creative-agent-action-inputs">
-              <button v-for="image in [action.sourceAsset, action.editReferenceAsset, action.sceneReferenceAsset].filter(Boolean)" :key="image.label"
-                class="creative-agent-action-source" type="button" :aria-label="`查看${image.label}`" @click="preview = image">
-                <img :src="image.url" alt="" loading="lazy" />
-                <span>{{ image.label }}</span>
-              </button>
+              <div v-for="image in [action.sourceAsset, action.editReferenceAsset, action.sceneReferenceAsset].filter(Boolean)" :key="image.referenceKey" class="creative-agent-action-reference">
+                <button class="creative-agent-action-source" type="button" :aria-label="`查看${image.label}`" @click="preview = image">
+                  <img :src="image.url" alt="" loading="lazy" />
+                  <span>{{ image.label }}</span>
+                </button>
+                <button v-if="action.status === 'PROPOSED' && image.removable" class="creative-agent-remove-reference" type="button"
+                  :disabled="busy" :aria-label="`移除${image.label}`" :title="`移除${image.label}`"
+                  @click="decide([action], 'remove_reference', null, image.referenceKey)"><WorkbenchIcon name="close" /></button>
+              </div>
             </div>
             <button v-if="action.asset?.mediaType === 'image'" class="creative-agent-result-image" type="button" :aria-label="`查看${action.label}结果`" @click="preview = action.asset">
               <img :src="action.asset.url" alt="" loading="lazy" />
