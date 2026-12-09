@@ -42,6 +42,21 @@ const specs = {
   },
 }
 
+const defaultVgenvTier = 'fast'
+const vgenvTiers = [
+  { value: 'swift', label: '极速' },
+  { value: 'fast', label: '快速' },
+  { value: 'standard', label: '标准' },
+  { value: 'enhanced', label: '增强' },
+  { value: 'quality', label: '高质量' },
+]
+const vgenvModels = vgenvTiers.map(({ value, label }) => ({
+  ...specs.vgenv.model,
+  model_name: value === defaultVgenvTier ? specs.vgenv.model.model_name : `vgenv-base-${value}`,
+  display_name: `${specs.vgenv.model.display_name} · ${label}`,
+  tier: value,
+}))
+
 const mime = {
   '.png': 'image/png', '.jpg': 'image/jpeg', '.jpeg': 'image/jpeg', '.webp': 'image/webp',
   '.mp4': 'video/mp4', '.mp3': 'audio/mpeg', '.wav': 'audio/wav',
@@ -50,7 +65,11 @@ const limits = { image: 30, video: 50, audio: 15 }
 const MiB = 1024 * 1024
 const inputError = message => Object.assign(new Error(message), { status: 422 })
 const providerFor = key => Object.hasOwn(specs, key) ? specs[key] : undefined
-const cloudProviderForModel = name => Object.values(specs).find(provider => provider.model.model_name === name)
+function cloudProviderForModel(name) {
+  const vgenvModel = vgenvModels.find(model => model.model_name === name)
+  return vgenvModel ? { ...specs.vgenv, model: vgenvModel }
+    : Object.values(specs).find(provider => provider.model.model_name === name)
+}
 const safeCode = code => typeof code === 'string' && /^[A-Z0-9_]{1,80}$/.test(code) ? `（${code}）` : ''
 
 function compshareError(result, key) {
@@ -66,7 +85,7 @@ function compshareError(result, key) {
   return `优云${code ? `错误 ${code}` : '拒绝请求'}${msg ? `：${msg}` : ''}${requestId}`
 }
 
-function videoPlan(providerKey, { prompt, resolution, duration, ratio, images, videos, audio, first, last, seed, generateAudio }) {
+function videoPlan(providerKey, { prompt, resolution, duration, ratio, images, videos, audio, first, last, seed, generateAudio, tier }) {
   const { model } = providerFor(providerKey)
   if (!model.resolutions.includes(resolution) || !model.duration_seconds.includes(duration) || !model.aspect_ratios.includes(ratio)) {
     throw inputError('所选云模型不支持当前清晰度、时长或画幅')
@@ -81,6 +100,8 @@ function videoPlan(providerKey, { prompt, resolution, duration, ratio, images, v
   if (first && first === last) throw inputError('首帧和尾帧请选择不同的图片')
   if (audio.length && !images.length && !videos.length) throw inputError('请为参考音频配一张参考图')
   if (providerKey === 'vgenv') {
+    tier ??= defaultVgenvTier
+    if (!vgenvTiers.some(option => option.value === tier)) throw inputError('请选择有效的 vgenv 视频档位')
     if (promptLength < 5) throw inputError('vgenv 视频提示词至少需要 5 个字符')
     if (videos.length > 1 || audio.length > 2) throw inputError('vgenv 最多支持 1 个参考视频和 2 段参考音频')
     if (seed != null && (!Number.isSafeInteger(seed) || seed < 0 || seed > 281474976710654)) throw inputError('vgenv 随机种子超出支持范围')
@@ -98,7 +119,7 @@ function videoPlan(providerKey, { prompt, resolution, duration, ratio, images, v
     else if (images.length) workflow = duration > 10 ? 'minimax_h3_lightx2v_v5_15s' : 'minimax_h3_lightx2v_v5'
     else workflow = 'minimax_h3_lightx2v_no_pic'
   }
-  return { prompt, resolution, duration, ratio, images, videos, audio, first, last, seed, generateAudio, workflow }
+  return { prompt, resolution, duration, ratio, images, videos, audio, first, last, seed, generateAudio, workflow, tier }
 }
 
 function createCloudH3(fetchRequest, readAsset) {
@@ -116,7 +137,8 @@ function createCloudH3(fetchRequest, readAsset) {
     if (!response.ok) {
       const detail = providerKey === 'compshare' && idempotencyKey
         ? compshareError(await response.json().catch(() => null), key) : null
-      const providerCode = providerKey === 'vgenv' ? safeCode((await response.json().catch(() => null))?.code) : ''
+      const vgenvError = providerKey === 'vgenv' ? await response.json().catch(() => null) : null
+      const providerCode = safeCode(vgenvError?.code ?? vgenvError?.error?.code)
       if (!response.bodyUsed) await response.body?.cancel()
       const reason = [401,403].includes(response.status) ? '，请检查接口密钥及账户权限' : response.status === 402 ? '，项目余额不足' : ''
       const error = new Error(detail || `${provider.model.display_name} 接口返回 HTTP ${response.status}${providerCode}${reason}`)
@@ -201,7 +223,7 @@ function createCloudH3(fetchRequest, readAsset) {
         resolution: plan.resolution.toUpperCase(), use_context_ir: true, mute_audio: plan.generateAudio === false }
     } else if (providerKey === 'vgenv') {
       const item = url => ({ type: 'image_url', image_url: { url } })
-      payload = { model: 'base', tier: 'fast', prompt: plan.prompt, duration: plan.duration,
+      payload = { model: 'base', tier: plan.tier ?? defaultVgenvTier, prompt: plan.prompt, duration: plan.duration,
         resolution: plan.resolution, aspect_ratio: plan.ratio, prompt_optimization: { mode: 'raw' } }
       if (plan.seed != null) payload.seed = plan.seed
       if (first) payload.frame_images = [
@@ -234,6 +256,10 @@ function createCloudH3(fetchRequest, readAsset) {
     const taskId = providerKey === 'vgenv' ? result?.id : providerKey === 'compshare' ? result?.task_id : result.data?.task_id
     if (!taskId) throw new Error('服务商未返回任务编号')
     return String(taskId)
+  }
+
+  async function quoteVgenv(key, body) {
+    await request('vgenv', key, '/v3/videos/quote', body)
   }
 
   async function waitForVideo(providerKey, readKey, taskId, onState, pollMs) {
@@ -277,7 +303,7 @@ function createCloudH3(fetchRequest, readAsset) {
       await delay(pollMs, undefined, { signal })
     }
   }
-  return { balance, testVgenv, prepare, submit, waitForVideo, close: () => controller.abort() }
+  return { balance, testVgenv, quoteVgenv, prepare, submit, waitForVideo, close: () => controller.abort() }
 }
 
-module.exports = { createCloudH3, providerFor, cloudProviderForModel, videoPlan }
+module.exports = { createCloudH3, providerFor, cloudProviderForModel, videoPlan, defaultVgenvTier, vgenvTiers, vgenvModels }

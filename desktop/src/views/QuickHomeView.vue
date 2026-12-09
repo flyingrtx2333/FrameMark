@@ -492,11 +492,14 @@ function syncQuickModelSettings() {
 }
 
 function applyQuickOptions(payload) {
+  const previousDefault = quickOptions.value.default_model
   quickOptions.value = payload || { models: [] }
   const models = quickOptions.value.models || []
-  if (!models.some((model) => model.model_name === quickModelName.value)) {
+  const preferred = models.find(model => model.model_name === quickOptions.value.default_model)
+  if (preferred?.provider_key === 'vgenv' && quickModelName.value === previousDefault) {
+    quickModelName.value = preferred.model_name
+  } else if (!models.some((model) => model.model_name === quickModelName.value)) {
     const autodlModel = models.find((model) => model.provider_key === 'autodl')
-    const preferred = models.find(model => model.model_name === quickOptions.value.default_model)
     quickModelName.value = (preferred?.provider_key === 'vgenv' ? preferred.model_name : autodlModel?.model_name)
       || preferred?.model_name || models[0]?.model_name || ''
   }

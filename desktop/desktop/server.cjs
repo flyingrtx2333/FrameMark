@@ -9,7 +9,7 @@ const { libraryId, readProductionRules, normalizeProductionRules, applicableRule
 const { aiClient } = require('./ai.cjs')
 const { inspectBatch, referenceChoices, comicImages } = require('./comic.cjs')
 const { createLocalH3, localConfig, validateConfig, isLocal, model: h3Model, modelName: h3ModelName } = require('./local-h3.cjs')
-const { createCloudH3, providerFor, cloudProviderForModel, videoPlan } = require('./cloud-h3.cjs')
+const { createCloudH3, providerFor, cloudProviderForModel, videoPlan, defaultVgenvTier, vgenvTiers, vgenvModels } = require('./cloud-h3.cjs')
 const { createMinimaxContextIr, normalizeBaseUrl: normalizeMinimaxBaseUrl, DEFAULT_MINIMAX_BASE_URL } = require('./minimax-context-ir.cjs')
 const { validateH3Prompt, validateH3Input, removeRetentionAnalysis, comicH3Prompt, h3RewriteRequest, h3ActionGuidance, h3RewriteResult, referenceFields, textFields } = require('./h3-prompt.cjs')
 const { creativeScriptRequest, castExtractionRequest, parseCreativeScript, projectTitleGuidance, parseProjectTitle } = require('./creative-script.cjs')
@@ -520,6 +520,10 @@ async function startServer({directory,staticDirectory,vault,port=0,ffmpeg,fetchP
       .includes(video.local_h3_config?.videoBackend))
     return {...config, videoBackend: config.h3LocalBackend || previous?.local_h3_config.videoBackend || 'h3-split'}
   }
+  function preferredVgenvModel(config) {
+    return vgenvModels.find(model => model.tier === config.vgenvTier)
+      || vgenvModels.find(model => model.tier === defaultVgenvTier)
+  }
   function videoModels(keys = {}) {
     const config = localConfig(settings())
     const models = []
@@ -528,15 +532,17 @@ async function startServer({directory,staticDirectory,vault,port=0,ffmpeg,fetchP
       validateConfig(local)
       models.push({...h3Model,display_name:`${h3Model.display_name} · ${local.videoBackend === 'h3-single' ? '单机' : '双机'}`})
     } catch { /* An invalid local setup does not hide cloud models. */ }
-    for (const key of ['compshare','autodl','vgenv']) {
+    for (const key of ['compshare','autodl']) {
       const provider = providerFor(key)
       if (keys[provider.key] || config.videoBackend === key) models.push(provider.model)
     }
+    if (keys.vgenvApiKey || config.videoBackend === 'vgenv') models.push(...vgenvModels)
     if (config.videoModel && !models.some(model => model.model_name === config.videoModel)) {
       models.push({model_name:config.videoModel,display_name:config.videoModel,provider_key:'ark',resolutions:['480p','720p','1080p'],
         duration_seconds:[4,5,6,7,8,9,10,12,15],aspect_ratios:['16:9','9:16','1:1'],supports_audio:true})
     }
-    const preferred = isLocal(config) ? h3ModelName : providerFor(config.videoBackend)?.model.model_name || config.videoModel
+    const preferred = isLocal(config) ? h3ModelName : config.videoBackend === 'vgenv'
+      ? preferredVgenvModel(config).model_name : providerFor(config.videoBackend)?.model.model_name || config.videoModel
     const model = models.find(item=>item.model_name===preferred) || models[0]
     return {models, default_model:model?.model_name || '', default_resolution:model?.provider_key === 'ark' ? '720p' : '480p',
       credential_mode:model?.provider_key === 'local-h3' ? 'LOCAL_H3' : 'BYOK'}
@@ -932,7 +938,7 @@ async function startServer({directory,staticDirectory,vault,port=0,ffmpeg,fetchP
     const draft = data.prompt ?? segment.video_prompt
     const source = requireText(draft, '视频提示词')
     const request = {...data,sourcePrompt:source}
-    const cloud = provider && cloudVideoInput(segment,request,source,provider.model.provider_key)
+    const cloud = provider && cloudVideoInput(segment,request,source,provider.model)
     const {durationSeconds, aspectRatio, references, signature, frameLabel, extraLabels} = cloud
       ? { ...cloud, durationSeconds:cloud.plan.duration, aspectRatio:cloud.plan.ratio }
       : localVideoInput(segment, request, localVideoConfig(config))
@@ -1119,6 +1125,7 @@ async function startServer({directory,staticDirectory,vault,port=0,ffmpeg,fetchP
           : video.request_json
         const body = await cloudH3.prepare(providerKey, plan, key)
         if (providerKey === 'compshare' && await cloudH3.balance(key) <= 0) throw failure('优云智算可用积分不足', 422)
+        if (providerKey === 'vgenv') await cloudH3.quoteVgenv(key, body)
         if (!update({status:'SUBMITTING',phase:'submit',provider_prompt:plan.prompt})) return
         submissionStarted = true
         taskId = await cloudH3.submit(providerKey, key, plan, body, video.id)
@@ -1162,7 +1169,8 @@ async function startServer({directory,staticDirectory,vault,port=0,ffmpeg,fetchP
       }
     }
   }
-  function cloudVideoInput(segment, data, prompt, providerKey) {
+  function cloudVideoInput(segment, data, prompt, model) {
+    const providerKey = model.provider_key
     const shot = segment && domain.segment(segment,data.sourcePrompt || prompt)
     const assets = (data.referenceAssetIds || []).map(id => domain.require(id,'media'))
     const first = data.firstFrameUrl || data.firstFrameInput?.url
@@ -1235,7 +1243,7 @@ async function startServer({directory,staticDirectory,vault,port=0,ffmpeg,fetchP
       duration:Number(data.durationSeconds || segment?.duration_seconds || 5),
       ratio:data.aspectRatio || (segment ? domain.project(segment.project_id).aspect_ratio : '9:16'),
       images:urls,videos:[...new Set(videos)],audio:[...new Set(audio)],
-      first,last,seed:data.seed,generateAudio:data.generateAudio,
+      first,last,seed:data.seed,generateAudio:data.generateAudio,tier:model.tier,
     })
     const reference_assets_json = [
       ...(first ? [{url:first,media_type:'image',purpose:'frame_input',mode:'STRICT_FIRST_FRAME',frame_role:'first',source_key:data.firstFrameInput?.sourceKey}] : []),
@@ -1267,23 +1275,23 @@ async function startServer({directory,staticDirectory,vault,port=0,ffmpeg,fetchP
       return { label, kind:item.media_type, url:item.url, role, name:item.name || item.label || name || label, purpose,
         ...(item.shot_image_number ? { shot_image_number:item.shot_image_number } : {}) }
     })
-    const signature = createHash('sha256').update(JSON.stringify([providerKey,plan.duration,plan.ratio,plan.resolution,references])).digest('hex')
+    const signature = createHash('sha256').update(JSON.stringify([providerKey,plan.duration,plan.ratio,plan.resolution,references,...(plan.tier ? [plan.tier] : [])])).digest('hex')
     return { plan, referenceAssets:reference_assets_json, references, signature, shotImages }
   }
-  function generateCloudVideo(segment, data, quick, prompt, providerKey) {
-    const provider = providerFor(providerKey)
+  function generateCloudVideo(segment, data, quick, prompt, model) {
+    const providerKey = model.provider_key
     if (providerKey === 'vgenv' && data.generateAudio === false && !ffmpeg) throw failure('本机媒体引擎不可用，无法移除视频声音', 422)
     const parent = segment?.id || 'quick'
     if (store.list('video',parent).some(videoPending)) throw failure('已有进行中的视频任务',409)
     if (quick && data.autoOptimizePrompt && (!settings().baseUrl || !settings().textModel)) {
       throw failure('开启自动优化需要先配置文本模型，或关闭自动优化',422)
     }
-    const {plan,referenceAssets,signature,shotImages} = cloudVideoInput(segment,data,prompt,providerKey)
+    const {plan,referenceAssets,signature,shotImages} = cloudVideoInput(segment,data,prompt,model)
     if (data.referenceSignature && data.referenceSignature !== signature) throw failure('视频参考素材已变更，请重新确认提示词',409)
     const video = store.put('video',{
       segment_id:segment?.id || null, episode_id:segment?.episode_id || null, project_id:segment?.project_id || null,
       version_no:quick ? 1 : nextVideoVersion(parent), status:'PENDING',phase:'prepare',output_url:'',
-      cloud_h3_provider:providerKey,billing_mode:'BYOK',prompt:plan.prompt,model_name:provider.model.model_name,
+      cloud_h3_provider:providerKey,billing_mode:'BYOK',prompt:plan.prompt,model_name:model.model_name,
       duration_seconds:plan.duration,aspect_ratio:plan.ratio,resolution:plan.resolution,generate_audio:plan.generateAudio!==false,
       request_json:shotImages.length ? { ...plan, shotImageReferenceIds:shotImages.map(image => image.media_id) } : plan,
       reference_assets_json:referenceAssets,auto_optimize_prompt:Boolean(quick && data.autoOptimizePrompt),
@@ -1298,11 +1306,11 @@ async function startServer({directory,staticDirectory,vault,port=0,ffmpeg,fetchP
     if (episode?.comic_enrich && !episode.comic_analysis_complete) throw failure('请先完成漫画解析', 409)
     const prompt=requireText(data.prompt||segment?.video_prompt,'视频提示词')
     const config = localConfig(settings())
-    const provider = data.modelName ? cloudProviderForModel(data.modelName)
-      : config.videoBackend === 'vgenv' ? providerFor('vgenv') : undefined
+    const selectedModel = data.modelName || (config.videoBackend === 'vgenv' ? preferredVgenvModel(config).model_name : '')
+    const provider = cloudProviderForModel(selectedModel)
     if (provider) {
       if (!(await vault.load())[provider.key]) throw failure('请在「AI 接口」保存 '+provider.model.display_name+' 密钥',422)
-      return generateCloudVideo(segment,data,quick,prompt,provider.model.provider_key)
+      return generateCloudVideo(segment,data,quick,prompt,provider.model)
     }
     if (data.modelName === h3ModelName) return generateLocalVideo(segment, data, quick, prompt, localVideoConfig(config), undefined, agentRequest)
     if (data.modelName && data.modelName !== config.videoModel) throw failure('请选择已配置的视频模型',422)
@@ -1385,6 +1393,8 @@ async function startServer({directory,staticDirectory,vault,port=0,ffmpeg,fetchP
         }
         return {
           ...localConfig(settings()),
+          vgenvTier:preferredVgenvModel(settings()).tier,
+          vgenvTiers,
           upscaleHost:settings().upscaleHost||defaultUpscaleHost,
           speechHost:settings().speechHost||defaultUpscaleHost,
           imageBackend:settings().imageBackend||'openai',
@@ -1417,6 +1427,10 @@ async function startServer({directory,staticDirectory,vault,port=0,ffmpeg,fetchP
         for(const field of ['baseUrl','imageBaseUrl','videoBaseUrl'])if(data[field]){try{require('./ai.cjs').endpoint(data[field],'')}catch(error){throw failure(error.message,422)}}
         if(data.minimaxBaseUrl){try{normalizeMinimaxBaseUrl(data.minimaxBaseUrl)}catch(error){throw failure(error.message,422)}}
         const next = localConfig({ ...settings(), ...Object.fromEntries(allowed.filter(key => key in data).map(key => [key, String(data[key] ?? '').trim()])) })
+        if ('vgenvTier' in data) {
+          if (!vgenvTiers.some(option => option.value === data.vgenvTier)) throw failure('请选择有效的 vgenv 视频档位', 422)
+          next.vgenvTier = data.vgenvTier
+        }
         if ('useMinimaxIr' in data) next.useMinimaxIr = Boolean(data.useMinimaxIr)
         next.imageBackend = next.imageBackend === 'comfyui' ? 'comfyui' : 'openai'
         if (next.imageHost && !validUpscaleHost(next.imageHost)) throw failure('请输入有效的图像 SSH 主机名', 422)

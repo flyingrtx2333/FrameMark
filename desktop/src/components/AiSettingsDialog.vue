@@ -187,6 +187,11 @@ onMounted(loadInitialSettings)
           <AiKeyField v-else-if="config.videoBackend==='autodl'" v-model="config.autodlApiKey" kind="autodl" label="AutoDL API Token" :saved="config.hasAutodlApiKey" :masked="config.maskedKeys?.autodl" />
           <template v-else-if="config.videoBackend==='vgenv'">
             <AiKeyField v-model="config.vgenvApiKey" kind="vgenv" label="vgenv 项目 API Key" :saved="config.hasVgenvApiKey" :masked="config.maskedKeys?.vgenv" @update:model-value="videoFeedback = null" />
+            <label>默认视频档位
+              <select v-model="config.vgenvTier">
+                <option v-for="tier in config.vgenvTiers" :key="tier.value" :value="tier.value">{{ tier.label }}</option>
+              </select>
+            </label>
             <div class="desktop-settings-actions">
               <button type="button" :disabled="!config.hasVgenvApiKey && !config.vgenvApiKey.trim()" @click="testVgenv">
                 {{ action === 'vgenv-test' ? '正在测试…' : '测试连接' }}
