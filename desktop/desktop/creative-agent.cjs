@@ -7,6 +7,7 @@ const { projectTitleGuidance } = require('./creative-script.cjs')
 const { describeCue, planSubtitleEdits } = require('./subtitle-cues.cjs')
 
 const tools = {
+  list_projects: { label: '我的项目', fields: '无参数，读取已有项目' },
   create_project: { label: '新建项目', fields: 'name=项目名，text=项目简介或想法（可空）' },
   apply_script: { label: '应用剧本', fields: 'text=完整剧本，可直接预览和应用', needs: 'episode' },
   storyboard: { label: '生成分镜', fields: 'text=分镜生成要求，只用于空的分镜列表', needs: 'episode' },
@@ -281,6 +282,10 @@ function creativeAgent({ store, domain, ai, invoke, job, failure, imageAsset, im
     }
     const tool = typeof raw?.tool === 'string' && Object.hasOwn(tools, raw.tool) ? tools[raw.tool] : null
     if (!tool) return null
+    if (raw.tool === 'list_projects') {
+      const projects = store.list('project').map(({ id, title }) => ({ id, title }))
+      return { id: randomUUID(), tool: raw.tool, label: tool.label, status: 'DONE', result: { projects } }
+    }
     const { episode, shot } = context
     if (raw.tool === 'edit_subtitles') {
       const track = requireSubtitleTrack(context.subtitleTrack)
@@ -457,7 +462,7 @@ function creativeAgent({ store, domain, ai, invoke, job, failure, imageAsset, im
     const deleted = segmentId && layout && !layout.labels.has(segmentId)
     const retryToken = deleted ? undefined : action.task?.id || action.attemptId || id
     const reviewStatus = action.reviewStatus || null
-    const canReview = !['create_project', 'add_shot_image', 'edit_subtitles'].includes(tool)
+    const canReview = !['list_projects', 'create_project', 'add_shot_image', 'edit_subtitles'].includes(tool)
     const details = { id, label, scope: layout ? shotScope(action, layout) : scope, text, status, error, episodeId, segmentId, tool,
       shotNumber: layout ? layout.labels.get(segmentId) : action.shotNumber,
       originalShotNumber: layout && layout.labels.get(segmentId) !== action.shotNumber ? action.shotNumber : undefined,
@@ -715,6 +720,7 @@ function creativeAgent({ store, domain, ai, invoke, job, failure, imageAsset, im
       '用户要求实际创建、修改或生成时，选择能完成目标的工具，参数用具体可执行的内容。只问问题、要建议或要文案时直接回答。不要声称已执行。修改类工具返回完整内容。',
       `create_project 的 name 使用以下命名要求。\n${projectTitleGuidance}`,
       autoConfirm ? '本轮已选择全部确认。回复简述即将提交的操作及目标，不要求用户再确认。' : '有工具操作时，回复提示用户预览并确认。',
+      '用户查询已有项目时调用 list_projects，首页也可用。当前工作区为空只表示未打开项目。项目列表由工具直接展示，无需确认；只有 list_projects 操作时 reply 置空。',
       'shot 填界面镜头号，格式为“场次-镜头”。“1-3”指第 1 场第 3 镜；范围用“到”“至”表示，比如“镜头 1-1 到 1-3”。需要镜头且支持省略 shot 的工具默认使用当前镜头。',
       '续改对话中某次场景图或分镜图时，用已绑定目标的历史操作 actionId 填 continueActionId，它会定位原来的镜头，即使镜头已重编号或工作区选中了别的镜头。历史里的 formerShot 是操作创建时的镜头号，shot 是它的当前编号。目标明确但旧操作没有绑定时直接填当前镜头号；用户改了目标也用 shot。',
       '将现成图片原样添加或保存到工作区的分镜图，用 add_shot_image。用户没指定镜头时，省略 shot，使用发送时选中的镜头；不要沿用历史镜头。只有用户明确要求生成或修改画面才用 shot_image。修改镜头提示词用 apply_shot_prompt。',
@@ -777,8 +783,9 @@ function creativeAgent({ store, domain, ai, invoke, job, failure, imageAsset, im
       reply = `将原图添加到镜头 ${actions[0].shotNumber}。${autoConfirm ? '' : '请确认添加。'}`
     }
     reply = sceneImageReply(actions, autoConfirm) || shotImageReply(actions, autoConfirm) || reply
-    if (!reply && actions.length) reply = autoConfirm ? '正在提交本轮操作。' : '请确认这次操作。'
-    if (!reply) throw failure('AI 未返回可用的回复，请重试', 502)
+    if (actions.length && actions.every(action => action.tool === 'list_projects')) reply = ''
+    if (!reply && actions.some(action => action.status === 'PROPOSED')) reply = autoConfirm ? '正在提交本轮操作。' : '请确认这次操作。'
+    if (!reply && !actions.length) throw failure('AI 未返回可用的回复，请重试', 502)
     const latest = domain.require(chat.id, kind)
     const messages = [
       ...latest.messages,

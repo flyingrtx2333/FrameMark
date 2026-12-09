@@ -526,7 +526,7 @@ function openResult(action) {
               <img :src="att.url" alt="" />
             </button>
           </div>
-          <p>{{ message.text }}</p>
+          <p v-if="message.text">{{ message.text }}</p>
           <div v-if="message.images?.length" class="creative-agent-message-images" :class="{ 'is-multi': message.images.length > 1 }">
             <button v-for="(image, index) in message.images" :key="image.url + index" class="creative-agent-message-image" type="button"
               :aria-label="`查看${image.label || '图片'}`" @click="preview = image">
@@ -537,9 +537,15 @@ function openResult(action) {
           <section v-for="action in message.actions" :key="action.id" class="creative-agent-action">
             <header>
               <div><strong>{{ action.label }}</strong><small v-if="action.scope">{{ action.scope }}</small></div>
-              <span v-if="actionStatusLabel(action)" class="creative-agent-status" :data-status="action.status"
+              <span v-if="!action.projects && actionStatusLabel(action)" class="creative-agent-status" :data-status="action.status"
                 :data-review="action.reviewStatus || (action.status === 'DONE' && action.canReview ? 'PENDING' : undefined)">{{ actionStatusLabel(action) }}</span>
             </header>
+            <ul v-if="action.projects?.length" class="creative-agent-projects">
+              <li v-for="project in action.projects" :key="project.id">
+                <RouterLink :to="{ name: 'project-detail', params: { projectId: project.id } }">{{ project.title }}</RouterLink>
+              </li>
+            </ul>
+            <p v-else-if="action.projects" class="creative-agent-empty-projects">暂无项目</p>
             <details v-if="action.text && (action.status === 'PROPOSED' || action.retryToken)"><summary>查看内容</summary><p>{{ action.text }}</p></details>
             <small v-if="action.characterId && action.status !== 'DONE'">角色档案已保存</small>
             <p v-if="action.error" class="creative-agent-error">{{ action.error }}</p>
