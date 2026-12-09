@@ -1226,6 +1226,15 @@ html[data-theme='dark'] .studio-alert.pending { color: #f3e7c9; }
 .wb-film-editor-player > nav { display:flex; align-items:center; gap:16px; font-size:12px; }
 .wb-film-editor-player > nav > button { min-width:30px; height:28px; padding:0 8px; }
 .wb-film-properties { grid-column:3; grid-row:1 / 3; min-width:0; padding:14px; border:1px solid var(--color-border-subtle); border-radius:4px; background:var(--color-surface); overflow:auto; }
+.wb-film-speed { min-inline-size:0; margin:8px 0 16px; padding:10px; border:1px solid var(--color-border-subtle); border-radius:6px; }
+.wb-film-speed legend { padding:0 4px; font-size:var(--font-size-control); font-weight:600; }
+.wb-film-speed-value { display:flex; flex-wrap:wrap; align-items:center; justify-content:space-between; gap:8px; font-size:var(--font-size-control); }
+.wb-film-speed-value input { width:68px; }
+.wb-film-speed-value output { color:var(--color-text-muted); }
+.wb-film-speed-presets { display:grid; grid-template-columns:repeat(auto-fit,minmax(49px,1fr)); gap:4px; margin-top:8px; }
+.wb-film-speed-presets > button { min-width:0; min-height:28px; padding:0 4px; font-size:var(--font-size-xs); }
+.wb-film-speed-presets > button[aria-pressed="true"] { color:var(--color-accent); border-color:var(--color-accent); background:var(--button-selected-bg); }
+.wb-film-clips .wb-film-clip-speed { position:absolute; top:4px; left:4px; max-width:calc(100% - 8px); overflow:hidden; padding:1px 4px; border-radius:4px; background:var(--color-surface); color:var(--color-accent); }
 .wb-film-editor-timeline { grid-column:1 / -1; grid-row:3; margin-top:8px; display:flex; flex-direction:column; border:1px solid var(--color-border); border-radius:4px; min-width:0; min-height:0; background:var(--color-surface); }
 .wb-film-editor-timeline > header { display:flex; flex-shrink:0; gap:6px; padding:8px 12px; align-items:center; overflow:auto; }
 .wb-film-editor-timeline > header > button { min-height:28px; padding:0 10px; font-size:12px; white-space:nowrap; }

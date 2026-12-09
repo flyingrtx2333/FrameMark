@@ -85,13 +85,16 @@ async function exportFilm({episode,film,store,directory,ffmpeg,onProgress}) {
       while(factor<.5){tempo.push('atempo=0.5');factor/=.5}while(factor>2){tempo.push('atempo=2');factor/=2}tempo.push('atempo='+factor)
       tempo.push('volume='+(clip.muted?0:Math.max(0,Math.min(2,Number(clip.volume??1)))))
       // Anchor PTS at 0 and pad audio to video EOF so trailing frames are never truncated by metadata duration or A/V drift.
-      const inputArgs=[...(start>0?['-ss',String(start)]:[]),'-i',input,...(!isUntrimmedEnd?['-t',String(effectiveEnd-start)]:[])]
-      const videoFilter=`[0:v:0]setpts=(PTS-STARTPTS)/${speed},scale=${width}:${height}:force_original_aspect_ratio=decrease,pad=${width}:${height}:(ow-iw)/2:(oh-ih)/2,setsar=1,format=yuv420p[v]`
+      const inputArgs=[...(start>0?['-ss',String(start)]:[]),...(!isUntrimmedEnd?['-t',String(effectiveEnd-start)]:[]),'-i',input]
+      const limitOutput=!isUntrimmedEnd||speed!==1
+      const length=Math.max(1/30,expectedLength)
+      const tail=speed<=1&&limitOutput?`,tpad=stop_mode=clone:stop_duration=${length}`:''
+      const videoFilter=`[0:v:0]setpts=(PTS-STARTPTS)/${speed},scale=${width}:${height}:force_original_aspect_ratio=decrease,pad=${width}:${height}:(ow-iw)/2:(oh-ih)/2,setsar=1,format=yuv420p${tail}[v]`
       const padDuration=(expectedLength+0.5).toFixed(3)
       const filterComplex=audio?`${videoFilter};[0:a:0]asetpts=PTS-STARTPTS,${tempo.join(',')},apad=whole_dur=${padDuration}[a]`:videoFilter
       const extraInputs=audio?[]:['-f','lavfi','-i','anullsrc=channel_layout=stereo:sample_rate=48000']
       const mapArgs=audio?['-map','[v]','-map','[a]']:['-map','[v]','-map','1:a:0']
-      await run(ffmpeg,['-y','-nostdin',...inputArgs,...extraInputs,'-filter_complex',filterComplex,...mapArgs,'-r','30','-shortest','-c:v','libx264','-preset','fast','-crf','20','-c:a','aac','-ar','48000','-ac','2','-movflags','+faststart',output],seconds=>{
+      await run(ffmpeg,['-y','-nostdin',...inputArgs,...extraInputs,'-filter_complex',filterComplex,...mapArgs,'-r','30','-shortest',...(limitOutput?['-t',String(length)]:[]),'-c:v','libx264','-preset','fast','-crf','20','-c:a','aac','-ar','48000','-ac','2','-movflags','+faststart',output],seconds=>{
         const fraction=Math.max(0,Math.min(0.96,seconds/Math.max(0.1,expectedLength)))
         report(2+((index+fraction)/clips.length)*86,clipLabel)
       })
