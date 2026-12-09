@@ -22,13 +22,20 @@ const controlDuration = computed(() => props.timeline?.duration ?? duration.valu
 const clip = computed(() => props.timeline?.clip)
 const controlTime = computed(() => Math.min(controlDuration.value,
   (props.timeline?.offset ?? 0) + Math.max(0, currentTime.value - (clip.value?.start ?? 0)) / (clip.value?.speed || 1)))
-const videoArea = computed(() => {
+const videoLayout = ref(null)
+let videoObserver
+function measureVideo() {
   const media = video.value
-  if (!props.motion || !media) return null
-  const width = Math.min(media.clientWidth, media.clientHeight * aspect.value)
+  if (!media) return
+  videoLayout.value = { width: media.clientWidth, height: media.clientHeight, left: media.offsetLeft, top: media.offsetTop }
+}
+const videoArea = computed(() => {
+  const layout = videoLayout.value
+  if (!layout?.width || !layout.height) return null
+  const width = Math.min(layout.width, layout.height * aspect.value)
   const height = width / aspect.value
-  return { width, height, left: media.offsetLeft + (media.clientWidth - width) / 2,
-    top: media.offsetTop + (media.clientHeight - height) / 2 }
+  return { width, height, left: layout.left + (layout.width - width) / 2,
+    top: layout.top + (layout.height - height) / 2 }
 })
 const motionStyle = computed(() => {
   const motion = props.motion
@@ -164,10 +171,17 @@ async function fullscreen() {
 }
 function closeMenu(event) { if (!root.value?.querySelector('.story-video-player__menu')?.contains(event.target)) menu.value = false }
 onMounted(() => {
+  measureVideo()
+  videoObserver = new ResizeObserver(measureVideo)
+  if (root.value && video.value) {
+    videoObserver.observe(root.value)
+    videoObserver.observe(video.value)
+  }
   document.addEventListener('pointerdown', closeMenu)
   document.addEventListener('fullscreenchange', syncFullscreen)
 })
 onBeforeUnmount(() => {
+  videoObserver?.disconnect()
   stopTrackingFrames()
   document.removeEventListener('pointerdown', closeMenu)
   document.removeEventListener('fullscreenchange', syncFullscreen)
@@ -200,7 +214,7 @@ defineExpose({ seek, play, playing, pause: () => video.value?.pause() })
       @loadeddata="reportFrame()" @seeked="reportFrame()" @play="playing = true; failed = false; trackNextFrame()"
       @pause="playing = false; stopTrackingFrames()" @ended="finish" @error="failed = true; emit('error')"></video>
     <i v-if="veilStyle" class="film-transition-veil" :style="veilStyle" aria-hidden="true"></i>
-    <slot />
+    <slot :video-area="videoArea" />
     <p v-if="failed" class="story-video-player__error" role="status">视频暂时无法播放<button type="button" @click="failed = false; video.load()">重试</button></p>
     <p v-if="fullscreenError" class="story-video-player__fullscreen-status" role="status">无法切换全屏，请重试</p>
     <div class="story-video-player__controls">

@@ -1,11 +1,14 @@
 <script setup>
 import { computed, onBeforeUnmount, ref } from 'vue'
 
-const props = defineProps({ duration: Number, position: Number })
+const props = defineProps({ duration: Number, position: Number, pixelsPerSecond: { type: Number, default: 14 } })
 const emit = defineEmits(['seek', 'scrub-start', 'scrub-end'])
 const ruler = ref(null)
 const length = computed(() => Math.max(120, Math.ceil(props.duration / 10) * 10))
-const ticks = computed(() => Array.from({ length: Math.ceil(props.duration / 10) + 1 }, (_, index) => index * 10))
+const ticks = computed(() => {
+  const step = [1, 2, 5, 10, 15, 30, 60].find(interval => interval * props.pixelsPerSecond >= 68) || 120
+  return Array.from({ length: Math.floor(props.duration / step) + 1 }, (_, index) => index * step)
+})
 const clamped = value => Math.max(0, Math.min(props.duration, value))
 let pointer = null, pointerX = 0, frame = 0, last = null
 

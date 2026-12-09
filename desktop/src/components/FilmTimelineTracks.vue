@@ -1,12 +1,15 @@
 <script setup>
-import { computed, onBeforeUnmount, ref, watch } from 'vue'
+import { computed, nextTick, onBeforeUnmount, ref, watch } from 'vue'
 import { storyApi } from '@/api/story.js'
+import { planFilmTimelineMove, useFilmTimelineSelection } from '@/composables/useFilmTimelineSelection.js'
 
 const props = defineProps({
   episodeId: String,
   film: Object,
   output: Object,
   duration: Number,
+  clips: { type: Array, default: () => [] },
+  movable: Boolean,
   editDuration: Number,
   position: Number,
   editPosition: Number,
@@ -27,6 +30,67 @@ const assetById = computed(() => new Map(audioAssets.value.map(asset => [asset.i
 const audioName = item => assetById.value.get(item.mediaId)?.name || '音频'
 const roundTime = time => Math.round(time * 1000) / 1000
 const currentEditTime = () => roundTime(Math.max(0, Math.min(props.editPosition, fitDuration.value - .05)))
+
+const zoom = ref(100)
+const pixelsPerSecond = computed(() => 14 * zoom.value / 100)
+
+async function setZoom(value) {
+  const track = scrollContainer.value
+  const origin = parseFloat(getComputedStyle(track).getPropertyValue('--timeline-origin'))
+  const playhead = origin + props.position * pixelsPerSecond.value - track.scrollLeft
+  const anchor = playhead >= 0 && playhead <= track.clientWidth ? playhead : track.clientWidth / 2
+  const time = (track.scrollLeft + anchor - origin) / pixelsPerSecond.value
+  zoom.value = value
+  await nextTick()
+  track.scrollLeft = origin + time * pixelsPerSecond.value - anchor
+}
+
+const { boxMode, marquee, dragPlan, isSelected, start, finish, click } = useFilmTimelineSelection({
+  track: scrollContainer,
+  canMove: () => props.editable && props.movable,
+  planMove: (selection, pixels) => planFilmTimelineMove({
+    clips: props.clips, audio: audio.value, subtitles: subtitles.value, selection,
+    delta: pixels / pixelsPerSecond.value, duration: fitDuration.value, fps: props.film?.fps || 30,
+  }),
+  drop: moveSelection,
+})
+
+const videoShifts = computed(() => {
+  const order = dragPlan.value?.order
+  if (!order) return new Map()
+  const byId = new Map(props.clips.map(clip => [clip.id, clip]))
+  let offset = 0
+  return new Map(order.map(id => {
+    const clip = byId.get(id)
+    const shift = offset - clip.start
+    offset += clip.duration
+    return [id, `${shift * pixelsPerSecond.value}px`]
+  }))
+})
+
+async function moveSelection({ delta, order, audio: chosenAudio, subtitles: chosenSubtitles }) {
+  if (!props.editable || !props.movable) return
+  const subtitleSource = subtitles.value
+  const audioIds = new Set(chosenAudio.map(item => item.id))
+  const subtitleIds = new Set(chosenSubtitles.map(item => item.id))
+  if (await props.save(film => {
+    if (order) {
+      const byId = new Map(film.clips.map(item => [item.id, item]))
+      film.clips = order.map(id => byId.get(id))
+      const nextId = new Map(order.slice(0, -1).map((id, index) => [id, order[index + 1]]))
+      film.transitions = film.transitions.filter(item => nextId.get(item.fromClipId) === item.toClipId)
+    }
+    if (audioIds.size) {
+      film.audio = film.audio.map(item => audioIds.has(item.id) ? { ...item, offset: roundTime(item.offset + delta) } : item)
+    }
+    if (subtitleIds.size) {
+      film.subtitles = (film.subtitles ?? subtitleSource).map(item => subtitleIds.has(item.id)
+        ? { ...item, start: roundTime(item.start + delta), end: roundTime(item.end + delta) }
+        : item)
+    }
+  })) editor.value = null
+}
+
 
 function parseSubRip(source) {
   const seconds = value => {
@@ -213,8 +277,18 @@ defineExpose({ scrollContainer, activeCaptions })
     <button type="button" @click="editor = null; error = ''">取消</button>
   </form>
   <p v-if="error" class="wb-error film-track-error" role="alert">{{ error }}</p>
-  <div ref="scrollContainer" class="episode-production-track has-film-tracks">
-    <slot />
+  <div class="film-timeline-tools">
+    <button type="button" :aria-pressed="boxMode" @click="boxMode = !boxMode">框选</button>
+    <label>缩放
+      <input :value="zoom" :disabled="Boolean(marquee || dragPlan)" type="range" min="50" max="400" step="10" aria-label="时间轴缩放"
+        @input="setZoom($event.target.valueAsNumber)" />
+      <output>{{ zoom }}%</output>
+    </label>
+  </div>
+  <div ref="scrollContainer" class="episode-production-track has-film-tracks" :class="{ 'film-box-mode': boxMode }"
+    :style="{ '--timeline-second': `${pixelsPerSecond}px`, '--film-drag-x': `${(dragPlan?.delta || 0) * pixelsPerSecond}px` }"
+    @pointerdown="start" @lostpointercapture="finish" @click.capture="click" @dragstart.prevent>
+    <slot :is-selected="isSelected" :pixels-per-second="pixelsPerSecond" :video-shifts="videoShifts" />
     <div class="film-detail-tracks" :style="{ '--timeline-length': Math.max(120, Math.ceil(duration / 10) * 10) }">
       <div v-for="track in tracks" :key="track.kind" class="film-detail-track" :class="`film-detail-track--${track.kind}`"
         :style="{ '--track-rows': track.layout.rows }" :aria-label="track.name" role="group">
@@ -224,12 +298,14 @@ defineExpose({ scrollContainer, activeCaptions })
             @click="track.kind === 'audio' ? uploadInput.click() : addSubtitle()">＋</button>
         </div>
         <button v-for="bar in track.layout.bars" :key="bar.item.id" type="button" class="film-layer-bar"
+          :data-film-kind="track.kind" :data-film-id="bar.item.id" :data-film-selected="isSelected(track.kind, bar.item.id)"
           :style="{ '--layer-start': bar.start, '--layer-length': bar.length, '--layer-row': bar.row }"
-          :class="{ 'is-muted': bar.item.muted }" :aria-pressed="editor?.item.id === bar.item.id"
+          :class="{ 'is-muted': bar.item.muted }" :aria-pressed="isSelected(track.kind, bar.item.id)"
           :title="track.kind === 'audio' ? audioName(bar.item) : bar.item.text"
           @click="selectItem(track.kind, bar.item, bar.start)">{{ track.kind === 'audio' ? audioName(bar.item) : bar.item.text }}</button>
       </div>
     </div>
+    <div v-if="marquee" class="film-timeline-marquee" :style="marquee" aria-hidden="true"></div>
   </div>
   <input ref="uploadInput" type="file" hidden accept="audio/*,.wav,.mp3,.m4a,.aac,.flac,.ogg,.opus" @change="uploadAudio" />
   <audio v-for="item in audio" :key="item.id" :ref="element => element ? players.set(item.id, element) : players.delete(item.id)"
