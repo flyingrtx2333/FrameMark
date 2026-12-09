@@ -964,6 +964,8 @@ const progress = computed(() => {
   if (segments.value.length) return 28
   return 10
 })
+const splittingScript = computed(() => [activeJob.value, ...(episode.value?.jobs || [])].some(job =>
+  job && ['STORYBOARD_GENERATE', 'SCRIPT_GENERATE'].includes(job.job_type) && ['PENDING', 'RUNNING'].includes(job.status)))
 const jobRunning = computed(() => comicPreparationPending.value || preparingJob.value || creatingAllCharacterAssets.value || ['PENDING', 'RUNNING'].includes(activeJob.value?.status))
 
 function syncCreatorProfile(event) {
@@ -1409,6 +1411,11 @@ async function analyzeScript() {
     segmentDurationSeconds: Number(segmentDuration.value),
     segmentCount: requestedSegmentCount.value ? Number(requestedSegmentCount.value) : null,
   }))
+}
+
+function confirmInitialStoryboard() {
+  if (!scriptDraft.value.trim() || segments.value.length || splittingScript.value || jobRunning.value) return
+  wb.ask('生成分镜', '将用当前剧本生成分镜，费用由已配置的 AI 接口结算。', analyzeScript)
 }
 
 function confirmScriptCreation() {
@@ -6177,7 +6184,11 @@ onBeforeUnmount(() => {
             </div>
           </header>
 
-          <div v-if="!segments.length" class="empty-stage"><h2>请先完成剧本拆分</h2><button type="button" @click="openWorkbenchStep('script')">返回剧本输入</button></div>
+          <div v-if="!segments.length" class="empty-stage">
+            <h2>{{ splittingScript ? '正在拆分剧本' : scriptDraft.trim() ? '剧本已就绪' : '请先填写剧本' }}</h2>
+            <button v-if="!splittingScript && scriptDraft.trim()" class="primary" type="button" :disabled="jobRunning" @click="confirmInitialStoryboard">生成分镜</button>
+            <button v-else-if="!splittingScript" type="button" @click="openWorkbenchStep('script')">返回项目设置</button>
+          </div>
           <div v-else-if="!videoOptions.models?.length" class="shot-model-notice" role="status"><span>尚未配置视频模型</span><button type="button" class="ai-settings-link" @click="openAiSettings">配置 AI 接口</button></div>
           <div v-if="!episode.generation_gate?.ready" class="shot-gate"><strong>生成帧前还需完成</strong><span v-for="reason in episode.generation_gate?.reasons" :key="reason">{{ reason }}</span></div>
 

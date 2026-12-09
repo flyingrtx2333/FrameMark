@@ -164,11 +164,13 @@ function applyChat(next, { notify = false, replyTo } = {}) {
     for (const action of next.messages.flatMap(item => item.actions || [])) {
       const before = previous.get(action.id)
       const completed = action.status === 'DONE' && before?.status !== 'DONE'
+      const splitChanged = action.splitStoryboard && action.status !== before?.status
+        && ['RUNNING', 'DONE', 'FAILED'].includes(action.status) && (before || submitted.has(action.id))
       const reviewed = action.reviewStatus && action.reviewStatus !== before?.reviewStatus
       const coverApplied = action.coverId && action.coverId !== before?.coverId
       const savedCharacter = action.characterId && action.characterId !== before?.characterId
       const workspaceChanged = !action.deferredFrameBinding || action.reviewStatus === 'ACCEPTED'
-      if (workspaceChanged && (completed || reviewed || savedCharacter || coverApplied) && (before || submitted.has(action.id))) {
+      if (workspaceChanged && (completed || reviewed || savedCharacter || coverApplied || splitChanged) && (before || submitted.has(action.id))) {
         window.dispatchEvent(new CustomEvent('story:agent-updated', { detail: action }))
         window.dispatchEvent(new CustomEvent('story:projects-updated'))
       }
@@ -256,6 +258,7 @@ function removeAttachment(id) {
 function send() {
   const text = entry.value.trim()
   if (!text || busy.value || uploading.value) return
+  if (text.length > 100000) { error.value = '剧本超过 100000 字，请分集发送'; return }
   const attachments = [...creativeAgentAttachments.value]
   const attachmentIds = attachmentIdList(attachments)
   const workspace = context.value
@@ -622,7 +625,7 @@ function openResult(action) {
             <button type="button" aria-label="移除参考图" @click="removeAttachment(att.id)"><WorkbenchIcon name="close" /></button>
           </div>
         </div>
-        <textarea ref="composer" v-model="entry" rows="2" maxlength="4000" placeholder="输入创作要求，或拖入参考图…" aria-label="输入创作要求"
+        <textarea ref="composer" v-model="entry" rows="2" placeholder="输入创作要求，或拖入参考图…" aria-label="输入创作要求"
           @change="entry = $event.target.value" @paste="paste" @keydown.enter="submitOnEnter"></textarea>
         <footer>
           <input ref="fileInput" type="file" accept="image/png,image/jpeg,image/webp" multiple hidden @change="chooseFile" />
