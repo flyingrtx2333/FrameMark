@@ -6411,9 +6411,10 @@ onBeforeUnmount(() => {
             </fieldset>
             <div class="h3-prompt-text">
               <div class="h3-prompt-heading">
-                <label for="video-confirmation-prompt">{{ videoConfirmation.model.provider_key === 'compshare' ? '提交提示词' : '最终提示词' }} <small v-if="videoConfirmation.finalPrompt.optimized">已优化</small><small v-else-if="videoConfirmation.finalPrompt.outdated">待重新优化</small></label>
+                <label for="video-confirmation-prompt">{{ ['compshare', 'vgenv'].includes(videoConfirmation.model.provider_key) ? '提交提示词' : '最终提示词' }} <small v-if="videoConfirmation.finalPrompt.optimized">已优化</small><small v-else-if="videoConfirmation.finalPrompt.outdated">待重新优化</small></label>
                 <div class="h3-prompt-heading-actions">
                   <small v-if="videoConfirmation.model.provider_key === 'compshare'">优云 Context-IR 已开启</small>
+                  <small v-else-if="videoConfirmation.model.provider_key === 'vgenv'">由 vgenv 在提交后优化</small>
                   <button
                     v-if="videoConfirmation.model.provider_key === 'local-h3'"
                     class="h3-prompt-action h3-prompt-optimize"

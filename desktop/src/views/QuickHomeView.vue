@@ -173,6 +173,7 @@ const createForm = ref({
 const quickModels = computed(() => quickOptions.value.models || [])
 const selectedQuickModel = computed(() => quickModels.value.find((item) => item.model_name === quickModelName.value) || null)
 const quickLocalH3 = computed(() => selectedQuickModel.value?.provider_key === 'local-h3')
+const quickVgenv = computed(() => selectedQuickModel.value?.provider_key === 'vgenv')
 const quickVideoReferenceLimit = computed(() => ['local-h3', 'vgenv'].includes(selectedQuickModel.value?.provider_key) ? 1 : 3)
 const quickModelSelectOptions = computed(() => quickModels.value.map(videoModelOption))
 const quickResolutionOptions = computed(() => (selectedQuickModel.value?.resolutions || []).map((resolution) => ({
@@ -709,7 +710,7 @@ async function generateQuickVideo() {
   quickUploading.value = false
   quickError.value = ''
   const submittedPrompt = quickPrompt.value.trim()
-  const submittedAutoOptimizePrompt = quickAutoOptimizePrompt.value && !quickLocalH3.value
+  const submittedAutoOptimizePrompt = quickAutoOptimizePrompt.value && !quickLocalH3.value && !quickVgenv.value
   const submittedOptimizationAuditId = quickPromptOptimizationAudit.value.prompt === submittedPrompt
     ? quickPromptOptimizationAudit.value.id
     : ''
@@ -1924,7 +1925,11 @@ function logout() {
                     <button type="button" :class="{ active: quickAspectRatio === '16:9' }" :disabled="quickGenerating || (selectedQuickModel?.aspect_ratios && !selectedQuickModel.aspect_ratios.includes('16:9'))" @click="quickAspectRatio = '16:9'">横屏</button>
                   </div>
                 </label>
-                <label class="story-quick-advanced__optimize">
+                <div class="story-quick-advanced__optimize" v-if="quickVgenv">
+                  <span>提示词</span>
+                  <strong>vgenv 自动优化</strong>
+                </div>
+                <label v-else class="story-quick-advanced__optimize">
                   <span>提示词</span>
                   <button v-if="!quickLocalH3" type="button" role="switch" :aria-checked="quickAutoOptimizePrompt" :class="{ active: quickAutoOptimizePrompt }" :disabled="quickGenerating" @click="quickAutoOptimizePrompt = !quickAutoOptimizePrompt">
                     <i></i><b>{{ quickAutoOptimizePrompt ? '自动优化' : '使用原文' }}</b>

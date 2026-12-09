@@ -1279,10 +1279,11 @@ async function startServer({directory,staticDirectory,vault,port=0,ffmpeg,fetchP
   }
   function generateCloudVideo(segment, data, quick, prompt, model) {
     const providerKey = model.provider_key
+    const autoOptimizePrompt = Boolean(quick && providerKey !== 'vgenv' && data.autoOptimizePrompt)
     if (providerKey === 'vgenv' && data.generateAudio === false && !ffmpeg) throw failure('本机媒体引擎不可用，无法移除视频声音', 422)
     const parent = segment?.id || 'quick'
     if (store.list('video',parent).some(videoPending)) throw failure('已有进行中的视频任务',409)
-    if (quick && data.autoOptimizePrompt && (!settings().baseUrl || !settings().textModel)) {
+    if (autoOptimizePrompt && (!settings().baseUrl || !settings().textModel)) {
       throw failure('开启自动优化需要先配置文本模型，或关闭自动优化',422)
     }
     const {plan,referenceAssets,signature,shotImages} = cloudVideoInput(segment,data,prompt,model)
@@ -1296,7 +1297,7 @@ async function startServer({directory,staticDirectory,vault,port=0,ffmpeg,fetchP
       cloud_h3_provider:providerKey,billing_mode:'BYOK',prompt:plan.prompt,model_name:model.model_name,
       duration_seconds:plan.duration,aspect_ratio:plan.ratio,resolution:plan.resolution,generate_audio:plan.generateAudio!==false,
       request_json:shotImages.length ? { ...plan, shotImageReferenceIds:shotImages.map(image => image.media_id) } : plan,
-      reference_assets_json:referenceAssets,auto_optimize_prompt:Boolean(quick && data.autoOptimizePrompt),
+      reference_assets_json:referenceAssets,auto_optimize_prompt:autoOptimizePrompt,
     },parent)
     void runCloudVideo(video)
     return video

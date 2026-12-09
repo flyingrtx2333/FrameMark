@@ -209,7 +209,7 @@ function createCloudH3(fetchRequest, readAsset) {
     } else if (providerKey === 'vgenv') {
       const item = url => ({ type: 'image_url', image_url: { url } })
       payload = { model: 'base', tier: plan.tier ?? defaultVgenvTier, prompt: plan.prompt, duration: plan.duration,
-        resolution: plan.resolution, aspect_ratio: plan.ratio, prompt_optimization: { mode: 'raw' } }
+        resolution: plan.resolution, aspect_ratio: plan.ratio, prompt_optimization: { mode: 'enhance' } }
       if (plan.seed != null) payload.seed = plan.seed
       if (first) payload.frame_images = [
         { ...item(first), frame_type: 'first_frame' },
