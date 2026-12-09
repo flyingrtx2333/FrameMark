@@ -596,10 +596,7 @@ function logout() {
 
     <section class="library-main">
       <header class="library-topbar character-library-topbar">
-        <nav class="character-source-tabs asset-source-tabs" aria-label="角色来源">
-          <button v-for="item in [{key:'mine',label:'我的素材'},{key:'project',label:'项目素材'}]" :key="item.key" :class="{active:assetScope===item.key}" type="button" @click="selectAssetScope(item.key)">{{ item.label }}</button>
-        </nav>
-        <div v-if="assetScope === 'project'" class="character-library-topbar-filter">
+        <div class="character-library-topbar-filter">
           <StorySelect v-model="projectFilter" aria-label="按项目筛选角色" :options="projectFilterOptions" />
         </div>
         <form @submit.prevent><span>⌕</span><input v-model="keyword" placeholder="搜索角色名称" /><button type="submit">搜索</button></form>

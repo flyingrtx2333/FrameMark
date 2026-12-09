@@ -453,8 +453,7 @@ function logout() {
     >
       <div v-if="sceneLibraryDragging" class="scene-library-page-drop" aria-hidden="true"><b>＋</b><strong>松开即可上传场景图片</strong><span>支持 JPG、PNG、WebP，最大 10 MB</span></div>
       <header class="library-topbar">
-        <nav class="asset-source-tabs" aria-label="场景来源"><button v-for="item in [{key:'mine',label:'我的素材'},{key:'project',label:'项目素材'}]" :key="item.key" :class="{active:assetScope===item.key}" type="button" @click="selectAssetScope(item.key)">{{ item.label }}</button></nav>
-        <div v-if="assetScope === 'project'" class="scene-library-topbar-filter">
+        <div class="scene-library-topbar-filter">
           <StorySelect class="scene-library-desktop-filter" v-model="projectFilter" aria-label="按项目筛选场景" :options="projectFilterOptions" />
           <div class="scene-library-mobile-filter" :class="{ active: projectFilter !== 'all' }">
             <StorySelect class="scene-library-mobile-filter-select" v-model="projectFilter" aria-label="按项目筛选场景" :menu-min-width="240" :options="projectFilterOptions" />
