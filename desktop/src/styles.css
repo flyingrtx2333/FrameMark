@@ -2141,6 +2141,7 @@ button.style-preview { width: 100%; padding: 0; border: 0; }
 .video-confirmation-body dl > div { gap: 10px; padding: 4px 0; }
 .video-confirmation-body dt { flex: none; }
 .video-confirmation-body dd { text-align: right; overflow-wrap: anywhere; }
+.video-confirmation-body .video-confirmation-tier { width: 112px; height: 29px; }
 .video-confirmation-footer { flex: none; padding: 10px 20px; border-top: 1px solid var(--color-border-subtle); }
 .video-confirmation-footer > p.error { margin: 0 0 8px; max-height: 18dvh; overflow: auto; overflow-wrap: anywhere; color: var(--color-danger); }
 .video-confirmation-footer .cost-modal__actions { margin: 0; padding-bottom: env(safe-area-inset-bottom, 0px); }

@@ -123,9 +123,6 @@ const frameSettings = ref({})
 const frameConfirmation = ref(null)
 const videoOptions = ref({ models: [], default_model: '', default_resolution: '480p', duration_seconds: 5 })
 const videoConfirmation = ref(null)
-const confirmationTierLabel = computed(() => vgenvTiers.find(
-  tier => tier.value === videoConfirmation.value?.estimate?.model_tier,
-)?.label)
 const continuityFramePicker = ref(null)
 const continuityFrameVideo = ref(null)
 let continuityFrameSearchTimer = 0
@@ -3050,6 +3047,7 @@ async function openVideoConfirmation(segment) {
       strictFirstFrame,
       textOnly: finalPrompt ? finalPrompt.references.length === 0 : textOnly,
       estimate,
+      vgenvTier: estimate?.model_tier || '',
       directCompshare,
       finalPrompt,
       promptRequest,
@@ -5065,7 +5063,7 @@ function promptWithShotStyle(prompt) {
 async function confirmVideoGeneration(explicitConfirmation = null) {
   const confirmation = explicitConfirmation || videoConfirmation.value
   if (!confirmation) return
-  const { segment, settings, finalPrompt, promptRequest } = confirmation
+    const { segment, settings, finalPrompt, promptRequest, vgenvTier } = confirmation
   if (videoConfirmation.value === confirmation) videoConfirmation.value = null
   error.value = ''
   let submitted = false
@@ -5113,7 +5111,7 @@ async function confirmVideoGeneration(explicitConfirmation = null) {
       : await storyApi.generateVideo(segment.id, {
         ...(promptRequest || videoRequestSettings(segment, settings)),
         ...(finalPrompt ? { prompt:finalPrompt.prompt, sourcePrompt:promptRequest.prompt, referenceSignature:finalPrompt.signature, useOriginalPrompt:true } : {}),
-        ...(confirmation.estimate?.model_tier ? { expectedModelTier:confirmation.estimate.model_tier } : {}),
+        ...(vgenvTier ? { vgenvTier } : {}),
         confirmCost: true,
       })
     if (directCompshare) {
@@ -6382,7 +6380,13 @@ onBeforeUnmount(() => {
           <dl>
             <div><dt>模型</dt><dd>{{ modelLabel(videoConfirmation.settings.modelName) }}</dd></div>
             <div><dt>规格</dt><dd>{{ videoConfirmation.settings.resolution.toUpperCase() }} · {{ videoConfirmation.settings.durationSeconds }} 秒</dd></div>
-            <div v-if="confirmationTierLabel"><dt>模型档位</dt><dd>{{ confirmationTierLabel }}</dd></div>
+            <div v-if="videoConfirmation.vgenvTier">
+              <dt>模型档位</dt>
+              <dd>
+                <StorySelect v-model="videoConfirmation.vgenvTier" class="video-confirmation-tier"
+                  aria-label="模型档位" :menu-min-width="112" :options="vgenvTiers" />
+              </dd>
+            </div>
             <div><dt>生成方式</dt><dd>{{ videoConfirmation.textOnly ? '文生视频' : (videoConfirmation.strictFirstFrame ? (videoConfirmation.settings.lastFrameUrl ? '首尾帧生成' : '首帧生成') : (videoConfirmation.usesPreviousTail ? videoInputSummary(videoConfirmation.segment) : '参考素材生成')) }}</dd></div>
             <div v-if="videoConfirmation.sceneReference"><dt>场景参考</dt><dd>{{ videoConfirmation.sceneReference.name }}</dd></div>
             <div v-if="!videoConfirmation.finalPrompt && videoConfirmation.usesShotImage"><dt>分镜图</dt><dd>参与生成</dd></div>

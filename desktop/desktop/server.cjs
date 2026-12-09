@@ -1242,7 +1242,7 @@ async function startServer({directory,staticDirectory,vault,port=0,ffmpeg,fetchP
       ratio:data.aspectRatio || (segment ? domain.project(segment.project_id).aspect_ratio : '9:16'),
       images:urls,videos:[...new Set(videos)],audio:[...new Set(audio)],
       first,last,seed:data.seed,generateAudio:data.generateAudio,
-      tier:providerKey === 'vgenv' ? preferredVgenvTier() : undefined,
+      tier:providerKey === 'vgenv' ? (data.vgenvTier ?? preferredVgenvTier()) : undefined,
     })
     const reference_assets_json = [
       ...(first ? [{url:first,media_type:'image',purpose:'frame_input',mode:'STRICT_FIRST_FRAME',frame_role:'first',source_key:data.firstFrameInput?.sourceKey}] : []),
