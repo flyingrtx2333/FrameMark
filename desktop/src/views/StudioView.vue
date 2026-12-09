@@ -17,6 +17,7 @@ import WorkbenchMediaLibraryGrid from '@/components/WorkbenchMediaLibraryGrid.vu
 import WorkbenchImageEditor from '@/components/WorkbenchImageEditor.vue'
 import WorkbenchVoice from '@/components/WorkbenchVoice.vue'
 import WorkbenchFilmEditor from '@/components/WorkbenchFilmEditor.vue'
+import { filmClipDuration, filmSpeed, filmSpeedPresets, filmWhipFrame, initialFilmClips, syncFilmWhipSound } from '@/utils/filmTimeline.js'
 import StoryboardPreview from '@/components/StoryboardPreview.vue'
 import StylePickerDialog from '@/components/StylePickerDialog.vue'
 import FrameLibraryGrid from '@/components/FrameLibraryGrid.vue'
@@ -638,7 +639,14 @@ const completedExportMatchesCurrentVideos = computed(() => {
   if (!Array.isArray(exported)) return current.length === 0
   return exported.length === current.length && exported.every((item, index) => item.video_id === current[index].video.id)
 })
-const previewExport = computed(() => completedExportMatchesCurrentVideos.value ? completedExport.value : null)
+const previewExport = computed(() => {
+  const payload = savedExport.value?.payload_json
+  const revision = wb.data.film?.revision
+  const exportedRevision = payload?.film_revision
+  if ((revision || exportedRevision) && revision !== exportedRevision) return null
+  if (!exportedRevision && wb.data.film?.clips?.length && inlineFilmEnabled.value) return null
+  return completedExportMatchesCurrentVideos.value ? completedExport.value : null
+})
 const filmExportInfo = computed(() => {
   const output = previewExport.value
   return output ? `${output.burned_subtitle_url ? '带字幕成片' : '合并成片'} · ${formatVideoEditSecond(output.duration_seconds)} 秒 · ${output.width} × ${output.height}` : ''
@@ -647,6 +655,29 @@ const filmPlayer = ref(null)
 const filmTrack = ref(null)
 const filmPlayhead = ref(0)
 const filmExportTime = ref(0)
+const filmSelectedClipId = ref('')
+const filmSourceTime = ref(0)
+const filmPlayback = ref({ playing: false, muted: false })
+const filmSound = ref(null)
+const quickFilmSpeed = ref(false)
+const quickFilmCutId = ref('')
+const quickFilmSaving = ref(false)
+const quickFilmBackup = ref('')
+const quickFilmError = ref('')
+const baseFilmClips = computed(() => initialFilmClips(completedVideoSegments.value))
+const inlineFilmClips = computed(() => {
+  const byId = new Map(completedVideoSegments.value.map(segment => [segment.id, segment]))
+  const draft = wb.data.film?.clips ?? baseFilmClips.value
+  if (!draft.length || draft.some(clip => (clip.kind || 'video') !== 'video' || !byId.has(clip.segmentId))) return []
+  return draft.map((clip, index) => {
+    const segment = byId.get(clip.segmentId)
+    const end = Math.min(clip.end, filmSegmentDuration(segment))
+    return { ...clip, id: clip.id || `${clip.segmentId}-${index}`, end, segment }
+  }).filter(clip => clip.end > clip.start)
+})
+const inlineFilmEnabled = computed(() => inlineFilmClips.value.length > 0
+  && inlineFilmClips.value.length === (wb.data.film?.clips ?? baseFilmClips.value).length)
+
 const filmExportClips = computed(() => {
   const output = previewExport.value
   if (!output) return []
@@ -669,62 +700,187 @@ function filmSegmentDuration(segment) {
 }
 const filmTimeline = computed(() => {
   let duration = 0
-  const source = previewExport.value
-    ? filmExportClips.value
-    : filteredSegments.value.filter(segment => videoHasPlayableOutput(segment.video))
-      .map(segment => ({ segment, duration: filmSegmentDuration(segment) }))
+  const inline = !inlineFilmEnabled.value ? [] : sceneFilter.value && !wb.data.film?.clips && !previewExport.value
+    ? inlineFilmClips.value.filter(clip => filteredSegments.value.some(segment => segment.id === clip.segmentId))
+    : inlineFilmClips.value
+  const source = inline.length ? inline.map(clip => ({ ...clip, trimStart: clip.start, duration: filmClipDuration(clip) }))
+    : previewExport.value ? filmExportClips.value
+      : filteredSegments.value.filter(segment => videoHasPlayableOutput(segment.video))
+        .map(segment => ({ id: segment.id, segment, duration: filmSegmentDuration(segment) }))
   const clips = source.map((clip, index) => {
     const start = duration
     duration += clip.duration
-    return { ...clip, index, start }
+    return { ...clip, id: clip.id || `export-${index}`, index, start }
   })
   return { clips, duration }
 })
 const visibleFilmClips = computed(() => {
-  if (!sceneFilter.value || !previewExport.value) return filmTimeline.value.clips
+  if (!sceneFilter.value) return filmTimeline.value.clips
   const visibleIds = new Set(filteredSegments.value.map(segment => segment.id))
   return filmTimeline.value.clips.filter(clip => !clip.segment || visibleIds.has(clip.segment.id))
 })
 const currentFilmClip = computed(() => {
   const { clips } = filmTimeline.value
-  if (!previewExport.value) return clips.find(clip => clip.segment.id === selectedShotId.value) || clips[0]
-  return clips.findLast(clip => clip.start <= filmExportTime.value + 0.000001)
+  if (previewExport.value) return clips.findLast(clip => clip.start <= filmExportTime.value + .000001)
+  return clips.find(clip => clip.id === filmSelectedClipId.value)
+    || visibleFilmClips.value.find(clip => clip.segment?.id === selectedShotId.value)
+    || visibleFilmClips.value[0] || clips[0]
 })
+const filmCuts = computed(() => {
+  if (!inlineFilmEnabled.value) return []
+  const clips = filmTimeline.value.clips
+  const nextId = new Map(inlineFilmClips.value.slice(0, -1).map((clip, index) => [clip.id, inlineFilmClips.value[index + 1].id]))
+  const effects = new Map((wb.data.film?.transitions || []).map(effect => [effect.fromClipId, effect]))
+  return clips.slice(0, -1).flatMap((left, index) => {
+    const right = clips[index + 1]
+    if (nextId.get(left.id) !== right.id) return []
+    const saved = effects.get(left.id)
+    const effect = saved?.toClipId === right.id ? saved : null
+    const half = effect ? Math.min(effect.duration, left.duration, right.duration) / 2 : 0
+    return [{ left, right, time: right.start, effect, half }]
+  })
+})
+const visibleFilmCuts = computed(() => {
+  const ids = new Set(visibleFilmClips.value.map(clip => clip.id))
+  return filmCuts.value.filter(cut => ids.has(cut.left.id) && ids.has(cut.right.id))
+})
+const quickFilmCut = computed(() => filmCuts.value.find(cut => cut.left.id === quickFilmCutId.value && cut.effect))
+const activeFilmCut = computed(() => !previewExport.value && filmCuts.value.find(cut =>
+  cut.effect && cut.half >= .05 && Math.abs(cut.time - filmPlayheadOffset.value) < cut.half))
+const filmMotion = computed(() => filmWhipFrame(activeFilmCut.value, filmPlayheadOffset.value))
+function syncFilmSound() {
+  syncFilmWhipSound(filmSound.value, activeFilmCut.value, filmPlayheadOffset.value,
+    activeStep.value === 'film' && filmPlayback.value.playing && !filmPlayback.value.muted)
+}
+watch(activeStep, step => { if (step !== 'film') filmPlayback.value = { playing: false, muted: false } })
 const filmTimelineTicks = computed(() => Array.from({ length: Math.ceil(filmTimeline.value.duration / 10) + 1 }, (_, index) => index * 10))
 const filmPlayheadOffset = computed(() => {
   if (previewExport.value) return Math.min(filmExportTime.value, filmTimeline.value.duration)
   const clip = currentFilmClip.value
   return clip ? clip.start + Math.min(filmPlayhead.value, clip.duration) : 0
 })
+watch([activeFilmCut, filmPlayheadOffset, filmPlayback, activeStep], syncFilmSound)
 function filmTimeLabel(seconds) { return `${String(Math.floor(seconds / 60)).padStart(2, '0')}:${String(seconds % 60).padStart(2, '0')}` }
 function filmClipTitle(clip) {
   return clip.segment ? `镜头 ${wb.shotLabel(clip.segment)}` : clip.label
 }
 function selectFilmClip(clip) {
-  if (previewExport.value) {
-    if (clip.segment) scrollToSegment(clip.segment)
-    filmExportTime.value = clip.start
-    filmPlayer.value?.seek(clip.start)
-  } else {
-    void seekFilmPreview(clip.start)
-  }
+  quickFilmCutId.value = ''
+  void seekFilmPreview(clip.start)
 }
 async function seekFilmPreview(value, play = false) {
   const { clips, duration } = filmTimeline.value
   const position = Math.min(duration, Math.max(0, Number(value)))
   const clip = clips.findLast(item => item.start <= position)
   if (!clip) return
-  scrollToSegment(clip.segment)
-  await nextTick()
-  if (activeStep.value !== 'film' || previewExport.value || currentFilmClip.value !== clip) return
-  filmPlayer.value?.seek(position - clip.start)
+  if (clip.segment) scrollToSegment(clip.segment)
+  filmSelectedClipId.value = clip.id
+  if (previewExport.value) {
+    filmExportTime.value = position
+    filmPlayer.value?.seek(position)
+  } else {
+    const source = (clip.trimStart || 0) + (position - clip.start) * (clip.speed || 1)
+    await nextTick()
+    if (activeStep.value !== 'film' || previewExport.value || currentFilmClip.value?.id !== clip.id) return
+    filmPlayer.value?.seek(source)
+  }
   if (play) void filmPlayer.value?.play()
+}
+function updateFilmPreview(sourceTime) {
+  const clip = currentFilmClip.value
+  filmSourceTime.value = sourceTime
+  filmPlayhead.value = clip ? Math.max(0, (sourceTime - (clip.trimStart || 0)) / (clip.speed || 1)) : 0
 }
 function advanceFilmPreview() {
   const next = filmTimeline.value.clips[(currentFilmClip.value?.index ?? -1) + 1]
   if (next) void seekFilmPreview(next.start, true)
 }
-watch([() => currentFilmClip.value?.segment?.id, () => currentFilmClip.value?.segment?.video?.output_url], () => { filmPlayhead.value = 0 })
+watch(() => episode.value?.id, () => {
+  quickFilmCutId.value = ''
+  quickFilmSpeed.value = false
+  quickFilmError.value = ''
+  filmSelectedClipId.value = ''
+})
+watch([() => currentFilmClip.value?.id, () => currentFilmClip.value?.segment?.video?.output_url], () => {
+  filmPlayhead.value = 0
+  filmSourceTime.value = currentFilmClip.value?.trimStart || 0
+})
+watch(sceneFilter, () => {
+  filmSelectedClipId.value = ''
+  quickFilmCutId.value = ''
+})
+async function saveQuickFilm(change) {
+  if (quickFilmSaving.value || !wb.ready || !inlineFilmEnabled.value) return false
+  const id = episode.value.id
+  quickFilmSaving.value = true
+  quickFilmError.value = ''
+  try {
+    if (quickFilmBackup.value !== id) {
+      await wb.saveRevision('film', '剪辑前自动备份')
+      if (episode.value?.id !== id) return false
+      quickFilmBackup.value = id
+    }
+    const draft = JSON.parse(JSON.stringify(wb.data.film || {}))
+    draft.clips = (draft.clips || baseFilmClips.value).map((clip, index) => ({ ...clip, id: inlineFilmClips.value[index].id }))
+    draft.ratio ||= project.value.aspect_ratio
+    draft.transitions ||= []
+    draft.revision = crypto.randomUUID()
+    change(draft)
+    await wb.persist({ ...wb.data, film: draft })
+    return episode.value?.id === id
+  } catch (reason) {
+    if (episode.value?.id === id) {
+      quickFilmError.value = reason.message
+      await wb.loadDocument()
+    }
+    return false
+  } finally {
+    quickFilmSaving.value = false
+  }
+}
+async function setInlineFilmSpeed(value, input) {
+  const clip = currentFilmClip.value
+  if (!clip) return
+  const previous = clip.speed || 1
+  const speed = filmSpeed(value, previous)
+  if (input) input.value = speed
+  if (speed === previous) return
+  const playing = filmPlayer.value?.playing
+  const rawTime = previewExport.value
+    ? (clip.trimStart || 0) + Math.max(0, filmExportTime.value - clip.start) * previous
+    : filmSourceTime.value
+  if (await saveQuickFilm(draft => { draft.clips.find(item => item.id === clip.id).speed = speed })) {
+    const updated = filmTimeline.value.clips.find(item => item.id === clip.id)
+    if (!updated) return
+    const time = Math.max(0, (rawTime - (updated.trimStart || 0)) / speed)
+    void seekFilmPreview(updated.start + Math.min(time, updated.duration - .0001), playing)
+  }
+}
+async function selectInlineFilmCut(cut) {
+  quickFilmSpeed.value = false
+  quickFilmCutId.value = cut.left.id
+  if (cut.effect) return
+  const effect = { fromClipId: cut.left.id, toClipId: cut.right.id, direction: 'left', duration: .4, sound: true }
+  if (await saveQuickFilm(draft => { draft.transitions.push(effect) })) {
+    previewInlineFilmCut(false)
+  }
+}
+async function editInlineFilmCut(changes) {
+  const cut = quickFilmCut.value
+  if (!cut) return
+  const effect = cut.effect
+  if (await saveQuickFilm(draft => {
+    draft.transitions = draft.transitions.filter(item => item.fromClipId !== effect.fromClipId || item.toClipId !== effect.toClipId)
+    if (changes) draft.transitions.push({ ...effect, ...changes })
+  })) {
+    if (!changes) quickFilmCutId.value = ''
+    void seekFilmPreview(Math.max(cut.left.start, cut.time - .55))
+  }
+}
+function previewInlineFilmCut(play = true) {
+  const cut = quickFilmCut.value
+  if (cut) void seekFilmPreview(Math.max(cut.left.start, cut.time - .55), play)
+}
 watch(() => previewExport.value?.output_url, () => { filmExportTime.value = 0 })
 watch(filmPlayheadOffset, () => {
   const track = filmTrack.value
@@ -2461,6 +2617,10 @@ function handleFilmExportAction() {
 }
 
 function openExportConfirmation() {
+  if (wb.data.film?.clips?.length) {
+    void exportWorkbenchFilm(wb.data.film)
+    return
+  }
   if (!completedVideoSegments.value.length) {
     error.value = '当前没有可导出的已生成视频'
     return
@@ -5716,7 +5876,9 @@ function useWorkbenchVoice(segment, character) {
 }
 async function exportWorkbenchFilm(film) {
   wb.ask('导出剪辑', `按当前时间线导出 ${film.clips.length} 个片段？`, async () => {
-    const job = await storyApi.createVideoExport(episode.value.id, film)
+    const snapshot = film.revision ? film : { ...film, revision: crypto.randomUUID() }
+    if (!film.revision) await wb.persist({ ...wb.data, film: snapshot })
+    const job = await storyApi.createVideoExport(episode.value.id, snapshot)
     wb.filmEditor = false
     await pollExportJob(job)
     openWorkbenchStep('film')
@@ -6333,7 +6495,7 @@ onBeforeUnmount(() => {
                 <WorkbenchIcon name="sparkles" />
                 <span>{{ batchUpscaling768 ? `超分中 ${batchUpscaling768.done}/${batchUpscaling768.total}` : `超到768P (${upscalable480pSegments.length})` }}</span>
               </button>
-              <button type="button" @click="wb.filmEditor = true" aria-label="✂ 剪辑"><WorkbenchIcon name="scissors" /><span>剪辑</span></button>
+              <button type="button" :disabled="quickFilmSaving" @click="wb.filmEditor = true" aria-label="✂ 剪辑"><WorkbenchIcon name="scissors" /><span>剪辑</span></button>
               <button type="button" @click="exportWorkbenchDialogue">导出台词</button>
               <nav v-if="completedExport" class="episode-export-downloads" aria-label="成片操作">
                 <button v-if="canAddFilmSubtitles" class="film-add-subtitles" type="button"
@@ -6342,15 +6504,16 @@ onBeforeUnmount(() => {
                 <button v-if="previewExport" type="button" :disabled="!completedVideoSegments.length || subtitleBurning || exportRunning || jobRunning" @click="openExportConfirmation">重新合并</button>
                 <a v-else :href="exportedFilmDownloadUrl(completedExport)" target="_blank" rel="noopener">下载已保存视频</a>
               </nav>
-              <button class="primary" :disabled="(!previewExport && !completedVideoSegments.length) || subtitleBurning || exportRunning || jobRunning" type="button" @click="handleFilmExportAction">{{ exportRunning && !subtitleBurning ? '正在导出' : previewExport?.burned_subtitle_url ? '下载带字幕视频' : '导出视频' }}</button>
+              <button class="primary" :disabled="!wb.ready || quickFilmSaving || (!previewExport && !completedVideoSegments.length) || subtitleBurning || exportRunning || jobRunning" type="button" @click="handleFilmExportAction">{{ exportRunning && !subtitleBurning ? '正在导出' : previewExport?.burned_subtitle_url ? '下载带字幕视频' : '导出视频' }}</button>
             </div>
           </header>
           <p v-if="subtitleBurnError && !productionPreview" class="wb-error" role="alert">{{ subtitleBurnError }}</p>
           <div v-if="!previewExport" class="workbench-film-preview">
             <StoryVideoPlayer v-if="currentFilmClip" ref="filmPlayer" :src="currentFilmClip.segment.video.output_url"
               :poster="timelinePreview(currentFilmClip.segment) || undefined"
-              :timeline="{ offset: currentFilmClip.start, duration: filmTimeline.duration }" film
-              @timeupdate="filmPlayhead = $event" @seek="seekFilmPreview" @ended="advanceFilmPreview" />
+              :timeline="{ offset: currentFilmClip.start, duration: filmTimeline.duration, clip: inlineFilmEnabled ? { id: currentFilmClip.id, start: currentFilmClip.trimStart || 0, end: currentFilmClip.end, speed: currentFilmClip.speed || 1, muted: currentFilmClip.muted, volume: currentFilmClip.volume } : undefined }" :motion="filmMotion" film
+              @timeupdate="updateFilmPreview" @playback="filmPlayback = $event" @seek="seekFilmPreview" @ended="advanceFilmPreview" />
+            <audio v-if="currentFilmClip" ref="filmSound" src="/film-sfx/whip.wav" preload="auto" @loadedmetadata="syncFilmSound"></audio>
             <div v-else class="workbench-film-empty"><span>▷</span><strong>{{ segments.length ? '暂无可播放镜头' : '暂无镜头' }}</strong><button type="button" @click="openWorkbenchStep('shots')">进入分镜制作</button></div>
           </div>
           <section v-if="previewExport" class="episode-export-result">
@@ -6358,17 +6521,38 @@ onBeforeUnmount(() => {
             <a v-if="latestCoverPoster" class="episode-cover-latest" :href="latestCoverPoster.url" target="_blank" rel="noopener"><img :src="latestCoverPoster.url" alt="最新成片封面" /><span><small>最新封面</small><strong>{{ latestCoverPoster.title }}</strong><em>{{ Number(latestCoverPoster.frame_time_seconds || 0).toFixed(2) }} 秒画面</em></span><b>查看大图</b></a>
           </section>
           <section v-if="filmTimeline.clips.length" class="episode-production-timeline">
+            <div v-if="inlineFilmEnabled && currentFilmClip" class="film-inline-tools">
+              <button type="button" :aria-expanded="quickFilmSpeed" :disabled="!wb.ready || quickFilmSaving" @click="quickFilmSpeed = !quickFilmSpeed; quickFilmCutId = ''">变速 · {{ currentFilmClip.speed || 1 }}×</button>
+              <div v-if="quickFilmSpeed" class="film-inline-fields">
+                <label>倍速 <input type="number" :value="currentFilmClip.speed || 1" min=".25" max="4" step=".01" :disabled="quickFilmSaving" @change="setInlineFilmSpeed($event.target.valueAsNumber, $event.target)" @keydown.enter="$event.target.blur()" /> ×</label>
+                <button v-for="speed in filmSpeedPresets" :key="speed" type="button" :disabled="quickFilmSaving" :aria-pressed="(currentFilmClip.speed || 1) === speed" @click="setInlineFilmSpeed(speed)">{{ speed }}×</button>
+              </div>
+              <div v-else-if="quickFilmCut" class="film-inline-fields">
+                <strong>甩镜转场</strong>
+                <label>方向 <select :value="quickFilmCut.effect.direction" :disabled="quickFilmSaving" @change="editInlineFilmCut({ direction: $event.target.value })"><option value="left">向左</option><option value="right">向右</option></select></label>
+                <label>时长 <select :value="quickFilmCut.effect.duration" :disabled="quickFilmSaving" @change="editInlineFilmCut({ duration: Number($event.target.value) })"><option v-for="seconds in [.2,.3,.4,.5,.6,.7,.8]" :key="seconds" :value="seconds">{{ seconds.toFixed(1) }} 秒</option></select></label>
+                <label><input type="checkbox" :checked="quickFilmCut.effect.sound" :disabled="quickFilmSaving" @change="editInlineFilmCut({ sound: $event.target.checked })" /> 风切音效</label>
+                <button type="button" @click="previewInlineFilmCut()">预览转场</button>
+                <button type="button" :disabled="quickFilmSaving" @click="editInlineFilmCut(null)">移除转场</button>
+              </div>
+              <p v-if="quickFilmError" class="wb-error" role="alert">{{ quickFilmError }}</p>
+            </div>
             <div ref="filmTrack" class="episode-production-track">
               <div class="film-timeline-ruler" :style="{ '--timeline-length': Math.max(120, filmTimelineTicks.at(-1)) }">
                 <span v-for="tick in filmTimelineTicks" :key="tick" :style="{ '--timeline-offset': tick }">{{ filmTimeLabel(tick) }}</span>
               </div>
               <i class="film-timeline-playhead" :style="{ '--timeline-offset': filmPlayheadOffset }" aria-hidden="true"></i>
-              <button v-for="clip in visibleFilmClips" :key="clip.index"
+              <div v-if="visibleFilmCuts.length" class="film-inline-cuts">
+                <button v-for="cut in visibleFilmCuts" :key="cut.left.id" type="button" :style="{ '--timeline-offset': cut.time }" :class="{ applied: cut.effect }" :disabled="!wb.ready || quickFilmSaving"
+                  :aria-label="cut.effect ? '编辑甩镜转场' : '添加甩镜转场'" :title="cut.effect ? '编辑甩镜转场' : '添加甩镜转场'" :aria-pressed="quickFilmCut?.left.id === cut.left.id"
+                  @click="selectInlineFilmCut(cut)">{{ cut.effect ? '⇆' : '+' }}</button>
+              </div>
+              <button v-for="clip in visibleFilmClips" :key="clip.id"
                 :class="{ ready: true, current: currentFilmClip === clip }"
                 :style="{ '--timeline-offset': clip.start, '--clip-duration': clip.duration }" :aria-pressed="currentFilmClip === clip"
                 :title="`${filmClipTitle(clip)} · ${formatVideoEditSecond(clip.duration)} 秒`" type="button" @click="selectFilmClip(clip)">
                 <span><img v-if="clip.segment && timelinePreview(clip.segment)" :src="timelinePreview(clip.segment)" alt="" @error="onShotPosterError" /><b v-else><WorkbenchIcon name="play" /></b></span>
-                <div><strong>{{ filmClipTitle(clip) }}</strong><em>{{ formatVideoEditSecond(clip.duration) }} 秒</em></div>
+                <div><strong>{{ filmClipTitle(clip) }}</strong><em>{{ clip.speed && clip.speed !== 1 ? `${clip.speed}× · ` : '' }}{{ formatVideoEditSecond(clip.duration) }} 秒</em></div>
               </button>
             </div>
           </section><button class="wb-video-history-tab" type="button" @click="wb.openHistory('film')"><span>历史记录</span><WorkbenchIcon name="history" /></button>

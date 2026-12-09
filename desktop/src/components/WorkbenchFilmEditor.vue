@@ -3,18 +3,17 @@ import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import WorkbenchOverlay from './WorkbenchOverlay.vue'
 import { storyApi } from '@/api/story.js'
 import { filmTextStyles, timecode, transformAt } from '@/utils/filmTextStyles.js'
+import { filmClipDuration as duration, filmSpeed, filmSpeedPresets as speedPresets, filmWhipFrame, initialFilmClips, syncFilmWhipSound } from '@/utils/filmTimeline.js'
 const props=defineProps({wb:{type:Object,required:true},episode:{type:Object,required:true}}),emit=defineEmits(['close','export','edit'])
 const copy=value=>JSON.parse(JSON.stringify(value))
 const tab=ref('media'),mediaScope=ref('story'),mediaType=ref('all'),search=ref(''),selected=ref(''),selectedKind=ref('clip'),activeClipId=ref('')
-const clips=ref(copy(props.wb.data.film?.clips || props.episode.segments.filter(item=>item.video?.output_url).map(item=>({id:crypto.randomUUID(),segmentId:item.id,kind:'video',start:0,end:Number(item.video.duration_seconds || item.duration_seconds),volume:1,muted:false,speed:1}))))
+const clips=ref(copy(props.wb.data.film?.clips || initialFilmClips(props.episode.segments)))
 const text=ref(props.wb.data.film?.text || ''),texts=ref(copy(props.wb.data.film?.texts || [])),audio=ref(copy(props.wb.data.film?.audio || []))
 const transitions=ref(copy(props.wb.data.film?.transitions || []))
 const ratio=ref(props.wb.data.film?.ratio || props.episode.project.aspect_ratio),fps=ref(props.wb.data.film?.fps || 30),background=ref(props.wb.data.film?.background || '#000000'),cover=ref(props.wb.data.film?.cover || 0)
 const imported=ref([]),referencedExports=ref([]),exports=ref([]),drafts=ref([]),exportScope=ref('episode'),loading=ref(false),uploading=ref(false),uploadInput=ref(null),error=ref('')
 const videoPlayers=new Map(),transitionAudio=ref(null),monitor=ref(null),audioPlayers=new Map(),monitorSize=ref({width:640,height:360}),playing=ref(false),position=ref(0),saving=ref(false),zoom=ref(1),snapping=ref(true),dragIndex=ref(-1),undoStack=ref([]),redoStack=ref([]),restoreCandidate=ref(null)
 const speedInput=ref(null)
-const speedPresets=[.25,.5,.75,1,1.25,1.5,2,3,4]
-const duration=clip=>Math.max(.04,(Number(clip.end)-Number(clip.start))/Number(clip.speed || 1))
 const total=computed(()=>clips.value.reduce((sum,item)=>sum+duration(item),0))
 const projectMedia=computed(()=>props.episode.segments.flatMap(item=>[...(item.video?.output_url?[{id:`segment:${item.id}`,segmentId:item.id,kind:'video',url:item.video.output_url,poster:item.frame_url,name:`镜头 ${item.segment_index}.mp4`,duration:Number(item.video.duration_seconds||item.duration_seconds)}]:[]),...(item.frame_url?[{id:`frame:${item.id}`,segmentId:item.id,kind:'image',url:item.frame_url,name:`镜头 ${item.segment_index}.png`,duration:5}]:[])]))
 const allMedia=computed(()=>[...projectMedia.value,...imported.value.map(item=>({...item,mediaId:item.id})),...referencedExports.value,...exports.value])
@@ -53,9 +52,7 @@ const previewVideos=computed(()=>{
 const activeTexts=computed(()=>texts.value.filter(item=>position.value>=item.start&&position.value<=item.end))
 const visualTransform=computed(()=>transformAt(selectedClip.value?.transform,clipTime.value))
 const videoStyle=computed(()=>{
-  const cut=activeCut.value
-  const strength=cut?Math.pow(1-Math.abs(position.value-cut.time)/cut.half,2):0
-  const sign=cut?(cut.effect.direction==='left'?-1:1)*(position.value<cut.time?1:-1):0
+  const {strength,direction:sign}=filmWhipFrame(activeCut.value,position.value)
   const {width,height}=monitorSize.value
   const {x,y,rotation,scale,opacity,blend}=visualTransform.value
   return {
@@ -79,14 +76,20 @@ async function save(){
   saving.value=true
   const value=snapshot(), projectRatio=props.episode.project.aspect_ratio
   const operation=writeQueue.catch(()=>{}).then(async()=>{
-    if(JSON.stringify(props.wb.data.film||{})===JSON.stringify(value))return
+    const stored=props.wb.data.film
+    if(stored?.clips){
+      const saved={clips:stored.clips,text:stored.text||'',texts:stored.texts||[],audio:stored.audio||[],
+        transitions:stored.transitions||[],ratio:stored.ratio||projectRatio,fps:stored.fps||30,
+        background:stored.background||'#000000',cover:stored.cover||0}
+      if(JSON.stringify(saved)===JSON.stringify(value))return
+    }
     if(!revisionSaved){
       await props.wb.saveRevision('film','剪辑前自动备份')
       revisionSaved=true
     }
     if(projectRatio!==props.episode.project.aspect_ratio)value.ratio=ratio.value
     const next=copy(props.wb.data)
-    next.film=value
+    next.film={...value,revision:crypto.randomUUID()}
     await props.wb.persist(next)
   })
   writeQueue=operation
@@ -134,7 +137,7 @@ function setClipSpeed(value){
   const clip=selectedClip.value
   if(!clip)return
   const previous=clip.speed||1
-  const speed=Number.isFinite(value)?Math.max(.25,Math.min(4,Math.round(value*100)/100)):previous
+  const speed=filmSpeed(value,previous)
   if(speedInput.value)speedInput.value.value=speed
   if(speed===previous)return
   const sourceTime=clipTime.value*previous
@@ -153,19 +156,7 @@ function seekTimeline(value,force=true){const time=Math.max(0,Math.min(total.val
 function seek(event){const clip=selectedClip.value;if(clip)seekTimeline(offsetOf(clip)+(Number(event.target.value)-clip.start)/(clip.speed||1))}
 function applyAudio(){syncPlayback()}
 function syncPlayback(force=false){const clip=selectedClip.value,video=videoPlayers.get(clip?.id);for(const element of videoPlayers.values())if(element!==video&&!element.paused)element.pause();syncTransitionSound(force);if(clip&&video&&video.readyState>=1){const target=Math.min(clip.end-.01,clip.start+clipTime.value*(clip.speed||1));if(force||Math.abs(video.currentTime-target)>.25)video.currentTime=Math.max(0,target);video.volume=clip.muted?0:clip.volume??1;video.preservesPitch=true;video.playbackRate=clip.speed||1;if(playing.value&&video.paused)video.play().catch(reason=>{error.value=reason.message;playing.value=false});else if(!playing.value)video.pause()}for(const track of audio.value){const element=audioPlayers.get(track.id);if(!element||element.readyState<1)continue;const local=position.value-track.offset,active=local>=0&&local<track.end-track.start,fadeIn=track.fadeIn?Math.min(1,Math.max(0,local/track.fadeIn)):1,fadeOut=track.fadeOut?Math.min(1,Math.max(0,(track.end-track.start-local)/track.fadeOut)):1;element.volume=track.muted?0:track.volume*fadeIn*fadeOut;if(active){if(force||Math.abs(element.currentTime-(track.start+local))>.25)element.currentTime=track.start+local;if(playing.value&&element.paused)element.play().catch(()=>{});else if(!playing.value)element.pause()}else element.pause()}}
-function syncTransitionSound(force){
-  const element=transitionAudio.value
-  if(!element||element.readyState<1)return
-  const cut=activeCut.value
-  if(!playing.value||!cut?.effect.sound){element.pause();return}
-  const rate=element.duration/(2*cut.half)
-  const target=(position.value-(cut.time-cut.half))*rate
-  element.playbackRate=rate
-  element.preservesPitch=false
-  element.volume=.55
-  if(force||element.paused||Math.abs(element.currentTime-target)>.08)element.currentTime=target
-  if(element.paused)element.play().catch(()=>{})
-}
+function syncTransitionSound(force){syncFilmWhipSound(transitionAudio.value,activeCut.value,position.value,playing.value,force)}
 function loaded(clip,element){
   if(clip.id===selectedClip.value?.id)syncPlayback(true)
   else element.currentTime=clip.start

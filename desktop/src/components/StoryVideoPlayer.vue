@@ -1,8 +1,8 @@
 <script setup>
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import WorkbenchIcon from './WorkbenchIcon.vue'
-const props = defineProps({ src: String, poster: String, label: { type: String, default: '视频预览' }, film: Boolean, compact: Boolean, trackFrames: Boolean, timeline: Object })
-const emit = defineEmits(['timeupdate', 'ended', 'error', 'frame', 'seek'])
+const props = defineProps({ src: String, poster: String, label: { type: String, default: '视频预览' }, film: Boolean, compact: Boolean, trackFrames: Boolean, timeline: Object, motion: Object })
+const emit = defineEmits(['timeupdate', 'ended', 'error', 'frame', 'seek', 'playback'])
 const root = ref(null)
 const video = ref(null)
 const playing = ref(false)
@@ -19,7 +19,21 @@ const failed = ref(false)
 const fullscreenActive = ref(false)
 const fullscreenError = ref(false)
 const controlDuration = computed(() => props.timeline?.duration ?? duration.value)
-const controlTime = computed(() => Math.min(controlDuration.value, (props.timeline?.offset ?? 0) + currentTime.value))
+const clip = computed(() => props.timeline?.clip)
+const controlTime = computed(() => Math.min(controlDuration.value,
+  (props.timeline?.offset ?? 0) + Math.max(0, currentTime.value - (clip.value?.start ?? 0)) / (clip.value?.speed || 1)))
+const motionStyle = computed(() => {
+  const strength = props.motion?.strength
+  const media = video.value
+  if (!strength || !media) return
+  const width = Math.min(media.clientWidth, media.clientHeight * aspect.value)
+  return {
+    transform: `translateX(${props.motion.direction * .10 * strength * width}px) scale(${1 + .28 * strength})`,
+    filter: strength > .1 ? `blur(${Math.min(8, width * .015) * strength}px)` : undefined,
+  }
+})
+let clipEnded = false
+watch([playing, muted], ([playing, muted]) => emit('playback', { playing, muted }), { flush: 'sync' })
 let pendingSeek = null
 let frameRequest = null
 function time(value) {
@@ -33,6 +47,10 @@ async function toggle() {
   else await play()
 }
 async function play() {
+  if (clipEnded) {
+    clipEnded = false
+    if (clip.value) seek(clip.value.start)
+  }
   try { await video.value?.play() } catch (error) { if (error.name !== 'AbortError') failed.value = true }
 }
 function seekControl(seconds) {
@@ -47,11 +65,17 @@ function seek(value) {
     return
   }
   pendingSeek = null
+  clipEnded = false
   video.value.currentTime = Math.max(0, Math.min(video.value.duration, seconds))
   updateTime()
 }
 function updateTime() {
   currentTime.value = video.value.currentTime
+  if (clip.value && currentTime.value >= clip.value.end) {
+    emit('timeupdate', clip.value.end)
+    if (!video.value.paused) finish()
+    return
+  }
   emit('timeupdate', currentTime.value)
   if (!video.value.requestVideoFrameCallback) reportFrame()
 }
@@ -60,10 +84,11 @@ function reportFrame(time = video.value?.currentTime) {
 }
 function trackNextFrame() {
   const media = video.value
-  if (!props.trackFrames || !media?.requestVideoFrameCallback || frameRequest !== null) return
+  if ((!props.trackFrames && !clip.value) || !media?.requestVideoFrameCallback || frameRequest !== null) return
   frameRequest = media.requestVideoFrameCallback((_, frame) => {
     frameRequest = null
     reportFrame(frame.mediaTime)
+    if (clip.value) updateTime()
     if (!media.paused && !media.ended) trackNextFrame()
   })
 }
@@ -75,10 +100,16 @@ function loadMetadata() {
   const media = video.value
   duration.value = Number.isFinite(media.duration) ? media.duration : 0
   if (media.videoWidth && media.videoHeight) aspect.value = media.videoWidth / media.videoHeight
-  media.playbackRate = rate.value
-  if (pendingSeek !== null) seek(pendingSeek)
+  media.playbackRate = clip.value?.speed || rate.value
+  media.volume = Math.max(0, Math.min(1, clip.value?.volume ?? 1))
+  if (pendingSeek !== null || clip.value) seek(pendingSeek ?? clip.value.start)
 }
-function mute() { muted.value = !muted.value; video.value.muted = muted.value }
+function mute() { muted.value = !muted.value }
+watch([muted, () => clip.value?.muted, () => clip.value?.volume], ([isMuted, clipMuted, volume]) => {
+  if (!video.value) return
+  video.value.muted = isMuted || Boolean(clipMuted)
+  video.value.volume = Math.max(0, Math.min(1, volume ?? 1))
+}, { flush: 'post' })
 async function toggleSpeedMenu() {
   menu.value = !menu.value
   if (!menu.value) return
@@ -135,15 +166,26 @@ function keyboard(event) {
   if (event.key === 'ArrowRight') { event.preventDefault(); seekControl(controlTime.value + 5) }
   if (event.key === 'ArrowLeft') { event.preventDefault(); seekControl(controlTime.value - 5) }
 }
-watch(() => props.src, () => { stopTrackingFrames(); pendingSeek = null; playing.value = false; currentTime.value = 0; duration.value = 0; aspect.value = 16 / 9; failed.value = false; menu.value = false })
-defineExpose({ seek, play })
+function finish() {
+  if (clipEnded) return
+  clipEnded = true
+  if (clip.value) video.value.pause()
+  playing.value = false
+  stopTrackingFrames()
+  reportFrame()
+  emit('ended')
+}
+watch(() => props.src, () => { stopTrackingFrames(); pendingSeek = null; clipEnded = false; playing.value = false; currentTime.value = 0; duration.value = 0; aspect.value = 16 / 9; failed.value = false; menu.value = false })
+watch(() => clip.value?.id, () => { clipEnded = false })
+watch(() => clip.value?.speed, value => { if (video.value) video.value.playbackRate = value || rate.value })
+defineExpose({ seek, play, playing })
 </script>
 
 <template>
   <section ref="root" class="story-video-player" :class="{ 'is-film': film, 'is-compact': compact }" :style="compact ? { '--preview-aspect': aspect } : undefined" tabindex="0" :aria-label="label" @keydown="keyboard">
-    <video ref="video" :src="src" :poster="poster" playsinline preload="metadata" @click="toggle" @loadedmetadata="loadMetadata" @timeupdate="updateTime"
+    <video ref="video" :src="src" :poster="poster" :style="motionStyle" :muted="muted || Boolean(clip?.muted)" playsinline preload="metadata" @click="toggle" @loadedmetadata="loadMetadata" @timeupdate="updateTime"
       @loadeddata="reportFrame()" @seeked="reportFrame()" @play="playing = true; failed = false; trackNextFrame()"
-      @pause="playing = false; stopTrackingFrames()" @ended="playing = false; stopTrackingFrames(); reportFrame(); emit('ended')" @error="failed = true; emit('error')"></video>
+      @pause="playing = false; stopTrackingFrames()" @ended="finish" @error="failed = true; emit('error')"></video>
     <slot />
     <p v-if="failed" class="story-video-player__error" role="status">视频暂时无法播放<button type="button" @click="failed = false; video.load()">重试</button></p>
     <p v-if="fullscreenError" class="story-video-player__fullscreen-status" role="status">无法切换全屏，请重试</p>
@@ -157,7 +199,7 @@ defineExpose({ seek, play })
         <button type="button" :aria-label="fullscreenActive ? '退出全屏' : '全屏播放'" :title="fullscreenActive ? '退出全屏' : '全屏播放'" @click="fullscreen">
           <WorkbenchIcon :name="fullscreenActive ? 'shrink' : 'expand'" />
         </button>
-        <div class="story-video-player__menu" @focusout="menu = menu && $event.currentTarget.contains($event.relatedTarget)">
+        <div v-if="!clip" class="story-video-player__menu" @focusout="menu = menu && $event.currentTarget.contains($event.relatedTarget)">
           <button ref="speedTrigger" class="story-video-player__speed-trigger" type="button" aria-label="播放速度" aria-haspopup="menu" :aria-expanded="menu" @click="toggleSpeedMenu">
             <WorkbenchIcon v-if="rate === 1" name="more" />
             <template v-else>{{ rate }}×</template>

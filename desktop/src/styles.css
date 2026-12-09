@@ -4851,6 +4851,17 @@ button:has(> .story-close-icon) { display:inline-flex; align-items:center; justi
 .production-workbench .episode-production-track > button > span > img { height:100%; width:100%; object-fit:cover; }
 .production-workbench .episode-production-track > button > div { position:absolute; bottom:0; left:0; right:0; display:flex; justify-content:space-between; gap:4px; padding:4px; background:var(--color-overlay); color:var(--color-text); }
 .production-workbench .episode-production-track > button strong,.production-workbench .episode-production-track > button em { font:11px/1.4 var(--font-sans); white-space:nowrap; }
+:is(.film-inline-tools,.film-inline-fields) { display:flex; flex-wrap:wrap; align-items:center; gap:6px; min-width:0; }
+.film-inline-tools { min-height:42px; padding:6px 12px; border-bottom:1px solid var(--color-border-subtle); font-size:var(--font-size-control); }
+.film-inline-fields label { display:flex; align-items:center; gap:4px; white-space:nowrap; }
+.film-inline-fields input[type="number"] { width:64px; }
+.film-inline-tools button,.film-inline-fields :is(input[type="number"],select) { min-height:28px; padding:0 8px; font-size:var(--font-size-xs); }
+.film-inline-tools button:is([aria-pressed="true"],[aria-expanded="true"]) { color:var(--color-accent); border-color:var(--color-accent); background:var(--button-selected-bg); }
+.film-inline-tools .wb-error { margin:0; }
+.film-inline-cuts > button { position:absolute; z-index:3; top:42px; left:calc(var(--timeline-origin) + var(--timeline-offset) * var(--timeline-second) - 2px); transform:translateX(-50%); display:grid; place-items:center; width:24px; min-width:0; min-height:0; height:24px; padding:0; border-radius:6px; background:var(--color-surface-raised); font-size:15px; line-height:1; }
+.film-inline-cuts > button:is(.applied,[aria-pressed="true"]) { border-color:var(--color-accent); color:var(--color-accent); }
+.production-workbench:has(.film-inline-tools) .workbench-film-preview { height:max(250px,calc(100svh - 378px)); }
+.production-workbench:has(.film-inline-tools) .episode-export-player > .story-video-player { height:max(250px,calc(100svh - 428px)); }
 .film-timeline-ruler { position:absolute; left:var(--timeline-origin); top:12px; width:calc(var(--timeline-length) * var(--timeline-second)); height:24px; background:repeating-linear-gradient(to right,var(--color-border-strong) 0 1px,transparent 1px var(--timeline-second)) left bottom / 100% 5px no-repeat; }
 .film-timeline-ruler > span { position:absolute; left:calc(var(--timeline-offset) * var(--timeline-second)); top:0; font-size:var(--font-size-xs); color:var(--color-text-muted); }
 .film-timeline-playhead { position:absolute; z-index:2; left:calc(var(--timeline-origin) + var(--timeline-offset) * var(--timeline-second)); top:30px; height:122px; width:1px; background:var(--color-text); pointer-events:none; }

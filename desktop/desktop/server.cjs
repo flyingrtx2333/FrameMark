@@ -1995,7 +1995,7 @@ async function startServer({directory,staticDirectory,vault,port=0,ffmpeg,fetchP
         if (snapshot.jobs.some(item => item.job_type === 'VIDEO_EXPORT' && item.payload_json?.subtitleSourceId
           && ['PENDING', 'RUNNING'].includes(item.status))) throw failure('正在添加字幕，请稍后重试',409)
         const videos=snapshot.segments.filter(shot=>shot.video?.output_url).map(shot=>({video_id:shot.video.id}))
-        return job(id,'VIDEO_EXPORT',(_current,update)=>require('./film.cjs').exportFilm({episode:snapshot,film:data.film,store,directory,ffmpeg,onProgress:patch=>update(patch)}),{videos})
+        return job(id,'VIDEO_EXPORT',(_current,update)=>require('./film.cjs').exportFilm({episode:snapshot,film:data.film,store,directory,ffmpeg,onProgress:patch=>update(patch)}),{videos,film_revision:typeof data.film?.revision==='string'?data.film.revision:null})
       }
     }
     if(parts[2]==='segments'){
