@@ -21,6 +21,20 @@ export function filmSpeed(value, fallback) {
   return Number.isFinite(value) ? Math.max(.25, Math.min(4, Math.round(value * 100) / 100)) : fallback
 }
 
+export function retimeFilmSubtitles(cues, clipStart, oldDuration, newDuration) {
+  if (!cues?.length || oldDuration === newDuration) return cues
+  const clipEnd = clipStart + oldDuration
+  const delta = newDuration - oldDuration
+  const scale = newDuration / oldDuration
+  function retime(time) {
+    if (time <= clipStart) return time
+    if (time >= clipEnd) return time + delta
+    return clipStart + (time - clipStart) * scale
+  }
+  return cues.map(cue => cue.end <= clipStart ? cue
+    : { ...cue, start: retime(cue.start), end: retime(cue.end) })
+}
+
 export const filmTransitions = [
   { type: 'whip', label: '甩镜', icon: '⇆' },
   { type: 'dip-black', label: '淡黑', icon: '◐' },

@@ -5,8 +5,8 @@ import FilmTransitionFields from './FilmTransitionFields.vue'
 import FilmPreviewCaptions from './FilmPreviewCaptions.vue'
 import { storyApi } from '@/api/story.js'
 import { filmTextStyles, timecode, transformAt } from '@/utils/filmTextStyles.js'
-import { filmClipDuration as duration, filmSpeed, filmSpeedPresets as speedPresets, filmTransitionFrame, filmTransitionInfo, initialFilmClips, syncFilmWhipSound } from '@/utils/filmTimeline.js'
-const props=defineProps({wb:{type:Object,required:true},episode:{type:Object,required:true}}),emit=defineEmits(['close','export','edit'])
+import { filmClipDuration as duration, filmSpeed, filmSpeedPresets as speedPresets, filmTransitionFrame, filmTransitionInfo, initialFilmClips, retimeFilmSubtitles, syncFilmWhipSound } from '@/utils/filmTimeline.js'
+const props=defineProps({wb:{type:Object,required:true},episode:{type:Object,required:true},readSubtitles:Function}),emit=defineEmits(['close','export','edit'])
 const copy=value=>JSON.parse(JSON.stringify(value))
 const tab=ref('media'),mediaScope=ref('story'),mediaType=ref('all'),search=ref(''),selected=ref(''),selectedKind=ref('clip'),activeClipId=ref('')
 const clips=ref(copy(props.wb.data.film?.clips || initialFilmClips(props.episode.segments)))
@@ -16,7 +16,7 @@ const subtitles=ref(props.wb.data.film?.subtitles?.map(cue=>({...cue})))
 const ratio=ref(props.wb.data.film?.ratio || props.episode.project.aspect_ratio),fps=ref(props.wb.data.film?.fps || 30),background=ref(props.wb.data.film?.background || '#000000'),cover=ref(props.wb.data.film?.cover || 0)
 const imported=ref([]),referencedExports=ref([]),exports=ref([]),drafts=ref([]),exportScope=ref('episode'),loading=ref(false),uploading=ref(false),uploadInput=ref(null),error=ref('')
 const videoPlayers=new Map(),transitionAudio=ref(null),monitor=ref(null),audioPlayers=new Map(),monitorSize=ref({width:640,height:360}),playing=ref(false),position=ref(0),saving=ref(false),zoom=ref(1),snapping=ref(true),dragIndex=ref(-1),undoStack=ref([]),redoStack=ref([]),restoreCandidate=ref(null)
-const speedInput=ref(null)
+const speedInput=ref(null),retiming=ref(false)
 const total=computed(()=>clips.value.reduce((sum,item)=>sum+duration(item),0))
 const projectMedia=computed(()=>props.episode.segments.flatMap(item=>[...(item.video?.output_url?[{id:`segment:${item.id}`,segmentId:item.id,kind:'video',url:item.video.output_url,poster:item.frame_url,name:`镜头 ${item.segment_index}.mp4`,duration:Number(item.video.duration_seconds||item.duration_seconds)}]:[]),...(item.frame_url?[{id:`frame:${item.id}`,segmentId:item.id,kind:'image',url:item.frame_url,name:`镜头 ${item.segment_index}.png`,duration:5}]:[])]))
 const allMedia=computed(()=>[...projectMedia.value,...imported.value.map(item=>({...item,mediaId:item.id})),...referencedExports.value,...exports.value])
@@ -134,18 +134,35 @@ function focusClipSpeed(){
   speedInput.value?.focus()
   speedInput.value?.select()
 }
-function setClipSpeed(value){
+async function setClipSpeed(value){
   const clip=selectedClip.value
-  if(!clip)return
+  if(!clip||retiming.value)return
   const previous=clip.speed||1
   const speed=filmSpeed(value,previous)
   if(speedInput.value)speedInput.value.value=speed
   if(speed===previous)return
+  if(subtitles.value===undefined&&props.readSubtitles){
+    retiming.value=true
+    try{
+      const inherited=await props.readSubtitles()
+      if(selectedClip.value!==clip)return
+      subtitles.value=inherited?.map(cue=>({...cue}))
+    }catch(reason){
+      error.value=reason.message
+      if(speedInput.value)speedInput.value.value=previous
+      return
+    }finally{
+      retiming.value=false
+    }
+  }
   const sourceTime=clipTime.value*previous
+  const offset=offsetOf(clip)
+  const oldDuration=duration(clip)
   checkpoint()
   clip.speed=speed
+  subtitles.value=retimeFilmSubtitles(subtitles.value,offset,oldDuration,duration(clip))
   const localTime=Math.min(sourceTime/speed,duration(clip)-.0001)
-  seekTimeline(offsetOf(clip)+localTime)
+  seekTimeline(offset+localTime)
   changed()
 }
 function normalizeClip(){const clip=selectedClip.value;if(!clip)return;const limit=clip.kind==='image'?900:Number(source(clip)?.duration||900),step=snapping.value?1/fps.value:.001;clip.start=Math.max(0,Math.min(limit-.04,Math.round((Number(clip.start)||0)/step)*step));clip.end=Math.max(clip.start+.04,Math.min(limit,Math.round((Number(clip.end)||limit)/step)*step));position.value=Math.min(position.value,total.value);syncPlayback(true);changed()}
@@ -206,11 +223,11 @@ watch(()=>props.episode.project.aspect_ratio,value=>{ratio.value=value},{flush:'
   <fieldset class="wb-film-speed">
     <legend>变速</legend>
     <div class="wb-film-speed-value">
-      <label>倍速 <input ref="speedInput" type="number" :value="selectedClip.speed||1" min=".25" max="4" step=".01" @change="setClipSpeed($event.target.valueAsNumber)" @keydown.enter="$event.target.blur()" /> ×</label>
+      <label>倍速 <input ref="speedInput" type="number" :value="selectedClip.speed||1" :disabled="retiming" min=".25" max="4" step=".01" @change="setClipSpeed($event.target.valueAsNumber)" @keydown.enter="$event.target.blur()" /> ×</label>
       <output aria-label="变速后时长">{{ duration(selectedClip).toFixed(2) }} 秒</output>
     </div>
     <div class="wb-film-speed-presets">
-      <button v-for="speed in speedPresets" :key="speed" type="button" :aria-pressed="(selectedClip.speed||1)===speed" @click="setClipSpeed(speed)">{{ speed }}×</button>
+      <button v-for="speed in speedPresets" :key="speed" type="button" :disabled="retiming" :aria-pressed="(selectedClip.speed||1)===speed" @click="setClipSpeed(speed)">{{ speed }}×</button>
     </div>
   </fieldset>
   <details open><summary>变换</summary><label v-for="[key,label,min,max] in [['scale','缩放',1,400],['x','位置 X',-200,200],['y','位置 Y',-200,200],['rotation','旋转',-3600,3600],['opacity','透明度',0,100]]" :key="key" class="wb-film-transform"><button type="button" :aria-label="`切换${label}关键帧`" :aria-pressed="!!selectedClip.transform?.keyframes?.[key]" @click="toggleKeyframe(key)">◇</button><span>{{ label }}</span><input :value="visualTransform[key]" type="number" :min="min" :max="max" :aria-label="label" @focus="checkpoint" @change="setTransform(key,$event.target.value)" /></label><label class="wb-field">混合模式<select :value="selectedClip.transform?.blend||'normal'" @focus="checkpoint" @change="ensureTransform().blend=$event.target.value;changed()"><option v-for="[key,name] in [['normal','正常'],['multiply','正片叠底'],['screen','滤色'],['overlay','叠加'],['darken','变暗'],['lighten','变亮']]" :key="key" :value="key">{{ name }}</option></select></label></details><details open><summary>片段属性</summary><label class="wb-field">开始（秒）<input v-model.number="selectedClip.start" type="number" min="0" :max="selectedClip.end-.04" step=".04" @focus="checkpoint" @change="normalizeClip" /></label><label class="wb-field">结束（秒）<input v-model.number="selectedClip.end" type="number" :min="selectedClip.start+.04" :max="selectedClip.kind==='image'||selectedClip.kind==='color'?900:source(selectedClip)?.duration||900" step=".04" @focus="checkpoint" @change="normalizeClip" /></label><label class="wb-field">音量<input v-model.number="selectedClip.volume" type="range" min="0" max="1" step=".05" @pointerdown="checkpoint" @input="applyAudio" @change="changed" /></label><label><input v-model="selectedClip.muted" type="checkbox" @pointerdown="checkpoint" @keydown.space="checkpoint" @change="applyAudio();changed()" />静音</label><button v-if="selectedClip.segmentId&&source(selectedClip)?.kind==='video'" type="button" @click="$emit('edit',episode.segments.find(item=>item.id===selectedClip.segmentId))">精确裁剪</button></details></template></aside>

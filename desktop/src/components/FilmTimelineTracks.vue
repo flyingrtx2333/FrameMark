@@ -107,9 +107,11 @@ function parseSubRip(source) {
   })
 }
 
-watch([() => props.episodeId, () => props.output, () => props.film?.subtitles], async ([id, output, draft], _, cleanup) => {
+let subtitleLoad
+watch([() => props.episodeId, () => props.output, () => props.film?.subtitles], ([id, output, draft], _, cleanup) => {
+  subtitleLoad = undefined
   inheritedSubtitles.value = []
-  if (!id || draft !== undefined || !output) return
+  if (!id || draft != null || !output) return
   if (Array.isArray(output.subtitle_cues)) {
     inheritedSubtitles.value = output.subtitle_cues.map((cue, index) => ({
       id: `srt-${index}`, start: cue.start_ms / 1000, end: cue.end_ms / 1000, text: cue.text,
@@ -119,14 +121,26 @@ watch([() => props.episodeId, () => props.output, () => props.film?.subtitles], 
   if (!output.subtitle_url) return
   const controller = new AbortController()
   cleanup(() => controller.abort())
-  try {
-    const response = await fetch(output.subtitle_url, { signal: controller.signal })
-    if (!response.ok) throw new Error('无法读取成片字幕')
-    inheritedSubtitles.value = parseSubRip(await response.text())
-  } catch (reason) {
-    if (reason.name !== 'AbortError') error.value = '无法读取成片字幕'
-  }
+  subtitleLoad = (async () => {
+    try {
+      const response = await fetch(output.subtitle_url, { signal: controller.signal })
+      if (!response.ok) throw new Error('无法读取成片字幕')
+      const cues = parseSubRip(await response.text())
+      if (!controller.signal.aborted) inheritedSubtitles.value = cues
+    } catch {
+      if (!controller.signal.aborted) {
+        error.value = '无法读取成片字幕'
+        return error.value
+      }
+    }
+  })()
 }, { immediate: true })
+
+async function readSubtitles() {
+  const failure = await subtitleLoad
+  if (failure) throw new Error(failure)
+  return props.film?.subtitles ?? (inheritedSubtitles.value.length ? inheritedSubtitles.value : undefined)
+}
 
 watch([() => props.episodeId, () => audio.value.map(item => item.mediaId).join(' ')], async ([id, mediaIds], [previousId] = [], cleanup) => {
   if (id !== previousId) audioAssets.value = []
@@ -254,7 +268,7 @@ function syncAudio() {
 }
 watch([audio, () => props.position, () => props.playing, () => props.muted, () => props.output], syncAudio)
 onBeforeUnmount(() => { for (const player of players.values()) player.pause() })
-defineExpose({ scrollContainer, activeCaptions })
+defineExpose({ scrollContainer, activeCaptions, readSubtitles })
 </script>
 
 <template>

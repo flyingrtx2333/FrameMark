@@ -21,7 +21,7 @@ import FilmTimelineTracks from '@/components/FilmTimelineTracks.vue'
 import FilmPreviewCaptions from '@/components/FilmPreviewCaptions.vue'
 import FilmTimelineRuler from '@/components/FilmTimelineRuler.vue'
 import FilmTransitionFields from '@/components/FilmTransitionFields.vue'
-import { filmClipDuration, filmSpeed, filmSpeedPresets, filmTransitionFrame, filmTransitionInfo, initialFilmClips, syncFilmWhipSound } from '@/utils/filmTimeline.js'
+import { filmClipDuration, filmSpeed, filmSpeedPresets, filmTransitionFrame, filmTransitionInfo, initialFilmClips, syncFilmWhipSound, retimeFilmSubtitles } from '@/utils/filmTimeline.js'
 import StoryboardPreview from '@/components/StoryboardPreview.vue'
 import StylePickerDialog from '@/components/StylePickerDialog.vue'
 import FrameLibraryGrid from '@/components/FrameLibraryGrid.vue'
@@ -863,7 +863,8 @@ async function saveQuickFilm(change) {
     draft.ratio ||= project.value.aspect_ratio
     draft.transitions ||= []
     draft.revision = crypto.randomUUID()
-    change(draft)
+    await change(draft)
+    if (episode.value?.id !== id) return false
     await wb.persist({ ...wb.data, film: draft })
     return episode.value?.id === id
   } catch (reason) {
@@ -887,7 +888,18 @@ async function setInlineFilmSpeed(value, input) {
   const rawTime = previewExport.value
     ? (clip.trimStart || 0) + Math.max(0, filmExportTime.value - clip.start) * previous
     : filmSourceTime.value
-  if (await saveQuickFilm(draft => { draft.clips.find(item => item.id === clip.id).speed = speed })) {
+  const index = inlineFilmClips.value.findIndex(item => item.id === clip.id)
+  if (index < 0) return
+  const source = inlineFilmClips.value[index]
+  // A filtered scene can display an abbreviated timeline. Subtitle times use the full cut.
+  const offset = inlineFilmClips.value.slice(0, index).reduce((time, item) => time + filmClipDuration(item), 0)
+  const newDuration = filmClipDuration({ ...source, speed })
+  if (await saveQuickFilm(async draft => {
+    const cues = draft.subtitles ?? await filmTrack.value?.readSubtitles()
+    const retimed = retimeFilmSubtitles(cues, offset, filmClipDuration(source), newDuration)
+    if (retimed !== undefined) draft.subtitles = retimed
+    draft.clips.find(item => item.id === clip.id).speed = speed
+  })) {
     const updated = filmTimeline.value.clips.find(item => item.id === clip.id)
     if (!updated) return
     const time = Math.max(0, (rawTime - (updated.trimStart || 0)) / speed)
@@ -6626,7 +6638,7 @@ onBeforeUnmount(() => {
     <WorkbenchVideoRegion v-if="wb.videoRegion" :shot="wb.videoRegion" :wb="wb" />
     <WorkbenchVoice v-if="episode && wb.modal === 'voice'" :wb="wb" :episode="episode" />
     <WorkbenchImageEditor v-if="wb.imageEditor" :source="wb.imageEditor" :busy="wb.busy" :fetch-image="url => storyApi.workbenchImageSource(episode.id,url)" :remove-background="file => storyApi.workbenchRemoveBackground(episode.id,file)" @close="wb.imageEditor = null" @save="saveWorkbenchImage" @ai="workbenchImageAi" />
-    <WorkbenchFilmEditor v-if="episode && wb.filmEditor" :wb="wb" :episode="episode" @close="wb.filmEditor = false" @export="exportWorkbenchFilm" @edit="openVideoHistory" />
+    <WorkbenchFilmEditor v-if="episode && wb.filmEditor" :wb="wb" :episode="episode" :read-subtitles="filmTrack?.readSubtitles" @close="wb.filmEditor = false" @export="exportWorkbenchFilm" @edit="openVideoHistory" />
     <WorkbenchOverlay v-if="wb.fullPrompt && currentShot" title="分镜脚本" kind="fullscreen" @close="wb.fullPrompt = false"><StoryPromptEditor v-model="segmentDrafts[currentShot.id].videoPrompt" class="wb-full-prompt" label="全屏分镜脚本" :references="promptMentionReferences(currentShot)" @reference="bindPromptMention(currentShot, $event)" /><template #footer><button type="button" @click="wb.fullPrompt = false">完成</button><button class="primary" type="button" @click="saveSegment(currentShot)">保存修改</button></template></WorkbenchOverlay>
     <WorkbenchOverlay v-if="libraryVideoPreview" :title="libraryVideoPreview.segment_index ? `镜头 ${libraryVideoPreview.segment_index} · V${libraryVideoPreview.version_no || 1}` : (libraryVideoPreview.label || '历史分镜视频')" width="780px" @close="libraryVideoPreview = null">
       <div class="wb-library-video-preview">
