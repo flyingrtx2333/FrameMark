@@ -1,4 +1,6 @@
 
+const comfyImage = require('./comfy-image.cjs')
+
 function endpoint(base, suffix) {
   let url
   try { url = new URL(base) } catch { throw new Error('请填写有效的 AI 接口地址') }
@@ -107,18 +109,46 @@ function aiClient(settings, credentials, saveMedia, localImage) {
     }
     return chat(content, true, true)
   }
+  async function translatePromptForComfy(prompt) {
+    const text = String(prompt || '').trim()
+    if (!text || !/[\u4e00-\u9fff]/.test(text)) return text
+    const config = settings()
+    if (!config.baseUrl || !config.textModel) return text
+    try {
+      const translated = await chat([
+        { role: 'system', content: 'Translate and condense the user image prompt into concise English SDXL photorealistic prompt phrases (comma-separated visual details: subject, appearance, clothing, action, setting, lighting, composition). Output English prompt only, no explanation.' },
+        { role: 'user', content: text },
+      ], false, false)
+      return String(translated || '').trim() || text
+    } catch {
+      return text
+    }
+  }
   async function comicEdit(image, mask, size) {
     const config = settings()
+    if (config.imageBackend === 'comfyui') {
+      return comfyImage.generateImage({
+        host: config.imageHost || comfyImage.DEFAULT_IMAGE_HOST,
+        port: config.imagePort || comfyImage.DEFAULT_IMAGE_PORT,
+        checkpoint: config.comfyImageModel || comfyImage.DEFAULT_COMFY_MODEL,
+        prompt: 'clean comic panel background, seamless art, no speech bubbles, no text',
+        size,
+        references: [{ bytes: image, filename: 'panel.png', mimeType: 'image/png' }],
+        mask,
+      })
+    }
+    const baseUrl = config.imageBaseUrl || config.baseUrl
     const model = config.comicEditModel || config.imageModel
-    if (!config.baseUrl || !model) throw new Error('请先在「AI 接口」配置支持遮罩编辑的漫画修图模型')
+    if (!baseUrl || !model) throw new Error('请先在「AI 接口」配置支持遮罩编辑的漫画修图模型')
     const secret = await credentials()
+    const apiKey = secret.imageApiKey || secret.apiKey
     const body = new FormData()
     body.set('model', model)
     body.set('image', new Blob([image], { type: 'image/png' }), 'panel.png')
     body.set('mask', new Blob([mask], { type: 'image/png' }), 'mask.png')
     body.set('size', size)
     body.set('prompt', '只在透明遮罩区移除漫画对白气泡、文字、描边和尾巴，补全被遮住的线条、人物轮廓或背景。延续原漫画的线条、上色和光影，保持原图的构图、镜头和人物表情。保持未遮罩区域原样。')
-    const result = await providerRequest(endpoint(config.baseUrl, '/images/edits'), secret.apiKey, { method: 'POST', body })
+    const result = await providerRequest(endpoint(baseUrl, '/images/edits'), apiKey, { method: 'POST', body })
     const item = result.data?.[0]
     if (item?.b64_json) {
       if (item.b64_json.length > 32 * 1024 * 1024) throw new Error('漫画修图结果过大')
@@ -132,8 +162,22 @@ function aiClient(settings, credentials, saveMedia, localImage) {
   }
   async function image(prompt, { size = '1024x1024', reference, references = reference ? [reference] : [], persist = saveMedia } = {}) {
     const config = settings()
-    if (!config.baseUrl || !config.imageModel) throw new Error('请先在「AI 接口」配置图像模型，或直接上传本机图片')
+    if (config.imageBackend === 'comfyui') {
+      const comfyPrompt = await translatePromptForComfy(prompt)
+      const bytes = await comfyImage.generateImage({
+        host: config.imageHost || comfyImage.DEFAULT_IMAGE_HOST,
+        port: config.imagePort || comfyImage.DEFAULT_IMAGE_PORT,
+        checkpoint: config.comfyImageModel || comfyImage.DEFAULT_COMFY_MODEL,
+        prompt: comfyPrompt,
+        size,
+        references,
+      })
+      return persist(bytes, '.png', 'image/png')
+    }
+    const baseUrl = config.imageBaseUrl || config.baseUrl
+    if (!baseUrl || !config.imageModel) throw new Error('请先在「AI 接口」配置图像模型，或直接上传本机图片')
     const secret = await credentials()
+    const apiKey = secret.imageApiKey || secret.apiKey
     const payload = { model:config.imageModel,prompt,n:1,size }
     let body = JSON.stringify(payload)
     if (references.length) {
@@ -143,7 +187,7 @@ function aiClient(settings, credentials, saveMedia, localImage) {
       for (const input of references) body.append(field, new Blob([input.bytes], { type: input.mimeType }), input.filename)
     }
     const route = references.length ? '/images/edits' : '/images/generations'
-    const result = await providerRequest(endpoint(config.baseUrl, route), secret.apiKey, { method:'POST', body })
+    const result = await providerRequest(endpoint(baseUrl, route), apiKey, { method:'POST', body })
     const item = result.data?.[0]
     if (item?.b64_json) return persist(Buffer.from(item.b64_json,'base64'), '.png', 'image/png')
     if (item?.url) return download(item.url, persist)

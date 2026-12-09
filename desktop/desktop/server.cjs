@@ -18,6 +18,7 @@ const { renderScene } = require('./scene-images.cjs')
 const { creativeAgent } = require('./creative-agent.cjs')
 const { createFrameLibrary } = require('./frame-library.cjs')
 const { defaultUpscaleHost, modelName: upscaleModel, upscaleVideo, validUpscaleHost } = require('./video-upscale.cjs')
+const comfyImage = require('./comfy-image.cjs')
 const { prepareCharacterSheet } = require('./character-sheet.cjs')
 const { shotPromptDialogue, readStoredShotDialogue, applyShotAliases, namesFor, characterNameIndex, conciseShotGuidance } = require('./shot-prompt.cjs')
 const { formatShotFrameMentions, formatShotImageMention, hasShotImageMention, removeShotImageMention, shotImageMentionNameFor } = require('./shot-image-mention.mjs')
@@ -69,7 +70,7 @@ async function startServer({directory,staticDirectory,vault,port=0,ffmpeg,fetchP
   }
   const cloudH3 = createCloudH3(fetchCloudVideo, readCloudAsset)
   const minimaxContextIr = createMinimaxContextIr(readCloudAsset)
-  const providerKeys = {text:'apiKey', video:'videoApiKey', compshare:'compshareApiKey', autodl:'autodlApiKey', minimax:'minimaxApiKey'}
+  const providerKeys = {text:'apiKey', image:'imageApiKey', video:'videoApiKey', compshare:'compshareApiKey', autodl:'autodlApiKey', minimax:'minimaxApiKey'}
   const pendingThumbnails = new Map()
   let thumbnailQueue = Promise.resolve()
   const saveMedia = async (bytes,extension,type,metadata) => {
@@ -606,7 +607,9 @@ async function startServer({directory,staticDirectory,vault,port=0,ffmpeg,fetchP
     const config = settings()
     return {
       vision: Boolean(config.baseUrl && (config.comicVisionModel || config.textModel)),
-      edit: Boolean(config.baseUrl && (config.comicEditModel || config.imageModel)),
+      edit: config.imageBackend === 'comfyui'
+        ? Boolean((config.imageHost || comfyImage.DEFAULT_IMAGE_HOST) && (config.imagePort || comfyImage.DEFAULT_IMAGE_PORT))
+        : Boolean((config.imageBaseUrl || config.baseUrl) && (config.comicEditModel || config.imageModel)),
     }
   }
   function requireComicModels() {
@@ -1378,15 +1381,22 @@ async function startServer({directory,staticDirectory,vault,port=0,ffmpeg,fetchP
           ...localConfig(settings()),
           upscaleHost:settings().upscaleHost||defaultUpscaleHost,
           speechHost:settings().speechHost||defaultUpscaleHost,
+          imageBackend:settings().imageBackend||'openai',
+          imageBaseUrl:settings().imageBaseUrl||'',
+          imageHost:settings().imageHost||comfyImage.DEFAULT_IMAGE_HOST,
+          imagePort:Number(settings().imagePort||comfyImage.DEFAULT_IMAGE_PORT),
+          comfyImageModel:settings().comfyImageModel||comfyImage.DEFAULT_COMFY_MODEL,
           minimaxBaseUrl:settings().minimaxBaseUrl||DEFAULT_MINIMAX_BASE_URL,
           useMinimaxIr:typeof settings().useMinimaxIr==='boolean'?settings().useMinimaxIr:Boolean(keys.minimaxApiKey),
           hasApiKey:Boolean(keys.apiKey),
+          hasImageApiKey:Boolean(keys.imageApiKey),
           hasVideoApiKey:Boolean(keys.videoApiKey),
           hasCompshareApiKey:Boolean(keys.compshareApiKey),
           hasAutodlApiKey:Boolean(keys.autodlApiKey),
           hasMinimaxApiKey:Boolean(keys.minimaxApiKey),
           maskedKeys:{
             text:maskKey(keys.apiKey),
+            image:maskKey(keys.imageApiKey),
             video:maskKey(keys.videoApiKey),
             compshare:maskKey(keys.compshareApiKey),
             autodl:maskKey(keys.autodlApiKey),
@@ -1395,11 +1405,18 @@ async function startServer({directory,staticDirectory,vault,port=0,ffmpeg,fetchP
         }
       }
       if(method==='PUT'){
-        const allowed=['baseUrl','textModel','imageModel','comicVisionModel','comicEditModel','videoBaseUrl','videoModel','videoBackend','h3RenderHost','h3RenderPort','h3EncodeHost','h3EncodePort','h3RestartScript','upscaleHost','speechHost','minimaxBaseUrl']
-        for(const field of ['baseUrl','videoBaseUrl'])if(data[field]){try{require('./ai.cjs').endpoint(data[field],'')}catch(error){throw failure(error.message,422)}}
+        const allowed=['baseUrl','textModel','imageBackend','imageBaseUrl','imageModel','comicVisionModel','comicEditModel','imageHost','imagePort','comfyImageModel','videoBaseUrl','videoModel','videoBackend','h3RenderHost','h3RenderPort','h3EncodeHost','h3EncodePort','h3RestartScript','upscaleHost','speechHost','minimaxBaseUrl']
+        for(const field of ['baseUrl','imageBaseUrl','videoBaseUrl'])if(data[field]){try{require('./ai.cjs').endpoint(data[field],'')}catch(error){throw failure(error.message,422)}}
         if(data.minimaxBaseUrl){try{normalizeMinimaxBaseUrl(data.minimaxBaseUrl)}catch(error){throw failure(error.message,422)}}
         const next = localConfig({ ...settings(), ...Object.fromEntries(allowed.filter(key => key in data).map(key => [key, String(data[key] ?? '').trim()])) })
         if ('useMinimaxIr' in data) next.useMinimaxIr = Boolean(data.useMinimaxIr)
+        next.imageBackend = next.imageBackend === 'comfyui' ? 'comfyui' : 'openai'
+        if (next.imageHost && !validUpscaleHost(next.imageHost)) throw failure('请输入有效的图像 SSH 主机名', 422)
+        if (next.imagePort != null && next.imagePort !== '') {
+          const portNum = Number(next.imagePort)
+          if (!Number.isInteger(portNum) || portNum < 1 || portNum > 65535) throw failure('请输入有效的图像 ComfyUI 端口', 422)
+          next.imagePort = portNum
+        }
         const sameTextModel = next.baseUrl === settings().baseUrl && next.textModel === settings().textModel
         next.textReasoningEffort = validateTextReasoningEffort(data.textReasoningEffort ?? (sameTextModel ? next.textReasoningEffort : '') ?? '')
         try { validateConfig(next) } catch (error) { throw failure(error.message, 422) }
@@ -1479,7 +1496,11 @@ async function startServer({directory,staticDirectory,vault,port=0,ffmpeg,fetchP
     }
     if(p==='/api/story/video-options')return videoModels(await vault.load())
     if(p==='/api/story/comic-options'&&method==='GET')return comicOptions()
-    if(p==='/api/story/image-options')return {models:settings().imageModel?[{model_name:settings().imageModel,display_name:settings().imageModel}]:[],default_model:settings().imageModel||''}
+    if(p==='/api/story/image-options'){
+      const s=settings()
+      const active=s.imageBackend==='comfyui'?(s.comfyImageModel||comfyImage.DEFAULT_COMFY_MODEL):(s.imageModel||'')
+      return {models:active?[{model_name:active,display_name:active}]:[],default_model:active}
+    }
     if(p==='/api/story/style-presets')return presets
     if(p==='/api/story/bootstrap')return {activeEpisode:store.list('episode')[0]?domain.episode(store.list('episode')[0].id):null}
     if(p==='/api/story/comic-projects'&&method==='POST')return createComicProject(data)
@@ -2278,6 +2299,6 @@ async function startServer({directory,staticDirectory,vault,port=0,ffmpeg,fetchP
   for (const project of store.list('project').filter(item => item.entry_mode === 'COMIC')) {
     for (const episode of store.list('episode', project.id)) exportComicWhenReady(episode.id)
   }
-  return {origin,secret,store,domain,close:()=>{closing=true;upscaleController.abort();speechController.abort();cloudH3.close();h3.close();require('./film.cjs').cancelAll();return new Promise(resolve=>server.close(()=>{store.close();resolve()}))}}
+  return {origin,secret,store,domain,close:()=>{closing=true;upscaleController.abort();speechController.abort();comfyImage.closeTunnels();cloudH3.close();h3.close();require('./film.cjs').cancelAll();return new Promise(resolve=>server.close(()=>{store.close();resolve()}))}}
 }
 module.exports={startServer}

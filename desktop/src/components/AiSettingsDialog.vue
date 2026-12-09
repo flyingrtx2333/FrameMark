@@ -22,10 +22,12 @@ const savedTextOrigin = ref('')
 const customModels = ref({})
 const textFeedback = ref(null)
 const manualModel = '__custom_model__'
-const modelFields = [
+const textModelFields = [
   { key:'textModel', group:'text', label:'文本模型', placeholder:'选择文本模型' },
-  { key:'imageModel', group:'image', label:'图像模型', placeholder:'选择图像模型' },
   { key:'comicVisionModel', group:'vision', label:'漫画解析模型', placeholder:'默认文本模型' },
+]
+const imageModelFields = [
+  { key:'imageModel', group:'image', label:'图像模型', placeholder:'选择图像模型' },
   { key:'comicEditModel', group:'image', label:'漫画修图模型', placeholder:'默认图像模型' },
 ]
 const originOf = url => URL.canParse(url) ? new URL(url).origin : ''
@@ -54,7 +56,7 @@ let modelRequest = 0
 async function load() {
   const saved = await storyApi.aiSettings()
   savedTextOrigin.value = originOf(saved.baseUrl)
-  config.value = { textReasoningEffort: '', minimaxBaseUrl: 'https://api.minimaxi.com', useMinimaxIr: false, ...saved, apiKey: '', videoApiKey: '', compshareApiKey: '', autodlApiKey: '', minimaxApiKey: '' }
+  config.value = { textReasoningEffort: '', imageBackend: 'openai', imageBaseUrl: '', imageHost: 'encode-host', imagePort: 8194, comfyImageModel: 'juggernautXL_juggXIByRundiffusion.safetensors', minimaxBaseUrl: 'https://api.minimaxi.com', useMinimaxIr: false, ...saved, apiKey: '', imageApiKey: '', videoApiKey: '', compshareApiKey: '', autodlApiKey: '', minimaxApiKey: '' }
 }
 
 async function loadInitialSettings() {
@@ -124,6 +126,7 @@ function save() {
   return run('save', async () => {
     await storyApi.saveAiSettings(config.value)
     config.value.apiKey = ''
+    config.value.imageApiKey = ''
     config.value.videoApiKey = ''
     config.value.compshareApiKey = ''
     config.value.autodlApiKey = ''
@@ -189,11 +192,11 @@ onMounted(loadInitialSettings)
           <label>识别模型<input value="Whisper medium (GPU)" readonly /></label>
         </section>
         <section aria-labelledby="settings-text-image-heading">
-          <h2 id="settings-text-image-heading">文本与图像</h2>
+          <h2 id="settings-text-image-heading">文本与视觉</h2>
           <label>接口地址<input v-model="config.baseUrl" type="url" placeholder="https://你的接口地址/v1" @input="config.textReasoningEffort = ''; resetModelList()" /></label>
           <AiKeyField v-model="config.apiKey" kind="text" :saved="hasSavedTextKey" :masked="hasSavedTextKey ? config.maskedKeys?.text : ''" @update:model-value="resetModelList" />
           <div class="desktop-settings-columns desktop-ai-models">
-            <div v-for="field in modelFields" :key="field.key">
+            <div v-for="field in textModelFields" :key="field.key">
               <label>{{ field.label }}
                 <select :value="customModels[field.key] ? manualModel : config[field.key] || ''"
                   @change="selectModel(field.key, $event.target.value)">
@@ -225,19 +228,57 @@ onMounted(loadInitialSettings)
           <p v-if="textFeedback" class="desktop-ai-text-feedback" :class="{ 'wb-error':textFeedback.error }"
             :role="textFeedback.error ? 'alert' : 'status'">{{ textFeedback.message }}</p>
         </section>
-        <section aria-labelledby="settings-minimax-heading" class="desktop-minimax-section" :class="{ 'is-disabled': !config.useMinimaxIr }">
-          <header class="desktop-minimax-header">
-            <h2 id="settings-minimax-heading">MiniMax</h2>
-            <label class="desktop-minimax-toggle">
-              <input v-model="config.useMinimaxIr" type="checkbox" />
-              <span>{{ config.useMinimaxIr ? '已采用' : '未采用' }}</span>
-            </label>
-          </header>
-          <fieldset class="desktop-minimax-fields" :disabled="!config.useMinimaxIr">
-            <label>接口地址<input v-model.trim="config.minimaxBaseUrl" type="url" placeholder="https://api.minimaxi.com" /></label>
-            <AiKeyField v-model="config.minimaxApiKey" kind="minimax" label="MiniMax API Key" :saved="config.hasMinimaxApiKey" :masked="config.maskedKeys?.minimax" />
-            <p class="desktop-ai-hint">采用后，本地 MiniMax H3 的「优化提示词」将直接调用官方 H3-Context-IR 接口（v2/h3_context_ir）；未采用时使用上方文本模型按原流程优化。</p>
-          </fieldset>
+        <section aria-labelledby="settings-image-heading">
+          <h2 id="settings-image-heading">绘图与图片编辑</h2>
+          <label>绘图引擎
+            <select v-model="config.imageBackend">
+              <option value="openai">OpenAI / 兼容接口</option>
+              <option value="comfyui">远程 ComfyUI (SSH)</option>
+            </select>
+          </label>
+          <template v-if="config.imageBackend === 'comfyui'">
+            <div class="desktop-settings-columns desktop-machine-fields">
+              <label>SSH 主机<input v-model.trim="config.imageHost" placeholder="encode-host" required /></label>
+              <label>ComfyUI 端口<input v-model.number="config.imagePort" type="number" min="1" max="65535" required /></label>
+            </div>
+            <label>绘图模型 (Checkpoint)<input v-model.trim="config.comfyImageModel" placeholder="juggernautXL_juggXIByRundiffusion.safetensors" /></label>
+            <p class="desktop-ai-hint">自动通过 SSH 隧道连接远程 ComfyUI，支持文生图、参考图重绘与遮罩修图。</p>
+          </template>
+          <template v-else>
+            <label>图像接口地址<input v-model.trim="config.imageBaseUrl" type="url" placeholder="留空则沿用文本接口地址" /></label>
+            <AiKeyField v-model="config.imageApiKey" kind="image" label="图像 API Key（可选）" :saved="config.hasImageApiKey" :masked="config.maskedKeys?.image" />
+            <div class="desktop-settings-columns desktop-ai-models">
+              <div v-for="field in imageModelFields" :key="field.key">
+                <label>{{ field.label }}
+                  <select :value="customModels[field.key] ? manualModel : config[field.key] || ''"
+                    @change="selectModel(field.key, $event.target.value)">
+                    <option value="">{{ field.placeholder }}</option>
+                    <option v-if="config[field.key] && !modelOptions[field.group].includes(config[field.key])" :value="config[field.key]">{{ config[field.key] }}</option>
+                    <option v-for="id in modelOptions[field.group]" :key="id" :value="id">{{ id }}</option>
+                    <option :value="manualModel">手动输入…</option>
+                  </select>
+                </label>
+                <input v-if="customModels[field.key]" v-model.trim="config[field.key]"
+                  :aria-label="field.label + '名称'" placeholder="模型名称" />
+              </div>
+            </div>
+          </template>
+          <div class="desktop-upscale-heading">
+            <div class="desktop-minimax-section" :class="{ 'is-disabled': !config.useMinimaxIr }">
+              <header class="desktop-minimax-header">
+                <h2 id="settings-minimax-heading">MiniMax</h2>
+                <label class="desktop-minimax-toggle">
+                  <input v-model="config.useMinimaxIr" type="checkbox" />
+                  <span>{{ config.useMinimaxIr ? '已采用' : '未采用' }}</span>
+                </label>
+              </header>
+              <fieldset class="desktop-minimax-fields" :disabled="!config.useMinimaxIr">
+                <label>接口地址<input v-model.trim="config.minimaxBaseUrl" type="url" placeholder="https://api.minimaxi.com" /></label>
+                <AiKeyField v-model="config.minimaxApiKey" kind="minimax" label="MiniMax API Key" :saved="config.hasMinimaxApiKey" :masked="config.maskedKeys?.minimax" />
+                <p class="desktop-ai-hint">采用后，本地 MiniMax H3 的「优化提示词」将直接调用官方 H3-Context-IR 接口（v2/h3_context_ir）；未采用时使用上方文本模型按原流程优化。</p>
+              </fieldset>
+            </div>
+          </div>
         </section>
       </fieldset>
       <p v-if="error" class="wb-error" role="alert">{{ error }}</p>
