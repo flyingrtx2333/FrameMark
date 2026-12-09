@@ -353,10 +353,18 @@ async function startServer({directory,staticDirectory,vault,port=0,ffmpeg,fetchP
         : baseLines).join('\n')
       try {
         return await ai.image(prompt, { size:'1536x1024', reference, persist: async bytes => {
-          const { sheet, identity } = await prepareCharacterSheet(ffmpeg, bytes)
-          const portrait = await saveMedia(identity, '.png', 'image/png')
-          const media = await saveMedia(sheet, '.png', 'image/png')
-          return store.put('media', { ...media, full_body_url: portrait.url })
+          try {
+            const { sheet, identity } = await prepareCharacterSheet(ffmpeg, bytes)
+            const portrait = await saveMedia(identity, '.png', 'image/png')
+            const media = await saveMedia(sheet, '.png', 'image/png')
+            return store.put('media', { ...media, full_body_url: portrait.url })
+          } catch (sheetError) {
+            if (settings().imageBackend === 'comfyui' && /三视图需要纯白背景/.test(sheetError.message)) {
+              const media = await saveMedia(bytes, '.png', 'image/png')
+              return store.put('media', { ...media, full_body_url: media.url })
+            }
+            throw sheetError
+          }
         } })
       } catch (error) {
         lastError = error

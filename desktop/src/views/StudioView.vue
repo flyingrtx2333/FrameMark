@@ -2312,12 +2312,15 @@ async function addSegment(afterSegment = null) {
   notice.value = '正在新增分镜…'
   try {
     const afterIndex = afterSegment?.segment_index || segments.value.length
+    const previousIds = new Set(segments.value.map(item => item.id))
     await storyApi.createSegment(
       episode.value.id,
       afterSegment?.id || '',
       Number(afterSegment?.duration_seconds || project.value.segment_duration_seconds || 8),
     )
     await load()
+    const created = segments.value.find(item => !previousIds.has(item.id)) || segments.value[afterIndex] || segments.value.at(-1)
+    if (created) selectedShotId.value = created.id
     activeStep.value = 'shots'
     notice.value = `已在分镜 ${afterIndex} 后新增一段`
   } catch (requestError) {
@@ -2406,8 +2409,15 @@ async function confirmSegmentRemoval() {
   removal.saving = true
   removal.error = ''
   try {
+    const removedIndex = segments.value.findIndex(item => item.id === segment.id)
+    const targetAfterRemoval = removedIndex > 0 ? segments.value[removedIndex - 1] : segments.value[1]
     const payload = await storyApi.deleteSegment(segment.id)
     applyEpisodePayloadInPlace(payload)
+    if (targetAfterRemoval && segments.value.some(item => item.id === targetAfterRemoval.id)) {
+      selectedShotId.value = targetAfterRemoval.id
+    } else if (segments.value.length) {
+      selectedShotId.value = segments.value[0].id
+    }
     for (const state of [segmentDrafts, frameSettings, segmentSettings, sceneSelections, promptOptimizationErrors]) {
       const next = { ...state.value }
       delete next[segment.id]
