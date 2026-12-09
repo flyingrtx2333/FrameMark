@@ -354,6 +354,13 @@ function pasteText(event) {
   replaceSelection(text)
 }
 
+function copyPrompt(event) {
+  const selection = window.getSelection()
+  if (!event.clipboardData || selection?.isCollapsed || !selectionOffsets()) return
+  event.clipboardData.setData('text/plain', readText(selection.getRangeAt(0).cloneContents()))
+  event.preventDefault()
+}
+
 function insertText(text) {
   if (text.includes('\n')) {
     replaceSelection(text)
@@ -531,7 +538,7 @@ onBeforeUnmount(() => {
   <div class="story-prompt-editor">
     <div ref="editor" class="story-prompt-editor__input" role="textbox" :aria-label="label" aria-multiline="true" :aria-disabled="disabled" :contenteditable="!disabled" :tabindex="disabled ? -1 : 0" :data-placeholder="placeholder" spellcheck="false"
       @focus="focused = true" @blur="blur" @beforeinput="beforeInput" @input="input" @keydown="keydown" @keyup="event => { if (!['ArrowDown','ArrowUp','Enter','Escape'].includes(event.key)) refreshQuery() }"
-      @pointerdown="hidePreview" @click="onEditorClick" @paste.prevent="pasteText"
+      @pointerdown="hidePreview" @click="onEditorClick" @paste.prevent="pasteText" @copy="copyPrompt"
       @dragstart="beginMentionDrag" @dragend="endMentionDrag" @dragover="hoverMentionDrop" @dragleave="leaveMentionDrop" @drop="drop"
       @compositionstart="composing = true" @compositionend="endComposition"></div>
     <i v-if="dropCaret" class="story-prompt-drop-caret" :style="dropCaret" aria-hidden="true"></i>

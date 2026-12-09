@@ -3,12 +3,14 @@ const { conciseShotGuidance } = require('./shot-prompt.cjs')
 
 function storyboardRequest({script, cast, scenes, style, directorStyle, targetSeconds, shotCount, preferredSeconds, adaptive, adjustment}) {
   return [
-    '你是短剧分镜导演。读完整剧本，按剧情变化划分独立镜头，为每镜写一条能执行的视频提示词。场次标题只用于确定地点和时间，空行不构成切点。对白和紧邻的表演放在同一镜。',
+    '你是短剧分镜导演。读完整剧本，按剧情节拍拆镜，每镜只写一个主要动作或一轮短对白。场次标题用于确定地点和时间，空行不构成切点。',
     `输出正好 ${shotCount} 个镜头，总计 ${targetSeconds} 秒，每镜 4–15 个整数秒。`,
     adaptive ? '根据对白长度、动作和反应调整单镜时长。' : `单镜时长接近 ${preferredSeconds} 秒，按整集时长分配。`,
     '相邻镜头衔接关键位置、动作和道具状态。同场共享空间与光线。按角色或指定造型的 hasReference 判断每镜是否已有可用设定图。',
     conciseShotGuidance,
-    'videoPrompt 是可直接提交的完整提示词。原台词在 videoPrompt 的发声时刻出现一次，并在 dialogue 中以「发声主体：原台词」单独登记，供对白核对与后续制作。framing 和 camera 是供工作台显示的可选信息。',
+    'videoPrompt 的非对白正文通常只用一两句，约 25–55 个汉字。起因、动作、反应直接写。全项目画风和场次表已有的光线布景不必重说。同一角色优先只点名一次，后文用代词或省略主语；即使没有设定图，也只交代本镜要用的辨识点。正文只写姓名，不写 @、图片链接或素材说明。',
+    '写出说话人和原台词，单条台词只在本镜出现一次，并另存 dialogue。按实际朗读时长分配对白与动作。长台词优先在完整句之间拆镜，勿靠擅加跳剪、字幕或音效塞进一镜。剧本明确指定的跳剪、字幕、字卡或其他后期画面，只在实际发生的镜头简写一次。framing 和 camera 可留空。',
+    '正文示例：小林把信推给阿青，说：「你自己看。」阿青展开信，手指一顿。',
     '只返回 JSON 对象 {"shots":[{"sceneNumber":1,"location":"地点","timeOfDay":"时间","seconds":6,"cast":["角色标准名称"],"framing":"景别与机位","camera":"运镜","videoPrompt":"按发生顺序写的完整画面和音频要求","dialogue":["发声主体：原台词"]}]}。sceneNumber 从 1 按剧本场次连续递增，同场地点时间一致。cast 仅填角色清单中本镜真正可见角色的标准名称。对白、出镜角色允许空数组。时间不明可留空。延续已有场景的地点名称与时间。',
     JSON.stringify({script,cast,scenes,style,directorStyle,adjustment}),
   ].join('\n')

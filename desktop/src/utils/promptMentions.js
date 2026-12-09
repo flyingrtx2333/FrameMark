@@ -16,13 +16,21 @@ export function promptMentionParts(text, references = [], { markPlain = false } 
   })
   const pattern = new RegExp(alternatives.join('|'), 'gu')
   const quotes = [...source.matchAll(/「[^」\n]*」|『[^』\n]*』|“[^”\n]*”|"[^"\n]*"/gu)]
+  const matches = [...source.matchAll(pattern)].filter(match => !quotes.some(quote => match.index > quote.index && match.index < quote.index + quote[0].length))
+  const characterKey = name => {
+    const reference = byName.get(name)
+    return reference?.kind === '角' ? reference.id || name : null
+  }
+  const mentionedCharacters = new Set(matches.filter(match => match[0].startsWith('@')).map(match => characterKey(match[0].slice(1))))
   const parts = []
   let cursor = 0
-  for (const match of source.matchAll(pattern)) {
-    if (quotes.some(quote=>match.index>quote.index && match.index<quote.index+quote[0].length)) continue
-    if (match.index > cursor) parts.push({ text: source.slice(cursor, match.index) })
+  for (const match of matches) {
     const value = match[0]
     const explicit = value.startsWith('@')
+    const automaticCharacter = !explicit && characterKey(value)
+    if (automaticCharacter && mentionedCharacters.has(automaticCharacter)) continue
+    if (automaticCharacter) mentionedCharacters.add(automaticCharacter)
+    if (match.index > cursor) parts.push({ text: source.slice(cursor, match.index) })
     parts.push({ text: value, explicit, reference: byName.get(explicit ? value.slice(1) : value) })
     cursor = match.index + match[0].length
   }
