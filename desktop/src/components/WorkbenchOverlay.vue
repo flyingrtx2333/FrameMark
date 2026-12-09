@@ -21,6 +21,7 @@ function handleWindowKeydown(event) {
   if (event.key !== 'Escape' || event.defaultPrevented || props.busy || !root.value) return
   const panels = [...document.querySelectorAll('.wb-overlay-panel, .image-preview-dialog')]
   if (panels.at(-1) !== root.value) return
+  if (event.target instanceof Element && root.value.contains(event.target) && event.target.closest('.story-select.open')) return
   event.preventDefault()
   event.stopPropagation()
   emit('close')

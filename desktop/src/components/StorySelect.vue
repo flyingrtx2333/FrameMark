@@ -9,6 +9,7 @@ const props = defineProps({
   disabled: { type: Boolean, default: false },
   ariaLabel: { type: String, default: '选择选项' },
   menuMinWidth: { type: Number, default: 132 },
+  menuTarget: { type: String, default: 'body' },
 })
 
 const emit = defineEmits(['update:modelValue', 'change'])
@@ -91,10 +92,12 @@ function moveActive(direction) {
 
 async function onKeydown(event) {
   if (props.disabled) return
-  if (event.key === 'Escape') {
+  if (event.key === 'Escape' && open.value) {
+    event.stopPropagation()
     close()
     return
   }
+  if (event.key === 'Tab') close()
   if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
     event.preventDefault()
     if (!open.value) await toggle()
@@ -158,15 +161,16 @@ onBeforeUnmount(() => {
       @keydown="onKeydown"
     >
       <slot name="trigger">
-        <span v-if="selectedOption?.icon" class="model-option-label">
-          <WorkbenchIcon :name="selectedOption.icon" class="model-option-icon" />
+        <span v-if="selectedOption?.logo || selectedOption?.icon" class="model-option-label">
+          <img v-if="selectedOption.logo" :src="selectedOption.logo" alt="" class="model-option-logo" />
+          <WorkbenchIcon v-else :name="selectedOption.icon" class="model-option-icon" />
           <span>{{ selectedOption.label }}</span>
         </span>
         <span v-else :class="{ placeholder: !selectedOption }">{{ selectedOption?.label || placeholder }}</span>
         <i aria-hidden="true"></i>
       </slot>
     </button>
-    <Teleport to="body">
+    <Teleport :to="menuTarget">
       <Transition name="story-select-menu">
         <div v-if="open" ref="menu" class="story-select__menu" :class="{ 'is-workbench': workbenchContext }" :style="menuStyle" role="listbox" :aria-label="ariaLabel">
           <button
@@ -181,8 +185,9 @@ onBeforeUnmount(() => {
             @mouseenter="activeIndex = index"
             @click="selectOption(option)"
           >
-            <span v-if="option.icon" class="model-option-label">
-              <WorkbenchIcon :name="option.icon" class="model-option-icon" />
+            <span v-if="option.logo || option.icon" class="model-option-label">
+              <img v-if="option.logo" :src="option.logo" alt="" class="model-option-logo" />
+              <WorkbenchIcon v-else :name="option.icon" class="model-option-icon" />
               <span>{{ option.label }}</span>
             </span>
             <span v-else>{{ option.label }}</span>

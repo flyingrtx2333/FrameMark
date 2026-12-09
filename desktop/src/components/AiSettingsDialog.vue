@@ -3,6 +3,7 @@ import { computed, onMounted, ref } from 'vue'
 import AiKeyField from '@/components/AiKeyField.vue'
 import WorkbenchOverlay from '@/components/WorkbenchOverlay.vue'
 import StoryLoading from '@/components/StoryLoading.vue'
+import StorySelect from '@/components/StorySelect.vue'
 import H3MachineStatus from '@/components/H3MachineStatus.vue'
 import { storyApi } from '@/api/story.js'
 import { aiSettingsRevision } from '@/composables/aiSettings.js'
@@ -22,6 +23,14 @@ const savedTextOrigin = ref('')
 const customModels = ref({})
 const textFeedback = ref(null)
 const videoFeedback = ref(null)
+const videoBackends = [
+  { value:'h3-split', label:'本地 ComfyUI · 双机', logo:'/provider-logos/comfyui.png' },
+  { value:'h3-single', label:'本地 ComfyUI · 单机', logo:'/provider-logos/comfyui.png' },
+  { value:'compshare', label:'优云智算 · MiniMax H3', logo:'/provider-logos/compshare.png' },
+  { value:'autodl', label:'AutoDL · MiniMax H3', logo:'/provider-logos/autodl.png' },
+  { value:'vgenv', label:'vgenv.com · MiniMax H3 Base', logo:'/provider-logos/vgenv.png' },
+  { value:'ark', label:'方舟 API', logo:'/provider-logos/ark.png' },
+]
 const manualModel = '__custom_model__'
 const textModelFields = [
   { key:'textModel', group:'text', label:'文本模型', placeholder:'选择文本模型' },
@@ -168,16 +177,11 @@ onMounted(loadInitialSettings)
       <fieldset class="desktop-ai-columns" :disabled="Boolean(action)">
         <section aria-labelledby="settings-video-heading">
           <h2 id="settings-video-heading">视频生成</h2>
-          <label>默认运行模式
-            <select v-model="config.videoBackend" @change="videoFeedback = null">
-              <option value="h3-split">本地 ComfyUI · 双机</option>
-              <option value="h3-single">本地 ComfyUI · 单机</option>
-              <option value="compshare">优云智算 · MiniMax H3</option>
-              <option value="autodl">AutoDL · MiniMax H3</option>
-              <option value="vgenv">vgenv.com · MiniMax H3 Base</option>
-              <option value="ark">方舟 API</option>
-            </select>
-          </label>
+          <div class="desktop-video-backend">
+            <span>默认运行模式</span>
+            <StorySelect v-model="config.videoBackend" :options="videoBackends" :disabled="Boolean(action)"
+              aria-label="默认运行模式" menu-target=".wb-overlay--ai-settings" @change="videoFeedback = null" />
+          </div>
           <template v-if="config.videoBackend==='ark'">
             <label>视频接口地址<input v-model="config.videoBaseUrl" type="url" placeholder="https://ark.cn-beijing.volces.com/api/v3" /></label>
             <AiKeyField v-model="config.videoApiKey" kind="video" label="视频 API Key" :saved="config.hasVideoApiKey" :masked="config.maskedKeys?.video" />
