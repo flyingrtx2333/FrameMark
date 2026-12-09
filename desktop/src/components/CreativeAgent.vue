@@ -144,7 +144,7 @@ const statusLabels = { RUNNING: '处理中', DONE: '已完成', CANCELLED: '已�
 const actionStatusLabel = action => action.status === 'RUNNING' && action.phase && action.phase !== '正在处理'
   ? action.phase
   : action.status === 'DONE'
-    ? (action.reviewStatus === 'ACCEPTED' ? '已接受' : action.reviewStatus === 'REJECTED' ? '已拒绝' : action.canReview ? '待确认结果' : '已完成')
+    ? (action.coverId ? '已设为封面' : action.reviewStatus === 'ACCEPTED' ? '已接受' : action.reviewStatus === 'REJECTED' ? '已拒绝' : action.canReview ? '待确认结果' : '已完成')
     : statusLabels[action.status] || ''
 const proposals = message => message.actions?.filter(action => action.status === 'PROPOSED') || []
 const pendingReviews = message => message.actions?.filter(action => action.status === 'DONE' && action.canReview && !action.reviewStatus) || []
@@ -165,9 +165,10 @@ function applyChat(next, { notify = false, replyTo } = {}) {
       const before = previous.get(action.id)
       const completed = action.status === 'DONE' && before?.status !== 'DONE'
       const reviewed = action.reviewStatus && action.reviewStatus !== before?.reviewStatus
+      const coverApplied = action.coverId && action.coverId !== before?.coverId
       const savedCharacter = action.characterId && action.characterId !== before?.characterId
       const workspaceChanged = !action.deferredFrameBinding || action.reviewStatus === 'ACCEPTED'
-      if (workspaceChanged && (completed || reviewed || savedCharacter) && (before || submitted.has(action.id))) {
+      if (workspaceChanged && (completed || reviewed || savedCharacter || coverApplied) && (before || submitted.has(action.id))) {
         window.dispatchEvent(new CustomEvent('story:agent-updated', { detail: action }))
         window.dispatchEvent(new CustomEvent('story:projects-updated'))
       }
@@ -487,7 +488,7 @@ function submitOnEnter(event) {
 
 function openResult(action) {
   if (!action.episodeId) return
-  const step = action.step || (action.segmentId ? 'shots'
+  const step = action.coverId ? 'script' : action.step || (action.segmentId ? 'shots'
     : ['create_character', 'character', 'scene', 'cast'].includes(action.tool) ? 'assets' : 'shots')
   router.push({ name: 'studio', params: { episodeId: action.episodeId },
     query: { step, ...(action.segmentId ? { segment: action.segmentId } : {}) } })
@@ -566,13 +567,15 @@ function openResult(action) {
             </footer>
             <footer v-else-if="action.status === 'DONE' && action.canReview && !action.reviewStatus" class="creative-agent-review-actions">
               <button type="button" class="creative-agent-reject" :disabled="busy" @click="decide([action], 'reject')">拒绝</button>
-              <button class="primary" type="button" :disabled="busy" @click="decide([action], 'accept')">接受</button>
+              <button class="primary" type="button" :disabled="busy" @click="decide([action], 'accept')">{{ action.destination === 'episode_cover' ? '接受为封面' : '接受' }}</button>
             </footer>
             <footer v-else-if="action.retryToken">
               <button v-if="action.characterId && action.reviewStatus !== 'REJECTED'" type="button" @click="openResult(action)">打开角色设定</button>
               <button class="primary" type="button" :disabled="busy" @click="decide([action], 'retry')">{{ confirming === action.id ? '正在重试…' : '重试' }}</button>
             </footer>
             <footer v-else-if="action.status === 'DONE' && action.reviewStatus !== 'REJECTED' && (action.episodeId || action.asset?.id)">
+              <button v-if="action.tool === 'image' && action.episodeId && action.asset?.id && !action.coverId" type="button"
+                :disabled="busy" @click="decide([action], 'use_cover')">{{ action.destination === 'episode_cover' ? '接受为封面' : '设为封面' }}</button>
               <button v-if="action.asset?.mediaType === 'image' && action.asset.id" type="button" @click="openCreativeAgent({ ...action.asset, label: action.label })">引用这张图</button>
               <button v-if="action.episodeId" type="button" @click="openResult(action)">打开工作台</button>
             </footer>

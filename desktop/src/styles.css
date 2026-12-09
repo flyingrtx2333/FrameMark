@@ -1337,15 +1337,15 @@ html[data-theme='dark'] .studio-alert.pending { color: #f3e7c9; }
 .production-workbench .workbench-script-heading h1 { font-size:16px; font-weight:600; }
 .workbench-project-aspect { display:flex; align-items:center; gap:8px; color:var(--color-text-muted); font-size:var(--font-size-control); }
 .workbench-project-aspect > .story-select { width:132px; height:34px; }
-.workbench-script-layout { display:grid; grid-template-columns:280px minmax(0,1fr); gap:24px; }
+.workbench-script-layout { display:grid; grid-template-columns:clamp(280px,37%,460px) minmax(0,1fr); gap:24px; }
 .workbench-script-sidebar { display:flex; flex-direction:column; gap:12px; min-width:0; min-height:0; }
-.workbench-cover-panel { display:grid; grid-template-columns:72px minmax(0,1fr); gap:12px; align-items:center; padding:12px; border-radius:10px; background:var(--color-surface-soft); flex:none; min-width:0; }
-.workbench-cover-panel__media { height:88px; display:grid; place-items:center; border-radius:7px; background:var(--color-surface-strong); color:var(--color-text-muted); }
+.workbench-cover-panel { --cover-preview-height:clamp(148px,36svh,336px); display:grid; gap:10px; padding:12px; border-radius:10px; background:var(--color-surface-soft); flex:none; min-width:0; }
+.workbench-cover-panel__media { height:var(--cover-preview-height); display:grid; place-items:center; border-radius:7px; background:var(--color-surface-strong); color:var(--color-text-muted); }
 .workbench-cover-panel__media > button { width:100%; height:100%; padding:0; border:0; border-radius:inherit; background:transparent; }
-.workbench-cover-panel__media :is(img,video) { display:block; width:100%; height:88px; border-radius:7px; object-fit:contain; }
+.workbench-cover-panel__media :is(img,video) { display:block; width:100%; height:var(--cover-preview-height); border-radius:7px; object-fit:contain; }
 .workbench-cover-panel__media > svg { width:22px; height:22px; }
-.workbench-cover-panel__details { display:grid; justify-items:start; gap:5px; min-width:0; }
-.workbench-cover-panel__details h2 { margin:0; font-size:var(--font-size-control); font-weight:650; }
+.workbench-cover-panel__details { display:flex; flex-wrap:wrap; align-items:center; gap:6px 10px; min-width:0; }
+.workbench-cover-panel__details h2 { margin:0 auto 0 0; font-size:var(--font-size-control); font-weight:650; }
 .workbench-cover-panel__details p { margin:0; color:var(--color-text-muted); font-size:var(--font-size-xs); }
 .workbench-script-controls { display:flex; align-items:center; justify-content:space-between; gap:12px; margin:0 0 10px; flex:none; }
 .workbench-script-controls h2 { min-width:0; margin:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; font-size:16px; }
@@ -1756,7 +1756,7 @@ body:has(> .creative-agent-panel) .studio-alert {
   .workbench-project > strong { max-width: 180px; }
   .workbench-account .library-account__identity span { display: none; }
   .workbench-toolbar { flex-wrap: wrap; }
-  .workbench-script-layout { grid-template-columns: 220px minmax(0,1fr); gap: 16px; }
+  .workbench-script-layout { grid-template-columns:clamp(224px,38%,340px) minmax(0,1fr); gap:16px; }
   .production-workbench .project-cast-grid { grid-template-columns: repeat(3,minmax(0,1fr)); }
   .production-workbench .shot-workspace-header { flex-wrap: wrap; }
 }
@@ -1775,8 +1775,7 @@ body:has(> .creative-agent-panel) .studio-alert {
   .production-workbench .studio-workspace { padding: 16px 12px; }
   .workbench-script-layout { grid-template-columns:1fr; grid-template-rows:auto minmax(0,1fr); gap:12px; }
   .workbench-directory { min-height:0; display:flex; overflow-x:auto; gap:6px; padding:8px; }
-  .workbench-cover-panel { grid-template-columns:52px minmax(0,1fr); padding:8px; }
-  .workbench-cover-panel__media,.workbench-cover-panel__media :is(img,video) { height:58px; }
+  .workbench-cover-panel { --cover-preview-height:clamp(140px,27svh,220px); padding:8px; }
   .workbench-directory > header { display: none; }
   .workbench-directory > button { flex: 0 0 auto; width: auto; white-space: nowrap; margin: 0; }
   .production-workbench .script-editor-panel > textarea { padding: 20px; font-size: 14px; }

@@ -18,7 +18,7 @@ const tools = {
   create_character: { label: '新建角色', fields: 'name=新角色的档案名称，text=角色设定，generateSheet=是否同时生成三视图（布尔值）', needs: 'episode' },
   character: { label: '生成角色三视图', fields: 'name=项目角色的档案名称，look=已有造型名称（可空），text=本次出图要求（可空）', needs: 'episode' },
   scene: { label: '生成场景图', fields: 'name=场景名，text=空间、光线和画面要求，source=参考图来源（可空）；要把接受的结果追加到分镜图时填 shot=当前镜头号或 continueActionId=目标镜头的历史操作编号，二选一；单独出场景图可省略', needs: 'episode' },
-  image: { label: '生成图片', fields: 'text=画面要求，ratio=16:9、9:16 或 1:1' },
+  image: { label: '生成图片', fields: 'text=画面要求，ratio=16:9、9:16 或 1:1；为当前剧集制作封面时填 destination=episode_cover' },
   add_shot_image: { label: '添加原图', fields: 'shot=用户明确指定的镜头号，省略时用当前选中的镜头；source=要添加的已有图片来源（必填）', needs: 'shot' },
   shot_image: { label: '生成分镜图', fields: 'shot=当前镜头号，或 continueActionId=要续改的历史分镜操作编号，二选一；mode=generate 或 edit，save=append 或 replace，source=底图/参考图来源或 null，editReference=局部内容参考（可空），sceneReference=空间布局参考（可空），text=画面要求或要改的内容，characters=项目角色名数组', needs: 'shot' },
   video: { label: '生成视频', fields: 'shot=界面镜头号（可空），text=可直接生成的视频提示词，duration=秒数（可空）' },
@@ -335,6 +335,8 @@ function creativeAgent({ store, domain, ai, invoke, job, failure, imageAsset, im
         scriptBefore:episode.script || '',layoutBefore:shotLayout(episode.segments),
       }
     }
+    const isCover = raw.tool === 'image' && raw.destination === 'episode_cover'
+    if (isCover && !episode) throw failure('请先打开要设置封面的剧集', 422)
     const isShotImage = raw.tool === 'shot_image'
     const isScene = raw.tool === 'scene'
     const continueActionId = (isShotImage || isScene) && raw.continueActionId
@@ -376,10 +378,11 @@ function creativeAgent({ store, domain, ai, invoke, job, failure, imageAsset, im
       ? raw.characters.map(name => context.castByName.get(limit(name, 100))?.id) : undefined
     const generateSheet = raw.tool === 'create_character' && raw.generateSheet === true
     return {
-      id: randomUUID(), tool: raw.tool, label: shotReference?.purpose === 'edit' ? '微调分镜图'
+      id: randomUUID(), tool: raw.tool, label: isCover ? '生成剧集封面' : shotReference?.purpose === 'edit' ? '微调分镜图'
         : isShotImage ? (append ? '新增分镜图' : '重做分镜图') : raw.tool === 'image' && referenceAssetId ? '编辑图片'
           : generateSheet ? '新建角色并生成三视图' : tool.label,
       scope, text, name, ratio, status: 'PROPOSED',
+      ...(isCover ? { destination: 'episode_cover' } : {}),
       episodeId: episode?.id || null,
       segmentId: shotNumber ? target.id : null,
       shotNumber,
@@ -478,7 +481,7 @@ function creativeAgent({ store, domain, ai, invoke, job, failure, imageAsset, im
     const details = { id, label, scope: layout ? shotScope(action, layout) : scope, text, status, error, episodeId, segmentId, tool,
       shotNumber: layout ? layout.labels.get(segmentId) : action.shotNumber,
       originalShotNumber: layout && layout.labels.get(segmentId) !== action.shotNumber ? action.shotNumber : undefined,
-      canReview, reviewStatus,
+      canReview, reviewStatus, coverId: action.coverId, destination: action.destination,
       ...(sourceAsset ? { sourceAsset } : {}), ...(editReferenceAsset ? { editReferenceAsset } : {}),
       ...(sceneReferenceAsset ? { sceneReferenceAsset } : {}), ...action.result }
     if (deleted && status === 'PROPOSED') return { ...details, status: 'CANCELLED' }
@@ -737,6 +740,7 @@ function creativeAgent({ store, domain, ai, invoke, job, failure, imageAsset, im
       'shot 填界面镜头号，格式为“场次-镜头”。“1-3”指第 1 场第 3 镜；范围用“到”“至”表示，比如“镜头 1-1 到 1-3”。需要镜头且支持省略 shot 的工具默认使用当前镜头。',
       '续改对话中某次场景图或分镜图时，用已绑定目标的历史操作 actionId 填 continueActionId，它会定位原来的镜头，即使镜头已重编号或工作区选中了别的镜头。历史里的 formerShot 是操作创建时的镜头号，shot 是它的当前编号。目标明确但旧操作没有绑定时直接填当前镜头号；用户改了目标也用 shot。',
       '将现成图片原样添加或保存到工作区的分镜图，用 add_shot_image。用户没指定镜头时，省略 shot，使用发送时选中的镜头；不要沿用历史镜头。只有用户明确要求生成或修改画面才用 shot_image。修改镜头提示词用 apply_shot_prompt。',
+      '用户要求为当前项目制作封面时，使用 image 并填 destination=episode_cover。用户接受成品后会保存到当前剧集封面。',
       'add_shot_image 必须用 source 明确选出要添加的原图。可用本轮附图 { "kind":"attachment" }，或按图片编号选择历史附图和助手结果 { "kind":"conversation","imageId":"实际编号" }。已有分镜图可用镜头号和分镜图编号选择。明确要求添加现成图时只提交添加操作。',
       `改写镜头时保留仍适用的素材引用标记。引用目标镜头的分镜图，使用 shotImages 中已有的名称，如 ${shotImageMention} 或 @分镜图2，直接写标记。`,
       context.episode && '角色有无参考图，以目标镜头的 hasReference 为准，新增角色查项目角色清单。中文镜头提示词用 @角色标准名称保留关联，写明本镜有剧情意义的造型变化。',
@@ -1060,9 +1064,23 @@ function creativeAgent({ store, domain, ai, invoke, job, failure, imageAsset, im
     const messageIndex = chat.messages.findIndex(message => message.actions?.some(item => item.id === actionId))
     const action = chat.messages[messageIndex]?.actions.find(item => item.id === actionId)
     if (!action) throw failure('找不到这个操作', 404)
-    if (!['confirm', 'cancel', 'retry', 'accept', 'reject'].includes(decision)) throw failure('请选择有效操作', 422)
+    if (!['confirm', 'cancel', 'retry', 'accept', 'reject', 'use_cover'].includes(decision)) throw failure('请选择有效操作', 422)
     if (executing.has(actionId)) return visibleChat(chat)
     const current = visibleAction(action)
+    if (decision === 'use_cover' || decision === 'accept' && action.destination === 'episode_cover') {
+      if (action.coverId) return visibleChat(chat)
+      if (action.tool !== 'image' || !action.episodeId || current.status !== 'DONE'
+          || current.reviewStatus === 'REJECTED' || !current.asset?.id) {
+        throw failure('这条操作没有可用于当前剧集的图片', 422)
+      }
+      const next = store.transaction(() => {
+        const poster = domain.bindEpisodeCover(action.episodeId, current.asset.id)
+        action.coverId = poster.id
+        action.reviewStatus = 'ACCEPTED'
+        return store.put(kind, chat)
+      })
+      return visibleChat(next)
+    }
     if (decision === 'accept' || decision === 'reject') {
       if (current.status !== 'DONE' || current.canReview === false || current.reviewStatus) return visibleChat(chat)
       executing.add(actionId)

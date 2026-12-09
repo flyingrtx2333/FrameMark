@@ -2917,7 +2917,7 @@ function openCoverDesigner() {
     return
   }
   const duration = Number(completedExport.value.duration_seconds || 0)
-  const latestTime = Number(latestCoverPoster.value?.frame_time_seconds)
+  const latestTime = Number(latestCoverPoster.value?.frame_time_seconds ?? NaN)
   const defaultTime = Number.isFinite(latestTime)
     ? latestTime
     : Math.min(Math.max(duration * 0.32, 0), Math.max(0, duration - 0.05))
@@ -6636,7 +6636,7 @@ onBeforeUnmount(() => {
             <div class="episode-export-player" :class="`ratio-${project.aspect_ratio.replace(':','-')}`"><StoryVideoPlayer ref="filmPlayer" :key="previewExport.output_url" :src="previewExport.output_url" film @timeupdate="filmExportTime = $event" v-slot="{ videoArea }">
                 <FilmPreviewCaptions v-if="!previewExport.burned_subtitle_url" :cues="filmActiveCaptions" :area="videoArea" />
               </StoryVideoPlayer></div>
-            <a v-if="latestCoverPoster" class="episode-cover-latest" :href="latestCoverPoster.url" target="_blank" rel="noopener"><img :src="latestCoverPoster.url" alt="最新成片封面" /><span><small>最新封面</small><strong>{{ latestCoverPoster.title }}</strong><em>{{ Number(latestCoverPoster.frame_time_seconds || 0).toFixed(2) }} 秒画面</em></span><b>查看大图</b></a>
+            <a v-if="latestCoverPoster" class="episode-cover-latest" :href="latestCoverPoster.url" target="_blank" rel="noopener"><img :src="latestCoverPoster.url" alt="最新成片封面" /><span><small>最新封面</small><strong>{{ latestCoverPoster.title }}</strong><em v-if="latestCoverPoster.frame_time_seconds != null">{{ Number(latestCoverPoster.frame_time_seconds).toFixed(2) }} 秒画面</em></span><b>查看大图</b></a>
           </section>
           <section v-if="filmTimeline.clips.length" class="episode-production-timeline">
             <div v-if="inlineFilmEnabled && currentFilmClip" class="film-inline-tools">

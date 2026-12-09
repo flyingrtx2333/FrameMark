@@ -119,6 +119,23 @@ class Domain {
     const episode = this.require(id,'episode'), project = this.project(episode.project_id)
     return {...episode,project,cast:project.cast,styles:project.styles,segments:this.store.list('segment',id).sort((a,b)=>a.segment_index-b.segment_index).map(item=>this.segment(item)),jobs:this.store.list('job',id),storyboards:[],cover_posters:this.store.list('cover',id).reverse(),generation_gate:{ready:true,reasons:[]},latest_export:this.store.list('job',id).filter(item=>item.job_type==='VIDEO_EXPORT').at(-1)||null}
   }
+  bindEpisodeCover(episodeId, mediaId, { title, frameTime } = {}) {
+    const episode = this.require(episodeId, 'episode')
+    const media = this.require(mediaId, 'media')
+    if (!['image/png', 'image/jpeg', 'image/webp'].includes(media.mime_type) || !media.url) {
+      throw Object.assign(new Error('封面必须使用可用的图片'), { status: 422 })
+    }
+    const latest = this.store.list('cover', episodeId).at(-1)
+    if (latest?.source_media_id === mediaId) return latest
+    return this.store.put('cover', {
+      episode_id: episodeId,
+      project_id: episode.project_id,
+      source_media_id: media.id,
+      url: media.url,
+      title: requireText(title || this.require(episode.project_id, 'project').title, '封面标题', 120),
+      ...(Number.isFinite(frameTime) ? { frame_time_seconds: frameTime } : {}),
+    }, episodeId)
+  }
   library(kind) {
     return this.store.list(kind).map(item=>({...item,versions:this.store.list(kind+'-version',item.id),projects:this.store.list(kind==='character'?'cast':'segment').filter(value=>kind==='character'?this.store.get(value.character_version_id)?.character_id===item.id:this.store.get(value.scene_version_id)?.scene_id===item.id).map(value=>this.store.get(value.project_id)).filter(Boolean)}))
   }

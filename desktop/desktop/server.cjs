@@ -1962,7 +1962,7 @@ async function startServer({directory,staticDirectory,vault,port=0,ffmpeg,fetchP
       if(suffix==='covers'){
         if(method==='GET')return {items:store.list('cover',id)}
         if(data.confirmGenerate!==true||!data.imageData?.startsWith('data:image/png;base64,'))throw failure('请选择封面画面',422)
-        return job(id,'COVER_POSTER',async()=>{const bytes=Buffer.from(data.imageData.slice('data:image/png;base64,'.length),'base64');if(bytes.length>10*1024*1024)throw failure('封面图片不能超过 10MB');const media=await saveMedia(bytes,'.png','image/png');return store.put('cover',{...media,episode_id:id,title:requireText(data.title,'封面标题',120),frame_time_seconds:Number(data.frameTimeSeconds)||0},id)})
+        return job(id,'COVER_POSTER',async()=>{const bytes=Buffer.from(data.imageData.slice('data:image/png;base64,'.length),'base64');if(bytes.length>10*1024*1024)throw failure('封面图片不能超过 10MB');const media=await saveMedia(bytes,'.png','image/png');return domain.bindEpisodeCover(id,media.id,{title:requireText(data.title,'封面标题',120),frameTime:Number(data.frameTimeSeconds)||0})})
       }
       if (suffix === 'subtitles' && method === 'POST') {
         const exportId = data.exportId || store.list('job', id).findLast(item =>
