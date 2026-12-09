@@ -338,8 +338,8 @@ async function referenceVideo({filename,start=0,duration,directory,ffmpeg,cloud=
 }
 async function videoThumbnail({ filename, output, ffmpeg }) {
   await run(ffmpeg, ['-y', '-nostdin', '-i', filename, '-map', '0:v:0', '-an',
-    '-vf', 'scale=256:256:force_original_aspect_ratio=decrease:force_divisible_by=2,setsar=1,thumbnail=12',
-    '-frames:v', '1', '-threads', '1', '-q:v', '3', '-update', '1', output])
+    '-vf', 'scale=720:720:force_original_aspect_ratio=decrease:force_divisible_by=2,setsar=1,thumbnail=12',
+    '-frames:v', '1', '-threads', '1', '-q:v', '2', '-update', '1', output])
 }
 async function muteVideo({ bytes, directory, ffmpeg }) {
   const temporary = await fs.mkdtemp(path.join(directory, 'mute-video-'))

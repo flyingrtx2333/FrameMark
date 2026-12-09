@@ -388,7 +388,7 @@ const shotSettingsOpen = ref(false)
 watch(() => currentShot.value?.id, () => { shotSettingsOpen.value = false })
 const visibleShots = computed(() => currentShot.value ? [currentShot.value] : [])
 const sceneFilterOptions = computed(() => [{ value: '', label: '全部场次' }, ...sceneGroups.value.map(group => ({ value: String(group.segments[0]?.scene_key || group.location), label: group.location }))])
-const workbenchSteps = [{ key: 'script', label: '剧本', icon: 'M6 3h8l4 4v14H6zM14 3v5h4M9 12h6M9 16h6' }, { key: 'assets', label: '资料库', icon: 'M4 6a2 2 0 0 1 2-2h4l2 2h6a2 2 0 0 1 2 2v10a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2Z' }, { key: 'shots', label: '分镜', icon: 'M3 3h7v7H3zM14 3h7v7h-7zM3 14h7v7H3zM14 14h7v7h-7z' }, { key: 'film', label: '短片', icon: 'M4 8h16v13H4zM4 3h16v5H4zM8 3l3 5M15 3l3 5M10 12l5 3-5 3z' }]
+const workbenchSteps = [{ key: 'script', label: '项目设置', icon: 'M6 3h8l4 4v14H6zM14 3v5h4M9 12h6M9 16h6' }, { key: 'assets', label: '资料库', icon: 'M4 6a2 2 0 0 1 2-2h4l2 2h6a2 2 0 0 1 2 2v10a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2Z' }, { key: 'shots', label: '分镜', icon: 'M3 3h7v7H3zM14 3h7v7h-7zM3 14h7v7H3zM14 14h7v7h-7z' }, { key: 'film', label: '短片', icon: 'M4 8h16v13H4zM4 3h16v5H4zM8 3l3 5M15 3l3 5M10 12l5 3-5 3z' }]
 function openWorkbenchStep(step) {
   activeStep.value = step
   router.replace({ query: { ...route.query, step, segment: undefined, view: step === 'script' ? route.query.view : undefined } })
@@ -2625,6 +2625,16 @@ async function addFilmSubtitles() {
     if (String(route.params.episodeId) === episodeId) subtitleBurnError.value = requestError.message || '添加字幕失败'
   } finally {
     subtitleBurning.value = false
+  }
+}
+
+async function updateProjectAspectRatio(aspectRatio) {
+  if (!project.value?.id || !aspectRatio || aspectRatio === project.value.aspect_ratio) return
+  try {
+    const updated = await storyApi.updateProject(project.value.id, { aspectRatio })
+    project.value = { ...project.value, aspect_ratio: updated?.aspect_ratio || aspectRatio }
+  } catch (requestError) {
+    error.value = requestError.message || '更新画幅失败'
   }
 }
 
@@ -5773,7 +5783,7 @@ onBeforeUnmount(() => {
         </div>
 
         <template v-if="activeStep === 'script'">
-          <header class="workspace-header workbench-script-heading"><h1>剧本目录</h1><div><h2>{{ scriptOverview ? '剧本总览' : episode.title || `第 ${episode.episode_no} 集` }}</h2><button v-if="!scriptOverview" type="button" @click="wb.openHistory('script')">历史版本</button></div></header>
+          <header class="workspace-header workbench-script-heading"><h1>项目设置</h1><div><h2>{{ scriptOverview ? '剧本总览' : episode.title || `第 ${episode.episode_no} 集` }}</h2><StorySelect :model-value="project.aspect_ratio || '16:9'" :options="[{value:'16:9',label:'16:9 横屏'},{value:'9:16',label:'9:16 竖屏'},{value:'1:1',label:'1:1 方屏'}]" aria-label="项目画幅" @update:model-value="updateProjectAspectRatio" /><button type="button" @click="openCoverDesigner">{{ latestCoverPoster ? '更新封面' : '生成封面' }}</button><button v-if="!scriptOverview" type="button" @click="wb.openHistory('script')">历史版本</button></div></header>
           <div class="workbench-script-layout"><aside class="workbench-directory"><header><strong>剧本正文</strong><button type="button" @click="wb.newEpisode" aria-label="＋ 新建剧集"><WorkbenchIcon name="plus" /><span>新建剧集</span></button></header><button :class="{active:scriptOverview}" type="button" @click="router.replace({query:{...route.query,view:'overview'}})"><WorkbenchIcon name="file" /><span>剧本总览</span></button><template v-for="item in project.episodes?.length ? project.episodes : [episode]" :key="item.id"><button :class="{active:!scriptOverview && item.id === episode.id}" type="button" @click="item.id===episode.id ? focusScriptScene({location:''}) : router.push({name:'studio',params:{episodeId:item.id},query:{step:'script'}})"><WorkbenchIcon name="file" /><span>{{ item.title || `第${item.episode_no}集` }}</span><small v-if="item.status==='APPROVED' || (item.id===episode.id && segments.length)">已确认</small></button><template v-if="!scriptOverview && item.id===episode.id"><button v-for="group in sceneGroups" :key="group.sceneKey" class="workbench-directory-scene" type="button" @click="focusScriptScene(group)">• 场次 {{ group.sceneOrder }} · {{ group.location }}</button></template></template><button type="button" :aria-expanded="showPlan" @click="showPlan = !showPlan">时长与拆分设置 {{ showPlan ? '−' : '+' }}</button><button v-if="!scriptOverview && segments.length" type="button" :disabled="jobRunning" :aria-pressed="scriptMode === 'AI_CREATE'" @click="scriptMode = scriptMode === 'AI_CREATE' ? 'IMPORT' : 'AI_CREATE'">{{ scriptMode === 'AI_CREATE' ? '返回剧本' : 'AI 创作' }}</button></aside><section class="workbench-script-content"><article v-if="scriptOverview" class="wb-script-overview" aria-label="剧本总览"><p v-if="originalIdea && episode.script" class="wb-script-overview-text">{{ episode.script }}</p><template v-else><p>【剧本】<br />{{ project.title }}</p><p>【剧情概述】<br />{{ project.summary || '暂无剧情概述' }}</p><p>【人物介绍】<br /><template v-for="item in projectCast" :key="item.id">{{ item.extracted_name }}：{{ item.description || roleLabel(item.role_type) }}<br /></template></p></template></article><template v-else>
           <div v-if="!segments.length" class="mode-switch"><button :class="{ active: scriptMode === 'IMPORT' }" type="button" @click="scriptMode = 'IMPORT'">导入现有剧本</button><button :class="{ active: scriptMode === 'AI_CREATE' }" type="button" @click="scriptMode = 'AI_CREATE'">从角色库 AI 创作</button></div>
 

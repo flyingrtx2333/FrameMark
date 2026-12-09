@@ -143,15 +143,6 @@ function buildWorkflow({ checkpoint, prompt, negativePrompt, width, height, inpu
     }
     denoise = 0.88
     steps = 26
-  } else if (inputName) {
-    workflow['10'] = { class_type: 'LoadImage', inputs: { image: inputName } }
-    workflow['12'] = {
-      class_type: 'ImageScale',
-      inputs: { image: ['10', 0], upscale_method: 'lanczos', width, height, crop: 'center' },
-    }
-    workflow['4'] = { class_type: 'VAEEncode', inputs: { pixels: ['12', 0], vae: ['1', 2] } }
-    denoise = 0.65
-    steps = 26
   } else {
     workflow['4'] = { class_type: 'EmptyLatentImage', inputs: { width, height, batch_size: 1 } }
   }
