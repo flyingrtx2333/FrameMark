@@ -341,13 +341,14 @@ async function startServer({directory,staticDirectory,vault,port=0,ffmpeg,fetchP
     return /三视图需要纯白背景|角色设定图读取失败|图像接口未返回图片|生成结果下载失败|超时|连接失败/.test(message)
       || status === 429 || status === 408 || status >= 500
   }
-  async function generateCharacterSheet(identity, style, reference, update) {
+  async function generateCharacterSheet(identity, style, reference, update, referenceUsage) {
     if (!ffmpeg) throw failure('本机媒体引擎不可用，无法处理角色三视图', 422)
     const maxAttempts = 3
     const baseLines = [
       '标准角色设定三视图，同一人物在纯白 #FFFFFF 的横版设定画布上分三等宽列排列。左列正面，中列严格 90° 侧面，右列背面。三列均为全身正交平视，头脚完整入画。',
       '统一五官、身高体型、发型、服装、鞋和配饰。自然直立、等比例，头顶和脚线对齐。三个立像分别居中，列间留出至少一指宽的纯白竖向空白，四周留纯白边距。',
-      reference && '参考图用于保持同一张脸、发型和体型。三个视角统一穿下面指定的同一套服装，重绘衣服和标识。',
+      reference && (referenceUsage ? `参考图用途：${referenceUsage}。其余造型按人物设定。`
+        : '参考图用于保持同一张脸、发型和体型。三个视角统一穿下面指定的同一套服装，重绘衣服和标识。'),
       identity && `人物设定中的身份、外貌与服装：${identity}`,
       style && `人物的线条、上色和材质风格：${style}`,
       '人物以外整张画布均为平坦纯白 #FFFFFF。画面只保留三个独立的全身立像和衣服上明确指定的字样。场景、地面、投影、特效、边框及标注都留白。',
@@ -432,7 +433,8 @@ async function startServer({directory,staticDirectory,vault,port=0,ffmpeg,fetchP
       const reference = sourceImage ? await shotImageInput(sourceImage)
         : data.useExistingReference === false ? undefined
           : await characterSourceImage(store.get(look?.character_version_id || cast.character_version_id))
-      const media = await generateCharacterSheet(identity,style,reference,update)
+      const referenceUsage = sourceImage && typeof data.referenceUsage === 'string' ? data.referenceUsage.trim().slice(0, 500) : ''
+      const media = await generateCharacterSheet(identity,style,reference,update,referenceUsage)
       const latest = store.get(cast.id)
       const latestLook = latest?.looks?.find(item=>item.id===look?.id)
       if (!latest || latest.extracted_name !== cast.extracted_name || latest.description !== cast.description || latest.character_version_id !== cast.character_version_id

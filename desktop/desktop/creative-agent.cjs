@@ -19,7 +19,7 @@ const tools = {
   insert_shots: { label: '插入分镜', fields: 'afterShot=插入位置前一镜的界面镜头号，shots=[{text:简洁的单镜剧情与表演,duration:整数秒}]', needs: 'episode' },
   apply_shot_prompt: { label: '应用镜头提示词', fields: 'shot=界面镜头号，text=可直接保存的简洁镜头正文', needs: 'shot' },
   cast: { label: '整理角色设定', fields: 'text=从剧本批量提取角色，或整理已有角色、别名和造型的要求', needs: 'episode' },
-  create_character: { label: '新建角色', fields: 'name=新角色的档案名称，text=角色设定，generateSheet=是否同时生成三视图（布尔值）', needs: 'episode' },
+  create_character: { label: '新建角色', fields: 'name=新角色档案名称，text=角色设定，默认建档并生成三视图，明确只建档时填 generateSheet=false；source=参考图来源，referenceUsage=参考图用于角色的哪部分（有图时填写）', needs: 'episode' },
   character: { label: '生成角色三视图', fields: 'name=项目角色的档案名称，look=已有造型名称（可空），text=本次出图要求（可空）', needs: 'episode' },
   scene: { label: '生成场景图', fields: 'name=场景名，text=空间、光线和画面要求，source=参考图来源（可空）；要把接受的结果追加到分镜图时填 shot=当前镜头号或 continueActionId=目标镜头的历史操作编号，二选一；单独出场景图可省略', needs: 'episode' },
   image: { label: '生成图片', fields: 'text=画面要求，ratio=16:9、9:16 或 1:1；为当前剧集制作封面时填 destination=episode_cover' },
@@ -470,14 +470,14 @@ function creativeAgent({ store, domain, ai, invoke, job, failure, imageAsset, im
     if (['apply_script', 'apply_shot_prompt', 'scene', 'video', 'image'].includes(raw.tool) && !text) return null
     const ratio = projectAspectRatios.includes(raw.ratio) ? raw.ratio : undefined
     const referenceAssetId = isShotImage ? shotReference?.asset.id
-      : isScene && raw.source != null ? resolveShotImageSource(raw.source, 'generate', context, attachmentList, previousImageId, visualImages).asset.id
+      : (isScene || ['create_character', 'character'].includes(raw.tool)) && raw.source != null ? resolveShotImageSource(raw.source, 'generate', context, attachmentList, previousImageId, visualImages).asset.id
       : raw.reference === 'none' ? null : raw.reference === 'previous' ? previousImageId : attachmentId
     const shotNumber = target && shotTools.has(raw.tool) ? context.labels.get(target.id) : null
     const scope = shotNumber ? [episode.project.title, `镜头 ${shotNumber}`, isScene ? name : shotReference && shotReferenceLabel(shotReference.purpose, shotReference.number, shotReference.imageNumber, shotReference.kind)].filter(Boolean).join(' · ')
       : raw.tool === 'create_project' ? name : [episode?.project.title, name].filter(Boolean).join(' · ')
     const characterIds = raw.tool === 'shot_image' && Array.isArray(raw.characters)
       ? raw.characters.map(name => context.castByName.get(limit(name, 100))?.id) : undefined
-    const generateSheet = raw.tool === 'create_character' && raw.generateSheet === true
+    const generateSheet = raw.tool === 'create_character' && raw.generateSheet !== false
     const splitStoryboard = raw.tool === 'apply_script' && !episode.segments.length && raw.splitStoryboard !== false
     return {
       id: randomUUID(), tool: raw.tool, label: isCover ? '生成剧集封面' : shotReference?.purpose === 'edit' ? '微调分镜图'
@@ -499,6 +499,7 @@ function creativeAgent({ store, domain, ai, invoke, job, failure, imageAsset, im
       editReferenceId,
       sceneReferenceId,
       generateSheet: generateSheet || undefined,
+      referenceUsage: generateSheet && referenceAssetId ? limit(raw.referenceUsage, 500) : undefined,
       castId: ['create_character', 'character'].includes(raw.tool) ? existingCharacter?.id : undefined,
       lookId: look?.id,
       useExistingReference: raw.tool === 'character' && raw.reference === 'none' ? false : undefined,
@@ -900,8 +901,8 @@ function creativeAgent({ store, domain, ai, invoke, job, failure, imageAsset, im
       'add_shot_image 必须用 source 明确选出要添加的原图。可用本轮附图 { "kind":"attachment" }，或按图片编号选择历史附图和助手结果 { "kind":"conversation","imageId":"实际编号" }。已有分镜图可用镜头号和分镜图编号选择。明确要求添加现成图时只提交添加操作。',
       `改写镜头时保留仍适用的素材引用标记。引用目标镜头的分镜图，使用 shotImages 中已有的名称，如 ${shotImageMention} 或 @分镜图2，直接写标记。`,
       context.episode && '角色有无参考图，以目标镜头的 hasReference 为准，新增角色查项目角色清单。中文镜头提示词用 @角色标准名称保留关联，写明本镜有剧情意义的造型变化。',
-      context.episode && '用户要新建、单独建档或把别名和造型设为独立角色时，用 create_character，直接填写新的档案名称和具体设定。现有角色有同名别名或造型时仍然新建独立档案。生成新角色的三视图在同一个操作填写 generateSheet=true，执行时自动先保存角色，再为同一角色生成。用户只要建档时填 false。已明确要新建时无需先整理已有角色或要求用户手动建档。',
-      context.episode && '从剧本批量提取角色、整理已有角色或为已有角色增加造型用 cast。为已有角色出三视图用 character，name 填角色档案名称；明确指定已有造型时通过 look 填造型名称。没有指明要沿用图片的独立角色用 reference=none。create_character 与 character 的 text 只写人物外貌、服装与体型特征，不写场景或暗处背景，三视图会自动在纯白背景上生成。只预览图片用 image。生成场景图用 scene。',
+      context.episode && '新增独立角色、把别名或造型设为独立角色时，只提交一个 create_character，填写新的档案名和角色设定。默认建档并生成三视图，同一角色无需另发 character。仅当用户明确只建档或暂不出图时填 generateSheet=false。附图与角色设计有关时通过 source 选用实际图片，并在 referenceUsage 写清用于头部、服装等具体部位。',
+      context.episode && '从剧本批量提取角色、整理已有角色或为已有角色增加造型用 cast。为已有角色出三视图用 character，name 填角色档案名称；明确指定已有造型时通过 look 填造型名称。create_character 与 character 的 text 写人物外貌、服装与体型特征，三视图统一使用纯白背景。只预览图片用 image。生成场景图用 scene。',
       context.episode && '为具体镜头制作场景图时用 scene，并填 shot 或 continueActionId，接受后会把原图追加到该镜头的分镜图。继续调整画风、陈设或光线时保留对话已确定的目标镜头，即使用户切到设定页。单独制作场景图才省略目标。scene 的 source 与分镜图工具的来源格式相同，修改已有场景图时按图片编号选择实际要改的图。',
       context.episode && `apply_shot_prompt、insert_shots、replace_storyboard 和有目标镜头的 video 的写法。\n${conciseShotGuidance}`,
       context.episode?.segments.length && 'shot_image 的 text 会直接提交给图像模型。优先采用用户原话，只补足必要的画面信息。明确指定的机位、站位、人物、动作和素材用途按原意写。characters 填实际入画的角色，微调时只填新增角色。',
@@ -941,6 +942,15 @@ function creativeAgent({ store, domain, ai, invoke, job, failure, imageAsset, im
     if (replacement) plans = [replacement]
     const rejectedRebuild = context.episode?.segments.length && plans.some(plan=>plan.tool==='storyboard')
     if (rejectedRebuild) plans = plans.filter(plan=>plan.tool!=='storyboard')
+    const combined = new Set()
+    plans = plans.map(plan => {
+      if (plan.tool !== 'create_character' || plan.generateSheet === false) return plan
+      const name = limit(plan.name, 100)
+      const sheet = name && plans.find(item => item.tool === 'character' && !item.look && limit(item.name, 100) === name)
+      if (!sheet) return plan
+      combined.add(sheet)
+      return { ...sheet, ...plan }
+    }).filter(plan => !combined.has(plan))
     let reply = limit(parsed?.reply, 16000)
     const images = resolveMessageImages(parsed?.images, context, attachments, previousImageId, visualImages)
     let actions = []
@@ -959,6 +969,9 @@ function creativeAgent({ store, domain, ai, invoke, job, failure, imageAsset, im
     }
     if (actions.length === 1 && actions[0].tool === 'add_shot_image') {
       reply = `将原图添加到镜头 ${actions[0].shotNumber}。${autoConfirm ? '' : '请确认添加。'}`
+    }
+    if (actions.length === 1 && actions[0].tool === 'create_character' && actions[0].generateSheet) {
+      reply = `将新建「${actions[0].name}」并生成角色三视图。`
     }
     const split = actions.find(action => action.splitStoryboard)
     if (split) {
@@ -1186,7 +1199,7 @@ function creativeAgent({ store, domain, ai, invoke, job, failure, imageAsset, im
         if (needsRecord) {
           cast = await invoke(`/api/story/projects/${episode.project_id}/cast`, { name, description: text, roleType: 'SUPPORTING' })
         }
-        const rollback = needsRecord
+        const rollback = action.result?.characterId && action.rollback ? action.rollback : needsRecord
           ? { projectId: episode.project_id, castId: cast.id, createdCast: true }
           : { projectId: episode.project_id, castId: cast.id, castSnapshot: existingSnapshot }
         const result = { episodeId, step: 'assets', characterId: cast.id }
@@ -1195,6 +1208,8 @@ function creativeAgent({ store, domain, ai, invoke, job, failure, imageAsset, im
           task = await invoke(`${episodePath}/cast/${cast.id}/generate-character`, {
             lookId: action.lookId, instruction: needsRecord || cast.description === text ? photoNotes : researched(4000),
             referenceMediaId: attachmentId, useExistingReference: action.useExistingReference,
+            referenceUsage: tool === 'create_character' && attachmentId
+              ? action.referenceUsage || '按人物设定使用参考图中的对应造型细节' : undefined,
           })
           return { result, task: { kind: 'job', id: task.id }, rollback }
         } catch (error) {
@@ -1435,7 +1450,8 @@ function creativeAgent({ store, domain, ai, invoke, job, failure, imageAsset, im
             action.error = null
             store.put(kind, chat)
           }
-          const result = await execute(decision === 'retry' ? { ...action, result: null } : action, created => {
+          const retryPortrait = current.status === 'FAILED' && action.tool === 'create_character' && action.generateSheet
+          const result = await execute(decision === 'retry' && !retryPortrait ? { ...action, result: null } : action, created => {
             const latest = domain.require(chatId, kind)
             const saved = latest.messages[messageIndex].actions.find(item => item.id === actionId)
             Object.assign(saved, { episodeId: created.id, scope: created.project?.title, result: { episodeId: created.id, step: 'shots' } })

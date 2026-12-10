@@ -570,7 +570,7 @@ function openResult(action) {
             </ul>
             <p v-else-if="action.projects" class="creative-agent-empty-projects">暂无项目</p>
             <small v-if="action.characterId && action.status !== 'DONE'">角色档案已保存</small>
-            <div v-if="action.photoResearch" class="creative-agent-photo-source">
+            <div v-if="action.photoResearch && (action.photoResearch.page || !action.sourceAsset || !['create_character','character'].includes(action.tool))" class="creative-agent-photo-source">
               <a v-if="action.photoResearch.page" :href="action.photoResearch.page" target="_blank" rel="noopener noreferrer"
                 :title="[action.photoResearch.title, action.photoResearch.author, action.photoResearch.license].filter(Boolean).join(' · ')">实拍参考 · {{ action.photoResearch.title }}</a>
               <span v-else>{{ action.photoResearch.status === 'unavailable' ? '实拍检索暂不可用' : '未找到匹配的实拍参考' }}</span>
