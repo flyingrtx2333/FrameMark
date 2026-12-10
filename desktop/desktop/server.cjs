@@ -2284,29 +2284,32 @@ async function startServer({directory,staticDirectory,vault,port=0,ffmpeg,fetchP
         const sceneReference = shotReferenceImage(data.sceneReferenceAssetId)
         if (edit && (!reference || !instruction)) throw failure('微调分镜图需要底图和修改内容', 422)
         if (editReference?.id && editReference.id === reference.id) throw failure('请选择不同的底图和内容参考图', 422)
-        if (sceneReference && [reference?.id, editReference?.id].includes(sceneReference.id)) throw failure('场景参考图已用在其他位置', 422)
         const hasSelectedCast = Array.isArray(data.characterIds)
         const shot = hasSelectedCast ? domain.segment({ ...segment, character_ids: data.characterIds }) : domain.segment(segment, source)
         const characterReferences = data.referenceMode === 'VIDEO' ? [] : shot.characters.filter(character =>
           character.role_type !== 'EXTRA' && characterReferenceUrl(character)
           && (!edit || hasSelectedCast && data.characterIds.includes(character.id)))
-        const inputImages = [reference, editReference, sceneReference].filter(Boolean)
+        const inputImages = [...new Map([reference, editReference, sceneReference]
+          .filter(Boolean).map(image => [image.id, image])).values()]
         if (characterReferences.length + inputImages.length > 16) throw failure('分镜图最多支持 16 张参考图', 422)
         const ratio = domain.project(segment.project_id).aspect_ratio
         const size = ratio === '9:16' ? '1024x1536' : ratio === '1:1' ? '1024x1024' : '1536x1024'
         const rules = rulesFor('storyboard', source, segment)
-        const scenePosition = inputImages.length + (edit ? 0 : characterReferences.length)
+        const scenePosition = inputImages.findIndex(image => image.id === sceneReference?.id) + 1
+          + (edit ? 0 : characterReferences.length)
         const sceneCue = sceneReference && `第 ${scenePosition} 张图提供空间布局和陈设位置。按本镜要求选择可见的墙面和物件，按本镜的光源和明暗关系绘制。`
+        const referencePosition = characterReferences.length + 1
+        const referenceCue = reference && (data.referencePurpose === 'scene'
+          ? `第 ${referencePosition} 张附图用于延续环境、建筑布局和光线。景别、构图、角色站位和动作按当前镜头及补充要求绘制。`
+          : data.referencePurpose === 'composition'
+            ? `第 ${referencePosition} 张附图${reference.id === sceneReference?.id ? '也用于' : '只用于'}读取本镜要求沿用的站位或构图。已指定的机位、出镜角色、动作与光线按本镜的画面要求绘制。`
+            : `参照第 ${referencePosition} 张附图的空间结构、景别、构图和光线。角色外貌和服装按各自的角色参考图及本镜设定绘制。`)
         const opening = [
           `生成一张 ${ratio || '16:9'} 的电影静帧，单一构图铺满画面。按静帧要求选定一个瞬间，未指定时用镜头的起始画面。`,
           shotCreativeContext(shot, source, characterReferences),
           ...characterReferences.map((character, index) =>
             `第 ${index + 1} 张参考图：${character.extracted_name}${character.look_name ? `（${character.look_name}）` : ''}。保留此角色的五官、发型、体型、服装和配饰，按本镜重画姿态、背景和光线。`),
-          reference && (data.referencePurpose === 'scene'
-            ? `第 ${characterReferences.length + 1} 张附图用于延续环境、建筑布局和光线。景别、构图、角色站位和动作按当前镜头及补充要求绘制。`
-            : data.referencePurpose === 'composition'
-              ? `第 ${characterReferences.length + 1} 张附图只用于读取本镜要求沿用的站位或构图。已指定的机位、出镜角色、动作与光线按本镜的画面要求绘制。`
-            : `参照第 ${characterReferences.length + 1} 张附图的空间结构、景别、构图和光线。角色外貌和服装按各自的角色参考图及本镜设定绘制。`),
+          referenceCue,
           sceneCue,
           instruction && `本帧的画面要求：${instruction}`,
           characterReferences.length && '参照角色图还原固定外观和服装。以本镜明确要求的道具、状态变化、入画字样和细节为准。',
@@ -2318,7 +2321,9 @@ async function startServer({directory,staticDirectory,vault,port=0,ffmpeg,fetchP
           sceneCue,
           instruction,
           ...characterReferences.map((character, index) => `第 ${index + inputImages.length + 1} 张图提供新增角色 ${character.extracted_name} 的外貌与服装。`),
-        ].filter(Boolean).join('\n') : data.useInstructionOnly === true ? [appendProjectStyle(instruction, segment.project_id), sceneCue].filter(Boolean).join('\n')
+        ].filter(Boolean).join('\n') : data.useInstructionOnly === true
+          ? [appendProjectStyle(instruction, segment.project_id),
+            reference?.id === sceneReference?.id ? referenceCue : '', sceneCue].filter(Boolean).join('\n')
           : `${appendProductionRules(opening, rules)}\n\n最终画面只呈现所选瞬间的可见内容，保留场景和衣物本身的文字。去掉分格、动作连环示意、边框、镜头编号、时间码、标题、字幕及制作说明。`
         const append = data.append === true
         const inProgress = store.list('job', segment.episode_id).some(item => item.job_type === 'STORYBOARD_FIRST_FRAME'

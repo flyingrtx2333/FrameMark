@@ -9,6 +9,8 @@ const emit = defineEmits(['update:modelValue', 'reference', 'unlink'])
 const editor = ref(null)
 const query = ref(null)
 const selected = ref(0)
+const choices = ref(null)
+const choicesPosition = ref(null)
 const preview = ref(null)
 const dropCaret = ref(null)
 const mentionDragType = 'application/x-framemark-prompt-mention'
@@ -180,6 +182,43 @@ function caretOffset() {
   return textOffset(selection?.anchorNode, selection?.anchorOffset)
 }
 
+function positionChoices() {
+  const selection = window.getSelection()
+  const field = editor.value
+  const menu = choices.value
+  if (!menu || !field || !selection?.rangeCount || !field.contains(selection.focusNode)) {
+    choicesPosition.value = null
+    return
+  }
+  const range = selection.getRangeAt(0).cloneRange()
+  range.collapse(false)
+  const caret = range.getBoundingClientRect()
+  const bounds = field.getBoundingClientRect()
+  if (!caret.height || caret.bottom <= Math.max(0, bounds.top)
+    || caret.top >= Math.min(window.innerHeight, bounds.bottom)) {
+    choicesPosition.value = null
+    return
+  }
+  const gap = 6
+  const margin = 8
+  const width = Math.min(280, bounds.width, window.innerWidth - margin * 2)
+  const height = Math.min(260, menu.scrollHeight + menu.offsetHeight - menu.clientHeight)
+  const below = window.innerHeight - caret.bottom - gap - margin
+  const above = caret.top - gap - margin
+  const flip = below < height && above > below
+  choicesPosition.value = {
+    width: `${width}px`,
+    left: `${Math.max(margin, Math.min(caret.left, window.innerWidth - width - margin))}px`,
+    maxHeight: `${Math.max(0, Math.min(260, flip ? above : below))}px`,
+    ...(flip ? { bottom: `${window.innerHeight - caret.top + gap}px` } : { top: `${caret.bottom + gap}px` }),
+  }
+}
+
+function onViewportChange() {
+  hidePreview()
+  positionChoices()
+}
+
 function refreshQuery() {
   const selection = window.getSelection()
   const node = selection?.anchorNode
@@ -191,6 +230,7 @@ function refreshQuery() {
   const match = node.textContent.slice(0, selection.anchorOffset).match(/@([^@\s，。；：、！？]{0,30})$/u)
   query.value = match ? match[1] : null
   selected.value = 0
+  if (match) nextTick(positionChoices)
 }
 
 function onEditorClick(event) {
@@ -514,6 +554,7 @@ function blur() {
 }
 watch(() => props.modelValue, value => { if (!focused || value !== lastInput) { if (focused && value !== lastInput) { undo.push({value:lastInput,offset:caretOffset() ?? lastInput.length}); redo.length = 0 } render() } })
 watch(() => props.references, () => { if (!focused) render() }, { deep: true })
+watch(candidates, positionChoices, { flush: 'post' })
 watch(() => JSON.stringify(props.references.filter(item => item.bound).map(item => [item.id, item.label])), () => {
   if (focused && !composing && query.value === null) {
     const offset = caretOffset()
@@ -523,14 +564,14 @@ watch(() => JSON.stringify(props.references.filter(item => item.bound).map(item 
 })
 onMounted(() => {
   render()
-  window.addEventListener('resize', hidePreview)
-  window.addEventListener('scroll', hidePreview, true)
+  window.addEventListener('resize', onViewportChange)
+  window.addEventListener('scroll', onViewportChange, true)
   window.addEventListener('keydown', dismissPreview, true)
 })
 onBeforeUnmount(() => {
   hidePreview()
-  window.removeEventListener('resize', hidePreview)
-  window.removeEventListener('scroll', hidePreview, true)
+  window.removeEventListener('resize', onViewportChange)
+  window.removeEventListener('scroll', onViewportChange, true)
   window.removeEventListener('keydown', dismissPreview, true)
 })
 </script>
@@ -543,10 +584,10 @@ onBeforeUnmount(() => {
       @dragstart="beginMentionDrag" @dragend="endMentionDrag" @dragover="hoverMentionDrop" @dragleave="leaveMentionDrop" @drop="drop"
       @compositionstart="composing = true" @compositionend="endComposition"></div>
     <i v-if="dropCaret" class="story-prompt-drop-caret" :style="dropCaret" aria-hidden="true"></i>
-    <div v-if="candidates.length" class="story-prompt-choices" role="listbox" aria-label="引用素材">
-      <button v-for="(item, index) in candidates" :key="item.id" type="button" role="option" :aria-selected="index === selected" :class="{ active: index === selected }" @mousedown.prevent="selectReference(item)"><span>{{ item.kind }}</span><img v-if="item.url" :src="item.url" alt="" /><strong>{{ item.name }}</strong></button>
-    </div>
     <Teleport to="body">
+      <div v-if="candidates.length" ref="choices" class="story-prompt-choices" role="listbox" aria-label="引用素材" :style="choicesPosition || { visibility: 'hidden' }">
+        <button v-for="(item, index) in candidates" :key="item.id" type="button" role="option" :aria-selected="index === selected" :class="{ active: index === selected }" @mousedown.prevent="selectReference(item)"><span>{{ item.kind }}</span><img v-if="item.url" :src="item.url" alt="" /><strong>{{ item.name }}</strong></button>
+      </div>
       <div v-if="preview" class="story-prompt-preview" :data-kind="preview.kind" :style="preview.style"
         @pointerenter="cancelPreviewClose" @pointerleave="schedulePreviewClose">
         <img v-if="preview.url" :key="preview.url" :src="preview.url" :alt="preview.name" @error="preview.url = ''" />

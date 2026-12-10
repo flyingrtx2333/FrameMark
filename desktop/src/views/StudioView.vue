@@ -409,13 +409,7 @@ async function washWorkbenchShotImage(segment, image, skipConfirm = false) {
         : { kind: 'frame', mediaId: media.id, replaceImageId: image.media_id }
       const updated = await storyApi.bindWorkbenchImage(target.episodeId, target.segmentId, payload)
       const current = segments.value.find(item => item.id === segment.id)
-      if (current) {
-        current.shot_images = updated.shot_images
-        current.frame_url = updated.frame_url
-        current.frame_review_status = updated.frame_review_status
-        current.provider_metadata_json = updated.provider_metadata_json
-        current.video_settings_json = updated.video_settings_json
-      }
+      if (current) applyWorkbenchShotFrameUpdate(current, updated)
       if (currentShot.value?.id === segment.id) {
         shotImageTab.value = 'frame'
         selectedShotImageNumber.value = image.number
@@ -2184,7 +2178,8 @@ async function setExtraShotImageReference(segment, enabled, number) {
     error.value = '请切换到参考素材生成后再引用多张分镜图'
     return
   }
-  const ids = new Set(settings.shotImageReferenceIds || [])
+  const ids = new Set((segment.shot_images || []).filter(item =>
+    settings.shotImageReferenceIds?.includes(item.media_id)).map(item => item.media_id))
   if (enabled) ids.add(image.media_id)
   else ids.delete(image.media_id)
   const shotImageReferenceIds = [...ids]
@@ -2197,7 +2192,8 @@ async function setExtraShotImageReference(segment, enabled, number) {
     const updated = await storyApi.updateSegmentVideoSettings(segment.id, { shotImageReferenceIds })
     segment.video_settings_json = updated.video_settings_json
     segment.video_prompt = updated.video_prompt
-    settings.shotImageReferenceIds = shotImageReferenceIds
+    settings.shotImageReferenceIds = updated.video_settings_json?.shot_image_reference_ids
+      ?? updated.video_settings_json?.shotImageReferenceIds ?? shotImageReferenceIds
     const draft = segmentDrafts.value[segment.id]
     if (draft && !enabled) draft.videoPrompt = removeShotImageMention(draft.videoPrompt, number)
     if (draft && enabled && !hasShotImageMention(draft.videoPrompt, number)) {
@@ -5898,6 +5894,27 @@ function deleteWorkbenchShotFrame(segment) {
   if (!image) return
   wb.ask('删除分镜图', `从镜头 ${wb.shotLabel(segment)} 中移除分镜图 ${image.number}？`, () => saveWorkbenchShotFrame(target, null, image), true)
 }
+function applyWorkbenchShotFrameUpdate(segment, updated, removedImage = null) {
+  segment.shot_images = updated.shot_images
+  segment.frame_url = updated.frame_url
+  segment.frame_review_status = updated.frame_review_status
+  segment.provider_metadata_json = updated.provider_metadata_json
+  segment.video_settings_json = updated.video_settings_json
+  segment.video_prompt = updated.video_prompt
+  const settings = segmentSettings.value[segment.id]
+  if (!settings) return
+  const saved = updated.video_settings_json || {}
+  settings.useCurrentFrame = Boolean(saved.use_current_frame ?? saved.useCurrentFrame
+    ?? (updated.frame_url && settings.useCurrentFrame))
+  settings.shotImageReferenceIds = saved.shot_image_reference_ids ?? saved.shotImageReferenceIds ?? []
+  if (removedImage) clearPromptFrameRoleForKey(settings, shotImageKey(removedImage))
+  if (!updated.frame_url) clearPromptFrameRoleForKey(settings, 'current')
+  for (const role of ['first', 'last']) {
+    const image = shotImages(segment).find(item => shotImageKey(item) === settings[`${role}FrameKey`])
+    if (image) settings[`${role}FrameUrl`] = image.url
+  }
+}
+
 async function saveWorkbenchShotFrame({ episodeId, segmentId, expectedUrl }, mediaId, removedImage = null, mediaUrl = '') {
   const settings = segmentSettings.value[segmentId]
   const changes = removedImage?.number === 1 ? { mediaId: null, expectedUrl }
@@ -5906,25 +5923,7 @@ async function saveWorkbenchShotFrame({ episodeId, segmentId, expectedUrl }, med
   const updated = await storyApi.bindWorkbenchImage(episodeId, segmentId, { kind: 'frame', ...changes })
   const segment = segments.value.find(item => item.id === segmentId)
   if (!segment) return
-  segment.shot_images = updated.shot_images
-  segment.frame_url = updated.frame_url
-  segment.frame_review_status = updated.frame_review_status
-  segment.provider_metadata_json = updated.provider_metadata_json
-  segment.video_settings_json = updated.video_settings_json
-  segment.video_prompt = updated.video_prompt
-  const currentSettings = segmentSettings.value[segmentId]
-  if (currentSettings) {
-    const saved = updated.video_settings_json || {}
-    currentSettings.useCurrentFrame = Boolean(saved.use_current_frame ?? saved.useCurrentFrame)
-    currentSettings.shotImageReferenceIds = saved.shot_image_reference_ids ?? saved.shotImageReferenceIds ?? []
-    if (removedImage?.number > 1) clearPromptFrameRoleForKey(currentSettings, shotImageKey(removedImage))
-    if (updated.frame_url) {
-      if (currentSettings.firstFrameKey === 'current') currentSettings.firstFrameUrl = updated.frame_url
-      if (currentSettings.lastFrameKey === 'current') currentSettings.lastFrameUrl = updated.frame_url
-    } else {
-      clearPromptFrameRoleForKey(currentSettings, 'current')
-    }
-  }
+  applyWorkbenchShotFrameUpdate(segment, updated, removedImage)
   const draft = segmentDrafts.value[segmentId]
   if (removedImage && draft) draft.videoPrompt = removeShotImageMention(draft.videoPrompt, removedImage.number)
   if (!removedImage && currentShot.value?.id === segmentId) {

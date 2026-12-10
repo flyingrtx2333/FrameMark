@@ -610,14 +610,19 @@ function creativeAgent({ store, domain, ai, invoke, job, failure, imageAsset, im
     const { id, label, scope, text, status, error, episodeId, segmentId, tool } = action
     const removable = tool === 'shot_image' && status === 'PROPOSED'
     const sourceMedia = action.attachmentId ? store.get(action.attachmentId) : null
-    const sourceAsset = sourceMedia?.url
-      ? { id: sourceMedia.id, url: sourceMedia.url, label: tool === 'add_shot_image' ? '原图' : action.referencePurpose === 'edit' ? '底图' : '参考图',
-        referenceKey: 'source', removable: removable && action.referencePurpose !== 'edit' }
-      : null
     const editMedia = action.editReferenceId && store.get(action.editReferenceId)
-    const editReferenceAsset = editMedia?.url ? { id: editMedia.id, url: editMedia.url, label: '内容参考', referenceKey: 'edit', removable } : null
     const sceneMedia = action.sceneReferenceId && store.get(action.sceneReferenceId)
-    const sceneReferenceAsset = sceneMedia?.url ? { id: sceneMedia.id, url: sceneMedia.url, label: '场景参考', referenceKey: 'scene', removable } : null
+    const sourceAlsoScene = Boolean(sceneMedia && sceneMedia.id === sourceMedia?.id)
+    const editAlsoScene = Boolean(sceneMedia && sceneMedia.id === editMedia?.id)
+    const sourceIsBase = action.referencePurpose === 'edit'
+    const sourceLabel = tool === 'add_shot_image' ? '原图' : sourceIsBase ? '底图' : '参考图'
+    const sourceAsset = sourceMedia?.url
+      ? { id: sourceMedia.id, url: sourceMedia.url, label: sourceAlsoScene ? `${sourceLabel}与场景参考` : sourceLabel,
+        referenceKey: sourceIsBase && sourceAlsoScene ? 'scene' : 'source', removable: removable && (!sourceIsBase || sourceAlsoScene) }
+      : null
+    const editReferenceAsset = editMedia?.url ? { id: editMedia.id, url: editMedia.url, label: editAlsoScene ? '内容与场景参考' : '内容参考', referenceKey: 'edit', removable } : null
+    const sceneReferenceAsset = sceneMedia?.url && !sourceAlsoScene && !editAlsoScene
+      ? { id: sceneMedia.id, url: sceneMedia.url, label: '场景参考', referenceKey: 'scene', removable } : null
     const deleted = segmentId && layout && !layout.labels.has(segmentId)
     const anchorRemoved = tool === 'insert_shots' && layout && !layout.labels.has(action.afterSegmentId)
     const retryToken = deleted || anchorRemoved ? undefined : action.task?.id || action.attemptId || id
@@ -1349,10 +1354,12 @@ function creativeAgent({ store, domain, ai, invoke, job, failure, imageAsset, im
       }
       if (action.tool !== 'shot_image') throw failure('这张图片无法移除', 422)
       if (referenceKey === 'source' && action.referencePurpose !== 'edit') {
+        if (action.sceneReferenceId === action.attachmentId) delete action.sceneReferenceId
         for (const field of ['attachmentId', 'referencePurpose', 'referenceShotNumber', 'referenceSegmentId', 'referenceKind', 'referenceImageNumber']) {
           delete action[field]
         }
       } else if (referenceKey === 'edit') {
+        if (action.sceneReferenceId === action.editReferenceId) delete action.sceneReferenceId
         delete action.editReferenceId
       } else if (referenceKey === 'scene') {
         delete action.sceneReferenceId
