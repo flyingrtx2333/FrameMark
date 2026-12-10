@@ -49,8 +49,12 @@ function refresh(event) {
 onMounted(() => {
   void load()
   window.addEventListener('story:agent-updated', refresh)
+  window.addEventListener('story:frame-library-updated', load)
 })
-onBeforeUnmount(() => window.removeEventListener('story:agent-updated', refresh))
+onBeforeUnmount(() => {
+  window.removeEventListener('story:agent-updated', refresh)
+  window.removeEventListener('story:frame-library-updated', load)
+})
 </script>
 
 <template>
@@ -77,6 +81,7 @@ onBeforeUnmount(() => window.removeEventListener('story:agent-updated', refresh)
         :class="{ active: selected(item) }" :aria-pressed="pickerCategory ? selected(item) : undefined"
         @click="emit('select', item)">
         <img :src="item.url" alt="" loading="lazy" />
+        <span v-if="item.is_washed" class="frame-library-wash-tag">已洗图</span>
         <strong>{{ item.title }}{{ item.version_no ? ` · V${item.version_no}` : '' }}</strong>
         <span v-if="item.project_title" :title="item.project_title">{{ item.project_title }}</span>
         </button>

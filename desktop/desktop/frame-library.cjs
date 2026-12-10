@@ -66,7 +66,7 @@ function createFrameLibrary(store) {
     const labelCache = new Map()
     return store.list('media')
       .filter(item => item.frame_library && item.url && item.mime_type?.startsWith('image/'))
-      .map(({ id, url, created_at, frame_library }) => {
+      .map(({ id, url, created_at, frame_library, is_washed }) => {
         const shot = frame_library.segment_id ? store.get(frame_library.segment_id) : null
         const episode = (frame_library.episode_id || shot?.episode_id)
           ? store.get(frame_library.episode_id || shot?.episode_id)
@@ -93,6 +93,7 @@ function createFrameLibrary(store) {
           scene_key: shot ? String(shot.scene_key || shot.location || '') : '',
           location: shot?.location || '',
           is_current: isCurrent,
+          is_washed: is_washed === true,
           source: frame_library.source,
         }
       })
@@ -101,7 +102,7 @@ function createFrameLibrary(store) {
 
   function listShotImages() {
     const images = new Map(store.list('media').filter(item => item.mime_type?.startsWith('image/'))
-      .map(item => [item.url, item.id]))
+      .map(item => [item.url, item]))
     const scenes = new Map(store.list('scene').map(scene => [scene.id, scene]))
     const projects = new Map(store.list('project').map(project => [project.id, project.title]))
     const projectsByVersion = new Map()
@@ -117,11 +118,13 @@ function createFrameLibrary(store) {
       for (const id of [scene.project_id, version.project_id]) {
         if (projects.has(id)) projectIds.add(id)
       }
+      const media = images.get(version.reference_url)
       return [{
         id: version.id,
         favorite_id: scene.id,
         category: 'scene',
-        media_id: images.get(version.reference_url) || null,
+        media_id: media?.id || null,
+        is_washed: media?.is_washed === true,
         url: version.reference_url,
         title: scene.name,
         description: version.description || scene.description,

@@ -1716,6 +1716,13 @@ async function startServer({directory,staticDirectory,vault,port=0,ffmpeg,fetchP
       if(parts[4]==='ark-asset'&&method==='DELETE')return store.put(kind+'-version',{...version,ark_asset_id:null},parent)
     }
     if(p==='/api/story/media/uploads'&&method==='POST')return upload(data)
+    if(parts[2]==='media' && parts[4]==='wash-tag' && parts.length===5 && method==='PATCH') {
+      const media = domain.require(parts[3], 'media')
+      if (!media.frame_library || !media.mime_type?.startsWith('image/') || typeof data.isWashed !== 'boolean') {
+        throw failure('请选择分镜图并指定洗图标记', 422)
+      }
+      return store.put('media', { ...media, is_washed: data.isWashed })
+    }
     if(p==='/api/story/assets'){
       const category = url.searchParams.get('category')
       const projectFilter = url.searchParams.get('project_id') || ''
@@ -2125,6 +2132,7 @@ async function startServer({directory,staticDirectory,vault,port=0,ffmpeg,fetchP
         const saved = await ai.image(washPrompt, {
           size,
           references: [{ bytes, filename: path.basename(media.file), mimeType: media.mime_type || 'image/png' }],
+          persist: (bytes, extension, type) => saveMedia(bytes, extension, type, { is_washed: true }),
         })
         return { media: saved }
       }

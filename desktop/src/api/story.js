@@ -409,6 +409,7 @@ export const storyApi = {
   workbenchImageSource: (episodeId, url) => url.startsWith('/media/') ? request(url, {responseType:'blob'}) : request(`/api/story/episodes/${episodeId}/workbench/image-source`, {method:'POST',body:JSON.stringify({url}),responseType:'blob'}),
   bindWorkbenchImage: (episodeId, segmentId, payload) => request(`/api/story/episodes/${episodeId}/workbench/images/${segmentId}`, {method:'POST',body:JSON.stringify(payload)}),
   washShotFrame: (segmentId, url) => request(`/api/story/segments/${segmentId}/wash-frame`, { method: 'POST', body: JSON.stringify({ url }) }),
+  setFrameWashTag: (mediaId, isWashed) => request(`/api/story/media/${mediaId}/wash-tag`, { method: 'PATCH', body: JSON.stringify({ isWashed }) }),
   workbenchMedia: (episodeId, payload) => request(`/api/story/episodes/${episodeId}/workbench/media`, { method: 'POST', body: JSON.stringify(payload) }),
   applyWorkbenchMedia: (episodeId, mediaId) => request(`/api/story/episodes/${episodeId}/workbench/media/${mediaId}/apply`, {method:'POST'}),
   cancelVideo: (projectId, segmentId, videoId) => request(`/api/story/projects/${projectId}/segments/${segmentId}/videos/${videoId}/cancel`, { method: 'POST', body: JSON.stringify({ reason: '用户取消视频生成' }) }),

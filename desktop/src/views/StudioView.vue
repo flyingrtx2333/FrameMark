@@ -415,6 +415,7 @@ async function washWorkbenchShotImage(segment, image, skipConfirm = false) {
         selectedShotImageNumber.value = image.number
       }
       notice.value = `已完成镜头 ${wb.shotLabel(segment)} 分镜图 ${image.number} 高清洗图`
+      window.dispatchEvent(new Event('story:frame-library-updated'))
     } catch (requestError) {
       error.value = requestError.message || '洗图失败'
     } finally {

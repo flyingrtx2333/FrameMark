@@ -1480,6 +1480,7 @@ html[data-theme='dark'] .studio-alert.pending { color: #f3e7c9; }
 .frame-library-grid :is(strong,span) { min-width:0; overflow:hidden; padding-inline:9px; text-overflow:ellipsis; white-space:nowrap; font-size:12px; }
 .frame-library-grid strong { color:var(--color-text); font-weight:600; }
 .frame-library-grid span { color:var(--color-text-muted); }
+.frame-library-grid .frame-library-wash-tag { position:absolute; top:8px; left:8px; padding:3px 7px; border-radius:6px; background:rgb(16 18 22 / .88); color:#fff; font-weight:600; pointer-events:none; }
 .frame-library-empty { margin:14px 0; color:var(--color-text-muted); font-size:13px; }
 .workbench-shot-assets .is-empty-binding > header { margin-bottom:0; }
 .wb-other-references > div { display:flex; gap:6px; }

@@ -170,8 +170,10 @@ onBeforeUnmount(() => {
             <strong id="image-preview-title">{{ title }}</strong>
             <span v-if="meta">{{ meta }}</span>
             <span v-if="statusMessage" class="image-preview-status" role="status">{{ statusMessage }}</span>
+            <slot name="status" />
           </div>
           <div class="image-preview-actions">
+            <slot name="actions" />
             <button class="image-preview-action" type="button" :disabled="Boolean(busyAction)" title="复制图片" aria-label="复制图片" @click="copyImage"><WorkbenchIcon name="copy" /><span>复制</span></button>
             <button class="image-preview-action" type="button" :disabled="Boolean(busyAction)" title="下载图片" aria-label="下载图片" @click="downloadImage"><WorkbenchIcon name="download" /><span>下载</span></button>
             <button class="image-preview-close" type="button" aria-label="关闭大图预览" @click="emit('close')"><StoryCloseIcon /></button>
