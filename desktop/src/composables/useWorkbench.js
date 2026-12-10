@@ -272,7 +272,16 @@ export function useWorkbench(context) {
       await context.reload();state.modal='asset';context.notice('出镜场次已保存')
     })
   }
-  async function cancelVideo(shot) { await guard(async () => { await storyApi.cancelVideo(projectId(), shot.id, shot.video.id); await context.reload(); context.notice('视频生成已取消') }) }
+  async function cancelVideo(segmentId, videoId) {
+    await guard(async () => {
+      try {
+        await storyApi.cancelVideo(projectId(), segmentId, videoId)
+        context.notice('视频生成已取消')
+      } finally {
+        await context.reload()
+      }
+    })
+  }
   async function mediaOperation(operation, shot, extra = {}) {
     await guard(async () => {
       const job = await storyApi.workbenchMedia(episodeId(), { operation, segmentId: shot.id, videoId: shot.video?.id, target: shot.id, idempotencyKey: crypto.randomUUID(), confirm: true, ...extra })

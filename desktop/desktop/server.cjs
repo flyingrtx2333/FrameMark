@@ -1173,14 +1173,44 @@ async function startServer({directory,staticDirectory,vault,port=0,ffmpeg,fetchP
     if (!key) throw failure('请在「AI 接口」保存 ' + provider.model.display_name + ' 密钥', 422)
     return key
   }
+  const vgenvCancellations = new Map()
+  async function cancelVgenvVideo(video) {
+    if (video.cloud_h3_provider !== 'vgenv') throw failure('此视频任务暂不支持取消', 422)
+    if (video.status === 'CANCELLED') return video
+    if (vgenvCancellations.has(video.id)) return vgenvCancellations.get(video.id)
+    if (video.status === 'RUNNING') throw failure('已开始生成，无法取消', 409)
+    if (video.status !== 'QUEUED' || !video.provider_task_id) throw failure('任务当前无法取消', 409)
+    const cancellation = (async () => {
+      const state = await cloudH3.cancelVgenv(await cloudKey(providerFor('vgenv')), video.provider_task_id)
+      const current = domain.require(video.id, 'video')
+      if (current.status === 'CANCELLED') return current
+      if (state === 'cancelled' && videoPending(current)) {
+        return store.put('video', { ...current, status:'CANCELLED', phase:'cancelled', error_message:'' }, video.segment_id)
+      }
+      if (state === 'running' || current.status === 'RUNNING') {
+        if (current.status === 'QUEUED') {
+          store.put('video', { ...current, status:'RUNNING', phase:'render', error_message:'' }, video.segment_id)
+        }
+        throw failure('已开始生成，无法取消', 409)
+      }
+      if (!videoPending(current) || ['failed', 'succeeded'].includes(state)) throw failure('任务已结束', 409)
+      throw failure('取消暂未确认，正在查询任务状态', 503)
+    })()
+    vgenvCancellations.set(video.id, cancellation)
+    try { return await cancellation }
+    finally { vgenvCancellations.delete(video.id) }
+  }
+
   async function runCloudVideo(video) {
     const providerKey = video.cloud_h3_provider
     const provider = providerFor(providerKey)
     const parent = video.segment_id || 'quick'
     const readKey = () => cloudKey(provider)
+    const isActive = () => !closing && videoPending(store.get(video.id))
     function update(patch) {
       const current = !closing && store.get(video.id)
-      if (current && Object.entries(patch).some(([key,value]) => current[key] !== value)) {
+      if (!videoPending(current)) return
+      if (Object.entries(patch).some(([key,value]) => current[key] !== value)) {
         return store.put('video', {...current,...patch}, parent)
       }
       return current
@@ -1204,10 +1234,13 @@ async function startServer({directory,staticDirectory,vault,port=0,ffmpeg,fetchP
         if (!update({provider_task_id:taskId,status:'QUEUED',phase:'waiting'})) return
       }
       const result = await cloudH3.waitForVideo(providerKey, readKey, taskId, (status, message) => {
-        if (!closing && !store.get(video.id)) throw Object.assign(new Error('任务记录已删除'), { terminal:true })
         update({ ...(status ? {status,phase:status==='QUEUED'?'waiting':'render'} : {}), error_message:message })
-      }, cloudPollMs)
-      if (closing || !store.get(video.id)) return
+      }, cloudPollMs, isActive)
+      if (!result || !isActive()) return
+      if (result.cancelled) {
+        update({ status:'CANCELLED',phase:'cancelled',error_message:'' })
+        return
+      }
       const bytes = providerKey === 'vgenv' && !video.generate_audio
         ? await require('./film.cjs').muteVideo({ bytes: result.bytes, directory, ffmpeg })
         : result.bytes
@@ -1640,6 +1673,12 @@ async function startServer({directory,staticDirectory,vault,port=0,ffmpeg,fetchP
     }
     if(parts[2]==='projects'){
       const id=parts[3],project=domain.require(id,'project'),suffix=parts[4]
+      if (suffix === 'segments' && parts[6] === 'videos' && parts[8] === 'cancel' && parts.length === 9 && method === 'POST') {
+        const segment = domain.require(parts[5], 'segment')
+        const video = domain.require(parts[7], 'video')
+        if (segment.project_id !== id || video.segment_id !== segment.id) throw failure('找不到此镜头的视频任务', 404)
+        return cancelVgenvVideo(video)
+      }
       if(!suffix){if(method==='GET')return domain.project(id);if(method==='PATCH')return updateEntity('project',id,data);if(method==='DELETE'){store.transaction(()=>{const episodes=store.list('episode',id).map(item=>item.id),segments=episodes.flatMap(episodeId=>store.list('segment',episodeId).map(item=>item.id)),parents=[id,...episodes,...segments];store.db.prepare(`DELETE FROM documents WHERE parent IN (${parents.map(()=>'?').join(',')}) OR json_extract(body,'$.project_id') = ?`).run(...parents,id);store.delete(id)});return {deleted:true}}}
       if(suffix==='episodes'&&method==='POST')return domain.createEpisode(id,data.title)
       if(suffix==='style'&&method==='PUT'){if(data.styleVersionId)domain.require(data.styleVersionId,'style-version');return store.put('project',{...project,active_style_version_id:data.styleVersionId||null})}

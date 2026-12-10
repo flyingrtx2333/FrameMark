@@ -14,6 +14,7 @@ const STATUS_LABELS = {
   GENERATING: '生成中',
   READY: '已生成',
   FAILED: '失败',
+  CANCELLED: '已取消',
   SUCCEEDED: '已完成',
 }
 

@@ -127,6 +127,7 @@ function createCloudH3(fetchRequest, readAsset) {
       if (!response.bodyUsed) await response.body?.cancel()
       const reason = [401,403].includes(response.status) ? '，请检查接口密钥及账户权限' : response.status === 402 ? '，项目余额不足' : ''
       const error = new Error(detail || `${provider.model.display_name} 接口返回 HTTP ${response.status}${providerCode}${reason}`)
+      error.httpStatus = response.status
       error.rejected = response.status >= 400 && response.status < 500 && response.status !== 408
       throw error
     }
@@ -247,12 +248,27 @@ function createCloudH3(fetchRequest, readAsset) {
     await request('vgenv', key, '/v3/videos/quote', body)
   }
 
-  async function waitForVideo(providerKey, readKey, taskId, onState, pollMs) {
-    for (;;) {
+  async function cancelVgenv(key, taskId) {
+    const path = providerFor('vgenv').query + encodeURIComponent(taskId)
+    try {
+      const task = await request('vgenv', key, path, undefined, undefined, 'DELETE')
+      if (task.status === 'cancelled') return task.status
+    } catch (error) {
+      if (error.rejected && error.httpStatus !== 409) throw error
+    }
+    return request('vgenv', key, path).then(task => task.status, () => null)
+  }
+
+  async function waitForVideo(providerKey, readKey, taskId, onState, pollMs, isActive = () => true) {
+    while (isActive()) {
       try {
-        const result = await request(providerKey, await readKey(), providerFor(providerKey).query + encodeURIComponent(taskId))
+        const key = await readKey()
+        if (!isActive()) return null
+        const result = await request(providerKey, key, providerFor(providerKey).query + encodeURIComponent(taskId))
+        if (!isActive()) return null
         const task = providerKey === 'vgenv' ? result : providerKey === 'compshare' ? result.task || result : result.data
         const state = String(task?.status || '').toLowerCase()
+        if (providerKey === 'vgenv' && state === 'cancelled') return { cancelled: true }
         if (['succeeded', 'success', 'completed'].includes(state)) {
           const url = providerKey === 'vgenv' ? task.output?.url : providerKey === 'compshare' ? task.content?.url
             : task.results?.find(item => (item.type === 'video' || item.file_type === 'mp4') && item.url)?.url
@@ -280,6 +296,7 @@ function createCloudH3(fetchRequest, readAsset) {
         }
         onState(/queue|pending|waiting|preparing/.test(state) ? 'QUEUED' : 'RUNNING', '')
       } catch (error) {
+        if (!isActive()) return null
         if (error.terminal || signal.aborted) throw error
         onState(null, error.message)
         await delay(Math.max(30000,pollMs), undefined, {signal})
@@ -287,8 +304,9 @@ function createCloudH3(fetchRequest, readAsset) {
       }
       await delay(pollMs, undefined, { signal })
     }
+    return null
   }
-  return { balance, testVgenv, quoteVgenv, prepare, submit, waitForVideo, close: () => controller.abort() }
+  return { balance, testVgenv, quoteVgenv, prepare, submit, cancelVgenv, waitForVideo, close: () => controller.abort() }
 }
 
 module.exports = { createCloudH3, providerFor, cloudProviderForModel, videoPlan }

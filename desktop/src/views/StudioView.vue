@@ -3516,6 +3516,16 @@ function shotVideoTask(segment) {
   return segment.pending_local_video || segment.video
 }
 
+function canCancelShotVideo(video) {
+  return video?.cloud_h3_provider === 'vgenv' && video.status === 'QUEUED' && Boolean(video.provider_task_id)
+}
+
+function confirmCancelShotVideo(segment) {
+  const task = shotVideoTask(segment)
+  if (!canCancelShotVideo(task)) return
+  wb.ask('取消生成', '确认取消当前视频生成？', () => wb.cancelVideo(segment.id, task.id))
+}
+
 function shotVideoProcessing(segment) {
   return ['PENDING', 'SUBMITTING', 'QUEUED', 'RUNNING'].includes(shotVideoTask(segment)?.status)
 }
@@ -5501,8 +5511,8 @@ async function pollVideo(videoId, segmentId) {
     }
     if (segment) {
       const pendingSeparate = video.billing_mode === 'LOCAL_H3' || video.cloud_h3_provider
-      if (pendingSeparate) segment.pending_local_video = null
-      if (!pendingSeparate || video.status === 'SUCCEEDED' || !videoHasPlayableOutput(segment.video)) {
+      if (pendingSeparate && segment.pending_local_video?.id === video.id) segment.pending_local_video = null
+      if (video.status !== 'CANCELLED' && (!pendingSeparate || video.status === 'SUCCEEDED' || !videoHasPlayableOutput(segment.video))) {
         segment.video = video
       }
     }
@@ -6591,7 +6601,7 @@ onBeforeUnmount(() => {
                     <i></i><strong>{{ shotVideoTask(segment) ? statusLabel(shotVideoTask(segment).status) : '等待生成' }}</strong>
                     <span v-if="localH3ProgressLabel(shotVideoTask(segment))">{{ localH3ProgressLabel(shotVideoTask(segment)) }}</span>
                     <span v-if="shotVideoTask(segment)?.error_message">{{ shotVideoTask(segment).error_message }}</span>
-                    <button v-if="shotVideoTask(segment)?.billing_mode !== 'LOCAL_H3' && ['QUEUED','SUBMITTED','RUNNING'].includes(shotVideoTask(segment)?.status)" class="video-state__cancel" type="button" @click="wb.ask('取消生成','确认取消当前视频生成？', () => wb.cancelVideo(segment))">取消生成</button>
+                    <button v-if="canCancelShotVideo(shotVideoTask(segment))" class="video-state__cancel" type="button" @click="confirmCancelShotVideo(segment)">取消生成</button>
                   </div>
 
                 </aside>

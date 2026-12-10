@@ -653,6 +653,7 @@ function creativeAgent({ store, domain, ai, invoke, job, failure, imageAsset, im
     if (!task) return { ...details, status: 'FAILED', error: '任务记录已移除' }
     if (activeStates.has(task.status)) return { ...details, status: 'RUNNING', progress: task.progress, phase: task.message }
     if (task.status === 'FAILED') return failed(task.error_message)
+    if (task.status === 'CANCELLED') return { ...details, status: 'CANCELLED' }
     const result = action.task.kind === 'video' ? task : task.result_json
     if (!['DONE', 'SUCCEEDED'].includes(task.status)) return { ...details, status: 'FAILED', error: '任务已结束' }
     if (details.portraits?.some(item => activeStates.has(item.status))) return { ...details, status: 'RUNNING', phase: '正在生成角色设定图' }
