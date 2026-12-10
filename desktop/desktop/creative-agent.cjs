@@ -3,7 +3,7 @@ const { queryGuide, researchPhoto, drawsImage } = require('./agent-photo-researc
 const { requireText, shotLayout, characterReferenceUrl, projectAspectRatios } = require('./domain.cjs')
 const { shotNumbers } = require('./shot-numbers.mjs')
 const { normalizeShotImageMention, hasShotImageMention, shotImageMention, shotImageMentionNameFor } = require('./shot-image-mention.mjs')
-const { characterNameIndex, conciseShotGuidance, shotPromptDialogue } = require('./shot-prompt.cjs')
+const { characterNameIndex, conciseShotGuidance, shotPromptDialogue, storyboardFieldsGuidance, formatStoryboardPrompt } = require('./shot-prompt.cjs')
 const { projectTitleGuidance } = require('./creative-script.cjs')
 const { describeCue, planSubtitleEdits } = require('./subtitle-cues.cjs')
 
@@ -15,7 +15,7 @@ const tools = {
   set_project_aspect_ratio: { label: '修改项目画幅', fields: `ratio=${projectAspectRatios.join('、')} 中的一项`, needs: 'episode' },
   apply_script: { label: '应用剧本', fields: '新写或修订填 text=完整剧本；直接保存用户原文填 scriptSource=message，可选 scriptStart、scriptEnd；明确只保存时填 splitStoryboard=false', needs: 'episode' },
   storyboard: { label: '生成分镜', fields: 'text=分镜生成要求，只用于空的分镜列表', needs: 'episode' },
-  replace_storyboard: { label: '重做整集分镜', fields: 'shots=[{scene:场次序号,location:地点,time:时间,duration:整数秒,text:可直接使用的镜头提示词,cast:当前项目角色名数组,dialogue:台词数组，每项填发声主体：原台词}]，按新稿顺序列出全片所有镜头；shotCount=原稿指定的镜数（可空）；targetSeconds=原稿要求的精确总秒数（可空）；提供新稿时用 scriptSource=message 和原文边界 scriptStart、scriptEnd，或用 text 填自行创作的新稿', needs: 'episode' },
+  replace_storyboard: { label: '重做整集分镜', fields: 'shots=[{scene,location,time,duration,cast,framing,action,dialogue,effects,screenText}]，按新稿顺序列出全片所有镜头；shotCount=原稿指定的镜数（可空）；targetSeconds=原稿要求的精确总秒数（可空）；提供新稿时用 scriptSource=message 和原文边界 scriptStart、scriptEnd，或用 text 填自行创作的新稿', needs: 'episode' },
   insert_shots: { label: '插入分镜', fields: 'afterShot=插入位置前一镜的界面镜头号，shots=[{text:简洁的单镜剧情与表演,duration:整数秒}]', needs: 'episode' },
   apply_shot_prompt: { label: '应用镜头提示词', fields: 'shot=界面镜头号，text=可直接保存的简洁镜头正文', needs: 'shot' },
   cast: { label: '整理角色设定', fields: 'text=从剧本批量提取角色，或整理已有角色、别名和造型的要求', needs: 'episode' },
@@ -401,13 +401,15 @@ function creativeAgent({ store, domain, ai, invoke, job, failure, imageAsset, im
           location = limit(item.location, 120) || `场次 ${scene}`
           time = limit(item.time, 40)
         }
-        const text = requireText(item.text, `第 ${i + 1} 镜提示词`, 4000)
+        const framing = limit(item.framing, 120)
+        const action = limit(item.action, 4000)
+        const text = requireText(action ? formatStoryboardPrompt({ ...item, framing, action }) : item.text, `第 ${i + 1} 镜提示词`, 4000)
         const cast_names = (Array.isArray(item.cast) ? item.cast : [])
           .map(name => context.castByName.get(name)?.extracted_name).filter(Boolean)
-        const dialogue = Array.isArray(item.dialogue) ? item.dialogue.map(line => limit(line, 1000)).filter(Boolean).join('\n')
+        const dialogue = !action && Array.isArray(item.dialogue) ? item.dialogue.map(line => limit(line, 1000)).filter(Boolean).join('\n')
           : shotPromptDialogue(text, episode.cast).map(({speaker, line}) => `${speaker}：${line}`).join('\n')
         return { id:randomUUID(), segment_index:i + 1, scene_key:`scene-${scene}`, scene_order:scene,
-          location, time_of_day:time, duration_seconds:item.duration, description:text, video_prompt:text, dialogue, cast_names }
+          location, time_of_day:time, duration_seconds:item.duration, framing, action_text:action, description:text, video_prompt:text, dialogue, cast_names }
       })
       const targetSeconds = drafts.reduce((sum, item) => sum + item.duration_seconds, 0)
       if (targetSeconds > 600 || targetSeconds < 4 || raw.targetSeconds != null && raw.targetSeconds !== targetSeconds) {
@@ -896,10 +898,10 @@ function creativeAgent({ store, domain, ai, invoke, job, failure, imageAsset, im
       context.episode && '用户要新建、单独建档或把别名和造型设为独立角色时，用 create_character，直接填写新的档案名称和具体设定。现有角色有同名别名或造型时仍然新建独立档案。生成新角色的三视图在同一个操作填写 generateSheet=true，执行时自动先保存角色，再为同一角色生成。用户只要建档时填 false。已明确要新建时无需先整理已有角色或要求用户手动建档。',
       context.episode && '从剧本批量提取角色、整理已有角色或为已有角色增加造型用 cast。为已有角色出三视图用 character，name 填角色档案名称；明确指定已有造型时通过 look 填造型名称。没有指明要沿用图片的独立角色用 reference=none。create_character 与 character 的 text 只写人物外貌、服装与体型特征，不写场景或暗处背景，三视图会自动在纯白背景上生成。只预览图片用 image。生成场景图用 scene。',
       context.episode && '为具体镜头制作场景图时用 scene，并填 shot 或 continueActionId，接受后会把原图追加到该镜头的分镜图。继续调整画风、陈设或光线时保留对话已确定的目标镜头，即使用户切到设定页。单独制作场景图才省略目标。scene 的 source 与分镜图工具的来源格式相同，修改已有场景图时按图片编号选择实际要改的图。',
-      context.episode && `apply_shot_prompt、insert_shots 和有目标镜头的 video 的写法。\n${conciseShotGuidance}`,
+      context.episode && `apply_shot_prompt、insert_shots、replace_storyboard 和有目标镜头的 video 的写法。\n${conciseShotGuidance}`,
       context.episode?.segments.length && 'shot_image 的 text 会直接提交给图像模型。优先采用用户原话，只补足必要的画面信息。明确指定的机位、站位、人物、动作和素材用途按原意写。characters 填实际入画的角色，微调时只填新增角色。',
       context.episode?.segments.length && '已有分镜时，新增或插入镜头用 insert_shots，只提交新增条目。按用户给的位置填 afterShot，例如“在 1-2 与 1-3 之间”填 1-2。时长填 duration。编辑单个现有镜头用 apply_shot_prompt。',
-      context.episode && '要彻底重做当前剧集的分镜，或按用户给的整集逐镜稿覆盖分镜，只提交一个 replace_storyboard。shots 从第一镜写到最后一镜，每项保留原顺序、场次、指定时长、取景运镜、动作、原台词、音效、配乐和字幕，允许 1–15 秒。每句台词另起一行，用「角色名：台词」的格式，保留指定的语气。即使同场也逐镜保留。沿用当前项目画幅。有新稿时同时保存原文，不要再提交 apply_script、insert_shots 或 apply_shot_prompt。原稿给出了逐镜时长时逐项照录；若总时长写的是估计值，按逐镜时长合计，不填 targetSeconds。',
+      context.episode && `要彻底重做当前剧集的分镜，或按用户给的整集逐镜稿覆盖分镜，只提交一个 replace_storyboard。shots 按原稿逐镜填写场次 scene、整数时长 duration（1–15 秒）与入画角色 cast。沿用当前画幅，有新稿时同时保存原文。总时长是估计值时按逐镜时长合计。\n${storyboardFieldsGuidance}`,
       context.episode?.segments.length && `新增镜头可选秒数：${durations.join('、')}。`,
       context.episode?.segments.length && 'shot_image 的 source、sceneReference、editReference 均支持以下来源格式：已有分镜图 {"kind":"shot","shot":"1-4","imageNumber":1}（图片编号未指定可省略）；已有场景图 {"kind":"scene","shot":"1-3"} 或 {"kind":"scene","name":"场景名"}；本轮附图 {"kind":"attachment","imageId":"所选附图的实际编号"}（仅 1 张附图时可省略 imageId）；历史图片 {"kind":"conversation","imageId":"所选图片的实际编号"}。场景参考用 source.purpose=scene，只参考站位或构图用 source.purpose=composition。无需图片时用 null。',
       context.episode?.segments.length && '局部修改时，source 是保留机位、构图和画面的底图，editReference 是放进底图指定区域的图，使用与 source 相同的来源格式。比如把微信截图贴进手持手机的特写：手持手机图作底图，微信截图作 editReference，保留屏幕外画面。两张图片必须实际传给工具，不能只把第二张描述成文字。只编辑底图本身时填 editReference=null。',

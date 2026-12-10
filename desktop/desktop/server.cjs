@@ -1056,7 +1056,6 @@ async function startServer({directory,staticDirectory,vault,port=0,ffmpeg,fetchP
       source:aliasSource,
       cast:shot.characters.map(item => ({
         subject:aliases.get(item.extracted_name),
-        description: item.description,
       })),
       dialogue:dialogue.map(item => ({
         ...item, speaker:sourceAliases.get(item.speaker) || item.speaker,
@@ -1851,10 +1850,9 @@ async function startServer({directory,staticDirectory,vault,port=0,ffmpeg,fetchP
             const bound = [item.name, ...(item.aliases || [])].map(name => boundCast.get(name)).find(Boolean)
             const hasReference = Boolean(characterReferenceUrl(bound))
             return { name:item.name, aliases:item.aliases, hasReference,
-              ...(!hasReference ? { description:item.description } : {}),
               looks: item.looks?.map(look => {
                 const hasLookReference = Boolean(characterReferenceUrl(bound?.looks.find(candidate => candidate.name === look.name)))
-                return { name:look.name, hasReference:hasLookReference, ...(!hasLookReference ? { description:look.description } : {}) }
+                return { name:look.name, hasReference:hasLookReference }
               }) }
           })
           const plan = {script,cast:storyboardCast,scenes,style:projectVisualStyle(episode.project_id),

@@ -33,7 +33,7 @@ import { useFilmSourceDurations } from '@/composables/useFilmSourceDurations.js'
 import { aiSettingsRevision, openAiSettings } from '@/composables/aiSettings.js'
 import { usesArkCharacterAssets, characterImageReferenceCount } from '@/utils/videoCharacterReferences.js'
 import { formatBillingAmount } from '@/utils/billingUnits.js'
-import { copyPlainText } from '@/utils/clipboard.js'
+import { copyPlainText, formatStoryboardTable } from '@/utils/clipboard.js'
 import { localH3ProgressLabel } from '@/utils/videoProgress.js'
 import { localVideoThumbnailUrl } from '@/utils/videoThumbnail.js'
 import { lockedStyleVersions } from '@/utils/styleVersions.js'
@@ -2708,10 +2708,10 @@ function formatExportTimecode(value) {
 async function copyEpisodeStoryboard() {
   const shots = segments.value
   if (!shots.length) return
-  const text = shots.map(segment => {
-    const title = `镜头 ${wb.shotLabel(segment)} · ${formatVideoEditSecond(segmentTimeline.value[segment.id].durationSeconds)} 秒`
-    return [title, storyboardPromptText(segment)].filter(Boolean).join('\n')
-  }).join('\n\n')
+  const text = formatStoryboardTable(shots.map(segment => ({
+    number:wb.shotLabel(segment), duration:formatVideoEditSecond(segmentTimeline.value[segment.id].durationSeconds),
+    prompt:storyboardPromptText(segment), framing:segment.framing, dialogue:segment.dialogue,
+  })))
   error.value = ''
   notice.value = ''
   try {
