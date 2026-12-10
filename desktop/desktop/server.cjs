@@ -1962,11 +1962,15 @@ async function startServer({directory,staticDirectory,vault,port=0,ffmpeg,fetchP
             if(revision.scope!=='script'&&!revision.snapshot)throw failure('此历史记录不包含可恢复快照',422)
             if(revision.scope==='film'&&!revision.workbench)throw failure('此历史记录不包含剪辑草稿',422)
             store.transaction(()=>{
-              store.put('revision',{episode_id:id,scope:revision.scope,label:'恢复前自动保存',content:episode.script||'',snapshot:domain.episode(id),workbench:store.get('workbench-'+id),include_shots:revision.include_shots},id)
+              store.put('revision',{episode_id:id,scope:revision.scope,label:'恢复前自动保存',content:episode.script||'',snapshot:domain.episode(id),workbench:store.get('workbench-'+id),include_shots:revision.include_shots,restore_target_duration:revision.restore_target_duration},id)
               if(revision.scope==='script')domain.saveScript(id,{content:revision.content||revision.snapshot?.script||''})
               if(revision.scope==='shots'||(revision.scope==='script'&&revision.include_shots)){
                 for(const segment of store.list('segment',id))store.delete(segment.id)
                 for(const segment of revision.snapshot.segments||[])store.put('segment',segment,id)
+              }
+              if (revision.restore_target_duration && revision.snapshot?.project?.target_duration_seconds != null) {
+                const project = domain.require(episode.project_id,'project')
+                store.put('project',{...project,target_duration_seconds:revision.snapshot.project.target_duration_seconds})
               }
               if(revision.scope==='assets'){for(const cast of store.list('cast',episode.project_id))store.delete(cast.id);for(const cast of revision.snapshot.cast||[])store.put('cast',cast,episode.project_id);const project=domain.require(episode.project_id,'project');store.put('project',{...project,active_style_version_id:revision.snapshot.project?.active_style_version_id||null})}
               if(revision.scope==='assets'&&revision.include_shots) {

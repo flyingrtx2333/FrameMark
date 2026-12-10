@@ -5250,7 +5250,7 @@ html[data-window-controls] .workbench-account {
 .agent-task-heading { display:grid; grid-template-columns:36px minmax(0,1fr) auto; gap:10px; align-items:center; }
 .agent-task-icon { width:36px; height:36px; border-radius:10px; display:grid; place-items:center; background:var(--button-selected-bg); color:var(--color-accent-strong); }
 .agent-task-icon .wb-icon { width:19px; height:19px; }
-.agent-task-card:is([data-tool='storyboard'],[data-tool='insert_shots'],[data-tool='comic']) .agent-task-icon { background:color-mix(in srgb,#8278e8 17%,var(--color-surface-raised)); color:light-dark(#5148aa,#b0a5ff); }
+.agent-task-card:is([data-tool='storyboard'],[data-tool='insert_shots'],[data-tool='replace_storyboard'],[data-tool='comic']) .agent-task-icon { background:color-mix(in srgb,#8278e8 17%,var(--color-surface-raised)); color:light-dark(#5148aa,#b0a5ff); }
 .agent-task-card:is([data-tool='apply_shot_prompt'],[data-tool='polish_prompt']) .agent-task-icon { background:color-mix(in srgb,#4b9bce 16%,var(--color-surface-raised)); color:light-dark(#225979,#9ad6fb); }
 .agent-task-card:is([data-tool='quick_video'],[data-tool='video']) .agent-task-icon { background:color-mix(in srgb,#38977b 17%,var(--color-surface-raised)); color:light-dark(#276953,#88dbbc); }
 .agent-task-heading-text { display:grid; gap:3px; min-width:0; }

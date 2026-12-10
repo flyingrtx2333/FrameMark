@@ -275,15 +275,27 @@ class Domain {
     })
     return this.store.put('job',{job_type:'SCRIPT_ANALYSIS',status:'DONE',progress:100,message:`已按场次和段落拆分 ${segments.length} 个镜头`,result_json:{segment_count:segments.length,method:'LOCAL_PARAGRAPHS'}},episodeId)
   }
-  applyStoryboard(episodeId, {script, characters, shots, adjustment, targetSeconds, preferredSeconds, method = 'AI_STORYBOARD'}) {
+  applyStoryboard(episodeId, {script, characters, shots, adjustment, targetSeconds, preferredSeconds, method = 'AI_STORYBOARD', expected}) {
     return this.store.transaction(() => {
       const previous = this.episode(episodeId)
       const episode = this.require(episodeId,'episode')
       const projectId = episode.project_id
       const rewritesScript = Boolean(characters)
+      if (expected) {
+        if (previous.segments.length === shots.length && previous.segments.every((shot, i) => shot.id === shots[i].id)) return
+        if (previous.script !== expected.script || shotLayout(previous.segments) !== expected.layout) {
+          throw Object.assign(new Error('预览后剧本或分镜有改动，请重新生成整集预览'), {status:409})
+        }
+        const active = new Set(['PENDING','QUEUED','RUNNING','SUBMITTED','SUBMITTING'])
+        if (this.store.list('job',episodeId).some(item => active.has(item.status))
+            || previous.segments.some(shot => this.store.list('video',shot.id).some(item => active.has(item.status)))) {
+          throw Object.assign(new Error('本集有生成任务正在进行，完成后可重试'), {status:409})
+        }
+      }
       this.store.put('revision',{
-        episode_id:episodeId,scope:rewritesScript?'script':'shots',content:previous.script,snapshot:previous,
-        label:rewritesScript?'AI 创作前的剧本与分镜':'重新提取前的分镜',
+        episode_id:episodeId,scope:rewritesScript||expected?'script':'shots',content:previous.script,snapshot:previous,
+        label:expected?'整集重做前的剧本与分镜':rewritesScript?'AI 创作前的剧本与分镜':'重新提取前的分镜',
+        ...(expected ? {restore_target_duration:true} : {}),
         include_shots:true,workbench:this.store.get('workbench-'+episodeId),
       },episodeId)
       const cast = rewritesScript ? this.mergeCast(projectId,characters) : previous.cast
@@ -320,7 +332,9 @@ class Domain {
     return this.store.transaction(() => {
       const previous = this.episode(episodeId)
       const anchorIndex = previous.segments.findIndex(shot=>shot.id===afterSegmentId)
-      if (anchorIndex < 0 || shotLayout(previous.segments) !== expectedLayout) {
+      const expectedIds = Array.isArray(expectedLayout) ? expectedLayout : JSON.parse(expectedLayout).map(([id]) => id)
+      if (anchorIndex < 0 || expectedIds.length !== previous.segments.length
+          || previous.segments.some((shot, i) => shot.id !== expectedIds[i])) {
         throw Object.assign(new Error('分镜已变化，请重新确认插入位置'),{status:409})
       }
       const anchor = this.require(afterSegmentId,'segment')

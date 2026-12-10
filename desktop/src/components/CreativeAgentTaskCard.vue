@@ -18,7 +18,7 @@ const stageNames = {
 }
 const icons = {
   create_story: 'file', import_script: 'import', apply_script: 'file', storyboard: 'batch',
-  insert_shots: 'batch', apply_shot_prompt: 'edit', polish_prompt: 'sparkles', create_project: 'plus',
+  insert_shots: 'batch', replace_storyboard: 'batch', apply_shot_prompt: 'edit', polish_prompt: 'sparkles', create_project: 'plus',
   comic: 'image', quick_video: 'play', video: 'play', character: 'image', create_character: 'image',
   cast: 'batch', shot_image: 'image', image: 'image', scene: 'image', add_shot_image: 'image',
 }
