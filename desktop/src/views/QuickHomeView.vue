@@ -6,6 +6,7 @@ import { useRoute, useRouter } from 'vue-router'
 
 import { authApi, clearStorySession, hasStorySession, storyApi, storySession } from '@/api/story.js'
 import AuthOverlay from '@/components/AuthOverlay.vue'
+import HomeDurationPicker from '@/components/HomeDurationPicker.vue'
 import ProjectIdeaComposer from '@/components/ProjectIdeaComposer.vue'
 import StylePickerDialog from '@/components/StylePickerDialog.vue'
 import StoryAppChrome from '@/components/StoryAppChrome.vue'
@@ -139,20 +140,6 @@ const creativeStyleId = computed(() => creativeStyleOverride.value
 const stylePickerTarget = ref('')
 const creativeAspectRatio = ref('16:9')
 const creativeDuration = ref(60)
-const homeCustomDuration = ref(false)
-const homeIsCustomDuration = computed(() => homeCustomDuration.value || ![30, 60, 90].includes(Number(creativeDuration.value)))
-function onHomeDurationSelect(value) {
-  if (value === '__custom__') {
-    homeCustomDuration.value = true
-    return
-  }
-  homeCustomDuration.value = false
-  creativeDuration.value = Number(value)
-}
-function onHomeCustomDurationInput(event) {
-  const value = Number(event.target.value)
-  if (Number.isFinite(value)) creativeDuration.value = Math.max(4, Math.min(600, Math.round(value)))
-}
 const creativeSegmentDuration = ref(8)
 const creativeAttachments = ref([])
 const professionalInspirationPrompts = [
@@ -216,7 +203,6 @@ const renameProjectOnly = ref(false)
 const editProjectForm = ref({ title: '', summary: '', genre: '' })
 const canStartCreation = computed(() => (creativeIdea.value.trim().length >= 2 || importedScript.value.trim().length >= 2) && !creatingFromIdea.value)
 const detectedCreativeDuration = computed(() => detectTargetDuration(creativeIdea.value))
-const creativeTargetDuration = computed(() => Number(creativeDuration.value) || detectedCreativeDuration.value || 60)
 const creativeResources = computed(() => [
   ...(creativeSourceProject.value ? [{
     key: `project:${creativeSourceProject.value.id}`,
@@ -486,7 +472,7 @@ async function startHomeCreation() {
     summary: imported ? idea : '',
     brief: imported ? '' : buildCreativeBrief(idea, characterContexts, [...sourceProjectScenes(), ...creativeScenes.value]),
     aspectRatio: creativeAspectRatio.value,
-    targetDurationSeconds: creativeTargetDuration.value,
+    targetDurationSeconds: creativeDuration.value,
     segmentDurationSeconds: creativeSegmentDuration.value,
     styleVersionId: creativeStyleId.value || null,
     characterVersionIds: characterContexts.map(item => item.characterVersionId).filter(Boolean),
@@ -1444,7 +1430,7 @@ function logout() {
               ref="creativeInput"
               v-model="creativeIdea"
               :busy="creatingFromIdea"
-              :target-duration="creativeTargetDuration"
+              :target-duration="creativeDuration"
               :segment-duration="creativeSegmentDuration"
               :duration-detected="Boolean(detectedCreativeDuration)"
               show-controls
@@ -1466,7 +1452,6 @@ function logout() {
               @update:model-name="creativeModelName = $event"
               @pick-style="stylePickerTarget = 'composer'"
               @update:aspect-ratio="creativeAspectRatio = $event"
-              @update:target-duration="creativeDuration = $event"
               @update:segment-duration="creativeSegmentDuration = $event"
               @files:add="handleHomeFiles"
               @file:remove="removeCreativeFile"
@@ -1478,7 +1463,12 @@ function logout() {
               @submit="startHomeCreation"
             >
               <template #submit-icon><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 19V5m0 0-6 6m6-6 6 6" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" /></svg></template>
-              <template #footer-tools><div class="creation-home-specs"><StorySelect v-model="creativeAspectRatio" aria-label="首页画幅" :options="[{value:'16:9',label:'16:9'},{value:'9:16',label:'9:16'}]" /><StorySelect :model-value="homeIsCustomDuration ? '__custom__' : Number(creativeDuration)" aria-label="首页目标时长" :options="[...[30,60,90].map(value=>({value,label:`${value} 秒`})),{value:'__custom__',label:'自定义'}]" @update:model-value="onHomeDurationSelect" /><label v-if="homeIsCustomDuration" class="creative-custom-duration"><input :value="creativeDuration" :disabled="creatingFromIdea" type="number" min="4" max="600" step="1" aria-label="自定义项目时长（秒）" @change="onHomeCustomDurationInput" /><span>秒</span></label></div></template>
+              <template #footer-tools>
+                <div class="creation-home-specs">
+                  <StorySelect v-model="creativeAspectRatio" aria-label="首页画幅" :options="[{value:'16:9',label:'16:9'},{value:'9:16',label:'9:16'}]" />
+                  <HomeDurationPicker v-model="creativeDuration" :disabled="creatingFromIdea" />
+                </div>
+              </template>
             </ProjectIdeaComposer>
             <p v-if="error" class="quick-message error" role="alert">{{ error }}</p>
           </div>
