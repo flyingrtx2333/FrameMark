@@ -1,7 +1,7 @@
 <script setup>
 import StoryVideoPlayer from '@/components/StoryVideoPlayer.vue'
 import StoryPromptEditor from '@/components/StoryPromptEditor.vue'
-import { recognizePromptMentions } from '@/utils/promptMentions.js'
+import { recognizePromptMentions } from '../../desktop/prompt-mentions.mjs'
 import { formatShotFrameMentions, formatShotImageMention, hasShotImageMention, normalizeShotImageMention, removeShotImageMention,
   shotImageMention, shotImageMentionNameFor } from '../../desktop/shot-image-mention.mjs'
 import { characterReferenceUrl } from '../../desktop/character-reference.mjs'

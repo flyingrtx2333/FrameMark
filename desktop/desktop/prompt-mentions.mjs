@@ -2,7 +2,7 @@ const latinWord = '[\\p{Script=Latin}\\p{N}_]'
 const startsLatinWord = new RegExp(`^${latinWord}`, 'u')
 const endsLatinWord = new RegExp(`${latinWord}$`, 'u')
 
-export function promptMentionParts(text, references = [], { markPlain = false } = {}) {
+export function promptMentionParts(text, references = [], { markPlain = false, showRepeatedBoundCharacters = false } = {}) {
   const byName = new Map(references.filter(item => item.name).map(item => [item.name, item]))
   const source = String(text || '')
   const names = [...byName.keys()].sort((a, b) => b.length - a.length)
@@ -27,11 +27,13 @@ export function promptMentionParts(text, references = [], { markPlain = false } 
   for (const match of matches) {
     const value = match[0]
     const explicit = value.startsWith('@')
+    const reference = byName.get(explicit ? value.slice(1) : value)
     const automaticCharacter = !explicit && characterKey(value)
-    if (automaticCharacter && mentionedCharacters.has(automaticCharacter)) continue
+    const repeated = Boolean(automaticCharacter && mentionedCharacters.has(automaticCharacter))
+    if (repeated && !(showRepeatedBoundCharacters && reference.bound)) continue
     if (automaticCharacter) mentionedCharacters.add(automaticCharacter)
     if (match.index > cursor) parts.push({ text: source.slice(cursor, match.index) })
-    parts.push({ text: value, explicit, reference: byName.get(explicit ? value.slice(1) : value) })
+    parts.push({ text: value, explicit, reference, repeated })
     cursor = match.index + match[0].length
   }
   if (cursor < source.length || !parts.length) parts.push({ text: source.slice(cursor) })

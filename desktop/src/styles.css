@@ -4790,6 +4790,7 @@ button:has(> .story-close-icon) { display:inline-flex; align-items:center; justi
 .story-prompt-drop-caret { position:absolute; z-index:1; width:2px; border-radius:1px; background:var(--color-accent); pointer-events:none; }
 .story-prompt-mention[data-bound='false'] { background:transparent; outline:1px dashed color-mix(in srgb,var(--mention-color) 65%,transparent); outline-offset:-1px; }
 .story-prompt-mention::before { content:attr(data-kind); flex:none; padding:0 2px; border-radius:2px; background:color-mix(in srgb,var(--mention-color) 14%,transparent); font-size:11px; }
+.story-prompt-mention--repeated::before { content:none; }
 .story-prompt-mention img { flex:none; width:16px; height:16px; object-fit:cover; border-radius:2px; }
 .story-prompt-preview { position:fixed; z-index:200; display:grid; gap:8px; padding:8px; border:1px solid var(--color-border); border-radius:var(--radius-md); background:var(--color-surface-raised); color:var(--color-text); box-shadow:var(--shadow-md); }
 .story-prompt-preview > img { display:block; width:100%; max-height:var(--preview-image-height); object-fit:contain; border-radius:var(--radius-xs); background:var(--color-surface-soft); }

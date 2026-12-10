@@ -1,6 +1,6 @@
 <script setup>
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
-import { promptMentionParts } from '@/utils/promptMentions.js'
+import { promptMentionParts } from '../../desktop/prompt-mentions.mjs'
 import StoryCloseIcon from '@/components/StoryCloseIcon.vue'
 import { shotImageMentionRange } from '../../desktop/shot-image-mention.mjs'
 
@@ -21,7 +21,7 @@ let beforeOffset = 0
 const undo = [], redo = []
 const candidates = computed(() => query.value === null ? [] : props.references.filter(item => item.name?.includes(query.value)).slice(0, 8))
 const referenceKinds = { '角': '角色', '景': '场景', '物': '道具', '图': '分镜图' }
-const mentionParts = value => promptMentionParts(value, props.references, { markPlain: true })
+const mentionParts = value => promptMentionParts(value, props.references, { markPlain: true, showRepeatedBoundCharacters: true })
 
 function showPreview(chip, reference) {
   cancelPreviewClose()
@@ -111,6 +111,7 @@ function makeMentionChip(part) {
   chip.className = 'story-prompt-mention'
   chip.dataset.kind = part.reference.kind
   chip.dataset.bound = String(Boolean(part.reference.bound))
+  if (part.repeated) chip.classList.add('story-prompt-mention--repeated')
   chip.addEventListener('pointerenter', event => {
     if (event.pointerType === 'mouse' && !event.buttons && !draggedMention) showPreview(chip, part.reference)
   })
@@ -123,7 +124,7 @@ function makeMentionChip(part) {
       chip.title = '拖动调整参考分镜图位置'
     }
   }
-  if (part.reference.bound && part.reference.url) {
+  if (part.reference.bound && part.reference.url && !part.repeated) {
     const image = document.createElement('img')
     image.src = part.reference.url
     image.alt = ''

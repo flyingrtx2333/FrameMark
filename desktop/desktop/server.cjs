@@ -23,6 +23,7 @@ const comfyImage = require('./comfy-image.cjs')
 const { prepareCharacterSheet } = require('./character-sheet.cjs')
 const { shotPromptDialogue, readStoredShotDialogue, applyShotAliases, namesFor, characterNameIndex, conciseShotGuidance } = require('./shot-prompt.cjs')
 const { formatShotFrameMentions, formatShotImageMention, hasShotImageMention, removeShotImageMention, shotImageMentionNameFor } = require('./shot-image-mention.mjs')
+const { promptMentionParts } = require('./prompt-mentions.mjs')
 const { shotNumbers } = require('./shot-numbers.mjs')
 const { parseSubRip, serializeSubRip, planSubtitleEdits } = require('./subtitle-cues.cjs')
 const presets = require('./style-presets.json')
@@ -1296,12 +1297,17 @@ async function startServer({directory,staticDirectory,vault,port=0,ffmpeg,fetchP
     const urls = [...images.keys()]
     const frameIndex = data.useCurrentFrame && frame ? urls.indexOf(frame) : -1
     if (['compshare', 'vgenv'].includes(providerKey) && characterImages.size) {
-      const mentions = new Map()
+      const mentions = []
       for (const [name, character] of characterNameIndex(shot.characters)) {
         const image = characterImages.get(character.id)
-        if (image) mentions.set(name, `${character.extracted_name}（<Picture ${urls.indexOf(image) + 1}>）`)
+        if (image) mentions.push({
+          id: character.id, name, kind: '角',
+          label: `${character.extracted_name}（<Picture ${urls.indexOf(image) + 1}>）`,
+        })
       }
-      prompt = applyShotAliases(prompt, mentions, true)
+      const confirmedPreview = data.useOriginalPrompt && data.referenceSignature
+      prompt = promptMentionParts(prompt, mentions, { markPlain: !confirmedPreview })
+        .map(part => part.reference?.label || part.text).join('')
     }
     const formattedPrompt = first && segment
       ? formatShotFrameMentions(prompt, [{ number:1, url:frame }, ...(segment.shot_images || [])], first, last)
