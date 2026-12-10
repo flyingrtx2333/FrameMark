@@ -25,6 +25,7 @@ import FilmTransitionFields from '@/components/FilmTransitionFields.vue'
 import { filmClipDuration, filmSpeed, filmSpeedPresets, filmTransitionFrame, filmTransitionInfo, initialFilmClips, syncFilmWhipSound, retimeFilmSubtitles } from '@/utils/filmTimeline.js'
 import StoryboardPreview from '@/components/StoryboardPreview.vue'
 import StylePickerDialog from '@/components/StylePickerDialog.vue'
+import WorkbenchProjectOptions from '@/components/WorkbenchProjectOptions.vue'
 import FrameLibraryGrid from '@/components/FrameLibraryGrid.vue'
 import { creativeAgentContext, draggedFilmstripPreview, filmstripReferenceMime as filmstripMime, openCreativeAgent } from '@/composables/creativeAgent.js'
 import { useWorkbench } from '@/composables/useWorkbench.js'
@@ -508,6 +509,7 @@ function storyboardPromptText(segment) {
 const storyboardTextItems = computed(() => segments.value.map(storyboardPromptText).filter(Boolean))
 const exportableStoryboardText = computed(() => storyboardTextItems.value.join('\r\n\r\n'))
 const projectCast = computed(() => episode.value?.cast || [])
+const projectAspectOptions = [{ value: '16:9', label: '16:9 横屏' }, { value: '9:16', label: '9:16 竖屏' }, { value: '1:1', label: '1:1 方屏' }]
 const currentStyle = computed(() => (episode.value?.styles || []).find((item) => item.id === project.value.active_style_version_id) || null)
 const styleVersions = computed(() => lockedStyleVersions(styleLibrary.value))
 const availableScenes = computed(() => sceneLibrary.value.flatMap((scene) =>
@@ -6091,21 +6093,9 @@ onBeforeUnmount(() => {
         <template v-if="activeStep === 'script'">
           <header class="workspace-header workbench-script-heading">
             <h1>项目设置</h1>
-            <div class="workbench-project-options">
-              <div class="workbench-project-option">
-                <span>画幅</span>
-                <StorySelect :model-value="project.aspect_ratio || '16:9'" :options="[{ value: '16:9', label: '16:9 横屏' }, { value: '9:16', label: '9:16 竖屏' }, { value: '1:1', label: '1:1 方屏' }]" aria-label="项目画幅" :disabled="savingProjectAspect"
-                  @update:model-value="updateProjectAspectRatio" />
-              </div>
-              <div class="workbench-project-option">
-                <span id="project-style-label">画面风格</span>
-                <button class="workbench-project-style" type="button" aria-labelledby="project-style-label project-style-value"
-                  :title="currentStyle?.style_name || '未指定'" @click="openStylePicker">
-                  <img v-if="currentStyle?.reference_url" :src="currentStyle.reference_url" alt="" />
-                  <span id="project-style-value">{{ currentStyle?.style_name || '未指定' }}</span><WorkbenchIcon name="chevron" />
-                </button>
-              </div>
-            </div>
+            <WorkbenchProjectOptions :ratio="project.aspect_ratio" :ratio-options="projectAspectOptions"
+              :aspect-saving="savingProjectAspect" :style-name="currentStyle?.style_name" :style-image="currentStyle?.reference_url"
+              @update:ratio="updateProjectAspectRatio" @select-style="openStylePicker" />
           </header>
           <div class="workbench-script-layout">
             <div class="workbench-script-sidebar">
@@ -6191,6 +6181,9 @@ onBeforeUnmount(() => {
               <button type="button" @click="wb.openHistory('shots')" aria-label="◷ 历史版本"><WorkbenchIcon name="history" /><span>历史版本</span></button>
               <div class="wb-menu-wrap" data-wb-menu><button type="button" :aria-expanded="wb.menu === 'batch'" @click="wb.toggleMenu('batch')" aria-label="☷ 批量生成 ﹀"><WorkbenchIcon name="batch" /><span>批量生成</span><WorkbenchIcon name="chevron" /></button><div v-if="wb.menu === 'batch'" class="wb-menu" role="menu"><button v-for="item in [{key:'video',label:'视频'},{key:'frame',label:'分镜图'},{key:'position',label:'站位图'}]" :key="item.key" type="button" role="menuitem" @click="wb.openBatch(item.key)">{{ item.label }}</button></div></div>
             </div>
+            <WorkbenchProjectOptions :ratio="project.aspect_ratio" :ratio-options="projectAspectOptions"
+              :aspect-saving="savingProjectAspect" :style-name="currentStyle?.style_name" :style-image="currentStyle?.reference_url"
+              @update:ratio="updateProjectAspectRatio" @select-style="openStylePicker" />
           </header>
 
           <div v-if="!segments.length" class="empty-stage">
@@ -6537,8 +6530,33 @@ onBeforeUnmount(() => {
                             </button>
                           </div>
                         </div>
-                        <div class="wb-menu-wrap" data-wb-menu><button type="button" aria-label="视频规格" :aria-expanded="wb.menu === 'spec'" :title="`${project.aspect_ratio} / ${segmentSettings[segment.id].resolution.toUpperCase()} · ${segmentSettings[segment.id].durationSeconds} 秒`" @click="wb.toggleMenu('spec')"><span>{{ project.aspect_ratio }} / {{ segmentSettings[segment.id].resolution.toUpperCase() }} · {{ segmentSettings[segment.id].durationSeconds }}s</span><WorkbenchIcon name="chevron" /></button><div v-if="wb.menu === 'spec'" class="wb-spec-popover"><strong>视频规格</strong><label class="wb-field">画面比例<span>{{ project.aspect_ratio }}</span></label><label class="wb-field">分辨率<StorySelect v-model="segmentSettings[segment.id].resolution" aria-label="选择视频分辨率" :options="(modelForSegment(segment.id)?.resolutions || []).map(value => ({value,label:value.toUpperCase()}))" /></label><label class="wb-field">视频时长<StorySelect :model-value="segmentSettings[segment.id].durationSeconds" aria-label="视频生成时长" :disabled="Boolean(savingSegmentDurationId)" :options="shotDurationOptions(segment)" @update:model-value="updateSegmentDuration(segment, $event)" /></label><label><input v-model="segmentSettings[segment.id].generateAudio" type="checkbox" />生成声音</label><label><input v-model="segmentSettings[segment.id].usePreviousTail" type="checkbox" @change="onVideoReferenceChange(segment.id)" />衔接上一镜头尾帧</label></div></div></div>
-                  <div class="video-action-row"><button class="video-generate" :aria-label="videoHasPlayableOutput(segment.video) ? '重新生成视频' : '生成视频'" :disabled="Boolean(videoGenerationBlockReason(segment))" :title="videoGenerationBlockReason(segment) || videoQuoteLabel" type="button" @click="openVideoConfirmation(segment)"><span>{{ videoQuoteLabel }}</span><i aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M12 19V5m-6 6 6-6 6 6" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" /></svg></i></button></div></div>
+                        <StorySelect v-model="segmentSettings[segment.id].resolution" aria-label="选择视频分辨率"
+                          :options="(modelForSegment(segment.id)?.resolutions || []).map(value => ({value,label:value.toUpperCase()}))" />
+                        <StorySelect :model-value="segmentSettings[segment.id].durationSeconds" aria-label="视频生成时长"
+                          :disabled="Boolean(savingSegmentDurationId)" :options="shotDurationOptions(segment)"
+                          @update:model-value="updateSegmentDuration(segment, $event)" />
+                      </div>
+                      <div class="wb-generation-actions">
+                        <div class="wb-generation-options" data-wb-menu
+                          @keydown.esc.stop="wb.menu = ''; $event.currentTarget.querySelector('button')?.focus()">
+                          <button type="button" class="wb-generation-settings" aria-label="视频设置" title="视频设置"
+                            :aria-expanded="wb.menu === 'video-options'" @click="wb.toggleMenu('video-options')">
+                            <WorkbenchIcon name="settings" />
+                          </button>
+                          <div v-if="wb.menu === 'video-options'" class="wb-video-options" role="group" aria-label="视频设置">
+                            <label><input v-model="segmentSettings[segment.id].generateAudio" type="checkbox" />生成声音</label>
+                            <label><input v-model="segmentSettings[segment.id].usePreviousTail" type="checkbox" @change="onVideoReferenceChange(segment.id)" />衔接上一镜头尾帧</label>
+                          </div>
+                        </div>
+                        <span v-if="videoQuoteLabel !== '生成视频'" class="wb-generation-quote">{{ videoQuoteLabel }}</span>
+                        <button class="primary wb-generate-video" :aria-label="videoHasPlayableOutput(segment.video) ? '重新生成视频' : '生成视频'"
+                          :disabled="Boolean(videoGenerationBlockReason(segment))"
+                          :title="videoGenerationBlockReason(segment) || (videoHasPlayableOutput(segment.video) ? '重新生成视频' : '生成视频')"
+                          type="button" @click="openVideoConfirmation(segment)">
+                          <WorkbenchIcon name="sparkles" />
+                        </button>
+                      </div>
+                    </div>
                     <p v-if="promptOptimizationErrors[segment.id]" class="wb-error wb-prompt-optimization-error" role="alert">
                       {{ promptOptimizationErrors[segment.id] }}
                       <button v-if="promptOptimizationErrors[segment.id].includes('AI 接口')" class="ai-settings-link" type="button" @click="openAiSettings()">打开 AI 接口</button>
