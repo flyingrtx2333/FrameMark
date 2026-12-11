@@ -1,7 +1,7 @@
 <script setup>
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import WorkbenchIcon from './WorkbenchIcon.vue'
-const props = defineProps({ src: String, poster: String, label: { type: String, default: '视频预览' }, film: Boolean, clipNavigation: Boolean, compact: Boolean, trackFrames: Boolean, timeline: Object, motion: Object, nextVideo: Object })
+const props = defineProps({ src: String, poster: String, label: { type: String, default: '视频预览' }, film: Boolean, clipNavigation: Boolean, compact: Boolean, trackFrames: Boolean, timeline: Object, motion: Object, nextVideo: Object, placeholderAspect: { type: String, default: '16:9' } })
 const emit = defineEmits(['timeupdate', 'ended', 'error', 'frame', 'seek', 'playback', 'metadata', 'previous', 'next'])
 const root = ref(null)
 const video = ref(null)
@@ -23,20 +23,28 @@ const fullscreenActive = ref(false)
 const fullscreenError = ref(false)
 const controlDuration = computed(() => props.timeline?.duration ?? duration.value)
 const clip = computed(() => props.timeline?.clip)
+const tailBlank = ref(false)
+const blank = computed(() => Boolean(clip.value) && (!props.src || tailBlank.value))
+const blankSurface = ref(null)
+const placeholderRatio = computed(() => {
+  const [width, height] = props.placeholderAspect.split(':').map(Number)
+  return width / height || 16 / 9
+})
 const controlTime = computed(() => Math.min(controlDuration.value,
   (props.timeline?.offset ?? 0) + Math.max(0, currentTime.value - (clip.value?.start ?? 0)) / (clip.value?.speed || 1)))
 const videoLayout = ref(null)
 let videoObserver
 function measureVideo() {
-  const media = video.value
+  const media = blank.value ? blankSurface.value : video.value
   if (!media) return
   videoLayout.value = { width: media.clientWidth, height: media.clientHeight, left: media.offsetLeft, top: media.offsetTop }
 }
 const videoArea = computed(() => {
   const layout = videoLayout.value
   if (!layout?.width || !layout.height) return null
-  const width = Math.min(layout.width, layout.height * aspect.value)
-  const height = width / aspect.value
+  const ratio = blank.value ? placeholderRatio.value : aspect.value
+  const width = Math.min(layout.width, layout.height * ratio)
+  const height = width / ratio
   return { width, height, left: layout.left + (layout.width - width) / 2,
     top: layout.top + (layout.height - height) / 2 }
 })
@@ -60,21 +68,47 @@ let continuing = false
 watch([playing, muted], ([playing, muted]) => emit('playback', { playing, muted }), { flush: 'sync' })
 let pendingSeek = null
 let frameRequest = null
+let blankRequest = null
+let blankTime = 0
+function stopBlankClock() {
+  if (blankRequest !== null) cancelAnimationFrame(blankRequest)
+  blankRequest = null
+  blankTime = 0
+}
+function startBlankClock() {
+  if (blankRequest !== null || !playing.value || !blank.value) return
+  blankTime = performance.now()
+  const tick = now => {
+    blankRequest = null
+    if (!playing.value || !blank.value) return
+    currentTime.value = Math.min(clip.value.end, currentTime.value + (now - blankTime) / 1000 * (clip.value.speed || 1))
+    blankTime = now
+    emit('timeupdate', currentTime.value)
+    if (currentTime.value >= clip.value.end) finish()
+    else blankRequest = requestAnimationFrame(tick)
+  }
+  blankRequest = requestAnimationFrame(tick)
+}
+function pause() {
+  stopBlankClock()
+  playing.value = false
+  video.value?.pause()
+}
 function time(value) {
   if (controlDuration.value > 0 && controlDuration.value < 1) return Number(value).toFixed(2)
   const seconds = Math.max(0, Math.floor(Number(value) || 0))
   return `${Math.floor(seconds / 60)}:${String(seconds % 60).padStart(2, '0')}`
 }
 async function toggle() {
-  if (!video.value) return
-  if (!video.value.paused) video.value.pause()
+  if (playing.value) pause()
   else await play()
 }
 async function play() {
-  if (clipEnded || video.value?.currentTime >= clip.value?.end) {
+  if (clipEnded || currentTime.value >= clip.value?.end) {
     clipEnded = false
     if (clip.value) seek(clip.value.start)
   }
+  if (blank.value) { playing.value = true; startBlankClock(); return }
   const media = video.value
   try {
     await media?.play()
@@ -88,6 +122,19 @@ function seekControl(seconds) {
 function seek(value) {
   const seconds = Number(value)
   if (!Number.isFinite(seconds)) return
+  clipEnded = false
+  if (clip.value && (!props.src || (duration.value > 0 && seconds >= duration.value && clip.value.end > duration.value))) {
+    tailBlank.value = Boolean(props.src)
+    currentTime.value = Math.max(clip.value.start || 0, Math.min(clip.value.end, seconds))
+    video.value?.pause()
+    pendingSeek = null
+    blankTime = performance.now()
+    emit('timeupdate', currentTime.value)
+    startBlankClock()
+    return
+  }
+  tailBlank.value = false
+  stopBlankClock()
   if (!Number.isFinite(video.value?.duration) || video.value.readyState === 0 || video.value.currentSrc !== video.value.src) {
     pendingSeek = seconds
     return
@@ -101,6 +148,7 @@ function seek(value) {
   updateTime()
 }
 function updateTime() {
+  if (blank.value || !video.value) return
   currentTime.value = video.value.currentTime
   const end = clip.value?.end
   if (end != null && end < duration.value && currentTime.value >= end) {
@@ -112,7 +160,7 @@ function updateTime() {
   if (!video.value.requestVideoFrameCallback) reportFrame()
 }
 function reportFrame(time = video.value?.currentTime) {
-  if (props.trackFrames && video.value?.readyState >= 2) emit('frame', video.value, time)
+  if (!blank.value && props.trackFrames && video.value?.readyState >= 2) emit('frame', video.value, time)
 }
 function trackNextFrame() {
   const media = video.value
@@ -164,13 +212,13 @@ function onPlay(slot) {
   trackNextFrame()
 }
 function onPause(slot) {
-  if (slot !== activeSlot.value || continuing || (players[slot]?.ended && props.nextVideo)) return
+  if (slot !== activeSlot.value || blank.value || continuing || (players[slot]?.ended && (props.nextVideo || clip.value?.end > duration.value))) return
   playing.value = false
   stopTrackingFrames()
   prepareNextVideo()
 }
 function onError(slot) {
-  if (slot !== activeSlot.value) return
+  if (slot !== activeSlot.value || blank.value) return
   failed.value = true
   emit('error')
 }
@@ -231,6 +279,7 @@ onMounted(() => {
 onBeforeUnmount(() => {
   videoObserver?.disconnect()
   stopTrackingFrames()
+  stopBlankClock()
   document.removeEventListener('pointerdown', closeMenu)
   document.removeEventListener('fullscreenchange', syncFullscreen)
 })
@@ -241,11 +290,20 @@ function keyboard(event) {
   if (event.key === 'ArrowRight') { event.preventDefault(); seekControl(controlTime.value + 5) }
   if (event.key === 'ArrowLeft') { event.preventDefault(); seekControl(controlTime.value - 5) }
 }
+function mediaEnded() {
+  if (blank.value || clipEnded) return
+  if (clip.value?.end > duration.value + .001) {
+    tailBlank.value = true
+    currentTime.value = duration.value
+    startBlankClock()
+  } else finish()
+}
 function finish() {
   if (clipEnded) return
   clipEnded = true
   // The parent advances the timeline without stopping its music tracks.
   continuing = Boolean(props.nextVideo)
+  stopBlankClock()
   if (clip.value) video.value?.pause()
   if (!continuing) playing.value = false
   stopTrackingFrames()
@@ -254,6 +312,8 @@ function finish() {
 }
 watch([() => props.src, () => clip.value?.id], () => {
   stopTrackingFrames()
+  stopBlankClock()
+  tailBlank.value = false
   const previous = video.value
   const nextSlot = 1 - activeSlot.value
   const prepared = props.src && sources.value[nextSlot] === props.src && players[nextSlot]
@@ -277,20 +337,22 @@ watch([() => props.src, () => clip.value?.id], () => {
   void nextTick().then(() => { measureVideo(); reportFrame(); if (playing.value) trackNextFrame() })
 })
 watch(() => clip.value?.speed, value => { if (video.value) video.value.playbackRate = value || rate.value })
-defineExpose({ seek, play, playing, pause: () => video.value?.pause() })
+watch(blank, () => { void nextTick().then(measureVideo) })
+defineExpose({ seek, play, playing, pause })
 </script>
 
 <template>
   <section ref="root" class="story-video-player" :class="{ 'is-film': film, 'is-compact': compact }" :style="compact ? { '--preview-aspect': aspect } : undefined" tabindex="0" :aria-label="label" @keydown="keyboard">
     <template v-for="(source, slot) in sources" :key="slot">
       <video v-if="source" :ref="media => setPlayer(slot, media)" :src="source" :poster="slot === activeSlot ? poster : undefined"
-        :class="{ 'story-video-player__standby': slot !== activeSlot }" :aria-hidden="slot !== activeSlot"
+        :class="{ 'story-video-player__standby': slot !== activeSlot || blank }" :aria-hidden="slot !== activeSlot || blank"
         :style="slot === activeSlot ? motionStyle : undefined" :muted="slot !== activeSlot || muted || Boolean(clip?.muted)"
         playsinline :preload="nextVideo || timeline ? 'auto' : 'metadata'" @click="toggle" @loadedmetadata="loadMetadata(slot)"
         @timeupdate="slot === activeSlot && updateTime()" @loadeddata="slot === activeSlot && reportFrame()"
         @seeked="slot === activeSlot && reportFrame()" @play="onPlay(slot)" @pause="onPause(slot)"
-        @ended="slot === activeSlot && finish()" @error="onError(slot)"></video>
+        @ended="slot === activeSlot && mediaEnded()" @error="onError(slot)"></video>
     </template>
+    <div v-if="blank" ref="blankSurface" class="story-video-player__blank" :style="{ aspectRatio: placeholderRatio }" aria-label="空白分镜" @click="toggle"></div>
     <i v-if="veilStyle" class="film-transition-veil" :style="veilStyle" aria-hidden="true"></i>
     <slot :video-area="videoArea" />
     <p v-if="failed" class="story-video-player__error" role="status">视频暂时无法播放<button type="button" @click="failed = false; video.load()">重试</button></p>

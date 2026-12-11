@@ -5,6 +5,7 @@ import { recognizePromptMentions } from '../../desktop/prompt-mentions.mjs'
 import { formatShotFrameMentions, formatShotImageMention, hasShotImageMention, nextShotImageNumber, normalizeShotImageMention, removeShotImageMention,
   shotImageMention, shotImageMentionNameFor } from '../../desktop/shot-image-mention.mjs'
 import { characterReferenceUrl } from '../../desktop/character-reference.mjs'
+import { bypassedFilmShotIds, filmBypassKey, isFilmClipIncluded } from '../../desktop/film-shot-participation.mjs'
 import StoryTaskStatus from '@/components/StoryTaskStatus.vue'
 import StoryCloseIcon from '@/components/StoryCloseIcon.vue'
 import StoryLoading from '@/components/StoryLoading.vue'
@@ -25,7 +26,7 @@ import FilmSourceInfo from '@/components/FilmSourceInfo.vue'
 import FilmClipTrimHandles from '@/components/FilmClipTrimHandles.vue'
 import { filmClipTrim } from '@/utils/filmClipTrim.js'
 import FilmTransitionFields from '@/components/FilmTransitionFields.vue'
-import { filmClipDuration, filmSpeed, filmSpeedPresets, filmTransitionFrame, filmTransitionInfo, initialFilmClips, syncFilmWhipSound, retimeFilmSubtitles } from '@/utils/filmTimeline.js'
+import { filmClipDuration, filmSpeed, filmSpeedPresets, filmTransitionFrame, filmTransitionInfo, isMissingShotFilmClip, initialFilmClips, syncFilmWhipSound, retimeFilmSubtitles } from '@/utils/filmTimeline.js'
 import StoryboardPreview from '@/components/StoryboardPreview.vue'
 import StylePickerDialog from '@/components/StylePickerDialog.vue'
 import WorkbenchProjectOptions from '@/components/WorkbenchProjectOptions.vue'
@@ -127,6 +128,7 @@ const agentPanel = inject('creativeAgentPanel')
 const segmentSettings = ref({})
 const savingSegmentId = ref('')
 const savingSegmentDurationId = ref('')
+const savingFilmParticipation = ref(new Set())
 const DEFAULT_AI_INSTRUCTION = '关闭后期字幕、标题和水印，保留画面中明确指定的招牌、服装字样与标识。对白只通过声音表达。'
 const aiInstruction = ref(DEFAULT_AI_INSTRUCTION)
 const aiWritingScope = ref('')
@@ -664,6 +666,8 @@ const durationPlanValid = computed(() => (
   && Number(segmentDuration.value) <= 15
 ))
 const completedVideoSegments = computed(() => segments.value.filter((item) => videoHasPlayableOutput(item.video)))
+const bypassedFilmShots = computed(() => bypassedFilmShotIds(segments.value))
+const completedFilmVideoSegments = computed(() => completedVideoSegments.value.filter(shot => !bypassedFilmShots.value.has(shot.id)))
 const projectYieldLabel = computed(() => {
   const generated = projectVideoStats.value.durationSeconds
   if (!generated) return '—'
@@ -697,21 +701,24 @@ const addFilmSubtitlesLabel = computed(() => {
 })
 const completedExportMatchesCurrentVideos = computed(() => {
   if (!completedExport.value) return false
+  if ((savedExport.value.payload_json?.film_bypass_key || '') !== filmBypassKey(segments.value)) return false
   const exported = savedExport.value.payload_json?.videos
-  const production = savedExport.value.production_shots
+  const production = savedExport.value.production_shots?.filter(row => !bypassedFilmShots.value.has(row.id))
   if (production?.length) {
     const ids = new Set(production.map(row => row.id))
     const shots = segments.value.filter(shot => ids.has(shot.id))
     return shots.length === production.length && shots.every((shot,index) =>
       shot.id === production[index].id && shot.video?.id === production[index].accepted && videoHasPlayableOutput(shot.video))
   }
-  const current = completedVideoSegments.value
+  const current = completedFilmVideoSegments.value
   if (!Array.isArray(exported)) return current.length === 0
   return exported.length === current.length && exported.every((item, index) => item.video_id === current[index].video.id)
 })
 const filmTrim = ref(null)
 const previewExport = computed(() => {
   if (filmTrim.value) return null
+  if (missingFilmClipIds.value.size) return null
+  if (baseFilmClips.value.length !== (wb.data.film?.clips?.length ?? completedVideoSegments.value.length)) return null
   const payload = savedExport.value?.payload_json
   const revision = wb.data.film?.revision
   const exportedRevision = payload?.film_revision
@@ -743,21 +750,25 @@ const quickFilmError = ref('')
 const { sourceDuration: filmSegmentDuration, recordDuration: recordFilmSourceDuration, hasSourceDuration: hasFilmSourceDuration } = useFilmSourceDurations(
   () => activeStep.value === 'film' ? completedVideoSegments.value.map(segment => segment.video.output_url) : [],
 )
-const baseFilmClips = computed(() => initialFilmClips(completedVideoSegments.value, filmSegmentDuration))
+const baseFilmClips = computed(() => (wb.data.film?.clips ?? initialFilmClips(completedVideoSegments.value, filmSegmentDuration))
+  .map((clip, index) => ({ ...clip, id: clip.id || `${clip.segmentId}-${index}` })))
+const filmShotIds = computed(() => new Set(segments.value.map(shot => shot.id)))
+const missingFilmClipIds = computed(() => new Set(baseFilmClips.value
+  .filter(clip => isMissingShotFilmClip(clip, filmShotIds.value)).map(clip => clip.id)))
+const activeFilmDraftClips = computed(() => baseFilmClips.value.filter(clip => isFilmClipIncluded(clip, bypassedFilmShots.value)))
 const inlineFilmClips = computed(() => {
-  const byId = new Map(completedVideoSegments.value.map(segment => [segment.id, segment]))
-  const draft = wb.data.film?.clips ?? baseFilmClips.value
-  if (!draft.length || draft.some(clip => (clip.kind || 'video') !== 'video' || !byId.has(clip.segmentId))) return []
-  return draft.map((clip, index) => {
+  const byId = new Map(segments.value.map(segment => [segment.id, segment]))
+  const draft = activeFilmDraftClips.value
+  if (draft.some(clip => (clip.kind || 'video') !== 'video' || !clip.segmentId || clip.mediaId || clip.exportId)) return []
+  return draft.map(clip => {
     const segment = byId.get(clip.segmentId)
-    const end = Math.min(clip.end, filmSegmentDuration(segment))
-    const id = clip.id || `${clip.segmentId}-${index}`
-    const range = filmTrim.value?.id === id ? filmTrim.value.range : null
-    return { ...clip, id, end, ...range, segment }
+    const end = clip.planned || !segment?.video?.output_url ? clip.end : Math.min(clip.end, filmSegmentDuration(segment))
+    const range = filmTrim.value?.id === clip.id ? filmTrim.value.range : null
+    return { ...clip, end, ...range, segment }
   }).filter(clip => clip.end > clip.start)
 })
 const inlineFilmEnabled = computed(() => inlineFilmClips.value.length > 0
-  && inlineFilmClips.value.length === (wb.data.film?.clips ?? baseFilmClips.value).length)
+  && inlineFilmClips.value.length === activeFilmDraftClips.value.length)
 
 const filmExportClips = computed(() => {
   const output = previewExport.value
@@ -771,7 +782,7 @@ const filmExportClips = computed(() => {
     }))
   }
   // Earlier exports only saved the total. Reuse shot boundaries when the durations agree.
-  const clips = completedVideoSegments.value.map(segment => ({ segment, duration: filmSegmentDuration(segment) }))
+  const clips = completedFilmVideoSegments.value.map(segment => ({ segment, duration: filmSegmentDuration(segment) }))
   const total = clips.reduce((sum, clip) => sum + clip.duration, 0)
   const duration = Number(output.duration_seconds)
   return clips.length && Math.abs(duration - total) <= 0.05 ? clips : [{ label: '合并成片', duration }]
@@ -781,9 +792,10 @@ const filmTimeline = computed(() => {
   const inline = !inlineFilmEnabled.value ? [] : sceneFilter.value && !wb.data.film?.clips && !previewExport.value
     ? inlineFilmClips.value.filter(clip => filteredSegments.value.some(segment => segment.id === clip.segmentId))
     : inlineFilmClips.value
-  const source = inline.length ? inline.map(clip => ({ ...clip, trimStart: clip.start, duration: filmClipDuration(clip) }))
+  const source = inlineFilmEnabled.value || (wb.data.film?.clips && !activeFilmDraftClips.value.length)
+    ? inline.map(clip => ({ ...clip, trimStart: clip.start, duration: filmClipDuration(clip) }))
     : previewExport.value ? filmExportClips.value
-      : filteredSegments.value.filter(segment => videoHasPlayableOutput(segment.video))
+      : filteredSegments.value.filter(segment => !bypassedFilmShots.value.has(segment.id) && videoHasPlayableOutput(segment.video))
         .map(segment => ({ id: segment.id, segment, duration: filmSegmentDuration(segment) }))
   const clips = source.map((clip, index) => {
     const start = duration
@@ -815,12 +827,11 @@ const filmCuts = computed(() => {
   if (!inlineFilmEnabled.value) return []
   const clips = filmTimeline.value.clips
   const nextId = new Map(inlineFilmClips.value.slice(0, -1).map((clip, index) => [clip.id, inlineFilmClips.value[index + 1].id]))
-  const effects = new Map((wb.data.film?.transitions || []).map(effect => [effect.fromClipId, effect]))
+  const effects = wb.data.film?.transitions || []
   return clips.slice(0, -1).flatMap((left, index) => {
     const right = clips[index + 1]
     if (nextId.get(left.id) !== right.id) return []
-    const saved = effects.get(left.id)
-    const effect = saved?.toClipId === right.id ? saved : null
+    const effect = effects.find(saved => saved.fromClipId === left.id && saved.toClipId === right.id) || null
     const half = effect ? Math.min(effect.duration, left.duration, right.duration) / 2 : 0
     return [{ left, right, time: right.start, effect, half }]
   })
@@ -861,7 +872,7 @@ const filmTrackEditPosition = computed(() => {
 const filmActiveCaptions = computed(() => filmTrack.value?.activeCaptions || [])
 
 function filmClipTitle(clip) {
-  return clip.segment ? `镜头 ${wb.shotLabel(clip.segment)}` : clip.label
+  return clip.segment ? `镜头 ${wb.shotLabel(clip.segment)}` : clip.label || '素材缺失'
 }
 function selectFilmClip(clip) {
   filmPlayer.value?.pause()
@@ -1000,20 +1011,21 @@ watch(sceneFilter, () => {
   filmSelectedClipId.value = ''
   quickFilmCutId.value = ''
 })
-async function saveQuickFilm(change, { metadataOnly = false } = {}) {
-  if (quickFilmSaving.value || !wb.ready || !inlineFilmEnabled.value) return false
+async function saveQuickFilm(change, { metadataOnly = false, backupLabel } = {}) {
+  if (quickFilmSaving.value || !wb.ready || (!inlineFilmEnabled.value && !wb.data.film?.clips)) return false
   const id = episode.value.id
   quickFilmSaving.value = true
   quickFilmError.value = ''
   try {
-    if (quickFilmBackup.value !== id) {
-      await wb.saveRevision('film', '剪辑前自动备份')
+    if (backupLabel || quickFilmBackup.value !== id) {
+      await wb.saveRevision('film', backupLabel || '剪辑前自动备份')
       if (episode.value?.id !== id) return false
       quickFilmBackup.value = id
     }
     const draft = JSON.parse(JSON.stringify(wb.data.film || {}))
     if (!metadataOnly) {
-      draft.clips = (draft.clips || baseFilmClips.value).map((clip, index) => ({ ...clip, id: inlineFilmClips.value[index].id }))
+      draft.clips = baseFilmClips.value.map(clip => ({ ...clip }))
+      draft.storyboardIds = segments.value.map(segment => segment.id)
       draft.ratio ||= project.value.aspect_ratio
       draft.transitions ||= []
       draft.revision = crypto.randomUUID()
@@ -1032,6 +1044,31 @@ async function saveQuickFilm(change, { metadataOnly = false } = {}) {
     quickFilmSaving.value = false
   }
 }
+
+async function removeMissingFilmClips(clipId) {
+  if (filmTrim.value || !missingFilmClipIds.value.size || (clipId && !missingFilmClipIds.value.has(clipId))) return
+  const requested = clipId ? new Set([clipId]) : missingFilmClipIds.value
+  const current = currentFilmClip.value
+  const localTime = current ? filmPlayheadOffset.value - current.start : 0
+  const visible = visibleFilmClips.value
+  const index = visible.findIndex(clip => clip.id === current?.id)
+  const neighbors = [...visible.slice(index + 1), ...visible.slice(0, Math.max(0, index)).reverse()]
+  filmPlayer.value?.pause()
+  let removed
+  const saved = await saveQuickFilm(draft => {
+    removed = new Set(draft.clips.filter(clip => requested.has(clip.id) && isMissingShotFilmClip(clip, filmShotIds.value)).map(clip => clip.id))
+    draft.clips = draft.clips.filter(clip => !removed.has(clip.id))
+    draft.transitions = draft.transitions.filter(effect => !removed.has(effect.fromClipId) && !removed.has(effect.toClipId))
+  }, { backupLabel: '清理缺失片段前' })
+  if (!saved || !removed.size) return
+  quickFilmCutId.value = ''
+  notice.value = `已移除 ${removed.size} 个缺失片段`
+  const stayOnClip = current && !removed.has(current.id)
+  const targetId = stayOnClip ? current.id : neighbors.find(clip => !removed.has(clip.id))?.id
+  const target = visibleFilmClips.value.find(clip => clip.id === targetId) || visibleFilmClips.value[0]
+  if (target) await seekFilmPreview(target.start + (stayOnClip && target.id === current.id ? localTime : 0))
+}
+
 async function setInlineFilmSpeed(value, input) {
   const clip = currentFilmClip.value
   if (!clip) return
@@ -2772,6 +2809,26 @@ function shotDurationOptions(segment) {
   return supportedVideoDurations(modelForSegment(segment.id)).map(value=>({value,label:`${value} 秒`}))
 }
 
+async function toggleShotFilmParticipation(segment) {
+  if (savingFilmParticipation.value.has(segment.id)) return
+  savingFilmParticipation.value.add(segment.id)
+  const bypassed = segment.film_bypassed !== true
+  const episodeId = episode.value.id
+  error.value = ''
+  try {
+    const saved = await storyApi.updateSegment(segment.id, { filmBypassed: bypassed })
+    if (episode.value?.id !== episodeId) return
+    const current = segments.value.find(shot => shot.id === segment.id)
+    if (!current) return
+    current.film_bypassed = saved.film_bypassed === true
+    if (!bypassed && wb.data.film?.clips && !wb.data.film.clips.some(clip => clip.segmentId === segment.id)) await wb.loadDocument()
+  } catch (reason) {
+    if (episode.value?.id === episodeId) error.value = reason.message || '剪辑设置保存失败，请重试'
+  } finally {
+    savingFilmParticipation.value.delete(segment.id)
+  }
+}
+
 function canMergeSegment(segment, direction) {
   const index = segments.value.findIndex((item) => item.id === segment.id)
   return direction === 'PREVIOUS' ? index > 0 : index >= 0 && index < segments.value.length - 1
@@ -2871,17 +2928,33 @@ function handleFilmExportAction() {
   openExportConfirmation()
 }
 
+function canExportFilmClips(clips = []) {
+  const included = clips.filter(clip => isFilmClipIncluded(clip, bypassedFilmShots.value))
+  if (clips.length && !included.length) {
+    error.value = '没有参与剪辑的片段'
+    return false
+  }
+  const hasMissingSource = included.some(clip => isMissingShotFilmClip(clip, filmShotIds.value))
+  if (hasMissingSource) error.value = '请先清理缺失片段再导出。'
+  return !hasMissingSource
+}
+
 function openExportConfirmation() {
+  if (!canExportFilmClips(wb.data.film?.clips)) return
+  if (inlineFilmEnabled.value) {
+    void saveQuickFilm(() => {}).then(saved => { if (saved) void exportWorkbenchFilm(wb.data.film, { skipConfirm: true }) })
+    return
+  }
   if (wb.data.film?.clips?.length) {
     void exportWorkbenchFilm(wb.data.film, { skipConfirm: true })
     return
   }
-  if (!completedVideoSegments.value.length) {
+  if (!completedFilmVideoSegments.value.length) {
     error.value = '当前没有可导出的已生成视频'
     return
   }
   let elapsedSeconds = 0
-  const exportSegments = completedVideoSegments.value.map((segment) => {
+  const exportSegments = completedFilmVideoSegments.value.map((segment) => {
     elapsedSeconds += Number(segment.video?.duration_seconds || 0)
     return segment
   })
@@ -6206,6 +6279,7 @@ function useWorkbenchVoice(segment, character) {
   })
 }
 async function exportWorkbenchFilm(film, { skipConfirm = false } = {}) {
+  if (!canExportFilmClips(film.clips)) return
   const run = async () => {
     const snapshot = film.revision ? film : { ...film, revision: crypto.randomUUID() }
     if (!film.revision) await wb.persist({ ...wb.data, film: snapshot })
@@ -6560,6 +6634,9 @@ onBeforeUnmount(() => {
                         <WorkbenchIcon name="settings" />镜头预设
                       </button>
                       <div class="wb-prompt-commands">
+                        <button type="button" class="shot-film-toggle" aria-label="参与剪辑" :aria-pressed="segment.film_bypassed !== true"
+                          :disabled="savingFilmParticipation.has(segment.id)" :title="segment.film_bypassed ? '恢复参与剪辑' : '在剪辑中跳过此分镜'"
+                          @click="toggleShotFilmParticipation(segment)"><WorkbenchIcon :name="segment.film_bypassed ? 'unlink' : 'link'" />{{ segment.film_bypassed ? '已跳过剪辑' : '参与剪辑' }}</button>
                         <button type="button" :disabled="jobRunning || !agentPanel || agentPanel.shortcutBusy || !storyboardPromptText(segment)" @click="adjustShotPrompt(segment)"><WorkbenchIcon name="sparkles" />调整提示词</button>
                         <button v-if="aiPromptHistory[segment.id]" type="button" @click="openAiPromptProposal(segment)">查看候选</button>
                         <button type="button" :disabled="jobRunning" @click="recognizeShotReferences(segment)" title="把正文中的本镜素材名关联为 @ 引用">智能识别</button>
@@ -6897,7 +6974,7 @@ onBeforeUnmount(() => {
                         :ref="canvas => setFilmstripCanvas(segment.id, canvas)" hidden aria-hidden="true"></canvas>
                     </template>
                   </span>
-                  <span class="wb-filmstrip-caption"><strong>{{ wb.shotLabel(segment) }}</strong><small>{{ shotDurationLabel(segment) }}</small></span>
+                  <span class="wb-filmstrip-caption"><strong>{{ wb.shotLabel(segment) }}</strong><small>{{ shotDurationLabel(segment) }}</small><span v-if="segment.film_bypassed" class="wb-filmstrip-reserve">备用</span></span>
                 </button>
                 <div class="wb-filmstrip-card-actions">
                   <button type="button" :aria-label="`复制分镜 ${wb.shotLabel(segment)}`" title="复制分镜" :disabled="jobRunning || wb.busy" @click="wb.copyShot(segment)"><WorkbenchIcon name="copy" /></button>
@@ -6942,20 +7019,20 @@ onBeforeUnmount(() => {
                 <button v-if="previewExport" type="button" :disabled="!completedVideoSegments.length || subtitleBurning || exportRunning || jobRunning" @click="openExportConfirmation">重新合并</button>
                 <a v-else :href="exportedFilmDownloadUrl(completedExport)" target="_blank" rel="noopener">下载已保存视频</a>
               </nav>
-              <button class="primary" :disabled="!wb.ready || quickFilmSaving || (!previewExport && !completedVideoSegments.length) || subtitleBurning || exportRunning || jobRunning" type="button" @click="handleFilmExportAction">{{ exportRunning && !subtitleBurning ? '正在导出' : previewExport?.burned_subtitle_url ? '下载带字幕视频' : '导出视频' }}</button>
+              <button class="primary" :disabled="!wb.ready || quickFilmSaving || (!previewExport && !filmTimeline.clips.length) || subtitleBurning || exportRunning || jobRunning" type="button" @click="handleFilmExportAction">{{ exportRunning && !subtitleBurning ? '正在导出' : previewExport?.burned_subtitle_url ? '下载带字幕视频' : '导出视频' }}</button>
             </div>
           </header>
           <p v-if="subtitleBurnError && !productionPreview" class="wb-error" role="alert">{{ subtitleBurnError }}</p>
           <div v-if="!previewExport" class="workbench-film-preview">
-            <StoryVideoPlayer v-if="currentFilmClip" ref="filmPlayer" :src="currentFilmClip.segment.video.output_url" :next-video="nextFilmVideo"
-              :poster="timelinePreview(currentFilmClip.segment) || undefined" clip-navigation
+            <StoryVideoPlayer v-if="currentFilmClip" ref="filmPlayer" :src="currentFilmClip.segment?.video?.output_url" :placeholder-aspect="project.aspect_ratio" :next-video="nextFilmVideo"
+              :poster="currentFilmClip.segment ? timelinePreview(currentFilmClip.segment) || undefined : undefined" clip-navigation
               @previous="filmTrack?.selectAdjacent(-1)" @next="filmTrack?.selectAdjacent(1)"
-              :timeline="{ offset: currentFilmClip.start, duration: filmTimeline.duration, clip: inlineFilmEnabled ? { id: currentFilmClip.id, start: currentFilmClip.trimStart || 0, end: (wb.data.film?.clips || filmTrim) ? currentFilmClip.end : undefined, speed: currentFilmClip.speed || 1, muted: currentFilmClip.muted, volume: currentFilmClip.volume } : undefined }" :motion="filmMotion" film
+              :timeline="{ offset: currentFilmClip.start, duration: filmTimeline.duration, clip: inlineFilmEnabled ? { id: currentFilmClip.id, start: currentFilmClip.trimStart || 0, end: currentFilmClip.end, speed: currentFilmClip.speed || 1, muted: currentFilmClip.muted, volume: currentFilmClip.volume } : undefined }" :motion="filmMotion" film
               @metadata="recordFilmSourceDuration" @timeupdate="updateFilmPreview" @playback="filmPlayback = $event" @seek="seekFilmPreview" @ended="advanceFilmPreview" v-slot="{ videoArea }">
               <FilmPreviewCaptions :cues="filmActiveCaptions" :area="videoArea" />
             </StoryVideoPlayer>
             <audio v-if="currentFilmClip" ref="filmSound" src="/film-sfx/whip.wav" preload="auto" @loadedmetadata="syncFilmSound"></audio>
-            <div v-else class="workbench-film-empty"><span>▷</span><strong>{{ segments.length ? '暂无可播放镜头' : '暂无镜头' }}</strong><button type="button" @click="openWorkbenchStep('shots')">进入分镜制作</button></div>
+            <div v-else class="workbench-film-empty"><span>▷</span><strong>{{ bypassedFilmShots.size && !activeFilmDraftClips.length ? '没有参与剪辑的片段' : segments.length ? '暂无可播放镜头' : '暂无镜头' }}</strong><button type="button" @click="openWorkbenchStep('shots')">进入分镜制作</button></div>
           </div>
           <section v-if="previewExport" class="episode-export-result">
             <div class="episode-export-player" :class="`ratio-${project.aspect_ratio.replace(':','-')}`"><StoryVideoPlayer ref="filmPlayer" :key="previewExport.output_url" :src="previewExport.output_url" film clip-navigation @previous="filmTrack?.selectAdjacent(-1)" @next="filmTrack?.selectAdjacent(1)" @timeupdate="filmExportTime = $event" v-slot="{ videoArea }">
@@ -6963,21 +7040,27 @@ onBeforeUnmount(() => {
               </StoryVideoPlayer></div>
             <a v-if="latestCoverPoster" class="episode-cover-latest" :href="latestCoverPoster.url" target="_blank" rel="noopener"><img :src="latestCoverPoster.url" alt="最新成片封面" /><span><small>最新封面</small><strong>{{ latestCoverPoster.title }}</strong><em v-if="latestCoverPoster.frame_time_seconds != null">{{ Number(latestCoverPoster.frame_time_seconds).toFixed(2) }} 秒画面</em></span><b>查看大图</b></a>
           </section>
-          <section v-if="filmTimeline.clips.length" class="episode-production-timeline">
-            <div v-if="inlineFilmEnabled && currentFilmClip" class="film-inline-tools">
-              <button type="button" :aria-expanded="quickFilmSpeed" :disabled="!wb.ready || quickFilmSaving" @click="quickFilmSpeed = !quickFilmSpeed; quickFilmCutId = ''">变速 · {{ Number((currentFilmClip.speed || 1).toFixed(3)) }}×</button>
-              <div v-if="quickFilmSpeed" class="film-inline-fields">
-                <label>倍速 <input type="number" :value="Number((currentFilmClip.speed || 1).toFixed(3))" min=".25" max="4" step=".01" :disabled="quickFilmSaving" @change="setInlineFilmSpeed($event.target.valueAsNumber, $event.target)" @keydown.enter="$event.target.blur()" /> ×</label>
-                <button v-for="speed in filmSpeedPresets" :key="speed" type="button" :disabled="quickFilmSaving" :aria-pressed="(currentFilmClip.speed || 1) === speed" @click="setInlineFilmSpeed(speed)">{{ speed }}×</button>
-              </div>
-              <div v-else-if="quickFilmCut" class="film-inline-fields">
-                <FilmTransitionFields :effect="quickFilmCut.effect" :disabled="quickFilmSaving"
-                  @change="editInlineFilmCut" @preview="previewInlineFilmCut()" @remove="editInlineFilmCut(null)" />
-              </div>
-              <FilmSourceInfo :url="currentFilmClip.segment?.video?.output_url" />
+          <section v-if="filmTimeline.clips.length || missingFilmClipIds.size" class="episode-production-timeline">
+            <div v-if="(inlineFilmEnabled && currentFilmClip) || missingFilmClipIds.size" class="film-inline-tools">
+              <button v-if="currentFilmClip && missingFilmClipIds.has(currentFilmClip.id)" type="button"
+                :disabled="!wb.ready || quickFilmSaving || Boolean(filmTrim)" @click="removeMissingFilmClips(currentFilmClip.id)">删除此缺失片段</button>
+              <template v-else-if="inlineFilmEnabled && currentFilmClip">
+                <button type="button" :aria-expanded="quickFilmSpeed" :disabled="!wb.ready || quickFilmSaving" @click="quickFilmSpeed = !quickFilmSpeed; quickFilmCutId = ''">变速 · {{ Number((currentFilmClip.speed || 1).toFixed(3)) }}×</button>
+                <div v-if="quickFilmSpeed" class="film-inline-fields">
+                  <label>倍速 <input type="number" :value="Number((currentFilmClip.speed || 1).toFixed(3))" min=".25" max="4" step=".01" :disabled="quickFilmSaving" @change="setInlineFilmSpeed($event.target.valueAsNumber, $event.target)" @keydown.enter="$event.target.blur()" /> ×</label>
+                  <button v-for="speed in filmSpeedPresets" :key="speed" type="button" :disabled="quickFilmSaving" :aria-pressed="(currentFilmClip.speed || 1) === speed" @click="setInlineFilmSpeed(speed)">{{ speed }}×</button>
+                </div>
+                <div v-else-if="quickFilmCut" class="film-inline-fields">
+                  <FilmTransitionFields :effect="quickFilmCut.effect" :disabled="quickFilmSaving"
+                    @change="editInlineFilmCut" @preview="previewInlineFilmCut()" @remove="editInlineFilmCut(null)" />
+                </div>
+                <FilmSourceInfo :url="currentFilmClip.segment?.video?.output_url" />
+              </template>
+              <button v-if="missingFilmClipIds.size" type="button" :disabled="!wb.ready || quickFilmSaving || Boolean(filmTrim)"
+                @click="removeMissingFilmClips()">清理全部缺失片段（{{ missingFilmClipIds.size }}）</button>
               <p v-if="quickFilmError" class="wb-error" role="alert">{{ quickFilmError }}</p>
             </div>
-            <FilmTimelineTracks ref="filmTrack" :key="episode.id" :episode-id="episode.id" :film="wb.data.film" :output="previewExport"
+            <FilmTimelineTracks v-if="filmTimeline.clips.length" ref="filmTrack" :key="episode.id" :episode-id="episode.id" :film="wb.data.film" :output="previewExport"
               :current-clip-id="currentFilmClip?.id" @select-clip="selectFilmClip" :clips="filmTimeline.clips" :movable="!sceneFilter" :duration="filmTimeline.duration" :edit-duration="filmTrackEditDuration"
               :position="filmPlayheadOffset" :edit-position="filmTrackEditPosition"
               :playing="filmPlayback.playing" :muted="filmPlayback.muted" :seek-revision="filmSeekRevision"
@@ -6993,11 +7076,11 @@ onBeforeUnmount(() => {
                     @click="selectInlineFilmCut(cut)">{{ cut.effect ? filmTransitionInfo(cut.effect)?.icon : '+' }}</button>
                 </div>
                 <button v-for="clip in visibleFilmClips" :key="clip.id"
-                  :class="{ ready: true, current: currentFilmClip === clip }"
+                  :class="{ ready: !!clip.segment?.video?.output_url, current: currentFilmClip === clip }"
                   data-film-kind="video" :data-film-id="clip.id" :data-film-selected="isSelected('video', clip.id)"
                   :style="{ '--timeline-offset': clip.start, '--clip-duration': clip.duration, '--film-video-shift': videoShifts.get(clip.id) }" :aria-pressed="currentFilmClip === clip"
                   :title="`${filmClipTitle(clip)} · ${formatVideoEditSecond(clip.duration)} 秒`" type="button" @click="selectFilmClip(clip)">
-                  <span><img v-if="clip.segment && timelinePreview(clip.segment)" :src="timelinePreview(clip.segment)" alt="" @error="onShotPosterError" /><b v-else><WorkbenchIcon name="play" /></b></span>
+                  <span><img v-if="clip.segment?.video?.output_url && timelinePreview(clip.segment)" :src="timelinePreview(clip.segment)" alt="" @error="onShotPosterError" /><b v-else-if="clip.segment">{{ clip.segment.video?.output_url ? '▷' : '待生成' }}</b></span>
                   <div><strong>{{ filmClipTitle(clip) }}</strong><em>{{ clip.speed && clip.speed !== 1 ? `${Number(Number(clip.speed).toFixed(3))}× · ` : '' }}{{ formatVideoEditSecond(clip.duration) }} 秒</em></div>
                 </button>
                 <FilmClipTrimHandles v-if="inlineFilmEnabled && currentFilmClip?.segment?.video?.output_url && visibleFilmClips.includes(currentFilmClip)"

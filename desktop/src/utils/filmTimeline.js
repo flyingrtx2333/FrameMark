@@ -21,6 +21,27 @@ export function filmClipDuration(clip) {
   return Math.max(.04, (Number(clip.end) - Number(clip.start)) / Number(clip.speed || 1))
 }
 
+export function isMissingShotFilmClip(clip, shotIds) {
+  return (clip.kind || 'video') === 'video' && Boolean(clip.segmentId)
+    && !clip.mediaId && !clip.exportId && !shotIds.has(clip.segmentId)
+}
+
+// Reordering the visible clips must leave the hidden clip slots in the draft.
+export function reorderFilmClipSlots(clips, order) {
+  const moved = new Set(order)
+  const byId = new Map(clips.map(clip => [clip.id, clip]))
+  let next = 0
+  return clips.map(clip => moved.has(clip.id) ? byId.get(order[next++]) : clip)
+}
+
+export function retainFilmTransitions(transitions, allClips, includedIds) {
+  const allIds = new Set(allClips.map(clip => clip.id))
+  const active = new Set(includedIds)
+  const next = new Map(includedIds.slice(0, -1).map((id, i) => [id, includedIds[i + 1]]))
+  return transitions.filter(({ fromClipId, toClipId }) => allIds.has(fromClipId) && allIds.has(toClipId)
+    && (!active.has(fromClipId) || !active.has(toClipId) || next.get(fromClipId) === toClipId))
+}
+
 export function filmSpeed(value, fallback) {
   return Number.isFinite(value) ? Math.max(.25, Math.min(4, Math.round(value * 100) / 100)) : fallback
 }

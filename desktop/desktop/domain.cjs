@@ -442,7 +442,13 @@ class Domain {
         patch.dialogue ??= shotPromptDialogue(patch.video_prompt,cast,speakers).map(({speaker,line})=>`${speaker}：${line}`).join('\n')
       }
     }
-    return this.segment(this.store.put('segment',{...current,...patch},current.episode_id))
+    const save = () => this.segment(this.store.put('segment',{...current,...patch},current.episode_id))
+    if (patch.film_bypassed !== false || current.film_bypassed !== true) return save()
+    return this.store.transaction(() => {
+      const updated = save()
+      this.insertFilmClips(current.episode_id, [id])
+      return updated
+    })
   }
   insertFilmClips(episodeId, segmentIds) {
     const workbench = this.store.get('workbench-'+episodeId)

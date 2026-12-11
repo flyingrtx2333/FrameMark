@@ -3,14 +3,14 @@ const path = require('node:path')
 const transitionTypes = new Set(['whip', 'dip-black', 'flash', 'zoom', 'blur'])
 
 function transitionWindows(clips, durations, transitions) {
-  const byFrom = new Map((transitions || []).map(item => [item.fromClipId, item]))
   const windows = []
   let time = 0
   for (let index = 0; index < clips.length - 1; index++) {
     time += durations[index]
     const left = clips[index], right = clips[index + 1]
-    const transition = left.id && byFrom.get(left.id)
-    if (!transition || !right.id || transition.toClipId !== right.id) continue
+    if (!left.id || !right.id) continue
+    const transition = transitions?.find(item => item.fromClipId === left.id && item.toClipId === right.id)
+    if (!transition) continue
     const { type = 'whip', direction = 'left', duration } = transition
     if (!transitionTypes.has(type) || !['left', 'right'].includes(direction) || !Number.isFinite(duration) || duration < .2 || duration > .8) {
       throw new Error('转场参数无效')

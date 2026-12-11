@@ -30,6 +30,7 @@ const { conciseShotGuidance, quotedShotText, shotPromptDialogue, shotPromptMenti
 const { formatShotFrameMentions, formatShotImageMention, hasShotImageMention, nextShotImageNumber, removeShotImageMention, shotImageMentionNameFor } = require('./shot-image-mention.mjs')
 const { promptMentionParts } = require('./prompt-mentions.mjs')
 const { shotNumbers } = require('./shot-numbers.mjs')
+const { filmBypassKey } = require('./film-shot-participation.mjs')
 const { parseSubRip, serializeSubRip, planSubtitleEdits } = require('./subtitle-cues.cjs')
 const presets = require('./style-presets.json')
 const styleFamilies = new Map(presets.filter(preset => preset.family).map(preset => [preset.key, preset.family]))
@@ -1216,16 +1217,17 @@ async function startServer({directory,staticDirectory,vault,port=0,ffmpeg,fetchP
     const episode = store.get(episodeId)
     if (episode?.analysis_method !== 'COMIC_PANELS' || store.get(episode.project_id)?.entry_mode !== 'COMIC') return
     const snapshot = domain.episode(episodeId)
-    if (!snapshot.segments.length || snapshot.segments.some(shot => shot.video?.status !== 'SUCCEEDED' || !shot.video.output_url)) return
+    const included = snapshot.segments.filter(shot => shot.film_bypassed !== true)
+    if (!included.length || included.some(shot => shot.video?.status !== 'SUCCEEDED' || !shot.video.output_url)) return
     const exports = snapshot.jobs.filter(item => item.job_type === 'VIDEO_EXPORT')
     if (exports.some(item => item.payload_json?.comic_auto_export || videoPending(item))) return
-    const videos = snapshot.segments.map(shot => ({ video_id: shot.video.id }))
+    const videos = included.map(shot => ({ video_id: shot.video.id }))
     job(episodeId, 'VIDEO_EXPORT', async (_current, update) => {
       const output = await require('./film.cjs').exportFilm({ episode: snapshot, store, directory, ffmpeg, onProgress: patch => update(patch) })
       const project = !closing && store.get(episode.project_id)
       if (project) store.put('project', { ...project, status: 'COMPLETED', active_step: 'film' })
       return output
-    }, { comic_auto_export: true, videos })
+    }, { comic_auto_export: true, videos, film_bypass_key: filmBypassKey(snapshot.segments) })
   }
 
   function createComicProject(data) {
@@ -2626,8 +2628,8 @@ async function startServer({directory,staticDirectory,vault,port=0,ffmpeg,fetchP
         const snapshot=domain.episode(id)
         if (snapshot.jobs.some(item => item.job_type === 'VIDEO_EXPORT' && item.payload_json?.subtitleSourceId
           && ['PENDING', 'RUNNING'].includes(item.status))) throw failure('正在添加字幕，请稍后重试',409)
-        const videos=snapshot.segments.filter(shot=>shot.video?.output_url).map(shot=>({video_id:shot.video.id}))
-        return job(id,'VIDEO_EXPORT',(_current,update)=>require('./film.cjs').exportFilm({episode:snapshot,film:data.film,store,directory,ffmpeg,onProgress:patch=>update(patch)}),{videos,film_revision:typeof data.film?.revision==='string'?data.film.revision:null})
+        const videos=snapshot.segments.filter(shot=>shot.film_bypassed!==true&&shot.video?.output_url).map(shot=>({video_id:shot.video.id}))
+        return job(id,'VIDEO_EXPORT',(_current,update)=>require('./film.cjs').exportFilm({episode:snapshot,film:data.film,store,directory,ffmpeg,onProgress:patch=>update(patch)}),{videos,film_bypass_key:filmBypassKey(snapshot.segments),film_revision:typeof data.film?.revision==='string'?data.film.revision:null})
       }
     }
     if(parts[2]==='segments'){

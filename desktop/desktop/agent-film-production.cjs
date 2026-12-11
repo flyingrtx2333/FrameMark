@@ -1,5 +1,6 @@
 const { setTimeout: delay } = require('node:timers/promises')
 const { shotNumbers } = require('./shot-numbers.mjs')
+const { bypassedFilmShotIds, filmBypassKey } = require('./film-shot-participation.mjs')
 const { readStoredShotDialogue, shotPromptDialogue } = require('./shot-prompt.cjs')
 
 const active = new Set(['PENDING','RUNNING'])
@@ -269,21 +270,24 @@ function createFilmProduction({ store, domain, planTake, submitTake, reviewTake,
       notify(record.id,'DONE')
       return
     }
+    const excluded = bypassedFilmShotIds(snapshot.segments)
+    const included = rows.filter(row => !excluded.has(row.id))
+    if (!included.length) throw new Error('没有参与剪辑的片段')
     checkpoint({message:'正在拼接成片',progress:91})
-    const result = await exportFilm(snapshot,rows.map(r => ({segmentId:r.id,full:true})),patch => {
+    const result = await exportFilm(snapshot,included.map(r => ({segmentId:r.id,full:true})),patch => {
       if (!signal.aborted) checkpoint({message:patch.message,progress:91+Math.floor((patch.progress || 0)*0.08)})
     })
     const timeline = result.timeline || []
     const timelineSeconds = timeline.reduce((sum,clip) => sum+clip.duration_seconds,0)
-    if (!result.output_url || !(result.duration_seconds > 0) || rows.length !== timeline.length
-      || rows.some((row,i) => timeline[i].segment_id !== row.id || !(timeline[i].duration_seconds > 0))
-      || Math.abs(result.duration_seconds-timelineSeconds) > 0.12+rows.length/30) {
+    if (!result.output_url || !(result.duration_seconds > 0) || included.length !== timeline.length
+      || included.some((row,i) => timeline[i].segment_id !== row.id || !(timeline[i].duration_seconds > 0))
+      || Math.abs(result.duration_seconds-timelineSeconds) > 0.12+included.length/30) {
       throw new Error('导出后核对镜序或时长失败，可沿用已通过的镜头重新合成')
     }
     rows.forEach(current)
     episode()
     checkpoint({ status:'DONE',progress:100,message:'成片已导出',result_json:result,
-      payload_json:{...record.payload_json,videos:rows.map(r => ({video_id:r.accepted}))} })
+      payload_json:{...record.payload_json,videos:included.map(r => ({video_id:r.accepted})),film_bypass_key:filmBypassKey(snapshot.segments)} })
     notify(record.id,'DONE')
   }
   function launch(record) {

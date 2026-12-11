@@ -5,6 +5,7 @@ import { planFilmTimelineMove, useFilmTimelineSelection } from '@/composables/us
 import FilmTimelineMarkers from './FilmTimelineMarkers.vue'
 import WorkbenchIcon from './WorkbenchIcon.vue'
 import { filmSnapPoints, snapFilmDelta } from '@/utils/filmSnapping.js'
+import { reorderFilmClipSlots, retainFilmTransitions } from '@/utils/filmTimeline.js'
 
 const props = defineProps({
   episodeId: String,
@@ -125,10 +126,8 @@ async function moveSelection({ delta, order, audio: chosenAudio, subtitles: chos
   const subtitleIds = new Set(chosenSubtitles.map(item => item.id))
   if (await props.save(film => {
     if (order) {
-      const byId = new Map(film.clips.map(item => [item.id, item]))
-      film.clips = order.map(id => byId.get(id))
-      const nextId = new Map(order.slice(0, -1).map((id, index) => [id, order[index + 1]]))
-      film.transitions = film.transitions.filter(item => nextId.get(item.fromClipId) === item.toClipId)
+      film.clips = reorderFilmClipSlots(film.clips, order)
+      film.transitions = retainFilmTransitions(film.transitions, film.clips, order)
     }
     if (audioIds.size) {
       film.audio = film.audio.map(item => audioIds.has(item.id) ? { ...item, offset: roundTime(item.offset + delta) } : item)
