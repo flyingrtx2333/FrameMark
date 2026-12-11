@@ -654,7 +654,18 @@ async function startServer({directory,staticDirectory,vault,port=0,ffmpeg,fetchP
     readFilmSubtitles, editFilmSubtitles, fetchPublic,
     readableImage: item => Boolean(item?.url && fs.existsSync(path.join(directory, 'media', path.basename(item.url)))),
     invoke: (pathname, data, options) => route('POST', { pathname }, data, options),
-    projectStyle: projectVisualStyle, directShotPrompt, directInsertedShots, videoModels, bindGeneratedFrame, queueCastPortrait,
+    projectStyle: projectVisualStyle, directShotPrompt, directInsertedShots,
+    sampleImageVideo: async video => {
+      const existing = store.list('media').find(item => item.source_video_id === video.id && item.shot_image_reference
+        && fs.existsSync(path.join(directory, 'media', path.basename(item.url))))
+      if (existing) return existing
+      const filename = h3Asset(video.output_url, 'video').file
+      const info = await require('./film.cjs').probeMedia(ffmpeg, filename)
+      const seconds = Math.min(info.duration / 4, 1)
+      const bytes = await require('./film.cjs').shotStill({ filename, seconds, ffmpeg })
+      return saveMedia(bytes, '.jpg', 'image/jpeg', { source_video_id: video.id, seconds, shot_image_reference: true })
+    },
+    videoModels, bindGeneratedFrame, queueCastPortrait,
     generateVideo: generateAgentVideo,filmProduction,inspectShotAppearance,
   })
   async function produceSceneImage({projectId,name,description,instruction,aspectRatio,timeOfDay,referenceVersionId,referenceMediaId,reuse,searchPublic}, update) {
@@ -2827,7 +2838,7 @@ async function startServer({directory,staticDirectory,vault,port=0,ffmpeg,fetchP
           ...characterReferences.map((character, index) => `第 ${index + inputImages.length + 1} 张图提供新增角色 ${castLabel(character)} 的外貌与服装。`),
         ].filter(Boolean).join('\n') : data.useInstructionOnly === true
           ? [appendProjectStyle(instruction, segment.project_id),
-            ...characterReferences.map((character, index) => `第 ${index + 1} 张图提供${castLabel(character)}的造型。`),
+            ...characterReferences.map((character, index) => `第 ${index + 1} 张图提供${castLabel(character)}的身份、面貌、服装与其自身的渲染风格；按本帧重画姿态和照明，背景及其他人物的画风分别按画面要求。`),
             referenceCue, sceneCue].filter(Boolean).join('\n')
           : `${appendProductionRules(opening, rules)}\n\n最终画面只呈现所选瞬间的可见内容，保留场景和衣物本身的文字。去掉分格、动作连环示意、边框、镜头编号、时间码、标题、字幕及制作说明。`
         const append = data.append === true
@@ -2844,11 +2855,11 @@ async function startServer({directory,staticDirectory,vault,port=0,ffmpeg,fetchP
           })
           if (!deferFrameBinding) bindGeneratedFrame(segment.episode_id, id, media.id, { append, expectedUrl })
           return { id: media.id, url: media.url }
-        }, { segment_id: id, reference_asset_id: reference?.id || null,
+        }, { segment_id: id, reference_asset_id: reference?.id || null, prompt,
           ...(editReference ? { edit_reference_asset_id: editReference.id } : {}),
           ...(sceneReference ? { scene_reference_asset_id: sceneReference.id } : {}),
           ...(deferFrameBinding ? { deferred_frame_binding: true, expected_frame_url: expectedUrl } : {}),
-          ...(edit ? { reference_purpose:'edit' } : {}),
+          ...(data.referencePurpose ? { reference_purpose: data.referencePurpose } : {}),
           ...(append ? { append:true } : {}),
           character_references: characterReferences.map(character => ({ character_id: character.id,
             version_id: character.character_version_id, url: characterReferenceUrl(character) })) })

@@ -1,5 +1,6 @@
 const { projectResearch } = require('./agent-project-research.cjs')
 const { planEpisodeCover } = require('./agent-episode-cover.cjs')
+const { planShotImage } = require('./agent-shot-image.cjs')
 const { archiveScene } = require('./agent-scene-archive.cjs')
 const { randomUUID } = require('node:crypto')
 const { queryGuide, researchPhoto, drawsImage } = require('./agent-photo-research.cjs')
@@ -98,7 +99,7 @@ function contextWindowFor(model) {
   return defaultContextWindow
 }
 
-function creativeAgent({ store, domain, ai, invoke, job, failure, imageAsset, imageInput, saveCover, projectStyle, directShotPrompt, directInsertedShots, videoModels, generateVideo, filmProduction, inspectShotAppearance, bindGeneratedFrame, queueCastPortrait, readFilmSubtitles, editFilmSubtitles, fetchPublic, readableImage }) {
+function creativeAgent({ store, domain, ai, invoke, job, failure, imageAsset, imageInput, saveCover, projectStyle, directShotPrompt, directInsertedShots, sampleImageVideo, videoModels, generateVideo, filmProduction, inspectShotAppearance, bindGeneratedFrame, queueCastPortrait, readFilmSubtitles, editFilmSubtitles, fetchPublic, readableImage }) {
   const runningTurns = new Set()
   const executing = new Set()
   const kind = 'creative-agent-chat'
@@ -1331,6 +1332,20 @@ function creativeAgent({ store, domain, ai, invoke, job, failure, imageAsset, im
       reply = `整集重做 · ${drafts.length} 镜 · ${targetSeconds} 秒`
     }
     for (const action of actions) {
+      if (action.tool === 'shot_image' && action.referencePurpose !== 'edit') {
+        const plan = await planShotImage({ ai, context, action, request: text, history,
+          supplied: attachments, sampleVideo: sampleImageVideo }).catch(error => { throw failure(error.message, 502) })
+        action.text = plan.prompt
+        action.attachmentId = plan.source?.id || null
+        action.sceneReferenceId = plan.scene?.id || null
+        action.referencePurpose = plan.purpose
+        action.referenceKind = plan.source ? 'project' : undefined
+        action.referenceLabel = plan.source?.label
+        action.visualObservation = plan.observation
+        delete action.referenceSegmentId
+        delete action.referenceShotNumber
+        delete action.referenceImageNumber
+      }
       if (action.tool === 'insert_shots') {
         if (!action.verbatim) action.drafts = await directInsertedShots({ episode:context.episode, afterSegmentId:action.afterSegmentId,
           drafts:action.drafts, instruction:text, supplied:attachments.map((image,i) => ({ url:image.url, label:`本轮附图 ${i+1}` })) })
