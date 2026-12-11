@@ -1,5 +1,5 @@
 <script setup>
-import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
+import { computed, nextTick, onBeforeUnmount, onMounted, ref, useId, watch } from 'vue'
 import { promptMentionParts } from '../../desktop/prompt-mentions.mjs'
 import StoryCloseIcon from '@/components/StoryCloseIcon.vue'
 import { shotImageMentionRange } from '../../desktop/shot-image-mention.mjs'
@@ -10,6 +10,8 @@ const editor = ref(null)
 const query = ref(null)
 const selected = ref(0)
 const choices = ref(null)
+const choicesId = useId()
+const choiceId = index => `${choicesId}-option-${index}`
 const choicesPosition = ref(null)
 const preview = ref(null)
 const dropCaret = ref(null)
@@ -21,7 +23,8 @@ let focused = false
 let lastInput = ''
 let beforeOffset = 0
 const undo = [], redo = []
-const candidates = computed(() => query.value === null ? [] : props.references.filter(item => item.name?.includes(query.value)).slice(0, 8))
+const candidates = computed(() => query.value === null ? [] : props.references.filter(item => item.name?.includes(query.value)))
+const visibleChoices = computed(() => candidates.value.length > 0 && choicesPosition.value !== null)
 const referenceKinds = { '角': '角色', '景': '场景', '物': '道具', '图': '分镜图' }
 const mentionParts = value => promptMentionParts(value, props.references, { markPlain: true, showRepeatedBoundCharacters: true })
 
@@ -221,7 +224,18 @@ function positionChoices() {
   }
 }
 
-function onViewportChange() {
+function revealSelectedChoice() {
+  const menu = choices.value
+  const option = menu?.children[selected.value]
+  if (!option) return
+  const top = option.offsetTop
+  const bottom = top + option.offsetHeight
+  if (top < menu.scrollTop) menu.scrollTop = top
+  else if (bottom > menu.scrollTop + menu.clientHeight) menu.scrollTop = bottom - menu.clientHeight
+}
+
+function onViewportChange(event) {
+  if (event.target === choices.value) return
   hidePreview()
   positionChoices()
 }
@@ -235,8 +249,12 @@ function refreshQuery() {
     return
   }
   const match = node.textContent.slice(0, selection.anchorOffset).match(/@([^@\s，。；：、！？]{0,30})$/u)
-  query.value = match ? match[1] : null
-  selected.value = 0
+  const nextQuery = match ? match[1] : null
+  if (nextQuery !== query.value) {
+    query.value = nextQuery
+    selected.value = 0
+    if (choices.value) choices.value.scrollTop = 0
+  }
   if (match) nextTick(positionChoices)
 }
 
@@ -561,7 +579,11 @@ function blur() {
 }
 watch(() => props.modelValue, value => { if (!focused || value !== lastInput) { if (focused && value !== lastInput) { undo.push({value:lastInput,offset:caretOffset() ?? lastInput.length}); redo.length = 0 } render() } })
 watch(() => props.references, () => { if (!focused) render() }, { deep: true })
-watch(candidates, positionChoices, { flush: 'post' })
+watch(candidates, items => {
+  if (selected.value >= items.length) selected.value = 0
+  positionChoices()
+}, { flush: 'post' })
+watch(selected, revealSelectedChoice, { flush: 'post' })
 watch(() => JSON.stringify(props.references.filter(item => item.bound).map(item => [item.id, item.label])), () => {
   if (focused && !composing && query.value === null) {
     const offset = caretOffset()
@@ -586,14 +608,16 @@ onBeforeUnmount(() => {
 <template>
   <div class="story-prompt-editor">
     <div ref="editor" class="story-prompt-editor__input" role="textbox" :aria-label="label" aria-multiline="true" :aria-disabled="disabled" :contenteditable="!disabled" :tabindex="disabled ? -1 : 0" :data-placeholder="placeholder" spellcheck="false"
+      aria-autocomplete="list" :aria-controls="visibleChoices ? choicesId : undefined" :aria-activedescendant="visibleChoices ? choiceId(selected) : undefined"
       @focus="focused = true" @blur="blur" @beforeinput="beforeInput" @input="input" @keydown="keydown" @keyup="event => { if (!['ArrowDown','ArrowUp','Enter','Escape'].includes(event.key)) refreshQuery() }"
       @pointerdown="hidePreview" @click="onEditorClick" @paste.prevent="pasteText" @copy="copyPrompt"
       @dragstart="beginMentionDrag" @dragend="endMentionDrag" @dragover="hoverMentionDrop" @dragleave="leaveMentionDrop" @drop="drop"
       @compositionstart="composing = true" @compositionend="endComposition"></div>
     <i v-if="dropCaret" class="story-prompt-drop-caret" :style="dropCaret" aria-hidden="true"></i>
     <Teleport to="body">
-      <div v-if="candidates.length" ref="choices" class="story-prompt-choices" role="listbox" aria-label="引用素材" :style="choicesPosition || { visibility: 'hidden' }">
-        <button v-for="(item, index) in candidates" :key="item.id" type="button" role="option" :aria-selected="index === selected" :class="{ active: index === selected }" @mousedown.prevent="selectReference(item)"><span>{{ item.kind }}</span><img v-if="item.url" :src="item.url" alt="" /><strong>{{ item.name }}</strong></button>
+      <div v-if="candidates.length" :id="choicesId" ref="choices" class="story-prompt-choices" role="listbox" aria-label="引用素材" :style="choicesPosition || { visibility: 'hidden' }">
+        <button v-for="(item, index) in candidates" :id="choiceId(index)" :key="item.name" type="button" role="option" tabindex="-1"
+          :aria-selected="index === selected" @mousedown.prevent="selectReference(item)"><span>{{ item.kind }}</span><img v-if="item.url" :src="item.url" alt="" /><strong>{{ item.name }}</strong></button>
       </div>
       <div v-if="preview" class="story-prompt-preview" :data-kind="preview.kind" :style="preview.style"
         @pointerenter="cancelPreviewClose" @pointerleave="schedulePreviewClose">

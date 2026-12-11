@@ -5692,6 +5692,7 @@ async function confirmVideoGeneration(explicitConfirmation = null) {
   const confirmation = explicitConfirmation || videoConfirmation.value
   if (!confirmation || confirmation.refreshingStyle) return
   const { segment, settings, finalPrompt, promptRequest, vgenvTier, styleVersionId } = confirmation
+  const episodeId = episode.value?.id
   if (videoConfirmation.value === confirmation) videoConfirmation.value = null
   error.value = ''
   let submitted = false
@@ -5793,18 +5794,31 @@ async function confirmVideoGeneration(explicitConfirmation = null) {
     if (workbenchBatch.value.length) await openVideoConfirmation(workbenchBatch.value.shift())
     await pollVideo(video.id, segment.id)
   } catch (requestError) {
+    if (episode.value?.id !== episodeId) return
     if (finalPrompt && !submitted) {
       finalPrompt.error = requestError.message || '视频提交失败'
       videoConfirmation.value = confirmation
       return
     }
-    error.value = requestError.message
+    error.value = shotVideoAlert(wb.shotLabel(segment), requestError.message || '视频提交失败')
   }
+}
+
+function shotVideoAlert(shotNumber, message) {
+  return shotNumber ? `分镜 ${shotNumber} · ${message}` : message
 }
 
 async function pollVideo(videoId, segmentId) {
   if (pollingVideoIds.value.includes(videoId)) return
   pollingVideoIds.value = [...pollingVideoIds.value, videoId]
+  const episodeId = episode.value?.id
+  const target = segments.value.find(item => item.id === segmentId)
+  const targetNumber = target ? wb.shotLabel(target) : ''
+  const reportError = message => {
+    if (episode.value?.id !== episodeId) return
+    const current = segments.value.find(item => item.id === segmentId)
+    error.value = shotVideoAlert(current ? wb.shotLabel(current) : targetNumber, message)
+  }
   const directCompshare = String(videoId || '').startsWith('compshare-h3:')
   try {
     let video = await storyApi.video(videoId)
@@ -5844,9 +5858,9 @@ async function pollVideo(videoId, segmentId) {
         }
       }
     }
-    if (video.status === 'FAILED') error.value = video.error_message || '视频生成失败'
+    if (video.status === 'FAILED') reportError(video.error_message || '视频生成失败')
   } catch (requestError) {
-    error.value = requestError.message
+    reportError(requestError.message || '获取视频状态失败')
   } finally {
     pollingVideoIds.value = pollingVideoIds.value.filter((id) => id !== videoId)
   }
