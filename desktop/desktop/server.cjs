@@ -2841,7 +2841,7 @@ async function startServer({directory,staticDirectory,vault,port=0,ffmpeg,fetchP
           ...characterReferences.map((character, index) => `第 ${index + inputImages.length + 1} 张图提供新增角色 ${castLabel(character)} 的外貌与服装。`),
         ].filter(Boolean).join('\n') : data.useInstructionOnly === true
           ? [appendProjectStyle(instruction, segment.project_id),
-            ...characterReferences.map((character, index) => `第 ${index + 1} 张图提供${castLabel(character)}的身份、面貌、服装与其自身的渲染风格；按本帧重画姿态和照明，背景及其他人物的画风分别按画面要求。`),
+            ...characterReferences.map((character, index) => `第 ${index + 1} 张图提供${castLabel(character)}的身份、外形与服装设计。角色画法按本帧明确要求，未另行指定时沿用定装；材质、姿态和照明按本帧及质感参考绘制，不继承定装图中不符要求的表面质感。背景及其他人物的画风分别按画面要求。`),
             referenceCue, sceneCue].filter(Boolean).join('\n')
           : `${appendProductionRules(opening, rules)}\n\n最终画面只呈现所选瞬间的可见内容，保留场景和衣物本身的文字。去掉分格、动作连环示意、边框、镜头编号、时间码、标题、字幕及制作说明。`
         const append = data.append === true
