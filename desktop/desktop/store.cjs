@@ -12,6 +12,7 @@ class Store {
     this.db.exec('PRAGMA journal_mode=WAL; PRAGMA foreign_keys=ON; CREATE TABLE IF NOT EXISTS documents (id TEXT PRIMARY KEY, kind TEXT NOT NULL, parent TEXT, body TEXT NOT NULL, updated TEXT NOT NULL); CREATE INDEX IF NOT EXISTS documents_kind_parent ON documents(kind,parent);')
   }
   get(id) { if(typeof id!=='string'||!id)return null;const row = this.db.prepare('SELECT body FROM documents WHERE id=?').get(id); return row ? JSON.parse(row.body) : null }
+  kindOf(id) { return this.db.prepare('SELECT kind FROM documents WHERE id=?').get(id)?.kind }
   list(kind, parent) {
     const rows = parent === undefined ? this.db.prepare('SELECT body FROM documents WHERE kind=? ORDER BY updated DESC').all(kind) : this.db.prepare('SELECT body FROM documents WHERE kind=? AND parent=? ORDER BY updated ASC').all(kind, parent)
     return rows.map(row => JSON.parse(row.body))

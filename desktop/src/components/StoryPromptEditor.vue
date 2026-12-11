@@ -134,6 +134,13 @@ function makeMentionChip(part) {
     image.contentEditable = 'false'
     chip.append(image)
   }
+  if (!part.explicit && part.reference.bound && part.reference.kind === '角') {
+    const marker = document.createElement('span')
+    marker.className = 'story-prompt-mention__at'
+    marker.contentEditable = 'false'
+    marker.setAttribute('aria-hidden', 'true')
+    chip.append(marker)
+  }
   chip.append(document.createTextNode(part.reference.label || part.text))
   return chip
 }

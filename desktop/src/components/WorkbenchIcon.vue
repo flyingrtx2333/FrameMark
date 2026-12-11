@@ -1,6 +1,7 @@
 <script setup>
 defineProps({ name: { type: String, required: true } })
 const paths = {
+  library: 'm12 3 9 5-9 5-9-5 9-5ZM3 12l9 5 9-5M3 16l9 5 9-5',
   settings: 'M4 6h16M4 12h16M4 18h16M8 3v6m8 0v6M10 15v6',
   star: 'm12 3 2.8 5.7 6.2.9-4.5 4.4 1.1 6.2-5.6-3-5.6 3 1.1-6.2L3 9.6l6.2-.9Z',
   sparkles: 'm12 3 2.5 6.5L21 12l-6.5 2.5L12 21l-2.5-6.5L3 12l6.5-2.5Z',

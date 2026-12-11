@@ -438,6 +438,7 @@ export const storyApi = {
   projectNavigation: () => request('/api/story/projects?navigation_only=true'),
   project: (projectId) => request(`/api/story/projects/${projectId}`),
   episode: (episodeId) => request(`/api/story/episodes/${episodeId}`),
+  shotVideoState: (episodeId) => request(`/api/story/episodes/${episodeId}/shot-video-state`),
   createProject: (payload) => request('/api/story/projects', { method: 'POST', body: JSON.stringify(payload) }),
   createComicProject: (payload) => request('/api/story/comic-projects', { method: 'POST', body: JSON.stringify(payload) }),
   comicOptions: () => request('/api/story/comic-options'),
@@ -565,7 +566,7 @@ export const storyApi = {
     request(`/api/story/episodes/${episodeId}/segments/ai-write`, { method: 'POST', body: JSON.stringify(payload) }),
   agentChats: () => request('/api/story/creative-agent'),
   submitAgentTask: payload => request('/api/story/creative-agent/submissions', { method: 'POST', body: JSON.stringify(payload) }),
-  createAgentChat: () => request('/api/story/creative-agent', { method: 'POST' }),
+  createAgentChat: (context = {}) => request('/api/story/creative-agent', { method: 'POST', body: JSON.stringify(context) }),
   agentChat: (id) => request(`/api/story/creative-agent/${id}`),
   sendAgentMessage: (id, payload) =>
     request(`/api/story/creative-agent/${id}/messages`, { method: 'POST', body: JSON.stringify(payload) }),

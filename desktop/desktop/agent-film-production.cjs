@@ -1,0 +1,327 @@
+const { setTimeout: delay } = require('node:timers/promises')
+const { shotNumbers } = require('./shot-numbers.mjs')
+const { readStoredShotDialogue, shotPromptDialogue } = require('./shot-prompt.cjs')
+
+const active = new Set(['PENDING','RUNNING'])
+const videoPending = new Set(['PENDING','SUBMITTING','SUBMITTED','QUEUED','RUNNING'])
+const sourceOf = shot => shot.video_prompt || shot.description || ''
+const usable = video => Boolean(video?.output_url && ['SUCCEEDED','STALE'].includes(video.status))
+function cutCandidate(attempt) {
+  const review = attempt.review
+  if (review?.verdict !== 'retake' || attempt.cutReview || ['speech','both'].includes(review.issue)) return false
+  const appearance = review.appearance
+  return appearance?.verdict === 'accept' || (appearance?.location?.status === 'mismatch'
+    && appearance.characters.every(person => person.status === 'match'))
+}
+
+function hasCutCandidate(job) {
+  const row = job.production_shots?.find(row => !row.accepted)
+  return Boolean(row && row.attempts.length > job.payload_json.production.maxRetakes && row.attempts.some(cutCandidate))
+}
+
+function productionRange(raw, episode, labels) {
+  const all = episode.segments
+  let shots
+  if (raw.scope === 'episode') shots = all
+  else if (raw.scope === 'scene' && Number.isInteger(raw.scene) && raw.scene > 0) {
+    shots = all.filter(shot => labels.get(shot.id).split('-')[0] === String(raw.scene))
+  } else if (raw.scope === 'range') {
+    const first = all.findIndex(shot => labels.get(shot.id) === raw.firstShot)
+    const last = all.findIndex(shot => labels.get(shot.id) === raw.lastShot)
+    if (first >= 0 && last >= first) shots = all.slice(first,last + 1)
+  }
+  if (!shots?.length) throw Object.assign(new Error('请指定要制作的场次、整集或连续镜头范围'),{status:422})
+  if (shots.length > 200) throw Object.assign(new Error('单次成片最多支持 200 镜'),{status:422})
+  const reviewFrom = raw.reviewFrom ? shots.findIndex(s => labels.get(s.id) === raw.reviewFrom) : 0
+  if (reviewFrom < 0) throw Object.assign(new Error('开始审片的镜头不在制作范围内'),{status:422})
+  const edits = new Map()
+  for (const edit of raw.shotEdits || []) {
+    const shot = shots.find(s=>labels.get(s.id)===edit.shot)
+    if (!shot || edits.has(shot.id) || typeof edit.prompt!=='string' || !edit.prompt.trim() || edit.prompt.length>6000
+      || !Number.isInteger(edit.duration) || edit.duration < 1 || edit.duration > 60) throw Object.assign(new Error('分镜改稿或目标时长无效'),{status:422})
+    if (edit.version != null && (!Number.isInteger(edit.version) || edit.version<1)) throw Object.assign(new Error('已有成片版本号无效'),{status:422})
+    if (edit.destinationShot != null && !episode.segments.some(s=>s.id!==shot.id && labels.get(s.id)===edit.destinationShot && usable(s.video))) {
+      throw Object.assign(new Error('请指定本集中有已采用成片的去向参考镜头'),{status:422})
+    }
+    const destination = edit.destinationShot && episode.segments.find(s=>labels.get(s.id)===edit.destinationShot)
+    const pickup = edit.pickup
+    if (pickup && (!destination || edit.version || !Number.isInteger(pickup.version) || pickup.version<1
+      || !Number.isFinite(pickup.start) || !Number.isFinite(pickup.cut) || pickup.start<0 || pickup.cut-pickup.start<0.25
+      || edit.duration-(pickup.cut-pickup.start)<0.5 || !Number.isInteger(pickup.seconds) || pickup.seconds<edit.duration-(pickup.cut-pickup.start)
+      || (pickup.tailVersion!=null && (!Number.isInteger(pickup.tailVersion) || pickup.tailVersion<1 || pickup.tailVersion===pickup.version))
+      || typeof pickup.prompt!=='string' || !pickup.prompt.trim() || pickup.prompt.length>3000)) throw Object.assign(new Error('尾段补拍的来源、剪点、时长或拍摄要求无效'),{status:422})
+    edits.set(shot.id,{revisedPrompt:edit.prompt.trim(),targetSeconds:edit.duration,...(edit.version ? {candidateVersion:edit.version} : {}),
+      ...(destination ? {arrivalSource:{shotId:destination.id,videoId:destination.video.id}} : {}),
+      ...(pickup ? {pickup:{version:pickup.version,start:pickup.start,cut:pickup.cut,seconds:pickup.seconds,prompt:pickup.prompt.trim(),
+        ...(pickup.tailVersion ? {tailVersion:pickup.tailVersion} : {})}} : {})})
+  }
+  return shots.map((s,i) => ({ id:s.id, number:labels.get(s.id), seconds:s.duration_seconds,
+    source:sourceOf(s), initial:s.current_video_id || null,keep:!edits.has(s.id) && i<reviewFrom && usable(s.video),...edits.get(s.id) }))
+}
+
+function createFilmProduction({ store, domain, planTake, submitTake, reviewTake, exportFilm, notify, lockScene, locateArrival, joinPickup }) {
+  const running = new Map()
+  const stopping = new Map()
+  function save(record, fields) {
+    Object.assign(record,fields)
+    return store.put('job',record,record.episode_id)
+  }
+  async function produce(record, signal) {
+    const spec = record.payload_json.production
+    const rows = record.production_shots
+    const planned = new Map(rows.map(row => [row.id,row]))
+    const episodeId = record.episode_id
+    const checkpoint = fields => { signal.throwIfAborted(); return save(record,fields) }
+    const update = message => checkpoint({message,progress:Math.round(90 * rows.filter(r => r.accepted).length / rows.length)})
+    // Planning and review may be retried without submitting a second video.
+    async function readEvidence(operation) {
+      try {
+        const result = await operation()
+        if (result?.verdict !== 'uncertain') return result
+      } catch (error) {
+        if (signal.aborted || (error.status >= 400 && error.status < 500 && error.status !== 429)) throw error
+      }
+      await delay(1500,undefined,{signal})
+      return operation()
+    }
+    function current(row) {
+      signal.throwIfAborted()
+      const shot = store.get(row.id)
+      if (!shot || shot.episode_id !== episodeId || (shot.current_video_id || null) !== (row.accepted || row.initial)
+        || domain.cleanShotPrompt(sourceOf(shot)) !== (row.appliedPrompt || row.source)
+        || shot.duration_seconds !== (row.accepted && row.targetSeconds || row.seconds)
+        || (record.production_scene?.shotIds.includes(row.id) && shot.scene_version_id !== record.production_scene.versionId)) {
+        throw new Error('镜头 ' + row.number + ' 已被编辑，请按当前分镜重新制作')
+      }
+      return shot
+    }
+    function episode() {
+      const value = domain.episode(episodeId)
+      const numbers = shotNumbers(value.segments)
+      const index = value.segments.findIndex(s => s.id === rows[0].id)
+      const selected = spec.scope === 'episode' ? value.segments
+        : spec.scope === 'scene' ? value.segments.filter(s => numbers.get(s.id).split('-')[0] === String(spec.scene))
+        : value.segments.slice(index,index + rows.length)
+      if (index < 0 || selected.length !== rows.length || rows.some((r,i) => selected[i]?.id !== r.id || numbers.get(r.id) !== r.number)) {
+        throw new Error('分镜顺序发生变化，请重新选择制作范围')
+      }
+      return value
+    }
+    checkpoint({status:'RUNNING',error_message:''})
+    if (spec.sceneSource && !record.production_scene) {
+      rows.forEach(current)
+      update('正在从已采用的成片选取同场景参考')
+      const bound = await readEvidence(()=>lockScene(episode(),rows,spec.sceneSource,signal))
+      checkpoint({production_scene:bound})
+    }
+    for (const row of rows) {
+      current(row)
+      if (row.accepted) continue
+      const snapshot = episode()
+      snapshot.segments = snapshot.segments.map(segment => {
+        const edit = planned.get(segment.id)
+        return edit?.revisedPrompt && !edit.accepted ? {...segment,video_prompt:edit.revisedPrompt,duration_seconds:edit.targetSeconds} : segment
+      })
+      const shotIndex = snapshot.segments.findIndex(s => s.id === row.id)
+      const original = snapshot.segments[shotIndex]
+      const shot = row.revisedPrompt ? {...domain.segment(original,row.revisedPrompt),video_prompt:row.revisedPrompt,
+        description:row.revisedPrompt,duration_seconds:row.targetSeconds,video:null} : original
+      if (row.keep && usable(shot.video)) {
+        row.accepted = shot.video.id
+        update('沿用镜头 ' + row.number + ' 的已选版本')
+        continue
+      }
+      const existingId = row.pickup?.tailVideoId || row.candidateVideoId
+      if (!row.attempts.length && (existingId || (!row.revisedPrompt && usable(shot.video)))) {
+        const candidate = existingId ? store.get(existingId) : shot.video
+        if (!usable(candidate) || candidate.segment_id!==row.id) throw new Error('镜头 '+row.number+' 的候选版本已不可用')
+        row.attempts.push({videoId:candidate.id, existing:true,...(row.pickup?.tailVideoId ? {pickupMode:true,key:record.id+'/'+row.id+'/cut'} : {})})
+        update('检查镜头 ' + row.number + ' 的已有版本 V'+candidate.version_no)
+      }
+      const previous = shot.independent_opening ? null : snapshot.segments[shotIndex-1]?.video
+      const next = snapshot.segments[shotIndex+1]
+      const nextPrompt = next && planned.has(next.id) ? sourceOf(next) : ''
+      const inspect = (video,cutNote) => readEvidence(() => reviewTake(shot,video,previous,spec,signal,nextPrompt,cutNote))
+      while (!row.accepted) {
+        current(row)
+        const last = row.attempts.at(-1)
+        const lastReview = last?.review
+        const repair = lastReview?.tailPickup || lastReview?.appearance?.location?.tailPickup
+        if (!row.pickup && lastReview?.verdict==='retake' && row.attempts.length<=spec.maxRetakes && repair
+          && (row.arrivalSource || usable(next?.video)) && lastReview.appearance?.characters?.every(p=>p.status==='match')
+          && Number.isFinite(repair.start) && Number.isFinite(repair.cut) && repair.start>=0 && repair.cut-repair.start>=0.5
+          && typeof repair.prompt==='string' && repair.prompt.trim() && repair.prompt.length<=3000) {
+          const duration = row.targetSeconds || row.seconds
+          const remaining = duration-(repair.cut-repair.start)
+          const head = store.get(last.videoId)
+          const spoken = readStoredShotDialogue(shot.dialogue).map(d=>d.speaker)
+          if (head && remaining>=0.5 && repair.cut<=Number(head.actual_duration_seconds || head.duration_seconds)
+            && !spoken.length && !shotPromptDialogue(sourceOf(shot),shot.characters || [],spoken).length) {
+            const seconds = (spec.captureDurations || [duration]).find(s=>s>=remaining) || duration
+            row.arrivalSource ||= {shotId:next.id,videoId:next.video.id}
+            row.targetSeconds = duration
+            row.revisedPrompt ||= row.source
+            row.arrival = null
+            row.pickup = {automatic:true,version:head.version_no,videoId:head.id,start:repair.start,cut:repair.cut,seconds,prompt:repair.prompt.trim()}
+            checkpoint({})
+          }
+        }
+        if (!row.arrivalSource && next && usable(next.video) && lastReview?.appearance?.location?.useNextLocation===true) {
+          row.arrivalSource = {shotId:next.id,videoId:next.video.id}
+          checkpoint({})
+        }
+        if (row.arrivalSource && !row.arrival) {
+          update('正在核对镜头 '+row.number+' 的落幅地点')
+          row.arrival = await readEvidence(()=>locateArrival(snapshot,shot,row.arrivalSource,signal,row.pickup?.prompt))
+          current(row)
+          checkpoint({})
+        }
+        if (row.arrival) shot.arrival = row.arrival
+        let attempt = row.attempts.find(a=>a.review?.verdict === 'accept') || row.attempts.at(-1)
+        if (attempt?.review?.verdict === 'retake' && row.attempts.length > spec.maxRetakes) {
+          const candidate = row.attempts.findLast(cutCandidate)
+          if (!candidate) throw Object.assign(new Error('镜头 ' + row.number + ' 已达重拍上限：' + attempt.review.note),{retryable:false})
+          const video = store.get(candidate.videoId)
+          if (!usable(video)) throw new Error('待复核的镜头版本不可用')
+          update('正在复核镜头 '+row.number+' 的已有版本 V'+video.version_no+' 能否顺剪')
+          const result = await inspect(video,candidate.review.note)
+          current(row)
+          if (result.verdict==='uncertain') throw new Error('镜头 '+row.number+' 的剪辑复核证据不足：'+result.note)
+          candidate.cutReview = result
+          if (result.verdict==='accept') {
+            candidate.firstReview = candidate.review
+            candidate.review = result
+            store.put('video',{...store.get(video.id),production_review:result},row.id)
+          }
+          checkpoint({})
+          continue
+        }
+        if (!attempt || attempt.review?.verdict === 'retake') {
+          attempt = { key:record.id + '/' + row.id + '/' + (row.attempts.length+1) }
+          row.attempts.push(attempt)
+        }
+        if (!attempt.videoId) {
+          const previous = row.attempts.at(-2)
+          if (row.pickup) attempt.pickupMode = true
+          const capture = row.pickup ? {...shot,pickup:true,independent_opening:true,scene:null,scene_key:'',scene_order:null,frame_url:null,shot_images:[],video:null,
+            video_settings_json:{},video_settings:{},location:row.arrival.description,video_prompt:row.pickup.prompt,description:row.pickup.prompt,duration_seconds:row.pickup.seconds} : shot
+          if (!attempt.plan) {
+            update((previous ? '根据实拍问题重新调优 ' : '正在调优镜头 ') + row.number)
+            attempt.plan = await readEvidence(() => planTake(snapshot,capture,spec,previous,signal))
+            current(row)
+            update('已定稿镜头 ' + row.number)
+          }
+          update('正在生成镜头 ' + row.number + ' · 第 ' + row.attempts.length + ' 版')
+          const video = await submitTake(snapshot,capture,spec,attempt,record.id,() => current(row))
+          attempt.videoId = video.id
+          checkpoint({})
+        }
+        let video = store.get(attempt.videoId)
+        while (videoPending.has(video?.status)) {
+          await delay(1500,undefined,{signal})
+          video = store.get(attempt.videoId)
+        }
+        current(row)
+        if (!usable(video)) throw new Error('镜头 ' + row.number + ' 生成未完成：' + (video?.error_message || video?.status || '版本缺失'))
+        const isPickup = row.pickup && (attempt.pickupMode || !row.pickup.automatic)
+        if (isPickup && !attempt.pickupVideoId) {
+          update('正在剪合镜头 '+row.number+' 的原片与补拍尾段')
+          const edited = await joinPickup(snapshot,row,video,attempt.key,()=>current(row))
+          current(row)
+          attempt.pickupVideoId = video.id
+          attempt.videoId = edited.id
+          video = edited
+          checkpoint({})
+        }
+        if (!attempt.review) {
+          update('正在审看镜头 ' + row.number + ' 的画面与声音')
+          const review = await inspect(video)
+          current(row)
+          attempt.review = review
+          store.put('video',{...store.get(video.id),production_review:review},row.id)
+          checkpoint({})
+        }
+        if (attempt.review.verdict === 'retake') continue
+        if (attempt.review.verdict !== 'accept') throw new Error('镜头 ' + row.number + ' 的审片证据不足：' + attempt.review.note)
+        store.transaction(() => {
+          current(row)
+          const draft = attempt.plan
+          const applied = isPickup ? row.revisedPrompt : draft?.videoPrompt || row.revisedPrompt
+          domain.saveSegment(row.id,{ currentVideoId:video.id,status:'READY',...(row.targetSeconds ? {durationSeconds:row.targetSeconds} : {}),
+            ...(row.revisedPrompt ? {description:row.revisedPrompt} : {}),
+            ...(applied ? {videoPrompt:applied} : {}), ...(!isPickup && draft?.framing ? {framing:draft.framing} : {}) })
+          row.accepted = video.id
+          row.appliedPrompt = applied || row.source
+          update('镜头 ' + row.number + ' 已通过审片')
+        })
+      }
+    }
+    const snapshot = episode()
+    rows.forEach(current)
+    checkpoint({message:'正在拼接成片',progress:91})
+    const result = await exportFilm(snapshot,rows.map(r => ({segmentId:r.id,full:true})),patch => {
+      if (!signal.aborted) checkpoint({message:patch.message,progress:91+Math.floor((patch.progress || 0)*0.08)})
+    })
+    const timeline = result.timeline || []
+    const timelineSeconds = timeline.reduce((sum,clip) => sum+clip.duration_seconds,0)
+    if (!result.output_url || !(result.duration_seconds > 0) || rows.length !== timeline.length
+      || rows.some((row,i) => timeline[i].segment_id !== row.id || !(timeline[i].duration_seconds > 0))
+      || Math.abs(result.duration_seconds-timelineSeconds) > 0.12+rows.length/30) {
+      throw new Error('导出后核对镜序或时长失败，可沿用已通过的镜头重新合成')
+    }
+    rows.forEach(current)
+    episode()
+    checkpoint({ status:'DONE',progress:100,message:'成片已导出',result_json:result,
+      payload_json:{...record.payload_json,videos:rows.map(r => ({video_id:r.accepted}))} })
+    notify(record.id,'DONE')
+  }
+  function launch(record) {
+    if (running.has(record.id)) return
+    const controller = new AbortController()
+    running.set(record.id,controller)
+    const task = Promise.resolve().then(() => produce(record,controller.signal)).catch(error => {
+      if (controller.signal.aborted) return
+      save(record,{ status:'FAILED',error_message:error.message,message:error.message,retryable:error.retryable !== false })
+      notify(record.id,'FAILED',error.message)
+    }).finally(() => { running.delete(record.id); stopping.delete(record.id) })
+    stopping.set(record.id,task)
+  }
+  function start(action) {
+    const id = 'agent-film-'+action.id
+    let record = store.get(id)
+    if (record?.status === 'DONE' || running.has(id)) return record
+    if (store.list('job',action.episodeId).some(j => j.id !== id && active.has(j.status)
+      && j.payload_json?.production && j.production_shots.some(r => action.productionShots.some(s => s.id === r.id)))) {
+      throw new Error('同一组镜头正在制作')
+    }
+    if (!record) {
+      record = store.put('job',{id,episode_id:action.episodeId,job_type:'VIDEO_EXPORT',status:'PENDING',progress:0,
+        message:'等待制作',payload_json:{production:action.production,film_revision:store.get('workbench-'+action.episodeId)?.data?.film?.revision || null},
+        production_shots:action.productionShots.map(s => ({...s,attempts:[]}))},action.episodeId)
+    } else {
+      // A retry after an evidence or service error resumes the same job and its existing video.
+      for (const row of record.production_shots) {
+        const last = row.attempts.at(-1)
+        if (last?.review?.verdict === 'uncertain') delete last.review
+      }
+    }
+    launch(record)
+    return record
+  }
+  function cancel(id) {
+    const record = store.get(id)
+    if (!record?.payload_json?.production || !active.has(record.status)) return
+    running.get(id)?.abort()
+    save(record,{status:'CANCELLED',message:'已停止后续制作'})
+  }
+  function resume() {
+    for (const record of store.list('job')) if (record.payload_json?.production && active.has(record.status)) launch(record)
+  }
+  async function close() {
+    for (const controller of running.values()) controller.abort()
+    await Promise.allSettled(stopping.values())
+  }
+  return { start, resume, cancel, close }
+}
+
+module.exports = { createFilmProduction, productionRange, hasCutCandidate }

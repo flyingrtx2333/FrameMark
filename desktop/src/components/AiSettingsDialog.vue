@@ -218,7 +218,7 @@ onMounted(loadInitialSettings)
           </template>
           <h2 class="desktop-upscale-heading">视频超分</h2>
           <label>单机 SSH 主机<input v-model.trim="config.upscaleHost" placeholder="render-host" /></label>
-          <label>超分模型<input value="Real-ESRGAN 2×" readonly /></label>
+          <label>超分模型<input value="SeedVR2 3B FP8" readonly /></label>
           <h2 class="desktop-upscale-heading">字幕识别</h2>
           <label>单机 SSH 主机<input v-model.trim="config.speechHost" placeholder="render-host" /></label>
           <label>识别模型<input value="Whisper medium (GPU)" readonly /></label>

@@ -134,8 +134,8 @@ function buildWorkflow({ checkpoint, prompt, negativePrompt, width, height, inpu
   let denoise = 1.0
   let steps = 28
 
+  if (inputName) workflow['10'] = { class_type: 'LoadImage', inputs: { image: inputName } }
   if (inputName && maskName) {
-    workflow['10'] = { class_type: 'LoadImage', inputs: { image: inputName } }
     workflow['11'] = { class_type: 'LoadImage', inputs: { image: maskName } }
     workflow['4'] = {
       class_type: 'VAEEncodeForInpaint',
@@ -143,6 +143,10 @@ function buildWorkflow({ checkpoint, prompt, negativePrompt, width, height, inpu
     }
     denoise = 0.88
     steps = 26
+  } else if (inputName) {
+    workflow['11'] = { class_type: 'ImageScale', inputs: { image: ['10', 0], upscale_method: 'lanczos', width, height, crop: 'center' } }
+    workflow['4'] = { class_type: 'VAEEncode', inputs: { pixels: ['11', 0], vae: ['1', 2] } }
+    denoise = 0.65
   } else {
     workflow['4'] = { class_type: 'EmptyLatentImage', inputs: { width, height, batch_size: 1 } }
   }

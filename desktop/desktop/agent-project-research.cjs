@@ -1,0 +1,162 @@
+const { shotNumbers } = require('./shot-numbers.mjs')
+const { characterReferenceUrl } = require('./domain.cjs')
+
+// Old chats store scope on the user message or on the action that created the episode.
+function projectTurns(chat, episodeIds) {
+  const turns = []
+  for (let index = 0; index < chat.messages.length; index++) {
+    const user = chat.messages[index]
+    if (user.role !== 'user') continue
+    const next = chat.messages[index + 1]
+    const reply = next?.role === 'assistant' ? next : null
+    const actions = reply?.actions || []
+    const target = actions.find(action => action.result?.episodeId || action.episodeId)
+    const episodeId = user.workspace?.episodeId || target?.result?.episodeId || target?.episodeId
+    if (!episodeIds.has(episodeId)) continue
+    const scoped = actions.filter(a => (!a.episodeId || episodeIds.has(a.episodeId))
+      && (!a.result?.episodeId || episodeIds.has(a.result.episodeId)))
+    turns.push({ user, reply: reply && scoped.length === actions.length ? reply : null, episodeId, index })
+  }
+  return turns
+}
+
+function projectResearch({ store, episode, chat, scriptDraft, readable }) {
+  const episodes = new Map(store.list('episode', episode.project_id).map(item => [item.id, item]))
+  const episodeIds = new Set(episodes.keys())
+  const rows = []
+  const images = new Map()
+  const media = store.list('media').filter(item => item.url && ['image/png','image/jpeg','image/webp'].includes(item.mime_type)
+    && !(item.size > 10 * 1024 * 1024))
+  const byUrl = new Map(media.map(item => [item.url, item]))
+  const currentTurns = projectTurns(chat, episodeIds)
+  const add = (kind, id, title, body, scope, url, source) => {
+    const item = byUrl.get(url)
+    const row = { kind, id, title, body: body || '', episode: episodes.get(scope)?.title, episodeId: scope, source }
+    if (item && readable(item)) {
+      row.imageId = item.id
+      if (!images.has(item.id)) images.set(item.id, { id: item.id, label: [row.episode, title].filter(Boolean).join(' · '), url })
+    }
+    rows.push(row)
+  }
+
+  for (const ep of episodes.values()) {
+    add('script', ep.id, ep.title, ep.id === episode.id ? scriptDraft || ep.script : ep.script, ep.id)
+    const shots = store.list('segment', ep.id).sort((a,b) => a.segment_index - b.segment_index)
+    const labels = shotNumbers(shots)
+    for (const shot of shots) {
+      const title = '镜头 ' + labels.get(shot.id)
+      add('shot', shot.id, title, [shot.location, shot.time_of_day, shot.video_prompt || shot.description].filter(Boolean).join('\n'), ep.id)
+      for (const frame of [{ number: 1, url: shot.frame_url }, ...(shot.shot_images || [])]) {
+        if (frame.url) add('frame', shot.id + ':' + frame.number, title + ' · 分镜图 ' + frame.number, shot.location, ep.id, frame.url)
+      }
+      if (shot.scene_version_id) {
+        const version = store.get(shot.scene_version_id)
+        if (version) add('scene', version.id, store.get(version.scene_id)?.name || shot.location,
+          version.prompt || version.description, ep.id, version.reference_url, title)
+      }
+    }
+    const workbench = store.get('workbench-' + ep.id)?.data || {}
+    for (const [kind, entries] of [['scene', Object.values(workbench.scenes || {})], ['prop', workbench.props || []]]) {
+      for (const entry of entries) {
+        if (entry.hidden) continue
+        const title = entry.name || entry.location || entry.sceneKey
+        const currentUrl = entry.selectedScene?.reference_url || entry.url
+        const currentVersion = entry.variants?.find(item => currentUrl && item.url === currentUrl)?.name
+        const id = entry.id || entry.sceneKey
+        add(kind, id, [title, currentVersion].filter(Boolean).join(' · '), entry.description, ep.id, currentUrl)
+        for (const [i, version] of (entry.variants || []).entries()) {
+          add(kind, version.sceneVersionId || id + ':v' + i, title + ' · ' + (version.name || '版本 ' + (i + 1)),
+            version.prompt || entry.description, ep.id, version.url, version.actionId)
+        }
+      }
+    }
+    for (const [castId, entry] of Object.entries(workbench.cast || {})) {
+      const name = episode.cast.find(person => person.id === castId)?.extracted_name
+      if (name) for (const [i, variant] of (entry.variants || []).entries()) {
+        add('character', castId + ':v' + i, name + ' · ' + (variant.name || '造型'), variant.prompt, ep.id, variant.url)
+      }
+    }
+  }
+  for (const person of episode.cast) {
+    const title = [person.extracted_name, person.library_name && person.library_name !== person.extracted_name && '绑定素材 ' + person.library_name].filter(Boolean).join(' · ')
+    add('character', person.id, title, [person.description || person.identity_prompt, ...(person.aliases || [])].filter(Boolean).join('，'), null, characterReferenceUrl(person))
+    for (const look of person.looks || []) add('character', look.id, person.extracted_name + ' · ' + look.name,
+      look.description, null, characterReferenceUrl(look))
+  }
+  for (const item of media) {
+    const frame = item.frame_library
+    if (frame?.project_id === episode.project_id && !images.has(item.id)) {
+      add('frame', item.id, frame.title, '', frame.episode_id, item.url, '项目分镜图库')
+    }
+  }
+  // Include project-owned locked versions even when they have no shot binding.
+  const scenes = new Map(store.list('scene').map(item => [item.id, item]))
+  for (const version of store.list('scene-version')) {
+    const scene = scenes.get(version.scene_id)
+    if (!scene || version.status !== 'LOCKED' || (version.project_id || scene.project_id) !== episode.project_id) continue
+    add('scene', version.id, scene.name + ' · 版本 ' + version.version_no, version.prompt || scene.description,
+      version.episode_id, version.reference_url, version.agent_action_id)
+  }
+  for (const history of store.list('creative-agent-chat')) {
+    const turns = history.id === chat.id ? currentTurns : projectTurns(history, episodeIds)
+    for (const { user, reply, episodeId, index } of turns.toReversed()) {
+      const firstAction = reply?.actions?.[0]
+      const date = user.sentAt || store.get(firstAction?.task?.id)?.created_at || history.created_at
+      const source = { chatId: history.id, messageId: user.id, turn: index + 1, date, shot: user.workspace?.shot }
+      const where = [episodes.get(episodeId)?.title, user.workspace?.shot && '镜头 ' + user.workspace.shot].filter(Boolean).join(' · ')
+      add('memory', user.id, where, user.text, episodeId, null, source)
+      if (reply?.text) {
+        const decisions = (reply.actions || []).map(action => [action.label, action.reviewStatus || action.status].join(' '))
+        add('memory', reply.id, where + ' · 助手回复', [reply.text, ...decisions].join('\n'), episodeId, null,
+          { ...source, messageId: reply.id })
+      }
+      for (const item of user.attachments?.length ? user.attachments : [user.attachment].filter(Boolean)) {
+        add('upload', user.id + ':' + item.id, '历史附图 · ' + where, user.text, episodeId, item.url, source)
+      }
+      for (const action of reply?.actions || []) {
+        if (action.reviewStatus !== 'ACCEPTED' || !action.task?.id) continue
+        const result = store.get(action.task.id)?.result_json
+        if (result) add('result', action.id, '已接受 · ' + (action.name || action.label), action.text,
+          episodeId, result.output_url || result.face_url || result.reference_url || result.url, source)
+      }
+    }
+  }
+
+  function search(request = {}) {
+    const kinds = Array.isArray(request.kinds) ? request.kinds : []
+    const terms = Array.isArray(request.terms) ? request.terms.filter(term => typeof term === 'string' && term.trim())
+      .slice(0, 8).map(term => term.trim().toLowerCase()) : []
+    const offset = Math.max(0, Number.isSafeInteger(request.offset) ? request.offset : 0)
+    const matches = rows.filter(row => !kinds.length || kinds.includes(row.kind)).map(row => {
+      const text = [row.title, row.episode, row.body].join(' ').toLowerCase()
+      return { row, score: terms.filter(term => text.includes(term)).length }
+    }).filter(match => !terms.length || match.score).sort((a,b) => {
+      const priority = b.score - a.score || Number(b.row.episodeId === episode.id) - Number(a.row.episodeId === episode.id)
+      if (priority || a.row.kind !== 'memory' || b.row.kind !== 'memory') return priority
+      if (a.row.source.chatId === b.row.source.chatId) return b.row.source.turn - a.row.source.turn
+      return String(b.row.source.date).localeCompare(String(a.row.source.date))
+    })
+    const seen = new Set()
+    const distinct = matches.map(match => match.row).filter(row => {
+      const key = row.kind + ':' + (row.imageId || row.id) + ':' + (row.episodeId || '')
+      if (seen.has(key)) return false
+      seen.add(key)
+      return true
+    })
+    return { total: distinct.length, items: distinct.slice(offset, offset + 16).map(({body, ...row}) => ({ ...row, excerpt: body.slice(0, 220) })) }
+  }
+
+  function read(ids, offset = 0) {
+    const selected = Array.isArray(ids) ? [...new Set(ids)].slice(0, 5) : []
+    const start = Math.max(0, Number.isSafeInteger(offset) ? offset : 0)
+    return selected.map(id => {
+      const row = rows.find(row => row.id === id) || rows.find(row => row.imageId === id)
+      if (!row) return { id, missing: true }
+      const { body, ...meta } = row
+      return { ...meta, length: body.length, text: body.slice(start, start + 3500) }
+    })
+  }
+  return { search, read, images, currentMessages: currentTurns.flatMap(turn => [turn.user, turn.reply].filter(Boolean)) }
+}
+
+module.exports = { projectResearch }

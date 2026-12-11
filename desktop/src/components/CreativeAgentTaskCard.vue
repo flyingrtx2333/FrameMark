@@ -7,9 +7,11 @@ const props = defineProps({
   action: { type: Object, required: true },
   statusLabel: { type: String, default: '' },
   busy: Boolean,
+  submitting: Boolean,
 })
-const emit = defineEmits(['open-shot', 'use-prompt', 'select-portraits'])
+const emit = defineEmits(['open-shot', 'use-prompt', 'select-portraits', 'preview', 'remove-reference', 'confirm', 'cancel'])
 const expanded = ref(false)
+const requirementsOpen = ref(false)
 const promptView = ref('after')
 const stageNames = {
   create_story: ['写剧本', '拆分镜'],
@@ -19,18 +21,31 @@ const stageNames = {
 const icons = {
   create_story: 'file', import_script: 'import', apply_script: 'file', storyboard: 'batch',
   insert_shots: 'batch', replace_storyboard: 'batch', apply_shot_prompt: 'edit', polish_prompt: 'sparkles', create_project: 'plus',
-  comic: 'image', quick_video: 'play', video: 'play', character: 'image', create_character: 'image',
+  comic: 'image', quick_video: 'play', video: 'play', produce_film: 'play', character: 'image', create_character: 'image',
   cast: 'batch', shot_image: 'image', image: 'image', scene: 'image', add_shot_image: 'image',
 }
 const tool = computed(() => props.action.tool)
 const promptChange = computed(() => ['polish_prompt', 'apply_shot_prompt'].includes(tool.value))
 const rewritten = computed(() => props.action.rewrittenPrompt || (tool.value === 'apply_shot_prompt' ? props.action.text : ''))
-const before = computed(() => props.action.promptBefore || props.action.text)
+const before = computed(() => tool.value === 'apply_shot_prompt'
+  ? props.action.sourcePrompt || props.action.promptBefore : props.action.promptBefore || props.action.text)
+const selectedPrompt = computed(() => (promptView.value === 'before' || !rewritten.value ? before.value : rewritten.value) || '')
+const promptExpanded = ref(false)
+const excerpt = computed(() => Array.from(selectedPrompt.value).slice(0, 180).join(''))
 const script = computed(() => props.action.scriptText || (['apply_script', 'import_script'].includes(tool.value) ? props.action.text : ''))
 const shots = computed(() => Array.isArray(props.action.shots) ? props.action.shots : [])
 const shownShots = computed(() => expanded.value ? shots.value : shots.value.slice(0, 4))
 const stages = computed(() => stageNames[tool.value] || [])
 const active = computed(() => props.action.status === 'RUNNING' || props.action.autoStarting)
+const proposed = computed(() => props.action.status === 'PROPOSED' && !props.action.autoStarting)
+const hasRequirements = computed(() => props.action.text && !script.value && !promptChange.value && !shots.value.length)
+const references = computed(() => {
+  const a = props.action
+  if (a.coverReferenceAssets?.length) return a.coverReferenceAssets
+  if (a.asset && !a.editReferenceAsset && !a.sceneReferenceAsset) return []
+  return [a.sourceAsset, a.editReferenceAsset, a.sceneReferenceAsset].filter(Boolean)
+})
+const inlineRequirements = computed(() => proposed.value && hasRequirements.value && references.value.length === 1 && !requirementsOpen.value)
 const currentStage = computed(() => {
   if (props.action.status === 'DONE') return stages.value.length
   if (props.action.phase?.includes('分镜') || props.action.phase?.includes('画格')) return 1
@@ -38,7 +53,9 @@ const currentStage = computed(() => {
 })
 const meta = computed(() => [
   props.action.aspectRatio,
+  props.action.resolution,
   props.action.targetDuration ? `${props.action.targetDuration} 秒` : '',
+  props.action.continuity && `衔接 ${props.action.continuity.number}${props.action.continuity.version ? ' · V' + props.action.continuity.version : ''} · ${props.action.continuity.mode === 'first' ? '沿用末帧' : props.action.continuity.mode === 'reference' ? '画面参考' : '切镜'}`,
   props.action.inputCount ? `${props.action.inputCount} ${tool.value === 'comic' ? '页漫画' : '个参考素材'}` : '',
 ].filter(Boolean))
 const portraitCandidates = computed(() => props.action.portraitCandidates || [])
@@ -52,8 +69,9 @@ const partialPortraitSelection = computed(() => chosenPortraits.value.length > 0
 const badge = computed(() => portraitIds.value.length ? '待选择角色' : active.value ? '处理中'
   : props.statusLabel || (props.action.status === 'PROPOSED' ? '待确认' : ''))
 const copyStatus = ref('')
+watch(selectedPrompt, () => { promptExpanded.value = false; copyStatus.value = '' })
 async function copyPrompt() {
-  try { await navigator.clipboard.writeText(rewritten.value); copyStatus.value = '已复制' }
+  try { await navigator.clipboard.writeText(selectedPrompt.value); copyStatus.value = '已复制' }
   catch { copyStatus.value = '复制失败' }
 }
 </script>
@@ -80,24 +98,37 @@ async function copyPrompt() {
     <div v-if="active" class="agent-task-running" role="status">
       <span class="agent-task-spinner" aria-hidden="true"></span>
       <span>{{ action.phase && action.phase !== '正在处理' ? action.phase : '正在处理任务' }}</span>
+      <button v-if="tool === 'produce_film' && action.status === 'RUNNING'" type="button" :disabled="busy" @click="emit('cancel')">停止制作</button>
     </div>
+    <details v-if="action.reviewedShots?.length" class="agent-task-script">
+      <summary>逐镜审片</summary>
+      <p v-for="shot in action.reviewedShots" :key="shot.id">
+        <strong>{{ shot.number }} · V{{ shot.version }} · {{ {keep:'沿用',accept:'通过',retake:'重拍',uncertain:'待核对'}[shot.verdict] }}</strong>
+        <span v-if="shot.note">　{{ shot.note }}</span>
+      </p>
+    </details>
+    <p v-if="action.inspection" class="agent-task-requirements">
+      {{ action.inspection.note || [...action.inspection.characters.map(c => c.name + ' · ' + c.observed), action.inspection.location?.observed].filter(Boolean).join('　') }}
+    </p>
 
     <div v-if="promptChange && (before || rewritten)" class="agent-task-prompt">
-      <nav v-if="before && rewritten" class="agent-task-prompt-tabs" aria-label="提示词版本">
-        <button type="button" :aria-pressed="promptView === 'before'" @click="promptView = 'before'">原稿</button>
-        <button type="button" :aria-pressed="promptView === 'after'" @click="promptView = 'after'">改写后</button>
-      </nav>
-      <p tabindex="0">{{ promptView === 'before' || !rewritten ? before : rewritten }}</p>
-      <div v-if="rewritten" class="agent-task-prompt-actions">
-        <button type="button" @click="copyPrompt"><WorkbenchIcon name="copy" />{{ copyStatus || '复制' }}</button>
-        <button v-if="tool === 'polish_prompt'" type="button" @click="emit('use-prompt', action)">用于快速生成</button>
+      <div class="agent-task-prompt-toolbar">
+        <nav v-if="before && rewritten && before !== rewritten" class="agent-task-prompt-tabs" aria-label="提示词版本">
+          <button type="button" :aria-pressed="promptView === 'before'" @click="promptView = 'before'">原稿</button>
+          <button type="button" :aria-pressed="promptView === 'after'" @click="promptView = 'after'">改写后</button>
+        </nav>
+        <button type="button" class="agent-task-prompt-copy" @click="copyPrompt"><WorkbenchIcon name="copy" />{{ copyStatus || '复制' }}</button>
       </div>
+      <p :id="`agent-prompt-${action.id}`">{{ !promptExpanded && excerpt !== selectedPrompt ? excerpt.trimEnd() + '…' : selectedPrompt }}</p>
+      <button v-if="excerpt !== selectedPrompt" type="button" class="agent-task-expand" :aria-expanded="promptExpanded"
+        :aria-controls="`agent-prompt-${action.id}`" @click="promptExpanded = !promptExpanded">{{ promptExpanded ? '收起' : '展开全文' }}</button>
+      <button v-if="rewritten && tool === 'polish_prompt'" type="button" class="agent-task-expand" @click="emit('use-prompt', action)">用于快速生成</button>
     </div>
     <details v-else-if="script" class="agent-task-script">
       <summary><WorkbenchIcon name="file" />剧本正文 <small>{{ script.length.toLocaleString('zh-CN') }} 字</small></summary>
       <p tabindex="0">{{ script }}</p>
     </details>
-    <details v-else-if="action.text && (action.status === 'PROPOSED' || action.retryToken) && !shots.length" class="agent-task-script">
+    <details v-else-if="action.text && !proposed && action.retryToken && !shots.length" class="agent-task-script">
       <summary>查看要求</summary><p tabindex="0">{{ action.text }}</p>
     </details>
     <section v-if="shots.length" class="agent-task-storyboard" aria-label="分镜预览">
@@ -152,6 +183,38 @@ async function copyPrompt() {
         </li>
       </ul>
     </section>
+    <div v-if="references.length" class="agent-task-references" role="group" aria-label="参考素材">
+      <div v-for="image in references" :key="image.referenceKey" class="agent-task-reference">
+        <button type="button" class="agent-task-reference-preview" :aria-label="`查看${image.label}`"
+          :title="image.usage || image.label" @click="emit('preview', image)">
+          <span class="agent-task-reference-thumb"><img :src="image.url" alt="" loading="lazy" /></span>
+          <span class="agent-task-reference-copy">
+            <span class="agent-task-reference-name">{{ image.label }}</span>
+            <span v-if="inlineRequirements" :id="`agent-requirements-${action.id}`" class="agent-task-requirements">{{ action.text }}</span>
+          </span>
+        </button>
+        <button v-if="proposed && image.removable" class="creative-agent-remove-reference" type="button" :disabled="busy"
+          :aria-label="`移除${image.label}`" :title="`移除${image.label}`" @click="emit('remove-reference', image.referenceKey)">
+          <WorkbenchIcon name="close" />
+        </button>
+      </div>
+    </div>
     <slot />
+    <div v-if="proposed" class="agent-task-confirmation">
+      <p v-if="hasRequirements && !inlineRequirements" :id="`agent-requirements-${action.id}`" class="agent-task-requirements"
+        :class="{ 'is-open': requirementsOpen }" :tabindex="requirementsOpen ? 0 : undefined">{{ action.text }}</p>
+      <footer class="agent-task-decision">
+        <button v-if="hasRequirements" type="button" class="agent-task-disclosure" :aria-expanded="requirementsOpen"
+          :aria-controls="`agent-requirements-${action.id}`" @click="requirementsOpen = !requirementsOpen">
+          {{ requirementsOpen ? '收起要求' : '查看要求' }}<WorkbenchIcon name="chevron" />
+        </button>
+        <div class="agent-task-decision-buttons">
+          <button type="button" :disabled="busy" @click="emit('cancel')">取消</button>
+          <button type="button" class="primary" :disabled="busy" :aria-label="tool === 'apply_shot_prompt' ? action.label : `确认${action.label}`" @click="emit('confirm')">
+            {{ submitting ? '正在提交…' : tool === 'apply_shot_prompt' ? '应用' : action.destination === 'episode_cover' ? '生成封面' : '确认' }}
+          </button>
+        </div>
+      </footer>
+    </div>
   </section>
 </template>

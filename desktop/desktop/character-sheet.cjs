@@ -11,7 +11,7 @@ function runImage(ffmpeg, input, args) {
   })
 }
 
-async function prepareCharacterSheet(ffmpeg, image) {
+async function prepareCharacterSheet(ffmpeg, image, { identityCard = false } = {}) {
   if (!ffmpeg) throw new Error('本机媒体引擎不可用，无法处理角色三视图')
   const ppm = await runImage(ffmpeg, image, ['-vf', "scale=w='min(1536,iw)':h=-2,format=rgb24", '-c:v', 'ppm'])
   const header = /^P6\s+(\d+)\s+(\d+)\s+255\n/.exec(ppm.toString('ascii', 0, 64))
@@ -139,6 +139,14 @@ async function prepareCharacterSheet(ffmpeg, image) {
     pixels.copy(portrait, ((y - top + offsetY) * portraitWidth + offsetX) * 3, start, start + personWidth * 3)
   }
   const png = (bytes, w, h) => runImage(ffmpeg, Buffer.concat([Buffer.from(`P6\n${w} ${h}\n255\n`), bytes]), ['-c:v', 'png'])
+  if (identityCard) {
+    const side = Math.min(portraitWidth, Math.ceil(personHeight * 0.41))
+    const x = Math.max(0,Math.floor((portraitWidth-side)/2))
+    const y = Math.max(0,Math.min(portraitHeight-side,offsetY))
+    const source = Buffer.concat([Buffer.from(`P6\n${portraitWidth} ${portraitHeight}\n255\n`),portrait])
+    const layout = `[0:v]split[body][head];[body]scale=-2:512[figure];[head]crop=${side}:${side}:${x}:${y},scale=512:512[face];[figure][face]hstack`
+    return {card:await runImage(ffmpeg,source,['-filter_complex_threads','1','-filter_complex',layout,'-c:v','png'])}
+  }
   const [sheet, identity] = await Promise.all([png(pixels, width, height), png(portrait, portraitWidth, portraitHeight)])
   return { sheet, identity }
 }

@@ -7,7 +7,7 @@ const { sshArgs } = require('./local-h3.cjs')
 
 const exec = promisify(execFile)
 const defaultUpscaleHost = 'render-host'
-const modelName = 'RealESRGAN_x2plus'
+const modelName = 'SeedVR2 3B FP8'
 const root = 'D:/ComfyUI-H3'
 const validUpscaleHost = host => typeof host === 'string' && /^[a-z0-9][a-z0-9._-]{0,62}$/i.test(host)
 let queue = Promise.resolve()
@@ -35,7 +35,8 @@ function upscaleVideo({ host, source, output, targetHeight, onProgress, signal }
       await exec('scp', [...copyOptions, '--', worker, `${host}:${script}`], run)
       onProgress?.({ progress: 25, message: `正在执行 ${targetHeight}P 超分` })
       const { stdout } = await shell(
-        `& '${root}/.venv/Scripts/python.exe' '${script}' '${input}' '${remote}/output.mp4' '${root}/ComfyUI/models/upscale_models/${modelName}.pth' --target-height ${targetHeight}; exit $LASTEXITCODE`, run)
+        `& '${root}/.venv/Scripts/python.exe' '${script}' '${input}' '${remote}/output.mp4' '${root}/FrameMark-SeedVR2' --seedvr2 --target-height ${targetHeight}; exit $LASTEXITCODE`,
+        { ...run, timeout: 0 })
       const result = JSON.parse(stdout.trim().split(/\r?\n/).at(-1))
       onProgress?.({ progress: 90, message: '正在取回超分视频' })
       await exec('scp', [...copyOptions, '--', `${host}:${remote}/output.mp4`, output], run)

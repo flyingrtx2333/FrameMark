@@ -19,9 +19,19 @@ const route = useRoute()
 const router = useRouter()
 const context = computed(() => route.name === 'studio' && route.params.episodeId === creativeAgentContext.value?.episodeId
   ? creativeAgentContext.value : null)
+const activeProjectId = computed(() => route.name === 'studio'
+  ? context.value?.projectId || null : String(route.params.projectId || ''))
+const selectionScope = ref(null)
+const scopePending = computed(() => activeProjectId.value === null || selectionScope.value !== activeProjectId.value)
+const selectionKey = projectId => projectId ? `framemark-creative-agent-chat:${projectId}` : 'framemark-creative-agent-chat'
+const projectDrafts = new Map()
+let selectionRequest = 0
+let conversationRevision = 0
 const chat = ref(null)
 const chats = ref([])
-const chatOptions = computed(() => chats.value.map(item => ({ value: item.id, label: item.title })))
+const chatOptions = computed(() => [...chats.value]
+  .sort((a, b) => Number(b.projectId === activeProjectId.value) - Number(a.projectId === activeProjectId.value))
+  .map(item => ({ value: item.id, label: item.title, projectTitle: item.projectTitle || '未关联项目', cover: item.projectCoverUrl })))
 const entry = ref('')
 const confirmationMode = ref('manual')
 const confirmationModes = [
@@ -40,7 +50,8 @@ const unreadCount = ref(0)
 const addMenuOpen = ref(false)
 const libraryPickerOpen = ref(false)
 const addMenuWrap = ref(null)
-const retryableSend = computed(() => failedSend.value?.chatId === (chat.value?.id || null) ? failedSend.value : null)
+const retryableSend = computed(() => failedSend.value?.scope === selectionScope.value
+  && failedSend.value?.chatId === (chat.value?.id || null) ? failedSend.value : null)
 const feedback = computed(() => error.value || retryableSend.value?.error || '')
 const preview = ref(null)
 const transcript = ref(null)
@@ -140,11 +151,11 @@ function handlePanelEscape() {
 onMounted(() => document.addEventListener('pointerdown', closeContextOnOutside))
 onBeforeUnmount(() => document.removeEventListener('pointerdown', closeContextOnOutside))
 const actions = computed(() => chat.value?.messages.flatMap(item => item.actions || []) || [])
-const hasPending = computed(() => actions.value.some(item => item.status === 'RUNNING' || item.autoStarting))
-const busy = computed(() => creativeAgentHandoff.value?.status === 'submitting' || loading.value || sending.value || compacting.value || Boolean(confirming.value))
+const hasPending = computed(() => actions.value.some(item => item.status === 'RUNNING' || item.autoStarting || item.continuityReview?.status === 'pending'))
+const busy = computed(() => scopePending.value || creativeAgentHandoff.value?.status === 'submitting' || loading.value || sending.value || compacting.value || Boolean(confirming.value))
 const statusLabels = { RUNNING: '处理中', DONE: '已完成', CANCELLED: '已取消', FAILED: '失败' }
 const actionStatusLabel = action => action.status === 'DONE'
-    ? (action.coverId ? '已设为封面' : action.reviewStatus === 'ACCEPTED' ? '已接受' : action.reviewStatus === 'REJECTED' ? '已拒绝' : action.canReview ? '待确认结果' : '已完成')
+    ? (action.coverId ? '已设为封面' : action.reviewStatus === 'REJECTED' ? '已拒绝' : action.tool === 'apply_shot_prompt' ? '已应用' : action.reviewStatus === 'ACCEPTED' ? '已接受' : action.canReview ? '待确认结果' : '已完成')
     : statusLabels[action.status] || ''
 const proposals = message => message.actions?.filter(action => action.status === 'PROPOSED' && !action.autoStarting) || []
 const pendingReviews = message => message.actions?.filter(action => action.status === 'DONE' && action.canReview && !action.reviewStatus) || []
@@ -154,7 +165,7 @@ async function scrollToLatest() {
   if (transcript.value) transcript.value.scrollTop = transcript.value.scrollHeight
 }
 
-function applyChat(next, { notify = false, replyTo } = {}) {
+function applyChat(next, { notify = false, replyTo, activate = true } = {}) {
   const previousMessages = new Set((chat.value?.messages || []).map(item => item.id))
   const previous = new Map(actions.value.map(item => [item.id, item]))
   let unreadDelta = 0
@@ -186,41 +197,63 @@ function applyChat(next, { notify = false, replyTo } = {}) {
       }
     }
   }
-  chat.value = next
+  if (activate) chat.value = next
   if (unreadDelta > 0) unreadCount.value += unreadDelta
-  localStorage.setItem('framemark-creative-agent-chat', next.id)
-  chats.value = [{ id: next.id, title: next.title }, ...chats.value.filter(item => item.id !== next.id)]
+  if (activate) {
+    if (next.projectId) localStorage.setItem(selectionKey(next.projectId), next.id)
+    if (!selectionScope.value) localStorage.setItem(selectionKey(''), next.id)
+  }
+  const { id, title, projectId, episodeId, projectTitle, projectCoverUrl, updatedAt } = next
+  chats.value = [{ id, title, projectId, episodeId, projectTitle, projectCoverUrl, updatedAt }, ...chats.value.filter(item => item.id !== id)]
 }
 
 async function loadChat(id) {
+  conversationRevision += 1
+  const request = ++selectionRequest
+  const scope = activeProjectId.value
+  if (scope === null) return
   loading.value = true
   error.value = ''
   try {
     const switched = (id || null) !== (chat.value?.id || null)
-    if (id) applyChat(await storyApi.agentChat(id))
+    const next = id ? await storyApi.agentChat(id) : null
+    if (request !== selectionRequest || scope !== activeProjectId.value) return
+    if (next) applyChat(next)
     else {
       chat.value = null
-      localStorage.setItem('framemark-creative-agent-chat', '')
+      localStorage.setItem(selectionKey(scope), '')
     }
     if (switched) confirmationMode.value = 'manual'
     void scrollToLatest()
-  } catch (reason) { error.value = reason.message }
-  finally { loading.value = false }
+  } catch (reason) { if (request === selectionRequest) error.value = reason.message }
+  finally { if (request === selectionRequest) loading.value = false }
 }
 
 async function start() {
   await nextTick()
   composer.value?.focus()
-  if (chat.value) { void scrollToLatest(); return }
+  const scope = activeProjectId.value
+  if (scope === null) return false
+  const request = ++selectionRequest
   loading.value = true
+  error.value = ''
   try {
-    chats.value = await storyApi.agentChats()
-    const saved = localStorage.getItem('framemark-creative-agent-chat')
-    const savedChat = chats.value.find(item => item.id === saved)
-    const latest = savedChat || (saved !== '' ? chats.value[0] : null)
-    if (latest && creativeAgentHandoff.value?.status !== 'submitting' && !chat.value) await loadChat(latest.id)
-  } catch (reason) { error.value = reason.message }
-  finally { loading.value = false }
+    const available = await storyApi.agentChats()
+    if (request !== selectionRequest || scope !== activeProjectId.value) return false
+    chats.value = available
+    if (chat.value || creativeAgentHandoff.value?.status === 'submitting') return true
+    const candidates = scope ? available.filter(item => item.projectId === scope) : available
+    const saved = localStorage.getItem(selectionKey(scope))
+    const legacy = localStorage.getItem(selectionKey(''))
+    const savedChat = candidates.find(item => item.id === (saved ?? legacy))
+    const latest = savedChat || (saved !== '' ? candidates[0] : null)
+    const next = latest ? await storyApi.agentChat(latest.id) : null
+    if (request !== selectionRequest || scope !== activeProjectId.value) return false
+    if (next) applyChat(next)
+    void scrollToLatest()
+    return !error.value
+  } catch (reason) { if (request === selectionRequest) error.value = reason.message; return false }
+  finally { if (request === selectionRequest) loading.value = false }
 }
 
 function close() {
@@ -260,10 +293,16 @@ function send() {
   if (!text || busy.value || uploading.value) return
   if (text.length > 100000) { error.value = '剧本超过 100000 字，请分集发送'; return }
   const attachments = [...creativeAgentAttachments.value]
+  const workspace = context.value || (route.name === 'studio' ? { episodeId: route.params.episodeId } : null)
+  return sendText(text, attachments, workspace)
+}
+
+function sendText(text, attachments, workspace, preserveDraft = false) {
   const attachmentIds = attachmentIdList(attachments)
-  const workspace = context.value
   const previous = retryableSend.value
   if (previous?.request.text === text && sameIds(previous.request.attachmentIds || [], attachmentIds)
+    && previous.request.context?.sourcePrompt === workspace?.sourcePrompt
+    && previous.request.context?.scriptDraft === workspace?.scriptDraft
     && previous.request.context?.segmentId === workspace?.segmentId && previous.request.context?.episodeId === workspace?.episodeId) {
     return submitMessage(previous)
   }
@@ -274,18 +313,39 @@ function send() {
     attachmentId: attachmentIds[0] || null,
     attachmentIds,
     context: workspace ? {
-      episodeId: workspace.episodeId, segmentId: workspace.segmentId,
+      episodeId: workspace.episodeId, projectId: workspace.projectId || activeProjectId.value, segmentId: workspace.segmentId,
       scriptDraft: workspace.scriptDraft, sourcePrompt: workspace.sourcePrompt,
+      shotSettings:workspace.shotSettings,
+      ...(workspace.reviewShot ? { reviewShot:true } : {}),
     } : null,
   }
-  return submitMessage({ request, attachments, chatId: chat.value?.id || null })
+  return submitMessage({ request, attachments, chatId: chat.value?.id || null, preserveDraft })
 }
+
+let panelReady
+const startingShortcut = ref(false)
+const shortcutBusy = computed(() => startingShortcut.value || busy.value || uploading.value)
+async function sendShotRequest(text, workspace) {
+  if (shortcutBusy.value) return
+  startingShortcut.value = true
+  try {
+    if (!creativeAgentOpen.value) {
+      openCreativeAgent()
+      if (!await panelReady) return
+    } else if (!chat.value && error.value && !await start()) return
+    await sendText(text, [], { ...workspace, reviewShot:true }, true)
+  } finally { startingShortcut.value = false }
+}
+defineExpose({ sendShotRequest, shortcutBusy })
 
 async function submitMessage(attempt) {
   if (busy.value || uploading.value) return
   const { request, attachments = [] } = attempt
+  const viewRevision = conversationRevision
+  const scope = selectionScope.value
+  const stillSelected = () => viewRevision === conversationRevision && scope === activeProjectId.value
   let chatId = attempt.chatId
-  const consumesDraft = entry.value.trim() === request.text
+  const consumesDraft = !attempt.preserveDraft && entry.value.trim() === request.text
     && sameIds(attachmentIdList(creativeAgentAttachments.value), request.attachmentIds || [])
   optimistic.value = { text: request.text, attachments }
   if (consumesDraft) {
@@ -298,24 +358,27 @@ async function submitMessage(attempt) {
   void scrollToLatest()
   try {
     if (!chatId) {
-      const next = await storyApi.createAgentChat()
+      const next = await storyApi.createAgentChat({ episodeId: request.context?.episodeId, projectId: request.context?.projectId || scope })
       chatId = next.id
-      applyChat(next)
+      applyChat(next, { activate: stillSelected() })
     }
     applyChat(await storyApi.sendAgentMessage(chatId, request), {
       notify: true, replyTo: request.confirmationMode === 'all' ? request.requestId : undefined,
+      activate: stillSelected(),
     })
   } catch (reason) {
-    if (consumesDraft && !entry.value && !creativeAgentAttachments.value.length && !uploading.value) {
+    if (stillSelected() && consumesDraft && !entry.value && !creativeAgentAttachments.value.length && !uploading.value) {
       entry.value = request.text
       creativeAgentAttachments.value = attachments
+    } else if (!stillSelected() && consumesDraft) {
+      const draft = projectDrafts.get(scope)
+      if (!draft?.text && !draft?.attachments?.length) projectDrafts.set(scope, { text: request.text, attachments })
     }
-    failedSend.value = { request, attachments, chatId, error: reason.message }
+    failedSend.value = { request, attachments, chatId, scope, error: reason.message }
     if (!creativeAgentOpen.value) unreadCount.value += 1
   } finally {
     sending.value = false
-    optimistic.value = null
-    void scrollToLatest()
+    if (stillSelected()) { optimistic.value = null; void scrollToLatest() }
   }
 }
 
@@ -329,13 +392,13 @@ async function decide(selected, decision, groupId, referenceKey, portraitIds) {
     for (const action of selected) {
       try {
         const updated = await storyApi.decideAgentAction(chatId, action.id, decision, action.retryToken, referenceKey, portraitIds)
-        applyChat(updated, { notify: true })
+        applyChat(updated, { notify: true, activate: chat.value?.id === chatId })
       } catch (reason) {
         failures.push(groupId ? `${action.scope || action.label}：${reason.message}` : reason.message)
       }
     }
   } finally {
-    error.value = failures.join('\n')
+    if (chat.value?.id === chatId) error.value = failures.join('\n')
     confirming.value = ''
   }
 }
@@ -344,14 +407,15 @@ async function compactChat() {
   if (busy.value || uploading.value || !chat.value?.compactableMessages) return
   compacting.value = true
   error.value = ''
-  try { applyChat(await storyApi.compactAgentChat(chat.value.id), { notify: true }) }
-  catch (reason) { error.value = reason.message }
+  const chatId = chat.value.id
+  try { applyChat(await storyApi.compactAgentChat(chatId), { notify: true, activate: chat.value?.id === chatId }) }
+  catch (reason) { if (chat.value?.id === chatId) error.value = reason.message }
   finally { compacting.value = false }
 }
 
 watch(creativeAgentTaskChat, next => {
   if (!next) return
-  applyChat(next, { notify: true })
+  applyChat(next, { notify: true, activate: activeProjectId.value === '' || next.projectId === activeProjectId.value })
   confirmationMode.value = 'manual'
   creativeAgentTaskChat.value = null
   void scrollToLatest()
@@ -368,13 +432,34 @@ function useQuickPrompt(action) {
   openCreativeAgent()
 }
 
-watch(creativeAgentOpen, open => {
+watch([activeProjectId, creativeAgentOpen], ([scope, open]) => {
+  if (scope === null) {
+    selectionRequest += 1
+    loading.value = false
+    return
+  }
+  if (scope !== selectionScope.value) {
+    selectionRequest += 1
+    conversationRevision += 1
+    if (selectionScope.value !== null) projectDrafts.set(selectionScope.value, {
+      text: entry.value, attachments: [...creativeAgentAttachments.value],
+    })
+    selectionScope.value = scope
+    chat.value = null
+    optimistic.value = null
+    error.value = ''
+    loading.value = false
+    confirmationMode.value = 'manual'
+    const draft = projectDrafts.get(scope)
+    entry.value = draft?.text || ''
+    creativeAgentAttachments.value = draft?.attachments || []
+  }
   if (open) {
     unreadCount.value = 0
-    void start()
+    panelReady = start()
   }
   else contextPinned.value = false
-}, { immediate: true })
+}, { immediate: true, flush: 'sync' })
 watch(() => context.value?.shotLayout, async (layout, before) => {
   if (!layout || !before || !creativeAgentOpen.value || !chat.value || busy.value) return
   const current = chat.value
@@ -409,6 +494,7 @@ async function upload(filesOrPreviews) {
     return
   }
   uploading.value = true
+  const scope = selectionScope.value
   error.value = ''
   try {
     for (const fileOrPreview of list) {
@@ -420,10 +506,15 @@ async function upload(filesOrPreviews) {
       if (!['image/jpeg', 'image/png', 'image/webp'].includes(file.type) || !file.size || file.size > 10 * 1024 * 1024) {
         throw new Error('请选择 10 MB 以内的 PNG、JPG 或 WebP 图片')
       }
-      const media = await storyApi.uploadMedia(file, 'creative_agent_reference', context.value?.projectId)
-      addCreativeAgentAttachment({ id: media.id, url: media.url, label: file.name })
+      const media = await storyApi.uploadMedia(file, 'creative_agent_reference', scope || undefined)
+      const attachment = { id: media.id, url: media.url, label: file.name }
+      if (scope === activeProjectId.value) addCreativeAgentAttachment(attachment)
+      else {
+        const draft = projectDrafts.get(scope) || { text: '', attachments: [] }
+        projectDrafts.set(scope, { ...draft, attachments: [...draft.attachments, attachment].slice(0, 4) })
+      }
     }
-  } catch (reason) { error.value = reason.message }
+  } catch (reason) { if (scope === activeProjectId.value) error.value = reason.message }
   finally { uploading.value = false }
 }
 
@@ -528,8 +619,16 @@ function openResult(action) {
       <header class="creative-agent-heading">
         <div class="creative-agent-toolbar">
           <span class="creative-agent-brand" aria-hidden="true"><WorkbenchIcon name="sparkles" /></span>
-          <StorySelect v-if="chatOptions.length" class="creative-agent-history" :model-value="chat?.id || ''" aria-label="切换创作对话" placeholder="新对话"
-            :options="chatOptions" :menu-min-width="260" :disabled="busy" @update:model-value="loadChat" />
+          <StorySelect v-if="chatOptions.length" class="creative-agent-history" :model-value="scopePending ? '' : chat?.id || ''" aria-label="切换创作对话" placeholder="新对话"
+            :options="chatOptions" :menu-min-width="360" menu-class="creative-agent-chat-menu" :disabled="busy" @update:model-value="loadChat">
+            <template #option="{ option }">
+              <span class="creative-agent-chat-option">
+                <img v-if="option.cover" :src="option.cover" alt="" loading="lazy" />
+                <span v-else class="creative-agent-chat-cover"><WorkbenchIcon name="image" /></span>
+                <span class="creative-agent-chat-copy"><strong>{{ option.projectTitle }}</strong><small>{{ option.label }}</small></span>
+              </span>
+            </template>
+          </StorySelect>
           <h2 v-else class="creative-agent-title">创作 Agent</h2>
           <div class="creative-agent-toolbar-actions">
             <button type="button" aria-label="新对话" title="新对话" :disabled="busy" @click="newChat"><WorkbenchIcon name="edit" /></button>
@@ -543,7 +642,7 @@ function openResult(action) {
           <h2>今天想做什么？</h2>
           <p v-if="context?.label">{{ context.label }}</p>
         </div>
-        <article v-for="message in chat?.messages" :key="message.id" class="creative-agent-message" :class="`is-${message.role}`">
+        <article v-for="message in scopePending ? [] : chat?.messages" :key="message.id" class="creative-agent-message" :class="`is-${message.role}`">
           <div v-if="messageAttachments(message).length" class="creative-agent-attachment-list">
             <button v-for="att in messageAttachments(message)" :key="att.id || att.url" class="creative-agent-attachment-preview" type="button" aria-label="查看参考图" @click="preview = att">
               <img :src="att.url" alt="" />
@@ -561,7 +660,9 @@ function openResult(action) {
             </button>
           </div>
           <CreativeAgentTaskCard v-for="action in message.actions" :key="action.id" class="creative-agent-action"
-            :action="action" :status-label="actionStatusLabel(action)" :busy="busy"
+            :action="action" :status-label="actionStatusLabel(action)" :busy="busy" :submitting="confirming === action.id"
+            @preview="image => preview = image" @remove-reference="key => decide([action], 'remove_reference', null, key)"
+            @confirm="decide([action], 'confirm')" @cancel="decide([action], 'cancel')"
             @select-portraits="ids => decide([action], 'select_portraits', null, undefined, ids)" @open-shot="id => openResult({ ...action, segmentId: id, step: 'shots' })" @use-prompt="useQuickPrompt">
             <ul v-if="action.projects?.length" class="creative-agent-projects">
               <li v-for="project in action.projects" :key="project.id">
@@ -579,26 +680,16 @@ function openResult(action) {
                 @click="decide([action], 'remove_reference', null, 'public')"><WorkbenchIcon name="close" /></button>
             </div>
             <p v-if="action.error" class="creative-agent-error">{{ action.error }}</p>
-            <div v-if="action.editReferenceAsset || action.sceneReferenceAsset || action.sourceAsset && !action.asset" class="creative-agent-action-inputs">
-              <div v-for="image in [action.sourceAsset, action.editReferenceAsset, action.sceneReferenceAsset].filter(Boolean)" :key="image.referenceKey" class="creative-agent-action-reference">
-                <button class="creative-agent-action-source" type="button" :aria-label="`查看${image.label}`" @click="preview = image">
-                  <img :src="image.url" alt="" loading="lazy" />
-                  <span>{{ image.label }}</span>
-                </button>
-                <button v-if="action.status === 'PROPOSED' && image.removable" class="creative-agent-remove-reference" type="button"
-                  :disabled="busy" :aria-label="`移除${image.label}`" :title="`移除${image.label}`"
-                  @click="decide([action], 'remove_reference', null, image.referenceKey)"><WorkbenchIcon name="close" /></button>
-              </div>
-            </div>
             <button v-if="action.asset?.mediaType === 'image'" class="creative-agent-result-image" type="button" :aria-label="`查看${action.label}结果`" @click="preview = action.asset">
               <img :src="action.asset.url" alt="" loading="lazy" />
             </button>
             <video v-if="action.asset?.mediaType === 'video'" :src="action.asset.url" controls playsinline preload="metadata"></video>
-            <footer v-if="action.status === 'PROPOSED' && !action.autoStarting">
-              <button type="button" :disabled="busy" @click="decide([action], 'cancel')">取消</button>
-              <button class="primary" type="button" :disabled="busy" @click="decide([action], 'confirm')">{{ confirming === action.id ? '正在提交…' : `确认${action.label}` }}</button>
-            </footer>
-            <footer v-else-if="action.status === 'RUNNING' && action.episodeId">
+            <details v-if="action.continuityReview?.note" class="agent-continuity-review" :open="action.continuityReview.status === 'mismatch'">
+              <summary>{{ { consistent:'画面衔接', mismatch:'接戏偏差', uncertain:'接戏待核对' }[action.continuityReview.status] }}</summary>
+              <p>{{ action.continuityReview.note }}</p>
+            </details>
+            <small v-else-if="action.continuityReview?.status === 'pending'" role="status">正在审看接戏</small>
+            <footer v-if="action.status === 'RUNNING' && action.episodeId">
               <button type="button" @click="openResult(action)">打开工作台</button>
             </footer>
             <footer v-else-if="action.status === 'DONE' && action.canReview && !action.reviewStatus" class="creative-agent-review-actions">
@@ -635,7 +726,9 @@ function openResult(action) {
           <span class="agent-task-spinner" aria-hidden="true"></span>正在提交创作任务
         </p>
         <p v-else-if="creativeAgentHandoff?.status === 'failed'" class="agent-task-handoff creative-agent-error" role="alert">{{ creativeAgentHandoff.error }}</p>
-        <p v-if="sending" class="creative-agent-thinking" role="status">正在思考…</p>
+        <p v-if="sending" class="creative-agent-thinking" role="status">
+          正在思考<span class="creative-agent-thinking-dots" aria-hidden="true"><span v-for="dot in 3" :key="dot"></span></span>
+        </p>
       </div>
       <div v-if="feedback" class="creative-agent-feedback" role="alert">
         <p class="creative-agent-error">{{ feedback }}</p>

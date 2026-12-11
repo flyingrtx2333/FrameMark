@@ -1,8 +1,9 @@
 const { randomUUID } = require('node:crypto')
-const { shotPromptDialogue, shotPromptMentionedCharacterIds, shotPromptCharacterIds } = require('./shot-prompt.cjs')
+const { removeShotReferenceIds, shotPromptDialogue, readStoredShotDialogue, shotPromptMentionedCharacterIds, shotPromptCharacterIds } = require('./shot-prompt.cjs')
 const { characterReferenceUrl } = require('./character-reference.mjs')
 
 const projectAspectRatios = ['16:9', '9:16', '1:1']
+const shotReferenceKinds = new Set(['media','cast','character','character-version','scene','scene-version','segment','video'])
 
 function castNames(cast) {
   return [cast.extracted_name, ...(Array.isArray(cast.aliases) ? cast.aliases : [])].filter(Boolean)
@@ -26,6 +27,9 @@ function splitScript(content, duration = 8) {
 }
 class Domain {
   constructor(store) { this.store = store }
+  cleanShotPrompt(text) {
+    return removeShotReferenceIds(text, id => shotReferenceKinds.has(this.store.kindOf(id)))
+  }
   require(id, kind) {
     const value = this.store.get(id)
     if (!value || (kind && !this.store.list(kind).some(item=>item.id===id))) throw Object.assign(new Error('内容不存在或已删除'),{status:404})
@@ -34,7 +38,17 @@ class Domain {
   project(id) {
     const project = this.require(id,'project')
     const episodes = this.store.list('episode',id).map(item => ({item, shots:this.store.list('segment',item.id)}))
-    project.episodes = episodes.map(({item, shots}) => ({...item,segment_count:shots.length}))
+    project.episodes = episodes.map(({item, shots}) => {
+      let planned = 0, produced = 0
+      for (const shot of shots) {
+        const seconds = Number(shot.duration_seconds || 0)
+        planned += seconds
+        const video = this.store.get(shot.current_video_id)
+        if (video?.output_url && (['SUCCEEDED','STALE'].includes(video.status)
+          || video.credential_mode === 'LOCAL_COMPSHARE' && String(video.usage_json?.provider_status).toLowerCase() === 'succeeded')) produced += seconds
+      }
+      return {...item, segment_count:shots.length, planned_duration_seconds:planned, produced_design_seconds:produced}
+    })
     if (!project.cover_url && !project.cover_video_url) {
       const latestPoster = episodes
         .map(({ item }) => this.store.list('cover', item.id).findLast(cover => cover.url))
@@ -112,7 +126,8 @@ class Domain {
       const cast = allCast.find(item=>item.id===id)
       return cast ? [{...cast,link_source:value.manual_character_ids?.includes(id) ? 'MANUAL' : 'SCRIPT'}] : []
     })
-    return {...value,characters,scene:scene?{...scene,name:this.store.get(scene.scene_id)?.name}:null,video:videos.find(item=>item.id===value.current_video_id)||null,
+    return {...value,video_prompt:this.cleanShotPrompt(value.video_prompt),description:this.cleanShotPrompt(value.description),
+      characters,scene:scene?{...scene,name:this.store.get(scene.scene_id)?.name}:null,video:videos.find(item=>item.id===value.current_video_id)||null,
       pending_local_video:activeVideo, draft_video_reference:reference?{...reference,media_asset_id:reference.id}:null}
   }
   episode(id) {
@@ -311,7 +326,8 @@ class Domain {
       for (const {cast_names, ...shot} of shots) {
         const bindings = sceneBindings.get(sceneKey(shot.location,shot.time_of_day))
         this.store.put('segment',{
-          ...shot,episode_id:episodeId,project_id:projectId,status:'DRAFT',
+          ...shot,video_prompt:this.cleanShotPrompt(shot.video_prompt),description:this.cleanShotPrompt(shot.description),
+          episode_id:episodeId,project_id:projectId,status:'DRAFT',
           scene_version_id:bindings?.size === 1 ? [...bindings][0] : null,
           character_ids:cast.filter(item => castNames(item).some(name => cast_names.includes(name))).map(item => item.id),
         },episodeId)
@@ -345,14 +361,14 @@ class Domain {
       const cast = this.store.list('cast',previous.project_id)
       this.store.put('revision',{episode_id:episodeId,scope:'shots',content:previous.script,snapshot:previous,
         label:'插入分镜前',include_shots:true,workbench:this.store.get('workbench-'+episodeId)},episodeId)
-      const ids = drafts.map(({text,duration},index)=>{
-        text = requireText(text,'分镜提示词',4000)
+      const ids = drafts.map(({text,duration,speakers},index)=>{
+        text = requireText(this.cleanShotPrompt(text),'分镜提示词',4000)
         const shot = {
           episode_id:episodeId,project_id:previous.project_id,segment_index:anchorIndex+index+2,
           scene_key:anchor.scene_key,scene_order:anchor.scene_order,location:anchor.location,
           time_of_day:anchor.time_of_day,scene_version_id:anchor.scene_version_id,status:'DRAFT',
           duration_seconds:duration,video_prompt:text,description:text,
-          dialogue:shotPromptDialogue(text,cast).map(({speaker,line})=>`${speaker}：${line}`).join('\n'),
+          dialogue:shotPromptDialogue(text,cast,speakers).map(({speaker,line})=>`${speaker}：${line}`).join('\n'),
         }
         shot.character_ids = shotPromptCharacterIds(text,shot,cast,[])
         shot.character_look_ids = Object.fromEntries(Object.entries(anchor.character_look_ids || {})
@@ -408,7 +424,9 @@ class Domain {
   saveSegment(id,body) {
     const current=this.require(id,'segment')
     const patch = snake(body)
+    if (typeof patch.description === 'string') patch.description = this.cleanShotPrompt(patch.description)
     if (typeof patch.video_prompt === 'string') {
+      patch.video_prompt = this.cleanShotPrompt(patch.video_prompt)
       const cast = this.store.list('cast',current.project_id)
       const nextMentions = shotPromptMentionedCharacterIds(patch.video_prompt, cast)
       if (patch.manual_character_ids === undefined) {
@@ -419,7 +437,8 @@ class Domain {
         patch.character_ids = nextMentions.filter(cid => !excluded.includes(cid))
       }
       if (patch.video_prompt !== current.video_prompt) {
-        patch.dialogue ??= shotPromptDialogue(patch.video_prompt,cast).map(({speaker,line})=>`${speaker}：${line}`).join('\n')
+        const speakers = readStoredShotDialogue(current.dialogue).map(item => item.speaker)
+        patch.dialogue ??= shotPromptDialogue(patch.video_prompt,cast,speakers).map(({speaker,line})=>`${speaker}：${line}`).join('\n')
       }
     }
     return this.segment(this.store.put('segment',{...current,...patch},current.episode_id))
@@ -428,6 +447,8 @@ class Domain {
     const episode=this.require(episodeId,'episode'),segments=this.episode(episodeId).segments
     const at=body.afterSegmentId ? segments.findIndex(item=>item.id===body.afterSegmentId)+1 : segments.length
     const fresh={...(copy||{}),id:randomUUID(),episode_id:episodeId,project_id:episode.project_id,segment_index:at+1,scene_key:copy?.scene_key||segments[at-1]?.scene_key||'scene-1',scene_order:copy?.scene_order||segments[at-1]?.scene_order||1,location:copy?.location||segments[at-1]?.location||'',duration_seconds:body.durationSeconds||copy?.duration_seconds||8,video_prompt:copy?.video_prompt||'',description:copy?.description||'',dialogue:copy?.dialogue||'',character_ids:copy?.character_ids||[],current_video_id:null,status:'DRAFT'}
+    fresh.video_prompt = this.cleanShotPrompt(fresh.video_prompt)
+    fresh.description = this.cleanShotPrompt(fresh.description)
     delete fresh.video;delete fresh.scene;delete fresh.characters
     this.store.transaction(() => {
       segments.slice(at).forEach((item,index) => this.saveSegment(item.id,{segmentIndex:at+index+2}))

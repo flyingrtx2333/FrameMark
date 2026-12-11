@@ -10,6 +10,7 @@ const props = defineProps({
   ariaLabel: { type: String, default: '选择选项' },
   menuMinWidth: { type: Number, default: 132 },
   menuTarget: { type: String, default: 'body' },
+  menuClass: { type: String, default: '' },
 })
 
 const emit = defineEmits(['update:modelValue', 'change'])
@@ -172,7 +173,7 @@ onBeforeUnmount(() => {
     </button>
     <Teleport :to="menuTarget">
       <Transition name="story-select-menu">
-        <div v-if="open" ref="menu" class="story-select__menu" :class="{ 'is-workbench': workbenchContext }" :style="menuStyle" role="listbox" :aria-label="ariaLabel">
+        <div v-if="open" ref="menu" class="story-select__menu" :class="[menuClass, { 'is-workbench': workbenchContext }]" :style="menuStyle" role="listbox" :aria-label="ariaLabel">
           <button
             v-for="(option, index) in normalizedOptions"
             :key="`${String(option.value)}-${index}`"
@@ -185,12 +186,14 @@ onBeforeUnmount(() => {
             @mouseenter="activeIndex = index"
             @click="selectOption(option)"
           >
-            <span v-if="option.logo || option.icon" class="model-option-label">
-              <img v-if="option.logo" :src="option.logo" alt="" class="model-option-logo" />
-              <WorkbenchIcon v-else :name="option.icon" class="model-option-icon" />
-              <span>{{ option.label }}</span>
-            </span>
-            <span v-else>{{ option.label }}</span>
+            <slot name="option" :option="option">
+              <span v-if="option.logo || option.icon" class="model-option-label">
+                <img v-if="option.logo" :src="option.logo" alt="" class="model-option-logo" />
+                <WorkbenchIcon v-else :name="option.icon" class="model-option-icon" />
+                <span>{{ option.label }}</span>
+              </span>
+              <span v-else>{{ option.label }}</span>
+            </slot>
             <i v-if="sameValue(option.value, modelValue)" aria-hidden="true">✓</i>
           </button>
           <div v-if="!normalizedOptions.length" class="story-select__empty">暂无可选项</div>

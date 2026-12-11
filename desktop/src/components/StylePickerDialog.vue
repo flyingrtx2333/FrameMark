@@ -26,16 +26,29 @@ const categories = [
   { key: 'anime', label: '日漫' },
 ]
 const styleId = version => version.preset_key || version.style_id || version.id
-const isSaved = version => isFavorite('style', styleId(version), [version.id])
+const versionIds = version => props.versions.filter(item => styleId(item) === styleId(version)).map(item => item.id)
+const isSaved = version => isFavorite('style', styleId(version), versionIds(version))
 const favoriteError = ref('')
 function toggleStyle(version) {
   favoriteError.value = ''
-  try { toggleFavorite('style', styleId(version), [version.id]) }
+  try { toggleFavorite('style', styleId(version), versionIds(version)) }
   catch { favoriteError.value = '无法保存收藏' }
 }
 
+const selectableVersions = computed(() => {
+  const styles = new Map()
+  for (const version of props.versions) {
+    const key = styleId(version)
+    const current = styles.get(key)
+    if (!current || version.id === props.selectedId
+      || (current.id !== props.selectedId && version.version_no > current.version_no)) {
+      styles.set(key, version)
+    }
+  }
+  return [...styles.values()]
+})
 const query = computed(() => search.value.trim().toLocaleLowerCase('zh-CN'))
-const filteredVersions = computed(() => props.versions.filter((version) => {
+const filteredVersions = computed(() => selectableVersions.value.filter((version) => {
   if (category.value === 'mine' && version.isPreset) return false
   if (category.value === 'favorites' && !isSaved(version)) return false
   if (['real', '3d', '2d'].includes(category.value) && version.category !== category.value) return false

@@ -9,6 +9,13 @@ const imageNumber = suffix => Number(suffix || 1)
 
 export const shotImageMentionNameFor = number => number === 1 ? shotImageMentionName : `${shotImageMentionName}${number}`
 
+export function nextShotImageNumber(shot) {
+  const images = shot.shot_images || []
+  return shot.frame_url || images.length
+    ? Math.max(2, shot.next_shot_image_number || 2, ...images.map(image => image.number + 1))
+    : 1
+}
+
 export function normalizeShotImageMention(text, shotNumber) {
   if (!shotNumber) return text
   return unquoted(text, part => part.replace(

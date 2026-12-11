@@ -1,16 +1,49 @@
 const quoteParts = /(「[^」\n]*」|『[^』\n]*』|“[^”\n]*”|"[^"\n]*")/u
 const withoutQuotes = source => source.split(quoteParts).filter((_, index) => index % 2 === 0).join(' ')
+const quotedShotText = source => source.split(quoteParts).filter((_, index) => index % 2).map(part => part.slice(1,-1))
+function removeShotReferenceIds(source, isReferenceId) {
+  if (typeof source !== 'string' || !source.includes('-') || !(source.includes('（') || source.includes('('))) return source
+  function cleanProse(part) {
+    for (const [open, close] of [['（','）'], ['(',')']]) {
+      const chunks = part.split(open)
+      for (let i = 1; i < chunks.length; i++) {
+        const end = chunks[i].indexOf(close)
+        const id = end < 0 ? '' : chunks[i].slice(0,end).trim()
+        if (id.length === 36 && isReferenceId(id.toLowerCase())) {
+          chunks[i] = chunks[i].slice(end + 1)
+          if (chunks[i - 1].endsWith(' ') && chunks[i].startsWith(' ')) chunks[i] = chunks[i].slice(1)
+        } else {
+          chunks[i] = open + chunks[i]
+        }
+      }
+      part = chunks.join('')
+    }
+    return part
+  }
+  return source.split('</d>').map(section => {
+    const speech = section.indexOf('<d>')
+    const prose = speech < 0 ? section : section.slice(0, speech)
+    const cleaned = prose.split(quoteParts).map((part, i) => i % 2 ? part : cleanProse(part)).join('')
+    return speech < 0 ? cleaned : cleaned + section.slice(speech)
+  }).join('</d>')
+}
 const namesFor = character => [character.extracted_name,...(character.aliases || [])].filter(Boolean)
 function characterNameIndex(cast) {
   const byName = new Map(cast.flatMap(character => namesFor(character).map(name => [name, character])))
   for (const character of cast) if (character.extracted_name) byName.set(character.extracted_name, character)
   return byName
 }
-const shotAppearanceGuidance = '角色用名字或已绑定的素材指代，造型由角色设定负责。分镜和视频提示词一律省略常服、发色、五官、体型和配饰的静态清单，即使剧本开头列了全员外观也不抄入分镜。只写与本镜表演直接相关的变化和道具互动，例如风扇减速、热风吹动头发、抬手推眼镜或剧情要求的换装。'
+const shotAppearanceGuidance = '出镜人物用项目名或绑定标记。沿用定装的角色让绑定图提供原服，正文只写剧情用到的动作和道具，不把图里其他服装配件写成新设定。群戏需要辨认人物时，可用一个脸部或发型特征定位。若剧本明确换装，再写新衣覆盖或替换了哪层原服、现场的材质与轮廓。'
 const storyboardFieldsGuidance = '逐镜使用 framing（景别/运镜）、action（画面与动作）、dialogue（台词数组，格式为角色名（指定配音）：原台词）、effects（配乐、同期声及非文字特效）、screenText（花字、字卡、字幕等屏幕文字及出现时机）。照录原稿逐镜信息，不从全局角色设定补写服装或外貌。明确指定的配乐、声音、特效和屏幕文字必须写在对应镜头。没有要求的字段留空，勿自行添加“无 BGM”“无字幕”或淹没原声的通用约束。'
 const conciseShotGuidance = [
   '视频提示词只写精简的剧情画面与必要声音：按发生顺序用简短自然句直接写人物动作、神态、关键道具/画面文字、原台词和同期声。',
   shotAppearanceGuidance,
+  '分镜正文里的素材引用写成 @角色名、@分镜图 或 @分镜图2 等已有标记。素材库编号只填到工具的对应字段，角色名后只写画面动作。对白和画内指定文字照录。',
+  '从观众上一刻正在看的人或物起拍。选择本镜真正改变局势的一下，写出观众如何发现它，以及它对人物造成的可见后果。用目光、声音、动作或遮挡带出新的信息，落幅给下一镜留下具体人物、视线或动势。日常一问一答、静候等节拍可守住一个构图；指定连续镜头时可让前后景或演员走位完成揭示。',
+  '群戏先选叙事视点，再按动作分配前、中、后景与朝向。可以贴着一个人看，让其余人暂时在画外；观众需要弄清合围、散开或共同目标时，再用能读出距离与出路的构图。惊变要留出揭晓时机，关键反应要看得见。按给定时长取舍过程，优先留下引发变化的一下和它造成的结果。左右关系和视线在换机位后应接得上。',
+  '群体关系要能从距离和动作变化看出来。谁先发现变化，谁挡住或让出了位置，谁最后才反应，按剧情取舍。短镜只给改变局面的人单独动作。除非剧情需要列队，按人物各自离事件的远近和反应先后安排站位。',
+  '两人轮流说话时，让当前说话人在自己的画面里整句说完、收口，再把近景交给接话人；接话人的叹气和开口放在交接之后。同框可用视线或焦点交接，时间紧时让动作伴随各自的台词。原稿明确安排画外音、声音跨切或打断时保留该安排：点名声音来源，用目光或手势表现听者反应，只让当下的发声者对口型。动作段用“说完收口”等可见动作标切点，原话只写在对应人物的对白行。',
+  '让角色和场景共享一种有来源的光、一种能看见的物理作用。选择在当前景别读得出的变化：全景看重量、轮廓、接触地面的动作，中近景才看细部。参考图固定身份，重新设计人物在现场的受光、材质状态与姿态。依照作品画风取舍，把这些写成可见的画面。',
   '按原稿保留明确指定的景别、运镜、音效、配乐、字幕、花字和字卡，其余镜头只补必要动作。音效、配乐或字幕没有要求时留空。',
   '每个动作和结果只写一次，省略不影响剧情的修辞、重复设定与解释。原台词照录，写清说话人；没有对白或特殊音效时不要硬凑音频说明。',
 ].join('\n')
@@ -44,7 +77,7 @@ function readStoredShotDialogue(value) {
 const namesPattern = names => new RegExp([...new Set(names)].sort((a,b)=>b.length-a.length)
   .map(name=>name.replace(/[.*+?^${}()|[\]\\]/g,'\\$&')).join('|'),'gu')
 
-function shotPromptDialogue(source, cast) {
+function shotPromptDialogue(source, cast, additionalSpeakers = []) {
   const lines = source.split('\n')
   const opening = lines.findIndex(line => line.startsWith('台词/旁白：'))
   if (opening >= 0) {
@@ -56,20 +89,25 @@ function shotPromptDialogue(source, cast) {
     })).filter(item => item.speaker && item.line)
   }
   if (/(?:无对白|无台词|没有对白|\bno (?:dialogue|speech)\b)/i.test(source)) return []
-  const speakers = new Set([...cast.flatMap(namesFor),'旁白','画外音','内心独白','对白'])
+  const speakers = new Set([...cast.flatMap(namesFor),...additionalSpeakers,'旁白','画外音','内心独白','对白'])
   return lines.flatMap(line => {
     const text = line.trim().replace(/^对白\s*[：:]\s*(?=[^：:]{1,32}[：:])/u,'')
-    const match = text.match(/^@?([^：:]{1,32})[：:]\s*(.+)$/u)
-    if (match) {
-      const speaker = match[1].trim().replace(/[（(][^）)]*[）)]$/u,'').trim()
-      if (speakers.has(speaker) || speaker.split(/[、，,]/).every(name=>speakers.has(name.trim()))) {
-        return [{speaker,line:match[2].trim().replace(/^[「『“"]|[」』”"]$/gu,'')}]
+    const body = text.startsWith('@') ? text.slice(1).trimStart() : text
+    const speaker = body.split('：', 1)[0].split(':', 1)[0].split('（', 1)[0].split('(', 1)[0].trim()
+    if (speakers.has(speaker) || speaker.split(/[、，,]/).every(name => speakers.has(name.trim()))) {
+      let rest = body.slice(speaker.length).trimStart()
+      if (rest.startsWith('（') || rest.startsWith('(')) {
+        const end = rest.indexOf(rest[0] === '（' ? '）' : ')')
+        if (end >= 0) rest = rest.slice(end + 1).trimStart()
+      }
+      if ((rest[0] === '：' || rest[0] === ':') && rest.slice(1).trim()) {
+        return [{speaker,line:rest.slice(1).trim().replace(/^[「『“"]|[」』”"]$/gu,'')}]
       }
     }
     const names = [...speakers].sort((a,b)=>b.length-a.length)
     const spoken = text.match(/(说|问|答|喊|低语|嘀咕|吼)(?:道)?\s*[：:]?\s*[「『“"]([^」』”"]+)[」』”"]/u)
-    const speaker = spoken && names.find(name=>withoutQuotes(text.slice(0,spoken.index)).includes(name))
-    return speaker ? [{speaker,line:spoken[2].trim()}] : []
+    const speakingCharacter = spoken && names.find(name=>withoutQuotes(text.slice(0,spoken.index)).includes(name))
+    return speakingCharacter ? [{speaker:speakingCharacter,line:spoken[2].trim()}] : []
   }).filter(item=>item.line)
 }
 
@@ -96,4 +134,4 @@ function applyShotAliases(source, aliases, explicitOnly = false) {
   return source.split(quoteParts).map((part,index)=>index % 2 ? part : part.replace(pattern,name=>aliases.get(name.replace(/^@/,'')))).join('')
 }
 
-module.exports = { shotPromptDialogue, readStoredShotDialogue, shotPromptMentionedCharacterIds, shotPromptCharacterIds, applyShotAliases, namesFor, characterNameIndex, shotAppearanceGuidance, conciseShotGuidance, storyboardFieldsGuidance, formatStoryboardPrompt }
+module.exports = { removeShotReferenceIds, quotedShotText, shotPromptDialogue, readStoredShotDialogue, shotPromptMentionedCharacterIds, shotPromptCharacterIds, applyShotAliases, namesFor, characterNameIndex, shotAppearanceGuidance, conciseShotGuidance, storyboardFieldsGuidance, formatStoryboardPrompt }

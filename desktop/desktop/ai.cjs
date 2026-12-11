@@ -66,7 +66,7 @@ function aiClient(settings, credentials, saveMedia, localImage) {
     const result = await providerRequest(endpoint(config.baseUrl, '/chat/completions'), secret.apiKey, {
       method:'POST',
       body:JSON.stringify(body),
-      signal:draft ? AbortSignal.timeout(30000) : undefined,
+      signal:draft ? AbortSignal.timeout(30000) : options.signal,
     }, reasoningEffort)
     const content = result.choices?.[0]?.message?.content
     if (typeof content !== 'string' || !content.trim()) throw new Error('文本接口未返回可用内容')
@@ -79,8 +79,8 @@ function aiClient(settings, credentials, saveMedia, localImage) {
     { type: 'text', text: prompt },
     { type: 'image_url', image_url: { url: await localImage(url) } },
   ], json, true)
-  async function visionWithUsage(prompt, images, json = false) {
-    const urls = await Promise.all(images.map(image => image.dataUrl || localImage(image.url)))
+  async function visionWithUsage(prompt, images, json = false, imageOptions) {
+    const urls = await Promise.all(images.map(image => image.dataUrl || localImage(image.url, imageOptions)))
     const content = [{ type: 'text', text: prompt }]
     for (const [index, { id, label }] of images.entries()) {
       content.push({ type: 'text', text: `图片 ${id}（${label}）` }, { type: 'image_url', image_url: { url: urls[index] } })
@@ -94,12 +94,12 @@ function aiClient(settings, credentials, saveMedia, localImage) {
       : (config.textReasoningEffort ? 'low' : '')
     const detail = options.detail ?? 'auto'
     const imageOptions = options.maxDimension === 0 ? {} : { maxDimension: options.maxDimension || 1280, jpegQuality: options.jpegQuality || 85 }
-    const callOptions = { reasoningEffort }
+    const callOptions = { reasoningEffort, signal:options.signal }
     const resolved = []
     for (const item of images) {
-      if (!item?.url) continue
+      if (!item?.url && !item?.dataUrl) continue
       try {
-        resolved.push({ label: item.label || 'Reference image', url: await localImage(item.url, imageOptions) })
+        resolved.push({ label: item.label || 'Reference image', url: item.dataUrl || await localImage(item.url, imageOptions) })
       } catch {}
     }
     if (!resolved.length) return text(prompt, json, callOptions)
@@ -111,7 +111,9 @@ function aiClient(settings, credentials, saveMedia, localImage) {
       )
     }
     try {
-      return await chat(content, json, true, undefined, callOptions)
+      const response = await chat(content, json, true, undefined, callOptions)
+      options.onImageInput?.(resolved.map(item => item.label))
+      return response
     } catch (error) {
       if ([400, 422].includes(error?.status)) return text(prompt, json, callOptions)
       throw error
@@ -209,7 +211,10 @@ function aiClient(settings, credentials, saveMedia, localImage) {
       for (const input of references) body.append(field, new Blob([input.bytes], { type: input.mimeType }), input.filename)
     }
     const route = references.length ? '/images/edits' : '/images/generations'
-    const result = await providerRequest(endpoint(baseUrl, route), apiKey, { method:'POST', body, image: true })
+    const result = await providerRequest(endpoint(baseUrl, route), apiKey, {
+      method: 'POST', body, image: true,
+      signal: references.length > 1 ? AbortSignal.timeout(5 * 60_000) : undefined,
+    })
     const item = result.data?.[0]
     if (item?.b64_json) return persist(Buffer.from(item.b64_json,'base64'), '.png', 'image/png')
     if (item?.url) return download(item.url, persist)

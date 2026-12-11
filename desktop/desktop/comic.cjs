@@ -145,7 +145,13 @@ function comicImages(ffmpeg) {
     const [left, top, right, bottom] = pixelBox(box, ...dimensions(frame), 18)
     return transform(frame, `crop=${right - left}:${bottom - top}:${left}:${top}:exact=1`)
   }
-  return { clean, crop }
+  function fitAspectRatio(bytes, ratio) {
+    const [width, height] = ratio.split(':').map(Number)
+    const unit = `floor(min(iw/${width},ih/${height}))`
+    return transform(bytes, `crop=w='${width}*${unit}':h='${height}*${unit}':exact=1,setsar=1`)
+      .catch(() => { throw new Error('无法将封面裁到项目画幅，请检查生成图片') })
+  }
+  return { clean, crop, fitAspectRatio }
 }
 
 module.exports = { inspectBatch, referenceChoices, comicImages }

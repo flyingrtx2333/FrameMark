@@ -38,12 +38,16 @@ function probeMedia(executable,filename){
     child.once('exit',()=>{
       const match=metadata.match(/Duration:\s*(\d+):(\d+):(\d+(?:\.\d+)?)/)
       const duration=match?(Number(match[1])*3600+Number(match[2])*60+Number(match[3])):0
-      resolve({hasAudio:/Stream #.*Audio:/m.test(metadata),duration:Number.isFinite(duration)?Math.round(duration*1000)/1000:0})
+      const videoLine=metadata.split('\n').find(line=>line.trimStart().startsWith('Stream #')&&line.includes('Video:')) || ''
+      const dimensions=videoLine.split(',').map(field=>field.trim().split(' ')[0].split('x').map(Number))
+        .find(parts=>parts.length===2&&parts.every(value=>Number.isInteger(value)&&value>0)) || [0,0]
+      resolve({hasAudio:/Stream #.*Audio:/m.test(metadata),duration:Number.isFinite(duration)?Math.round(duration*1000)/1000:0,
+        width:dimensions[0],height:dimensions[1]})
     })
   })
 }
 function hasAudio(executable,filename){return probeMedia(executable,filename).then(info=>info.hasAudio)}
-async function exportFilm({episode,film,store,directory,ffmpeg,onProgress}) {
+async function exportFilm({episode,film,store,directory,ffmpeg,onProgress,shortEdge}) {
   if(!ffmpeg)throw new Error('本地视频引擎未安装')
   if(film?.texts?.length||film?.text)throw new Error('导出前请移除文字图层。字幕轨可直接导出。')
   const explicitClips=Boolean(film?.clips)
@@ -51,7 +55,6 @@ async function exportFilm({episode,film,store,directory,ffmpeg,onProgress}) {
   if(!clips.length)throw new Error('请先导入或生成视频')
   if(clips.length>200)throw new Error('单次最多导出 200 个片段')
   const temporary=path.join(directory,'render-'+randomUUID());await fs.mkdir(temporary,{recursive:true})
-  const ratio=film?.ratio||episode.project.aspect_ratio,[width,height]=ratio==='9:16'?[720,1280]:ratio==='1:1'?[720,720]:[1280,720]
   const paths=[],timeline=[];let duration=0,lastProgress=0
   const report=(progress,message)=>{
     const next=Math.max(lastProgress,Math.min(99,Math.round(progress)))
@@ -60,6 +63,7 @@ async function exportFilm({episode,film,store,directory,ffmpeg,onProgress}) {
   }
   report(2,`准备合并 ${clips.length} 个视频片段`)
   try {
+    const inputs=[]
     for(const [index,clip] of clips.entries()){
       if(clip.kind&&clip.kind!=='video')throw new Error('此版本的成片导出仅支持视频片段')
       if(clip.transform&&Object.entries(clip.transform).some(([key,value])=>key==='keyframes'?Object.values(value||{}).some(frames=>frames?.length):['x','y','rotation'].includes(key)?Number(value)!==0:key==='scale'?Number(value)!==100:key==='opacity'?Number(value)!==100:key==='blend'?value!=='normal':Boolean(value)))throw new Error('此版本暂不支持导出变换或关键帧，请恢复默认变换后导出；草稿已保留')
@@ -71,9 +75,19 @@ async function exportFilm({episode,film,store,directory,ffmpeg,onProgress}) {
       const media=store.list('media').find(item=>item.url===url)
       if(!media)throw new Error('片段素材不在本机工作区，请重新导入')
       const input=path.join(directory,'media',path.basename(media.url)),output=path.join(temporary,`${index}.mp4`)
+      const probe=await probeMedia(ffmpeg,input)
+      if(!probe.width||!probe.height)throw new Error('无法读取片段分辨率，请检查视频素材')
+      inputs.push({clip,segment,asset,input,output,probe})
+    }
+    const sourceShortEdge=Math.max(...inputs.map(({probe})=>Math.min(probe.width,probe.height)))
+    const selectedShortEdge=shortEdge??sourceShortEdge
+    if(!Number.isFinite(selectedShortEdge)||selectedShortEdge<=0)throw new Error('导出分辨率无效')
+    const evenShortEdge=Math.ceil(selectedShortEdge/2)*2
+    const ratio=film?.ratio||episode.project.aspect_ratio,longEdge=Math.ceil(evenShortEdge*16/9/16)*16
+    const [width,height]=ratio==='9:16'?[evenShortEdge,longEdge]:ratio==='1:1'?[evenShortEdge,evenShortEdge]:[longEdge,evenShortEdge]
+    for(const [index,{clip,segment,asset,input,output,probe}] of inputs.entries()){
       const clipLabel=`正在处理片段 ${index+1}/${clips.length}`
       report(2+(index/clips.length)*86,clipLabel)
-      const probe=await probeMedia(ffmpeg,input)
       const actualDuration=probe.duration||Number(segment?.video?.duration_seconds||segment?.duration_seconds)||5
       const start=Math.max(0,Number(clip.start)||0)
       const storedEnd=Number(segment?.video?.duration_seconds||segment?.duration_seconds||0)
@@ -271,7 +285,7 @@ async function saveSubtitles(text, directory, store) {
   return { subtitle_url: url }
 }
 
-async function recognizeFilmSubtitles({ host, source, directory, store, ffmpeg, onProgress, signal }) {
+async function recognizeFilmSubtitles({ host, source, directory, store, ffmpeg, onProgress, signal, allowEmpty = false, speechOnly = false }) {
   if (!ffmpeg) throw new Error('本地视频引擎未安装')
   if (!await hasAudio(ffmpeg, source)) throw new Error('成片没有音轨')
   if (host && !validUpscaleHost(host)) throw new Error('请在 AI 接口中填写语音识别机器的 SSH 主机名')
@@ -290,7 +304,8 @@ async function recognizeFilmSubtitles({ host, source, directory, store, ffmpeg, 
       '-vn', '-ac', '1', '-ar', '16000', '-c:a', 'pcm_s16le', audio,
     ])
     if (host) {
-      const worker = path.join(__dirname, 'video-transcribe.py')
+      const worker = path.join(temporary, 'video-transcribe.py')
+      await fs.copyFile(path.join(__dirname,'video-transcribe.py'),worker)
       const remoteRun = { signal, timeout: 30 * 60 * 1000, windowsHide: true }
       const remoteAudio = remote + '/audio.wav'
       const remoteScript = remote + '/video-transcribe.py'
@@ -304,7 +319,7 @@ async function recognizeFilmSubtitles({ host, source, directory, store, ffmpeg, 
         await shell(
           `$ErrorActionPreference='Stop'; $env:UV_NO_PROGRESS='1'; $env:PYTHONUTF8='1'; $env:HF_HUB_DISABLE_TELEMETRY='1'; ` +
           `$uv=(Get-Command uv -ErrorAction SilentlyContinue).Source; if(-not $uv){$uv="$env:USERPROFILE\\.local\\bin\\uv.exe"}; ` +
-          `& $uv run --no-project --python 3.12 --with faster-whisper==1.2.1 --with opencc-python-reimplemented==0.1.7 --with nvidia-cublas-cu12 --with nvidia-cudnn-cu12 python '${remoteScript}' '${remoteAudio}' '${remoteSubtitle}' --gpu; exit $LASTEXITCODE`,
+          `& $uv run --no-project --python 3.12 --with faster-whisper==1.2.1 --with opencc-python-reimplemented==0.1.7 --with nvidia-cublas-cu12 --with nvidia-cudnn-cu12 python '${remoteScript}' '${remoteAudio}' '${remoteSubtitle}' --gpu${speechOnly ? ' --speech-only' : ''}; exit $LASTEXITCODE`,
           remoteRun,
         )
         onProgress?.({ progress: 90, message: '正在取回字幕文件' })
@@ -330,7 +345,7 @@ async function recognizeFilmSubtitles({ host, source, directory, store, ffmpeg, 
       try {
         await exec(uv, [
           'run', '--no-project', '--python', '3.12', '--with', 'faster-whisper==1.2.1',
-          '--with', 'opencc-python-reimplemented==0.1.7', 'python', '-c', script, audio, subtitle,
+          '--with', 'opencc-python-reimplemented==0.1.7', 'python', '-c', script, audio, subtitle, ...(speechOnly ? ['--speech-only'] : []),
         ], {
           signal, timeout: 30 * 60 * 1000, windowsHide: true,
           env: { ...process.env, UV_NO_PROGRESS: '1', PYTHONUTF8: '1', HF_HUB_DISABLE_TELEMETRY: '1' },
@@ -342,6 +357,7 @@ async function recognizeFilmSubtitles({ host, source, directory, store, ffmpeg, 
     }
     signal?.throwIfAborted()
     const text = (await fs.readFile(subtitle, 'utf8')).trim()
+    if (!text && allowEmpty) return { subtitle_url:null, subtitle_source:'audio', subtitle_cue_count:0 }
     if (!text) throw new Error('成片音轨中未识别到对白')
     const saved = await saveSubtitles(text + '\n', directory, store)
     return { ...saved, subtitle_source: 'audio', subtitle_status: 'READY', subtitle_cue_count: text.split('\n\n').length }
@@ -415,6 +431,36 @@ async function videoThumbnail({ filename, output, ffmpeg }) {
     '-vf', 'scale=720:720:force_original_aspect_ratio=decrease:force_divisible_by=2,setsar=1,thumbnail=12',
     '-frames:v', '1', '-threads', '1', '-q:v', '2', '-update', '1', output])
 }
+async function shotReviewFrames({ filename, ffmpeg, detailed = false, centerSeconds }) {
+  const { duration } = await probeMedia(ffmpeg, filename)
+  if (!duration) return null
+  const windowed = Number.isFinite(centerSeconds)
+  const span = windowed ? Math.min(3,duration) : duration
+  const start = windowed ? Math.min(duration-span,Math.max(0,centerSeconds-span/2)) : 0
+  const slots = windowed ? 6 : detailed ? 8 : 4
+  const interval = (span - Math.min(0.4,span / 8)) / (slots-1)
+  const filter = `select='isnan(prev_selected_t)+gte(t-prev_selected_t,${interval})',scale=512:384:force_original_aspect_ratio=decrease:force_divisible_by=2,setsar=1,tile=${slots/2}x2:padding=4`
+  const { stdout } = await exec(ffmpeg, ['-nostdin','-loglevel','error','-protocol_whitelist','file',...(start ? ['-ss',String(start)] : []),'-i',filename,
+    '-map','0:v:0','-an','-vf',filter,'-frames:v','1','-c:v','mjpeg','-q:v','3','-f','image2pipe','pipe:1'],
+  { encoding:'buffer', maxBuffer:4 * 1024 * 1024, timeout:20000, windowsHide:true })
+  return stdout.length ? 'data:image/jpeg;base64,' + stdout.toString('base64') : null
+}
+async function shotStill({ filename, seconds, ffmpeg, crop }) {
+  const filters = []
+  if (crop) {
+    const [x,y,w,h] = crop
+    if (![x,y,w,h].every(Number.isFinite) || x<0 || y<0 || w<=0 || h<=0 || x+w>1.001 || y+h>1.001) throw new Error('取景范围无效')
+    filters.push(`crop=iw*${w}:ih*${h}:iw*${x}:ih*${y}`)
+  }
+  filters.push('scale=960:720:force_original_aspect_ratio=decrease:force_divisible_by=2','setsar=1')
+  const { stdout } = await exec(ffmpeg, ['-nostdin','-loglevel','error','-protocol_whitelist','file',
+    '-ss',String(seconds),'-i',filename,'-map','0:v:0','-an','-frames:v','1',
+    '-vf',filters.join(','),
+    '-c:v','mjpeg','-q:v','3','-f','image2pipe','pipe:1'],
+  { encoding:'buffer', maxBuffer:4 * 1024 * 1024, timeout:20000, windowsHide:true })
+  if (!stdout.length) throw new Error('未能读取所选成片画面')
+  return stdout
+}
 async function muteVideo({ bytes, directory, ffmpeg }) {
   const temporary = await fs.mkdtemp(path.join(directory, 'mute-video-'))
   try {
@@ -475,4 +521,4 @@ async function editVideoClip({ filename, mode, startSeconds, endSeconds, totalDu
     await fs.rm(temporary, { recursive: true, force: true })
   }
 }
-module.exports={exportFilm,exportStoryboardPreview,recognizeFilmSubtitles,burnFilmSubtitles,saveSubtitles,extractAudio,referenceVideo,editVideoClip,probeMedia,videoThumbnail,videoTailFrame,muteVideo,cancelAll:()=>{for(const child of children)child.kill()}}
+module.exports={exportFilm,exportStoryboardPreview,recognizeFilmSubtitles,burnFilmSubtitles,saveSubtitles,extractAudio,referenceVideo,editVideoClip,probeMedia,videoThumbnail,shotReviewFrames,shotStill,videoTailFrame,muteVideo,cancelAll:()=>{for(const child of children)child.kill()}}

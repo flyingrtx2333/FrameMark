@@ -1,7 +1,8 @@
 <script setup>
 import StoryCloseIcon from '@/components/StoryCloseIcon.vue'
-import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
+import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
 
+import HomeDurationPicker from '@/components/HomeDurationPicker.vue'
 import StorySelect from '@/components/StorySelect.vue'
 
 const props = defineProps({
@@ -55,7 +56,6 @@ const videoInput = ref(null)
 const scriptInput = ref(null)
 const resourceMenuWrap = ref(null)
 const dragging = ref(false)
-const customDuration = ref(false)
 const showResourceMenu = ref(false)
 const stages = [
   { label: '分析创意', threshold: 0 },
@@ -80,32 +80,10 @@ const modelOptions = computed(() => props.models.map((model) => ({
   value: model.model_name,
   label: model.display_name || model.model_name,
 })))
-const durationSelectOptions = computed(() => props.durationOptions.map((duration) => ({
-  value: Number(duration),
-  label: `${duration} 秒`,
-})).concat([{ value: '__custom__', label: '自定义' }]))
 const segmentDurationOptions = Array.from({ length: 12 }, (_, index) => index + 4).map((duration) => ({
   value: duration,
   label: `建议 ${duration} 秒`,
 }))
-const isCustomDuration = computed(() => customDuration.value || !props.durationOptions.includes(Number(props.targetDuration)))
-watch(() => props.targetDuration, (duration) => {
-  if (!props.durationOptions.includes(Number(duration))) customDuration.value = true
-})
-
-function onDurationChange(value) {
-  if (value === '__custom__') {
-    customDuration.value = true
-    return
-  }
-  customDuration.value = false
-  emit('update:targetDuration', Number(value))
-}
-
-function onCustomDurationInput(event) {
-  const value = Number(event.target.value)
-  if (Number.isFinite(value)) emit('update:targetDuration', value)
-}
 
 function onSegmentDurationChange(value) {
   const duration = Number(value)
@@ -282,15 +260,10 @@ defineExpose({ focus, scrollIntoView })
             <svg v-else viewBox="0 0 24 24" aria-hidden="true"><path d="M5 19c3.5 0 5-1.5 5-5 0-2 1.2-3.8 3-5.5L18.5 3 21 5.5 15.5 11c-1.7 1.8-3.5 3-5.5 3M5 19c-1.7 0-3-1.3-3-3s1.3-3 3-3 3 1.3 3 3-1.3 3-3 3Z" /></svg>
             <span>{{ styleName }}</span>
           </button>
-          <label v-if="showVideoControls" class="creative-control-select duration-control">
-            <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="8" /><path d="M12 7v5l3 2" /></svg>
-            <StorySelect :model-value="isCustomDuration ? '__custom__' : targetDuration" aria-label="选择项目时长" :options="durationSelectOptions" @update:model-value="onDurationChange" />
-          </label>
           <label v-if="showVideoControls" class="creative-control-select segment-control">
             <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h16M4 12h9M4 17h16M16 10v4m-2-2h4" /></svg>
             <StorySelect :model-value="segmentDuration" aria-label="选择每段分镜时长" :options="segmentDurationOptions" @update:model-value="onSegmentDurationChange" />
           </label>
-          <label v-if="showVideoControls && isCustomDuration" class="creative-custom-duration"><input :value="targetDuration" :disabled="busy" type="number" min="4" max="600" step="1" aria-label="自定义项目时长（秒）" @input="onCustomDurationInput" /><span>秒</span></label>
           <div v-if="showVideoControls" class="creative-aspect-control" aria-label="选择画幅">
             <button type="button" :class="{ active: aspectRatio === '9:16' }" title="竖屏 9:16" aria-label="竖屏 9:16" @click="emit('update:aspectRatio', '9:16')">
               <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="7.5" y="3" width="9" height="18" rx="1.5" /></svg><span>竖屏</span>
@@ -300,7 +273,10 @@ defineExpose({ focus, scrollIntoView })
             </button>
           </div>
         </div>
-        <slot name="footer-tools"></slot>
+        <slot name="footer-tools">
+          <HomeDurationPicker v-if="showVideoControls" :model-value="targetDuration" :presets="durationOptions"
+            :disabled="busy" @update:model-value="emit('update:targetDuration', $event)" />
+        </slot>
       </template>
       <div v-else class="creative-start-spec"><strong>{{ targetDuration }} 秒</strong><span>预计 {{ segmentCount }} 个分镜</span><i>{{ durationDetected ? '已识别时长' : '每段自动 4–15 秒' }}</i></div>
       <button class="primary" type="submit" :disabled="!canSubmit">

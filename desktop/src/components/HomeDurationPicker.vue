@@ -4,10 +4,10 @@ import WorkbenchIcon from './WorkbenchIcon.vue'
 
 const props = defineProps({
   modelValue: { type: Number, required: true },
+  presets: { type: Array, default: () => [30, 60, 90] },
   disabled: Boolean,
 })
 const emit = defineEmits(['update:modelValue'])
-const presets = [30, 60, 90]
 const minimum = 4
 const maximum = 600
 const panelId = useId()
@@ -71,8 +71,8 @@ onBeforeUnmount(() => document.removeEventListener('pointerdown', dismissOutside
     </button>
     <div v-if="open" :id="panelId" class="duration-panel" role="group" aria-label="目标时长">
       <div class="duration-presets">
-        <button v-for="preset in presets" :key="preset" type="button" :aria-pressed="modelValue === preset"
-          @click="select(preset)">{{ preset }} 秒</button>
+        <button v-for="preset in presets" :key="preset" type="button" :aria-pressed="modelValue === Number(preset)"
+          @click="select(Number(preset))">{{ preset }} 秒</button>
       </div>
       <div class="duration-custom">
         <label class="duration-input">

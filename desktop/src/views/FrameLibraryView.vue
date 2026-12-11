@@ -46,7 +46,6 @@ function logout() {
     <section class="library-main">
       <div class="library-content">
         <AssetLibraryNav />
-        <header class="library-heading frame-library-heading"><h1>分镜图库</h1></header>
         <FrameLibraryGrid :key="String(route.query.project || '')" :project-id="String(route.query.project || '')" @select="openPreview" />
       </div>
     </section>

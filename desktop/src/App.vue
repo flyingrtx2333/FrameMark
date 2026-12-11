@@ -1,11 +1,13 @@
 <script setup>
-import { computed, onBeforeUnmount, onMounted } from 'vue'
+import { computed, onBeforeUnmount, onMounted, provide, shallowRef } from 'vue'
 import { RouterView, useRoute, useRouter } from 'vue-router'
 import AiSettingsDialog from '@/components/AiSettingsDialog.vue'
 import CreativeAgent from '@/components/CreativeAgent.vue'
 import { aiSettingsOpen } from '@/composables/aiSettings.js'
 
 const route = useRoute()
+const agentPanel = shallowRef(null)
+provide('creativeAgentPanel', agentPanel)
 const router = useRouter()
 const legacyAiSettings = computed(() => route.name === 'profile' && route.query.section === 'ai')
 
@@ -29,6 +31,6 @@ onBeforeUnmount(() => window.removeEventListener('story:unauthorized', handleUna
 
 <template>
   <RouterView />
-  <CreativeAgent />
+  <CreativeAgent ref="agentPanel" />
   <AiSettingsDialog v-if="aiSettingsOpen || legacyAiSettings" @close="closeAiSettings" />
 </template>

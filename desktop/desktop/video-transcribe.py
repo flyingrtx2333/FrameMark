@@ -66,6 +66,8 @@ def main():
         word_timestamps=True,
         condition_on_previous_text=False,
         language_detection_segments=3,
+        vad_filter="--speech-only" in sys.argv[3:],
+        vad_parameters={"min_silence_duration_ms": 400, "speech_pad_ms": 140},
     )
     converter = OpenCC("t2s") if info.language == "zh" else None
     blocks = []
