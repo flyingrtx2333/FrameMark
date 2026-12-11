@@ -45,7 +45,7 @@ function productionRange(raw, episode, labels) {
     }
     const destination = edit.destinationShot && episode.segments.find(s=>labels.get(s.id)===edit.destinationShot)
     const pickup = edit.pickup
-    if (pickup && (!destination || edit.version || !Number.isInteger(pickup.version) || pickup.version<1
+    if (pickup && (edit.version || !Number.isInteger(pickup.version) || pickup.version<1
       || !Number.isFinite(pickup.start) || !Number.isFinite(pickup.cut) || pickup.start<0 || pickup.cut-pickup.start<0.25
       || edit.duration-(pickup.cut-pickup.start)<0.5 || !Number.isInteger(pickup.seconds) || pickup.seconds<edit.duration-(pickup.cut-pickup.start)
       || (pickup.tailVersion!=null && (!Number.isInteger(pickup.tailVersion) || pickup.tailVersion<1 || pickup.tailVersion===pickup.version))
@@ -147,8 +147,12 @@ function createFilmProduction({ store, domain, planTake, submitTake, reviewTake,
         const last = row.attempts.at(-1)
         const lastReview = last?.review
         const repair = lastReview?.tailPickup || lastReview?.appearance?.location?.tailPickup
+        if (!row.arrivalSource && usable(next?.video) && lastReview?.appearance?.location?.useNextLocation===true) {
+          row.arrivalSource = {shotId:next.id,videoId:next.video.id}
+          checkpoint({})
+        }
         if (!row.pickup && lastReview?.verdict==='retake' && row.attempts.length<=spec.maxRetakes && repair
-          && (row.arrivalSource || usable(next?.video)) && lastReview.appearance?.characters?.every(p=>p.status==='match')
+          && lastReview.appearance?.characters?.every(p=>p.status==='match')
           && Number.isFinite(repair.start) && Number.isFinite(repair.cut) && repair.start>=0 && repair.cut-repair.start>=0.5
           && typeof repair.prompt==='string' && repair.prompt.trim() && repair.prompt.length<=3000) {
           const duration = row.targetSeconds || row.seconds
@@ -158,7 +162,6 @@ function createFilmProduction({ store, domain, planTake, submitTake, reviewTake,
           if (head && remaining>=0.5 && repair.cut<=Number(head.actual_duration_seconds || head.duration_seconds)
             && !spoken.length && !shotPromptDialogue(sourceOf(shot),shot.characters || [],spoken).length) {
             const seconds = (spec.captureDurations || [duration]).find(s=>s>=remaining) || duration
-            row.arrivalSource ||= {shotId:next.id,videoId:next.video.id}
             row.targetSeconds = duration
             row.revisedPrompt ||= row.source
             row.arrival = null
@@ -166,12 +169,12 @@ function createFilmProduction({ store, domain, planTake, submitTake, reviewTake,
             checkpoint({})
           }
         }
-        if (!row.arrivalSource && next && usable(next.video) && lastReview?.appearance?.location?.useNextLocation===true) {
-          row.arrivalSource = {shotId:next.id,videoId:next.video.id}
+        if (row.pickup && !row.arrivalSource) {
+          row.arrivalSource = {shotId:row.id,videoId:row.pickup.videoId,start:row.pickup.start,end:row.pickup.cut}
           checkpoint({})
         }
         if (row.arrivalSource && !row.arrival) {
-          update('正在核对镜头 '+row.number+' 的落幅地点')
+          update('正在核对镜头 '+row.number+' 的场景参考')
           row.arrival = await readEvidence(()=>locateArrival(snapshot,shot,row.arrivalSource,signal,row.pickup?.prompt))
           current(row)
           checkpoint({})

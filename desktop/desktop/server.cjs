@@ -551,9 +551,14 @@ async function startServer({directory,staticDirectory,vault,port=0,ffmpeg,fetchP
   }
   async function locateFilmArrival(episode,shot,ref,signal,pickupBrief) {
     const source = episode.segments.find(s=>s.id===ref.shotId)
-    if (!source?.video?.output_url || source.video.id!==ref.videoId) throw failure('落幅地点来源镜头的采用版本已变更',409)
-    const plate = await selectScenePlate({filename:h3Asset(source.video.output_url,'video').file,ffmpeg,writeDirection,shot:source,video:source.video,
-      signal,arrivalBrief:pickupBrief || shot.video_prompt || shot.description,detailOnly:Boolean(pickupBrief)})
+    const sameShot = source?.id===shot.id
+    const video = sameShot ? store.get(ref.videoId) : source?.video
+    if (!video?.output_url || video.id!==ref.videoId || video.segment_id!==source?.id || !['SUCCEEDED','STALE'].includes(video.status)) {
+      throw failure('场景参考的来源版本不可用或已变更',409)
+    }
+    const plate = await selectScenePlate({filename:h3Asset(video.output_url,'video').file,ffmpeg,writeDirection,shot:source,video,
+      signal,arrivalBrief:pickupBrief || shot.video_prompt || shot.description,
+      ...(sameShot ? {sampleRange:{start:ref.start,end:ref.end}} : {})})
     signal.throwIfAborted()
     const media = await saveMedia(plate.bytes,'.jpg','image/jpeg',{arrival_source_video_id:ref.videoId,source_time_seconds:plate.seconds,
       scene_crop:plate.crop,scene_description:plate.description})
@@ -592,10 +597,10 @@ async function startServer({directory,staticDirectory,vault,port=0,ffmpeg,fetchP
       episode,shot:previous?.videoId ? {...shot,video:store.get(previous.videoId)} : shot,signal,
       source:shot.video_prompt || shot.description,preserveDialogue:true,allowReferenceChoice:true,
       ...(shot.pickup ? {script:shot.video_prompt,continuityShotId:false} : {}),
-      supplied:shot.arrival ? [{url:shot.arrival.url,label:'本镜落幅要抵达的地点 · 实拍环境参考'}] : [],
+      supplied:shot.arrival ? [{url:shot.arrival.url,label:'本镜场景参考 · 来源视频的实际画面'}] : [],
       target:{durationSeconds:shot.duration_seconds,resolution:spec.resolution},
-      instruction:[shot.pickup ? '本次只实拍已抵达后的尾段。用当前补拍稿和去向参考定稿。前段动作已由原片保留，剪辑时会接入。' : spec.instruction,'当前只拍这一镜。按工作台本镜剧情确定焦点、发声人和剪出动作，集体行动写出实际在场角色的项目名，沿用绑定造型。把审片意见写成观众能看见的表演、机位和能听见的声音。项目角色可选：'+episode.cast.map(c=>c.extracted_name).join('、'),
-        shot.arrival && (shot.pickup ? '仅依照落幅地点构建这段戏的空间：' : '本镜有两份环境实图。场景图交代起点，落幅地点图交代终点。按本镜要求选择能清楚交代这两个空间和越界动作的新机位，用落幅地点的可见地貌收镜：')+shot.arrival.description,
+      instruction:[shot.pickup ? '本次只实拍补拍稿指定的尾段。前段动作已由原片保留，剪辑时会接入；按镜稿延续地点、人物、道具与动作状态。' : spec.instruction,'当前只拍这一镜。按工作台本镜剧情确定焦点、发声人和剪出动作，集体行动写出实际在场角色的项目名，沿用绑定造型。把审片意见写成观众能看见的表演、机位和能听见的声音。项目角色可选：'+episode.cast.map(c=>c.extracted_name).join('、'),
+        shot.arrival && '场景参考的实际可见内容如下。结合镜稿选择机位，保留动作所需物件和空间关系；只有镜稿要求跨越地点时才安排越界动作：'+shot.arrival.description,
         previous && '本镜最近未通过版本的实际拍法与审片记录（只用于复盘失败，不覆盖本轮剧情）：'+JSON.stringify(store.list('video',shot.id)
           .filter(video=>video.production_review?.verdict==='retake').sort((a,b)=>a.version_no-b.version_no).slice(-3)
           .map(video=>({version:video.version_no,prompt:(video.source_prompt || video.prompt || '').slice(0,2200),review:video.production_review.note}))),

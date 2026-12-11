@@ -4,43 +4,33 @@ const { readStoryboardJson } = require('./storyboard.cjs')
 
 const imageOf = (bytes,label) => ({label,dataUrl:'data:image/jpeg;base64,'+bytes.toString('base64')})
 
-async function selectScenePlate({filename,ffmpeg,writeDirection,shot,video,signal,arrivalBrief,detailOnly}) {
+async function selectScenePlate({filename,ffmpeg,writeDirection,shot,video,signal,arrivalBrief,sampleRange}) {
   const {duration} = await probeMedia(ffmpeg,filename)
   if (!duration) throw new Error('无法读取已选场景来源镜头')
-  const times = [0.02,0.12,0.20,0.26,0.39,0.57,0.75,0.93].map(f => duration*f)
+  const start = sampleRange?.start ?? 0
+  const end = Math.min(sampleRange?.end ?? duration,duration)
+  if (!Number.isFinite(start) || !Number.isFinite(end) || start<0 || end-start<0.25) throw new Error('场景参考的取样区间无效')
+  const times = [0.02,0.12,0.20,0.26,0.39,0.57,0.75,0.93].map(f => start+(end-start)*f)
   const images = []
   for (const [i,seconds] of times.entries()) {
     signal.throwIfAborted()
     images.push(imageOf(await shotStill({filename,ffmpeg,seconds}),'取样 '+(i+1)+' · '+seconds.toFixed(2)+' 秒'))
   }
-  const prompt = ['你是美术指导。从同一条已采用成片的实拍取样中，选一张能代表本场空间与光线的场景图。优先有地标、能看出道路走向且画面没有人物的全景。有人时可裁出足够大的纯环境区域。用全部取样核实描述。',
-    arrivalBrief && '此图将用于另一镜运动的终点。按照下列本镜要求，只选能辨认该去向的环境局部。避开来源镜头的人物、无关道具和与去向不符的前景。描述裁取区域实际可见的内容。目标镜稿：'+arrivalBrief,
+  const prompt = ['你是美术指导。从来源视频的实拍取样中，选一张能支持目标镜稿的场景参考。用全部取样核实空间、光线、剧情所需的地标与道具及其相对位置。由目标镜稿判断所需景别和区域；只有镜稿明确跨越地点时才按到达地选图。',
+    '优先保留足以辨认空间的画面。裁切只用于去掉与目标镜稿冲突或无关的部分，保留动作依赖的物件、人物与物件的接触关系和必要地标。不要为得到纯背景或局部材质裁掉关键内容；完整画面合适时直接使用完整画面。描述图中可见内容，未出现的物件不能补写成已被参考图证实。',
+    arrivalBrief && '目标镜稿：'+arrivalBrief,
     '返回 JSON {"sample":1,"crop":[0,0,1,1],"description":"可见的地标、相对位置、材质、地面、光线天气，用两三句具体描述"}。crop 为归一化左、上、宽、高，完整画面用 [0,0,1,1]。',
     JSON.stringify({location:shot.location,source:video.source_prompt || shot.video_prompt})].join('\n')
   let seen = []
   const result = readStoryboardJson(await writeDirection(prompt,images,{signal,onImageInput:labels=>{seen=labels}}))
   const index = result?.sample-1
   if (!Number.isInteger(index) || !images[index] || !seen.includes(images[index].label) || !result.description?.trim()) throw new Error('未取得可核对的场景定帧')
-  let crop = result.crop
-  if (!Array.isArray(crop) || crop.length!==4 || crop[2]*crop[3]<0.16) throw new Error('场景取景范围不足')
+  const crop = result.crop
+  if (!Array.isArray(crop) || crop.length!==4 || !crop.every(Number.isFinite) || crop[0]<0 || crop[1]<0 || crop[2]<=0 || crop[3]<=0
+    || crop[2]*crop[3]<0.16 || crop[0]+crop[2]>1.001 || crop[1]+crop[3]>1.001) throw new Error('场景取景范围无效')
   const seconds = times[index]
-  let bytes = await shotStill({filename,ffmpeg,seconds,crop})
-  let description = result.description.trim()
-  if (detailOnly) {
-    const take = imageOf(bytes,'来源场景的环境裁幅')
-    let observed = []
-    const request = ['为单独补拍的落幅镜头提取环境材质，照片会作为生成模型的直接参考。',
-      '只保留补拍稿明确需要的背景局部。把属于旧地点、与目的地不相容的地标、人物和道具从裁幅完全裁掉。允许只截远处的地貌、树干、墙面或光线，不强求画面同时有地面和天空。确认新裁幅边缘也不含冲突的物件。',
-      '返回 JSON {"crop":[左,上,宽,高],"description":"仅描述新裁幅可见的材质、天气与光线"}。坐标是相对这张输入图的比例。',arrivalBrief].join('\n')
-    const detail = readStoryboardJson(await writeDirection(request,[take],{signal,detail:'high',onImageInput:n=>{observed=n}}))
-    const part = detail?.crop
-    if (!observed.includes(take.label) || !Array.isArray(part) || part.length!==4 || !part.every(Number.isFinite) ||
-      part[0]<0 || part[1]<0 || part[2]<=0 || part[3]<=0 || part[2]*part[3]<0.06 ||
-      part[0]+part[2]>1.001 || part[1]+part[3]>1.001 || !detail.description?.trim()) throw new Error('未取得补拍地点的有效环境局部')
-    crop = [crop[0]+crop[2]*part[0],crop[1]+crop[3]*part[1],crop[2]*part[2],crop[3]*part[3]]
-    bytes = await shotStill({filename,ffmpeg,seconds,crop})
-    description=detail.description.trim()
-  }
+  const bytes = await shotStill({filename,ffmpeg,seconds,crop})
+  const description = result.description.trim()
   return {bytes,seconds,crop,description:description.slice(0,800)}
 }
 
@@ -61,7 +51,7 @@ async function reviewFilmAppearance({shot,video,setView,portraits,directory,ffmp
     const wide = await shotStill({filename:setView.file,ffmpeg,seconds:setView.seconds})
     images.push(imageOf(wide,'场景参考的未裁切原帧，核对裁幅外地标、道路两侧与相对方位'))
   }
-  if (shot.arrival) images.push({url:shot.arrival.url,label:'本镜落幅地点 · 已采用成片中的环境实图'})
+  if (shot.arrival) images.push({url:shot.arrival.url,label:'本镜场景参考 · 来源视频的实际画面'})
   const problems = []
   const unreadable = []
   const source = shot.video_prompt || shot.description
@@ -81,7 +71,7 @@ async function reviewFilmAppearance({shot,video,setView,portraits,directory,ffmp
       '比较的是同一布景中的机位，不要求每镜复刻来源镜头的摄影机位置。同一条道路上前移、偏转或改变焦距都会改变前景侧物是否入画。仅因地标未出现而判换景时，须说明两图机位和景深如何确证其应当可见。主地貌、固定建筑或碑列形制、路面和天气均吻合时，把与本镜动作无关的单件陈设出入记入 detail。实际起点、行动轴线或出口相冲突仍判 mismatch。',
       '本镜若明确从一处移向另一处，分开判断起点、越界瞬间和终点。给了落幅地点实图时对照其地貌与角色最终位置；只在原地跑远须指出。若地点不符的原因是模型反复停在起点，而下一镜的地点实图可用于补足终点，在 location 中加 useNextLocation:true。',
       '本轮 location 负责地点和空间矛盾。若实拍中起、落幅位置均正确，快速动作是否完整仅在 detail 写出取样所见，交给带剪点加密帧的表演审片。末帧仍在原地点、人物走入反方向或根本没有抵达时须判 mismatch。',
-      '若无对白，前段身份与主要动作均已拍对、可以剪用，且只有终点或落幅确实拍错，可在 location 加 tailPickup:{"start":原片可用入点秒,"cut":可顺接的动作剪出秒,"prompt":"仅需补拍的尾段，写明出镜角色项目名、目的地、动作和落幅"}。剪点以实拍为准。前段也有问题时省略。',
+      '若无对白，前段身份与主要动作均已拍对、可以剪用，且只有尾段确实拍错，可在 location 加 tailPickup:{"start":原片可用入点秒,"cut":可顺接的动作剪出秒,"prompt":"仅需补拍的尾段，写明出镜角色项目名、地点、道具、动作和落幅"}。同场补拍延续原片空间，跨场按镜稿指定地点。剪点以实拍为准。前段也有问题时省略。',
       '返回 JSON {"characters":[{"name":"原名","status":"match|mismatch|unreadable","reference":"原图脸型及画法","observed":"具体秒数的实拍差异或相符特征","reshoot":false,"fix":"需修正时给出拍法"}],"location":{"status":"match|mismatch|unreadable","observed":"两幅图的具体空间证据","fix":"需修正时填写"}}。只评价这批列名的角色。地点没有参考图时 location 填 null。',
       JSON.stringify({角色:group.map(p=>p.name),场景:shot.location,场景实图说明:shot.scene?.description,本镜原稿:source}),
     ].join('\n')

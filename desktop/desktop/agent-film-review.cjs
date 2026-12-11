@@ -23,7 +23,7 @@ async function reviewFilmTake({ shot, video, previous, nextPrompt, cutNote, cast
   const label = '待审的本镜，按时间自左至右、从上到下排列的八帧'
   const images = [{dataUrl:sample,label}]
   if (preceding) images.push({dataUrl:preceding,label:'前镜选用版本，右下是剪出画面'})
-  if (shot.arrival) images.push({url:shot.arrival.url,label:'本镜动作终点的实际地点参考'})
+  if (shot.arrival) images.push({url:shot.arrival.url,label:'本镜场景参考 · 来源视频的实际画面'})
   if (video.edit?.mode==='PICKUP' && video.edit.clips?.length===2) {
     const head = video.edit.clips[0]
     const cut = head.end-head.start
@@ -48,7 +48,7 @@ async function reviewFilmTake({ shot, video, previous, nextPrompt, cutNote, cast
     '若有明确妨碍理解或违反本镜剧情的缺陷，返回 retake，写出一个可执行的调度或对白修正，让下一版改变出错处；同场动作必须达到原稿规定的落点。满足故事且能剪入则 accept，不因镜头小差异要求重拍。缺少判断必要的实拍证据时用 uncertain。',
     cutNote ? '剪辑复核一条已有实拍。结合实际取样、音轨和紧邻镜头的分工，独立判断上次指出的差异会不会造成观众理解困难或违反创作者要求。写清剪出时的主动作与下镜能否接上。人物、地点、对白及明确要求的情节落点仍逐项核实。上次的意见：'+cutNote : '',
     '返回 JSON {"verdict":"accept|retake|uncertain","issue":"picture|speech|both|none","focusSeconds":[],"note":"实际取样与音轨中的具体依据","revision":"仅重拍时填写下一版如何拍摄"}。怀疑快速动作或短暂反应没拍到时，在 focusSeconds 写一至两个需要加密取样的中心秒数。仅对白有疑点时 issue 选 speech。',
-    '若无对白、开场身份和主要动作已拍对，唯一的实质问题发生在抵达后的尾部，retake 时可另给 tailPickup:{"start":已拍可用段入点秒,"cut":其动作剪出秒,"prompt":"单独拍摄终点的角色名、环境、动作、稳定落幅"}，供剪辑保留正确的前段。',
+    '若无对白、开场身份和主要动作已拍对，唯一的实质问题发生在尾段，retake 时可另给 tailPickup:{"start":已拍可用段入点秒,"cut":其动作剪出秒,"prompt":"单独拍摄尾段的角色名、环境、道具、动作和落幅"}，供剪辑保留正确的前段。同场延续原空间，跨场按镜稿指定地点。',
     JSON.stringify({本镜原稿:source,下镜剧本:nextPrompt?.slice(0,800),用户原话:userRequest,助手拍摄方案:instruction,落幅地点:shot.arrival?.description,
       地点实图比对:shot.arrival ? appearance.location?.observed : undefined,本镜原对白:dialogue,音轨存在:info.hasAudio,实际时长:info.duration,音轨识别:transcript.cues}),
   ].join('\n')
