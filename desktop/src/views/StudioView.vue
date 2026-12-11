@@ -395,11 +395,21 @@ const showingShotFrameChoices = computed(() => {
   const settings = segmentSettings.value[currentShot.value?.id]
   return supportsFrameInputs(settings) && settings?.continuityMode === 'STRICT_FIRST_FRAME' && Boolean(settings.firstFrameUrl)
 })
-const promptExtraImageCards = computed(() => showingShotFrameChoices.value
-  ? currentShot.value?.shot_images || [] : extraShotImageReferences(currentShot.value))
+const promptExtraImageCards = computed(() => {
+  const shot = currentShot.value
+  const settings = segmentSettings.value[shot?.id]
+  if (!showingShotFrameChoices.value) return extraShotImageReferences(shot)
+  return (shot?.shot_images || []).filter(image => settings.shotImageReferenceIds?.includes(image.media_id)
+    || [settings.firstFrameKey, settings.lastFrameKey].includes(shotImageKey(image)))
+})
 const shotSceneReferenced = computed(() => Boolean(currentShot.value?.scene?.reference_url)
-  && ['reference', 'shared', 'first', 'last'].includes(shotImageUsage.value.scene))
-const shotCharacterReferences = computed(() => currentShot.value ? promptReferenceCharacters(currentShot.value) : [])
+  && (segmentSettings.value[currentShot.value.id]?.useSceneReference
+    || ['reference', 'shared', 'first', 'last'].includes(shotImageUsage.value.scene)))
+const shotCharacterReferences = computed(() => {
+  const shot = currentShot.value
+  // Keep selected assets visible when frame mode temporarily excludes them from the request.
+  return shot ? promptReferenceCharacters(shot, { ...segmentSettings.value[shot.id], continuityMode: 'REFERENCE' }) : []
+})
 const selectedShotImageUsage = computed(() => {
   const image = selectedShotImage.value
   if (!image) return ''
@@ -2523,7 +2533,7 @@ function detachedFrameInputs(segment) {
   const settings = segmentSettings.value[segment.id]
   if (!supportsFrameInputs(settings) || settings.continuityMode !== 'STRICT_FIRST_FRAME') return []
   const visible = new Map(promptPreviousFrameReferences(segment).map((frame) => [`previous:${frame.id}`, frame.url]))
-  if (settings.useCurrentFrame || showingShotFrameChoices.value) visible.set('current', segment.frame_url)
+  if (settings.useCurrentFrame || shotFrameReferenced.value) visible.set('current', segment.frame_url)
   for (const image of promptExtraImageCards.value) visible.set(shotImageKey(image), image.url)
   if (shotSceneReferenced.value) visible.set('scene', segment.scene?.reference_url)
   if (settings.useCustomReference) visible.set('custom', settings.customReferenceUrl)
@@ -2534,6 +2544,11 @@ function detachedFrameInputs(segment) {
 }
 
 function promptImageReferenceToken(segment, key) {
+  const settings = segmentSettings.value[segment.id]
+  if (supportsFrameInputs(settings) && settings?.continuityMode === 'STRICT_FIRST_FRAME') {
+    if (settings.firstFrameKey === key && settings.firstFrameUrl) return '首帧'
+    if (settings.lastFrameKey === key && settings.lastFrameUrl) return '尾帧'
+  }
   let cursor = 1
   for (const descriptor of promptImageReferenceDescriptors(segment)) {
     if (descriptor.key === key && descriptor.picture) return `图片 ${descriptor.picture}`
@@ -2542,7 +2557,7 @@ function promptImageReferenceToken(segment, key) {
     if (descriptor.key === key) return start === end ? `图片 ${start}` : `图片 ${start}–${end}`
     cursor = end + 1
   }
-  return '未引用'
+  return '未使用'
 }
 
 function directReferenceCharacters(segment) {
@@ -3369,7 +3384,7 @@ function videoRequestSettings(segment, settings) {
     useCharacterReferences: settings.useCharacterReferences,
     useSceneReference: settings.useSceneReference,
     customReferenceAssetId: settings.useCustomReference ? settings.customReferenceAssetId : null,
-    videoReferenceAssetId: settings.useVideoReference ? settings.videoReferenceAssetId : null,
+    videoReferenceAssetId: settings.continuityMode !== 'STRICT_FIRST_FRAME' && settings.useVideoReference ? settings.videoReferenceAssetId : null,
   }
 }
 
@@ -3450,11 +3465,11 @@ async function openVideoConfirmation(segment) {
         label: settings.videoReferenceLabel || '视频参考',
       }
     : null
-  if (settings.useVideoReference && !supportsVideoReference(settings)) {
+  if (!strictFirstFrame && settings.useVideoReference && !supportsVideoReference(settings)) {
     error.value = '视频参考当前仅支持 MiniMax H3'
     return
   }
-  if (settings.useVideoReference && !videoReference) {
+  if (!strictFirstFrame && settings.useVideoReference && !videoReference) {
     error.value = '请先选择视频参考片段'
     return
   }
@@ -4533,10 +4548,13 @@ function promptFrameRoleSettings(settings) {
 async function persistPromptFrameRoles(segment) {
   const settings = segmentSettings.value[segment.id]
   if (!settings) return
-  await storyApi.updateSegmentVideoSettings(segment.id, {
+  const updated = await storyApi.updateSegmentVideoSettings(segment.id, {
     ...promptFrameRoleSettings(settings),
     useCurrentFrame: settings.useCurrentFrame,
+    useSceneReference: settings.useSceneReference,
+    shotImageReferenceIds: settings.shotImageReferenceIds,
   })
+  segment.video_settings_json = updated.video_settings_json
 }
 
 async function setPromptFrameRole(segment, key, url, role) {
@@ -4558,14 +4576,13 @@ async function setPromptFrameRole(segment, key, url, role) {
     continuityMode: settings.continuityMode,
     useVideoReference: settings.useVideoReference,
   }
+  if (active && role === 'first_frame') {
+    await setContinuityMode(segment.id, 'REFERENCE')
+    return
+  }
   if (active) {
     settings[keyField] = ''
     settings[urlField] = ''
-    if (role === 'first_frame') {
-      settings.lastFrameKey = ''
-      settings.lastFrameUrl = ''
-      settings.continuityMode = 'REFERENCE'
-    }
   } else {
     if (role === 'first_frame' && settings.lastFrameKey === key) {
       settings.lastFrameKey = ''
@@ -4574,7 +4591,6 @@ async function setPromptFrameRole(segment, key, url, role) {
     settings[keyField] = key
     settings[urlField] = url
     settings.continuityMode = 'STRICT_FIRST_FRAME'
-    settings.useVideoReference = false
   }
   try {
     await persistPromptFrameRoles(segment)
@@ -4603,6 +4619,7 @@ function clearPromptFrameRoleForKey(settings, key) {
 
 function clearPromptFrameRoles(settings) {
   if (!settings) return
+  settings.continuityMode = 'REFERENCE'
   settings.firstFrameKey = ''
   settings.firstFrameUrl = ''
   settings.lastFrameKey = ''
@@ -4611,37 +4628,52 @@ function clearPromptFrameRoles(settings) {
 
 async function setContinuityMode(segmentId, mode) {
   const settings = segmentSettings.value[segmentId]
-  if (!settings || settings.continuityMode === mode) return
+  const segment = segments.value.find((item) => item.id === segmentId)
+  if (!settings || !segment || settings.continuityMode === mode) return
   if (mode === 'STRICT_FIRST_FRAME' && !supportsFrameInputs(settings) && (settings.previousFrames?.length || 0) > 1) {
     error.value = '严格首帧只能使用一张视频画面，请先移除多余选帧'
     return
   }
-  settings.continuityMode = mode
-  const segment = segments.value.find((item) => item.id === segmentId)
+  const previousState = { ...settings }
+  error.value = ''
   if (mode === 'REFERENCE') {
-    settings.firstFrameKey = ''
-    settings.firstFrameUrl = ''
-    settings.lastFrameKey = ''
-    settings.lastFrameUrl = ''
-  } else if (mode === 'STRICT_FIRST_FRAME') {
+    // A frame keeps its place in the material selection when its strict role is removed.
+    for (const key of [settings.firstFrameKey, settings.lastFrameKey]) {
+      if (key === 'scene') settings.useSceneReference = true
+      if (key === 'current') settings.useCurrentFrame = true
+      if (key === 'custom') settings.useCustomReference = true
+      const image = (segment.shot_images || []).find(item => key === shotImageKey(item))
+      if (image && image.number !== 1) settings.shotImageReferenceIds = [...new Set([...(settings.shotImageReferenceIds || []), image.media_id])]
+    }
+    clearPromptFrameRoles(settings)
+  } else {
     settings.usePreviousTail = true
-    settings.useVideoReference = false
-    const frames = segment ? promptPreviousFrameReferences(segment) : []
-    if (supportsFrameInputs(settings) && segment) {
-      settings.firstFrameKey = frames[0]?.url ? `previous:${frames[0].id}` : ''
-      settings.firstFrameUrl = frames[0]?.url || ''
+    const frames = promptPreviousFrameReferences(segment)
+    if (supportsFrameInputs(settings)) {
+      if (!frames[0]?.url) {
+        Object.assign(settings, previousState)
+        error.value = '请在图片上选择首帧'
+        return
+      }
+      settings.firstFrameKey = `previous:${frames[0].id}`
+      settings.firstFrameUrl = frames[0].url
       settings.lastFrameKey = frames[1]?.url ? `previous:${frames[1].id}` : ''
       settings.lastFrameUrl = frames[1]?.url || ''
     } else {
+      settings.useVideoReference = false
       settings.useCurrentFrame = false
       settings.useCharacterReferences = false
       settings.useSceneReference = false
       settings.useCustomReference = false
     }
+    settings.continuityMode = mode
   }
-  if (segment) await persistPromptFrameRoles(segment).catch((requestError) => {
+  try {
+    await persistPromptFrameRoles(segment)
+  } catch (requestError) {
+    Object.assign(settings, previousState)
     error.value = requestError.message || '画面模式保存失败'
-  })
+  }
 }
 
 function hasSelectedPreviousFrame(segment) {
@@ -5607,7 +5639,7 @@ async function confirmVideoGeneration(explicitConfirmation = null) {
         referenceVideos: !explicitFirstFrame && settings.useVideoReference && settings.videoReferenceUrl
           ? [{ url: settings.videoReferenceUrl, durationSeconds: Number(settings.videoReferenceDuration || 0) }]
           : [],
-        videoReferenceAssetId: settings.useVideoReference ? settings.videoReferenceAssetId : '',
+        videoReferenceAssetId: !explicitFirstFrame && settings.useVideoReference ? settings.videoReferenceAssetId : '',
         continuityMode: settings.continuityMode,
         versionNo: Number(segment.video?.version_no || 0) + 1,
       })
@@ -5643,7 +5675,7 @@ async function confirmVideoGeneration(explicitConfirmation = null) {
       video.continuity_mode = settings.continuityMode
       video.first_frame_input = firstFrameInput
       video.last_frame_input = lastFrameInput
-      video.video_reference_asset_id = settings.useVideoReference ? settings.videoReferenceAssetId : ''
+      video.video_reference_asset_id = !explicitFirstFrame && settings.useVideoReference ? settings.videoReferenceAssetId : ''
       video = await storyApi.syncCompshareH3SegmentVideo(segment.id, video)
     }
     if (video.billing_mode === 'LOCAL_H3' || video.cloud_h3_provider) segment.pending_local_video = video
@@ -6536,7 +6568,12 @@ onBeforeUnmount(() => {
                     <div v-if="segment.comic_dialogue?.length && shotSettingsOpen" class="shot-comic-dialogue">
                       <strong>漫画原对白</strong><p>{{ segment.dialogue }}</p>
                     </div>
-                    <div v-if="pendingAddedShotImage || shotSceneReferenced || shotCharacterReferences.length || promptExtraImageCards.length || (showingShotFrameChoices && segment.frame_url) || (shotSettingsOpen ? hasPromptReferenceMaterial(segment) : (promptPreviousFrameReferences(segment).some(frame => !frame.defaultTail) || segmentSettings[segment.id]?.useCustomReference || segmentSettings[segment.id]?.useVideoReference || shotFrameReferenced))" class="prompt-reference-strip" aria-label="参考素材">
+                    <div v-if="segmentSettings[segment.id]?.usePreviousTail || segmentSettings[segment.id]?.continuityMode === 'STRICT_FIRST_FRAME'" class="prompt-continuity-mode" aria-label="视频画面使用模式">
+                      <span>画面模式</span>
+                      <button class="continuity-mode-reference" :class="{ active: segmentSettings[segment.id].continuityMode !== 'STRICT_FIRST_FRAME' }" :aria-pressed="segmentSettings[segment.id].continuityMode !== 'STRICT_FIRST_FRAME'" :disabled="jobRunning" type="button" title="作为普通参考图，可与角色和场景参考一起使用" @click="setContinuityMode(segment.id, 'REFERENCE')">参考素材</button>
+                      <button class="continuity-mode-strict" :class="{ active: segmentSettings[segment.id].continuityMode === 'STRICT_FIRST_FRAME' }" :aria-pressed="segmentSettings[segment.id].continuityMode === 'STRICT_FIRST_FRAME'" :disabled="jobRunning" type="button" title="首尾帧模式不能混用普通参考素材" @click="setContinuityMode(segment.id, 'STRICT_FIRST_FRAME')">{{ supportsFrameInputs(segmentSettings[segment.id]) ? '首尾帧' : '严格首帧' }}</button>
+                    </div>
+                    <div v-if="pendingAddedShotImage || shotSceneReferenced || shotCharacterReferences.length || promptExtraImageCards.length || (segmentSettings[segment.id]?.useCurrentFrame && segment.frame_url) || (shotSettingsOpen ? hasPromptReferenceMaterial(segment) : (promptPreviousFrameReferences(segment).some(frame => !frame.defaultTail) || segmentSettings[segment.id]?.useCustomReference || segmentSettings[segment.id]?.useVideoReference || shotFrameReferenced))" class="prompt-reference-strip" aria-label="参考素材">
                       <article v-for="frame in promptPreviousFrameReferences(segment).filter(frame => shotSettingsOpen || !frame.defaultTail)" :key="`prompt-previous-${frame.id}`" class="prompt-reference-card" :class="{ loading: !frame.url }">
                         <button class="prompt-reference-card__preview" :disabled="!frame.url" type="button" title="查看之前视频帧" @click="openPromptFramePreview(segment, 'previous', frame)">
                           <img v-if="frame.url" :src="frame.url" alt="之前视频帧" />
@@ -6559,7 +6596,7 @@ onBeforeUnmount(() => {
                         </button>
                         <button class="prompt-reference-card__remove" type="button" :aria-label="`取消${frame.label}`" @click="setPromptFrameRole(segment, frame.key, frame.url, frame.role)"><StoryCloseIcon /></button>
                       </article>
-                      <article v-if="segment.frame_url && (shotFrameReferenced || showingShotFrameChoices || (shotSettingsOpen && segmentSettings[segment.id]?.useCurrentFrame))" class="prompt-reference-card" :class="{ loading: isWashingShotImage(1) }" :aria-busy="isWashingShotImage(1)">
+                      <article v-if="segment.frame_url && (shotFrameReferenced || segmentSettings[segment.id]?.useCurrentFrame)" class="prompt-reference-card" :class="{ loading: isWashingShotImage(1) }" :aria-busy="isWashingShotImage(1)">
                         <button class="prompt-reference-card__preview" :disabled="isWashingShotImage(1)" type="button" title="查看分镜图" @click="openPromptFramePreview(segment, 'current')">
                           <img :src="segment.frame_url" alt="分镜图" draggable="false" />
                           <i v-if="isWashingShotImage(1)" class="prompt-reference-card__spinner" aria-hidden="true"></i>
@@ -6616,7 +6653,7 @@ onBeforeUnmount(() => {
                         </div>
                         <button class="prompt-reference-card__remove" :disabled="bindingSceneId === segment.id" type="button" aria-label="关闭场景参考" title="关闭场景参考" @click="removePromptSceneReference(segment)"><StoryCloseIcon /></button>
                       </article>
-                      <article v-for="character in shotCharacterReferences" :key="`prompt-character-${character.id}`" class="prompt-reference-card is-character">
+                      <article v-for="character in shotCharacterReferences" :key="`prompt-character-${character.id}`" class="prompt-reference-card is-character" :class="{ inactive: segmentSettings[segment.id]?.continuityMode === 'STRICT_FIRST_FRAME' }">
                         <button class="prompt-reference-card__preview" :disabled="!characterReferenceUrl(character)" type="button" :title="characterReferenceUrl(character) ? `查看${character.extracted_name}角色参考图` : `${character.extracted_name}使用方舟可信素材`" @click="openPromptCharacterPreview(segment, character)">
                           <img v-if="characterReferenceUrl(character)" :src="characterReferenceUrl(character)" :alt="`${character.extracted_name}角色参考图`" />
                           <b v-else class="prompt-reference-card__placeholder">{{ character.extracted_name?.slice(0, 1) || '角' }}</b>
@@ -6627,18 +6664,13 @@ onBeforeUnmount(() => {
                       <article v-if="segmentSettings[segment.id]?.useVideoReference && segmentSettings[segment.id]?.videoReferenceUrl" class="prompt-reference-card">
                         <button class="prompt-reference-card__preview" type="button" title="预览或更换视频参考" @click="openVideoReferencePicker(segment)">
                           <video :src="segmentSettings[segment.id].videoReferenceUrl" muted playsinline preload="metadata"></video>
-                          <span><small>视频 1</small><strong>{{ segmentSettings[segment.id].videoReferenceLabel || '已选片段' }}</strong></span>
+                          <span><small>{{ segmentSettings[segment.id].continuityMode === 'STRICT_FIRST_FRAME' ? '未使用' : '视频 1' }}</small><strong>{{ segmentSettings[segment.id].videoReferenceLabel || '已选片段' }}</strong></span>
                         </button>
                         <button class="prompt-reference-card__remove" type="button" aria-label="移除视频参考" title="移除视频参考" @click="removePromptVideoReference(segment)"><StoryCloseIcon /></button>
                       </article>
                     </div>
                     <AutodlVideoInputs v-if="shotSettingsOpen && supportsAutodlReferenceInputs(segment)" v-model:audio-urls="segmentSettings[segment.id].referenceAudioUrls" v-model:seed="segmentSettings[segment.id].seed" v-model:editor="segmentSettings[segment.id].autodlEditor" :disabled="autodlInputsDisabled(segment)" />
                     <small v-if="shotSettingsOpen || videoReferenceCount(segment) > 9" class="prompt-reference-summary" :class="{ active: videoReferenceCount(segment) > 0, exceeded: videoReferenceCount(segment) > 9 }">{{ videoInputSummary(segment) }}</small>
-                    <div v-if="segmentSettings[segment.id]?.usePreviousTail || (supportsFrameInputs(segmentSettings[segment.id]) && segmentSettings[segment.id]?.firstFrameUrl)" class="prompt-continuity-mode" aria-label="视频画面使用模式">
-                      <span>画面模式</span>
-                      <button class="continuity-mode-reference" :class="{ active: segmentSettings[segment.id].continuityMode !== 'STRICT_FIRST_FRAME' }" :aria-pressed="segmentSettings[segment.id].continuityMode !== 'STRICT_FIRST_FRAME'" :disabled="jobRunning" type="button" title="作为普通参考图，可与角色和场景参考一起使用" @click="setContinuityMode(segment.id, 'REFERENCE')">参考画面</button>
-                      <button class="continuity-mode-strict" :class="{ active: segmentSettings[segment.id].continuityMode === 'STRICT_FIRST_FRAME' }" :aria-pressed="segmentSettings[segment.id].continuityMode === 'STRICT_FIRST_FRAME'" :disabled="jobRunning" type="button" title="首尾帧模式不能混用普通参考素材" @click="setContinuityMode(segment.id, 'STRICT_FIRST_FRAME')">{{ supportsFrameInputs(segmentSettings[segment.id]) ? '首尾帧' : '严格首帧' }}</button>
-                    </div>
                     <div v-if="shotSettingsOpen" class="shot-prompt-toolbar" role="region" aria-label="镜头设置">
                       <div class="shot-prompt-leading-actions">
                         <div class="prompt-reference-menu-wrap">
