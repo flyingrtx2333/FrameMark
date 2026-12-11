@@ -6946,9 +6946,9 @@ onBeforeUnmount(() => {
           </section>
           <section v-if="filmTimeline.clips.length" class="episode-production-timeline">
             <div v-if="inlineFilmEnabled && currentFilmClip" class="film-inline-tools">
-              <button type="button" :aria-expanded="quickFilmSpeed" :disabled="!wb.ready || quickFilmSaving" @click="quickFilmSpeed = !quickFilmSpeed; quickFilmCutId = ''">变速 · {{ Number((currentFilmClip.speed || 1).toFixed(2)) }}×</button>
+              <button type="button" :aria-expanded="quickFilmSpeed" :disabled="!wb.ready || quickFilmSaving" @click="quickFilmSpeed = !quickFilmSpeed; quickFilmCutId = ''">变速 · {{ Number((currentFilmClip.speed || 1).toFixed(3)) }}×</button>
               <div v-if="quickFilmSpeed" class="film-inline-fields">
-                <label>倍速 <input type="number" :value="Number((currentFilmClip.speed || 1).toFixed(2))" min=".25" max="4" step=".01" :disabled="quickFilmSaving" @change="setInlineFilmSpeed($event.target.valueAsNumber, $event.target)" @keydown.enter="$event.target.blur()" /> ×</label>
+                <label>倍速 <input type="number" :value="Number((currentFilmClip.speed || 1).toFixed(3))" min=".25" max="4" step=".01" :disabled="quickFilmSaving" @change="setInlineFilmSpeed($event.target.valueAsNumber, $event.target)" @keydown.enter="$event.target.blur()" /> ×</label>
                 <button v-for="speed in filmSpeedPresets" :key="speed" type="button" :disabled="quickFilmSaving" :aria-pressed="(currentFilmClip.speed || 1) === speed" @click="setInlineFilmSpeed(speed)">{{ speed }}×</button>
               </div>
               <div v-else-if="quickFilmCut" class="film-inline-fields">
@@ -6979,7 +6979,7 @@ onBeforeUnmount(() => {
                   :style="{ '--timeline-offset': clip.start, '--clip-duration': clip.duration, '--film-video-shift': videoShifts.get(clip.id) }" :aria-pressed="currentFilmClip === clip"
                   :title="`${filmClipTitle(clip)} · ${formatVideoEditSecond(clip.duration)} 秒`" type="button" @click="selectFilmClip(clip)">
                   <span><img v-if="clip.segment && timelinePreview(clip.segment)" :src="timelinePreview(clip.segment)" alt="" @error="onShotPosterError" /><b v-else><WorkbenchIcon name="play" /></b></span>
-                  <div><strong>{{ filmClipTitle(clip) }}</strong><em>{{ clip.speed && clip.speed !== 1 ? `${clip.speed}× · ` : '' }}{{ formatVideoEditSecond(clip.duration) }} 秒</em></div>
+                  <div><strong>{{ filmClipTitle(clip) }}</strong><em>{{ clip.speed && clip.speed !== 1 ? `${Number(Number(clip.speed).toFixed(3))}× · ` : '' }}{{ formatVideoEditSecond(clip.duration) }} 秒</em></div>
                 </button>
                 <FilmClipTrimHandles v-if="inlineFilmEnabled && currentFilmClip?.segment?.video?.output_url && visibleFilmClips.includes(currentFilmClip)"
                   :key="currentFilmClip.id" :clip="currentFilmClip" :label="filmClipTitle(currentFilmClip)"
