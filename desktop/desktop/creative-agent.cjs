@@ -32,7 +32,7 @@ const tools = {
   shot_image: { label: '生成分镜图', fields: 'shot=当前镜头号，或 continueActionId=要续改的历史分镜操作编号，二选一；mode=generate 或 edit，save=append 或 replace，source=底图/参考图来源或 null，editReference=局部内容参考（可空），sceneReference=空间布局参考（可空），text=画面要求或要改的内容，characters=[{id:项目角色档案编号,name:本镜角色名}]，也可填无歧义的项目角色名', needs: 'shot' },
   video: { label: '生成视频', fields: 'shot=要制作的目标镜头号（可空），text=拍摄要求，duration=秒数（可空）。项目内默认由导演核对上一镜选用的成片。用户点名前镜时填 fromShot=参考镜头号，明确独立制作填 fromShot=false。仅明确要求从前镜末帧无缝续拍时填 matchTail=true。用户指定的视频模型和清晰度用 modelName、resolution。' },
   inspect_shot_appearance:{label:'核对人物与场景',fields:'shot=镜头号，version=要检查的成片版本数字，默认当前采用版本。逐人对比定装与实拍，并核对场景实图。',needs:'shot'},
-  produce_film: { label:'制作成片', fields:'scope=scene（scene 填整数场号）、range（firstShot 和 lastShot 填起止镜头号）或 episode。reviewFrom=从哪一镜开始审看和修正，之前采用的版本沿用。跨镜指定同一实景时 sceneSourceShot=已采用的地点来源镜头号。需要改剧情、缩时或重拍时用 shotEdits=[{shot:镜头号,duration:目标整数秒,prompt:改后本镜完整剧情、出镜项目名、逐句原对白，每句单列}]。指定从这镜已有成片先审再用时在该条改稿加 version=实际数字版本。跨越空间、有已采用的到达地镜头时加 destinationShot=该镜号，取其实拍环境作落幅参考。只需补拍尾段时同条加 pickup={version:保留开头的实拍版本,start:原片入点秒,cut:原片剪出秒,seconds:补拍原片整数秒,prompt:仅终点补拍内容}，将保留原片区间与新拍尾部按本镜目标时长剪合后审片。已有实拍尾段可在 pickup 加 tailVersion=本镜已有版本号，此时使用现有素材剪合。版本和剪辑指令只写在结构化参数，镜稿正文只写画面和声音；用户明确要改对白才填 changeDialogue=true。text=剧情和交付要求，modelName=模型编号，resolution=清晰度，maxRetakes=每镜最多追加重拍次数（0 至 2，默认 1）', needs:'shot' },
+  produce_film: { label:'制作成片', fields:'scope=scene（scene 填整数场号）、range（firstShot 和 lastShot 填起止镜头号）或 episode。reviewFrom=从哪一镜开始审看和修正，之前采用的版本沿用。跨镜指定同一实景时 sceneSourceShot=已采用的地点来源镜头号。需要改剧情、缩时或重拍时用 shotEdits=[{shot:镜头号,duration:目标整数秒,prompt:改后本镜完整剧情、出镜项目名、逐句原对白，每句单列}]。指定从这镜已有成片先审再用时在该条改稿加 version=实际数字版本。跨越空间、有已采用的到达地镜头时加 destinationShot=该镜号，取其实拍环境作落幅参考。只需补拍尾段时同条加 pickup={version:保留开头的实拍版本,start:原片入点秒,cut:原片剪出秒,seconds:补拍原片整数秒,prompt:仅终点补拍内容}，将保留原片区间与新拍尾部按本镜目标时长剪合后审片。补拍必须填写 destinationShot，且不要填写同层 version；pickup.seconds 须覆盖目标时长减去保留区间。已有实拍尾段可在 pickup 加 tailVersion=本镜已有版本号，此时使用现有素材剪合。版本和剪辑指令只写在结构化参数，镜稿正文只写画面和声音；用户明确要改对白才填 changeDialogue=true。text=剧情和交付要求，modelName=模型编号，resolution=清晰度，maxRetakes=每镜最多追加重拍次数（0 至 2，默认 1）', needs:'shot' },
   list_subtitles: { label: '查看成片字幕', fields: 'cueNumbers=字幕编号的整数数组（可空），startSeconds/endSeconds=按成片秒数筛选（可空）', needs: 'episode' },
   edit_subtitles: { label: '编辑成片字幕', fields: 'edits=[{operation:add|update|delete,cue:原字幕编号,startSeconds:开始秒数,endSeconds:结束秒数,text:字幕}]；新增须给起止和文字，修改只填要改的字段，删除只填编号', needs: 'episode' },
 }
@@ -1235,6 +1235,7 @@ function creativeAgent({ store, domain, ai, invoke, job, failure, imageAsset, im
     let answer, apiUsage, modelName
     let lookups = 0
     let repairing = false
+    let productionRepair
     let reviewedCover = false
     let candidates = []
     while (!prepared) {
@@ -1264,6 +1265,14 @@ function creativeAgent({ store, domain, ai, invoke, job, failure, imageAsset, im
         continue
       }
       try {
+        if (productionRepair) {
+          const revision = Array.isArray(parsed?.actions) && parsed.actions.find(plan => plan?.tool === 'produce_film')
+          const range = ['scope','scene','firstShot','lastShot']
+          if (!revision || range.some(key => revision[key] !== productionRepair[key])) {
+            throw failure('制作范围在参数重试时发生变化', 422)
+          }
+          parsed.actions = [revision]
+        }
         prepared = prepareReply(parsed)
         if (!reviewedCover && !prepared.actions.length && prepared.images.length && priorActions.some(action =>
           action.destination === 'episode_cover' && prepared.images.some(image => image.id === visibleAction(action).asset?.id))) {
@@ -1274,6 +1283,14 @@ function creativeAgent({ store, domain, ai, invoke, job, failure, imageAsset, im
         }
       } catch (error) {
         if (error.status !== 422) throw error
+        const production = Array.isArray(parsed?.actions) && parsed.actions.find(plan => plan?.tool === 'produce_film')
+        if (production && !productionRepair) {
+          productionRepair = production
+          notes.push('制作参数未通过校验，本轮没有执行操作：' + error.message,
+            '原计划：' + JSON.stringify(production),
+            '保持 produce_film 和原镜头范围，按工具字段约束修正一次。保留用户指定的模型、清晰度、总时长和重拍次数。补拍来源版本写 pickup.version，不同时填写同层 version；补拍须有 destinationShot，pickup.seconds 至少覆盖目标时长减去保留区间。返回完整修正计划。')
+          continue
+        }
         if (error.imageReference && !repairing) {
           repairing = true
           const available = context.research?.search({ kinds: ['scene','result','frame','upload'] }).items.filter(item => item.imageId) || []
