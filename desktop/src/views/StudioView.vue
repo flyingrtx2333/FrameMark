@@ -864,8 +864,26 @@ function filmClipTitle(clip) {
   return clip.segment ? `镜头 ${wb.shotLabel(clip.segment)}` : clip.label
 }
 function selectFilmClip(clip) {
+  filmPlayer.value?.pause()
   quickFilmCutId.value = ''
   void seekFilmPreview(clip.start)
+}
+function filmKeyboard(event) {
+  if (activeStep.value !== 'film' || wb.filmEditor || event.defaultPrevented || event.metaKey || event.ctrlKey || event.altKey || event.shiftKey) return
+  if (!event.target.closest('.episode-production-timeline, .workbench-film-preview, .episode-export-result')
+    || event.target.closest('input, textarea, select, [contenteditable="true"], [role="textbox"]')) return
+  if (event.key === ' ') {
+    event.preventDefault()
+    event.stopPropagation()
+    if (!event.repeat) {
+      if (filmPlayer.value?.playing) filmPlayer.value.pause()
+      else void filmPlayer.value?.play()
+    }
+  } else if (['ArrowLeft', 'ArrowRight'].includes(event.key) && !event.target.closest('[data-film-trim], .film-timeline-ruler')) {
+    event.preventDefault()
+    event.stopPropagation()
+    if (!event.repeat) void filmTrack.value?.selectAdjacent(event.key === 'ArrowLeft' ? -1 : 1)
+  }
 }
 function startFilmTrim(clip) {
   const sourceTime = previewExport.value
@@ -6307,7 +6325,7 @@ onBeforeUnmount(() => {
 </script>
 
 <template>
-  <main class="studio-page production-workbench" :class="`workbench-${activeStep}`">
+  <main class="studio-page production-workbench" :class="`workbench-${activeStep}`" @keydown.capture="filmKeyboard">
     <header class="workbench-topbar">
       <div class="workbench-project"><button type="button" aria-label="返回我的项目" @click="router.push({ name: 'projects' })"><WorkbenchIcon name="back" /></button><strong>{{ project.title || '短剧项目' }}</strong><span v-if="activeStep === 'script' && (project.episodes?.length || 0) > 1" class="workbench-all-episodes">全部剧集</span><StorySelect v-else-if="(project.episodes?.length || 0) > 1" :model-value="episode?.id || ''" :options="(project.episodes || []).filter(Boolean).map(item => ({ value: item.id, label: item.title || `第 ${item.episode_no} 集` }))" aria-label="切换剧集" @update:model-value="router.push({ name: 'studio', params: { episodeId: $event }, query: { step: activeStep } })" /></div>
       <nav class="workbench-steps" aria-label="制作步骤"><button v-for="step in workbenchSteps" :key="step.key" :class="{ active: activeStep === step.key }" :aria-current="activeStep === step.key ? 'step' : undefined" type="button" @click="openWorkbenchStep(step.key)"><svg viewBox="0 0 24 24" aria-hidden="true"><path :d="step.icon" /></svg>{{ step.label }}</button></nav>
@@ -6930,7 +6948,8 @@ onBeforeUnmount(() => {
           <p v-if="subtitleBurnError && !productionPreview" class="wb-error" role="alert">{{ subtitleBurnError }}</p>
           <div v-if="!previewExport" class="workbench-film-preview">
             <StoryVideoPlayer v-if="currentFilmClip" ref="filmPlayer" :src="currentFilmClip.segment.video.output_url" :next-video="nextFilmVideo"
-              :poster="timelinePreview(currentFilmClip.segment) || undefined"
+              :poster="timelinePreview(currentFilmClip.segment) || undefined" clip-navigation
+              @previous="filmTrack?.selectAdjacent(-1)" @next="filmTrack?.selectAdjacent(1)"
               :timeline="{ offset: currentFilmClip.start, duration: filmTimeline.duration, clip: inlineFilmEnabled ? { id: currentFilmClip.id, start: currentFilmClip.trimStart || 0, end: (wb.data.film?.clips || filmTrim) ? currentFilmClip.end : undefined, speed: currentFilmClip.speed || 1, muted: currentFilmClip.muted, volume: currentFilmClip.volume } : undefined }" :motion="filmMotion" film
               @metadata="recordFilmSourceDuration" @timeupdate="updateFilmPreview" @playback="filmPlayback = $event" @seek="seekFilmPreview" @ended="advanceFilmPreview" v-slot="{ videoArea }">
               <FilmPreviewCaptions :cues="filmActiveCaptions" :area="videoArea" />
@@ -6939,7 +6958,7 @@ onBeforeUnmount(() => {
             <div v-else class="workbench-film-empty"><span>▷</span><strong>{{ segments.length ? '暂无可播放镜头' : '暂无镜头' }}</strong><button type="button" @click="openWorkbenchStep('shots')">进入分镜制作</button></div>
           </div>
           <section v-if="previewExport" class="episode-export-result">
-            <div class="episode-export-player" :class="`ratio-${project.aspect_ratio.replace(':','-')}`"><StoryVideoPlayer ref="filmPlayer" :key="previewExport.output_url" :src="previewExport.output_url" film @timeupdate="filmExportTime = $event" v-slot="{ videoArea }">
+            <div class="episode-export-player" :class="`ratio-${project.aspect_ratio.replace(':','-')}`"><StoryVideoPlayer ref="filmPlayer" :key="previewExport.output_url" :src="previewExport.output_url" film clip-navigation @previous="filmTrack?.selectAdjacent(-1)" @next="filmTrack?.selectAdjacent(1)" @timeupdate="filmExportTime = $event" v-slot="{ videoArea }">
                 <FilmPreviewCaptions v-if="!previewExport.burned_subtitle_url" :cues="filmActiveCaptions" :area="videoArea" />
               </StoryVideoPlayer></div>
             <a v-if="latestCoverPoster" class="episode-cover-latest" :href="latestCoverPoster.url" target="_blank" rel="noopener"><img :src="latestCoverPoster.url" alt="最新成片封面" /><span><small>最新封面</small><strong>{{ latestCoverPoster.title }}</strong><em v-if="latestCoverPoster.frame_time_seconds != null">{{ Number(latestCoverPoster.frame_time_seconds).toFixed(2) }} 秒画面</em></span><b>查看大图</b></a>
@@ -6959,7 +6978,7 @@ onBeforeUnmount(() => {
               <p v-if="quickFilmError" class="wb-error" role="alert">{{ quickFilmError }}</p>
             </div>
             <FilmTimelineTracks ref="filmTrack" :key="episode.id" :episode-id="episode.id" :film="wb.data.film" :output="previewExport"
-              :clips="filmTimeline.clips" :movable="!sceneFilter" :duration="filmTimeline.duration" :edit-duration="filmTrackEditDuration"
+              :current-clip-id="currentFilmClip?.id" @select-clip="selectFilmClip" :clips="filmTimeline.clips" :movable="!sceneFilter" :duration="filmTimeline.duration" :edit-duration="filmTrackEditDuration"
               :position="filmPlayheadOffset" :edit-position="filmTrackEditPosition"
               :playing="filmPlayback.playing" :muted="filmPlayback.muted" :seek-revision="filmSeekRevision"
               :editable="wb.ready && inlineFilmEnabled && !quickFilmSaving" :trimming="Boolean(filmTrim)" :save="saveQuickFilm" @seek="seekFilmPreview">

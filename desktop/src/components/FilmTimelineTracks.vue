@@ -8,6 +8,7 @@ import { filmSnapPoints, snapFilmDelta } from '@/utils/filmSnapping.js'
 
 const props = defineProps({
   episodeId: String,
+  currentClipId: String,
   film: Object,
   output: Object,
   duration: Number,
@@ -23,7 +24,7 @@ const props = defineProps({
   trimming: Boolean,
   save: { type: Function, required: true },
 })
-const emit = defineEmits(['seek'])
+const emit = defineEmits(['seek', 'select-clip'])
 const scrollContainer = ref(null), uploadInput = ref(null), loadingAudio = ref(false)
 const audioAssets = ref([]), inheritedSubtitles = ref([]), editor = ref(null), error = ref('')
 const players = new Map()
@@ -92,7 +93,7 @@ async function setZoom(value) {
   track.scrollLeft = origin + time * pixelsPerSecond.value - anchor
 }
 
-const { boxMode, marquee, dragPlan, isSelected, start, finish, click } = useFilmTimelineSelection({
+const { selection, boxMode, marquee, dragPlan, isSelected, start, finish, click } = useFilmTimelineSelection({
   track: scrollContainer,
   canMove: () => props.editable && props.movable && !props.trimming,
   planMove: (selection, pixels, bypass) => planFilmTimelineMove({
@@ -334,7 +335,29 @@ function syncAudio(force = false) {
 watch([audio, () => props.position, () => props.playing, () => props.muted, () => props.output, () => props.seekRevision],
   (values, previous) => syncAudio(values[5] !== previous[5]))
 onBeforeUnmount(() => { for (const player of players.values()) player.pause() })
-defineExpose({ scrollContainer, activeCaptions, readSubtitles })
+async function selectAdjacent(direction) {
+  if (props.trimming || dragPlan.value || marquee.value) return
+  const focused = document.activeElement?.closest('[data-film-kind][data-film-id]')
+  const key = focused && scrollContainer.value?.contains(focused)
+    ? `${focused.dataset.filmKind}:${focused.dataset.filmId}` : [...selection.value].at(-1)
+  const kind = key?.split(':')[0] || 'video'
+  const items = kind === 'audio' ? audio.value.slice().sort((a, b) => a.offset - b.offset)
+    : kind === 'subtitle' ? subtitles.value.slice().sort((a, b) => a.start - b.start) : props.clips
+  const id = kind === 'video' ? props.currentClipId : key?.slice(kind.length + 1)
+  const index = items.findIndex(item => item.id === id)
+  const item = items[Math.max(0, Math.min(items.length - 1, index + direction))]
+  if (!item) return
+  selection.value = new Set([`${kind}:${item.id}`])
+  if (kind === 'video') { editor.value = null; markerEditor.value = null; emit('select-clip', item) }
+  else selectItem(kind, item, kind === 'audio' ? item.offset : item.start)
+  await nextTick()
+  const element = [...(scrollContainer.value?.querySelectorAll('[data-film-kind][data-film-id]') || [])]
+    .find(node => node.dataset.filmKind === kind && node.dataset.filmId === item.id)
+  element?.focus({ preventScroll: true })
+  element?.scrollIntoView({ block: 'nearest', inline: 'nearest' })
+}
+
+defineExpose({ scrollContainer, activeCaptions, readSubtitles, selectAdjacent })
 </script>
 
 <template>

@@ -1,8 +1,8 @@
 <script setup>
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import WorkbenchIcon from './WorkbenchIcon.vue'
-const props = defineProps({ src: String, poster: String, label: { type: String, default: '视频预览' }, film: Boolean, compact: Boolean, trackFrames: Boolean, timeline: Object, motion: Object, nextVideo: Object })
-const emit = defineEmits(['timeupdate', 'ended', 'error', 'frame', 'seek', 'playback', 'metadata'])
+const props = defineProps({ src: String, poster: String, label: { type: String, default: '视频预览' }, film: Boolean, clipNavigation: Boolean, compact: Boolean, trackFrames: Boolean, timeline: Object, motion: Object, nextVideo: Object })
+const emit = defineEmits(['timeupdate', 'ended', 'error', 'frame', 'seek', 'playback', 'metadata', 'previous', 'next'])
 const root = ref(null)
 const video = ref(null)
 const activeSlot = ref(0)
@@ -297,7 +297,7 @@ defineExpose({ seek, play, playing, pause: () => video.value?.pause() })
     <p v-if="fullscreenError" class="story-video-player__fullscreen-status" role="status">无法切换全屏，请重试</p>
     <div class="story-video-player__controls">
       <span class="story-video-player__time">{{ time(controlTime) }} / {{ time(controlDuration) }}{{ controlDuration > 0 && controlDuration < 1 ? ' 秒' : '' }}</span>
-      <div class="story-video-player__transport"><button v-if="!compact" type="button" aria-label="后退 5 秒" @click="seekControl(controlTime - 5)"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m11 5-8 7 8 7Zm10 0-8 7 8 7Z" /></svg></button><button type="button" :aria-label="playing ? '暂停' : '播放'" @click="toggle"><svg v-if="playing" viewBox="0 0 24 24" aria-hidden="true"><path d="M7 5v14M17 5v14" fill="none" stroke="currentColor" stroke-width="4" /></svg><WorkbenchIcon v-else name="play" /></button><button v-if="!compact" type="button" aria-label="前进 5 秒" @click="seekControl(controlTime + 5)"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m3 5 8 7-8 7Zm10 0 8 7-8 7Z" /></svg></button></div>
+      <div class="story-video-player__transport"><button v-if="!compact" type="button" :aria-label="clipNavigation ? '上一个片段' : '后退 5 秒'" @click="clipNavigation ? emit('previous') : seekControl(controlTime - 5)"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m11 5-8 7 8 7Zm10 0-8 7 8 7Z" /></svg></button><button type="button" :aria-label="playing ? '暂停' : '播放'" @click="toggle"><svg v-if="playing" viewBox="0 0 24 24" aria-hidden="true"><path d="M7 5v14M17 5v14" fill="none" stroke="currentColor" stroke-width="4" /></svg><WorkbenchIcon v-else name="play" /></button><button v-if="!compact" type="button" :aria-label="clipNavigation ? '下一个片段' : '前进 5 秒'" @click="clipNavigation ? emit('next') : seekControl(controlTime + 5)"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m3 5 8 7-8 7Zm10 0 8 7-8 7Z" /></svg></button></div>
       <div class="story-video-player__options">
         <button type="button" :aria-label="muted ? '取消静音' : '静音'" @click="mute">
           <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 9h4l5-5v16l-5-5H4ZM17 8a6 6 0 0 1 0 8" fill="none" stroke="currentColor" stroke-width="1.6" /><path v-if="muted" d="m16 5 5 14" fill="none" stroke="currentColor" stroke-width="1.6" /></svg>

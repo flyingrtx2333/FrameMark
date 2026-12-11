@@ -150,7 +150,7 @@ export function useFilmTimelineSelection({ track, canMove, planMove, drop }) {
   }
 
   onBeforeUnmount(stop)
-  return { boxMode, marquee, dragPlan, isSelected, start, finish, click }
+  return { selection, boxMode, marquee, dragPlan, isSelected, start, finish, click }
 }
 
 export function planFilmTimelineMove({ clips, audio, subtitles, selection, delta, duration, fps, snapPoints = [], pixelsPerSecond = 14 }) {
