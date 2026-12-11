@@ -12,6 +12,7 @@ const props = defineProps({
   movable: Boolean,
   editDuration: Number,
   position: Number,
+  seekRevision: Number,
   editPosition: Number,
   playing: Boolean,
   muted: Boolean,
@@ -249,7 +250,7 @@ async function saveEditor(remove = false) {
     if (!remove) emit('seek', isAudio ? value.offset : value.start)
   }
 }
-function syncAudio() {
+function syncAudio(force = false) {
   for (const track of audio.value) {
     const media = players.get(track.id)
     if (!media || media.readyState < 1) continue
@@ -262,11 +263,21 @@ function syncAudio() {
     const inGain = track.fadeIn ? Math.min(1, elapsed / track.fadeIn) : 1
     const outGain = track.fadeOut ? Math.min(1, (track.end - time) / track.fadeOut) : 1
     media.volume = Math.max(0, Math.min(1, (track.volume ?? 1) * inGain * outGain))
-    if (media.paused || Math.abs(media.currentTime - time) > .18) media.currentTime = time
+    const drift = time - media.currentTime
+    let rate = 1
+    // Preserve continuous sound while the video clock settles across a cut.
+    if (force || media.paused || Math.abs(drift) > .75) {
+      if (Math.abs(drift) > .001) media.currentTime = time
+    } else if (Math.abs(drift) > .04) {
+      rate += Math.max(-.04, Math.min(.04, drift * .15))
+    }
+    media.preservesPitch = true
+    if (Math.abs(media.playbackRate - rate) > .002) media.playbackRate = rate
     if (media.paused) media.play().catch(() => {})
   }
 }
-watch([audio, () => props.position, () => props.playing, () => props.muted, () => props.output], syncAudio)
+watch([audio, () => props.position, () => props.playing, () => props.muted, () => props.output, () => props.seekRevision],
+  (values, previous) => syncAudio(values[5] !== previous[5]))
 onBeforeUnmount(() => { for (const player of players.values()) player.pause() })
 defineExpose({ scrollContainer, activeCaptions, readSubtitles })
 </script>
@@ -323,5 +334,5 @@ defineExpose({ scrollContainer, activeCaptions, readSubtitles })
   </div>
   <input ref="uploadInput" type="file" hidden accept="audio/*,.wav,.mp3,.m4a,.aac,.flac,.ogg,.opus" @change="uploadAudio" />
   <audio v-for="item in audio" :key="item.id" :ref="element => element ? players.set(item.id, element) : players.delete(item.id)"
-    :src="assetById.get(item.mediaId)?.url" preload="auto" @loadedmetadata="syncAudio"></audio>
+    :src="assetById.get(item.mediaId)?.url" preload="auto" @loadedmetadata="syncAudio()"></audio>
 </template>

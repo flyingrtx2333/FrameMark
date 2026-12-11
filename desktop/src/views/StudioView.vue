@@ -715,6 +715,7 @@ const filmExportTime = ref(0)
 const filmSelectedClipId = ref('')
 const filmSourceTime = ref(0)
 const filmPlayback = ref({ playing: false, muted: false })
+const filmSeekRevision = ref(0)
 const filmSound = ref(null)
 const filmScrubbing = ref(false)
 const filmScrubTime = ref(null)
@@ -786,6 +787,13 @@ const currentFilmClip = computed(() => {
     || visibleFilmClips.value.find(clip => clip.segment?.id === selectedShotId.value)
     || visibleFilmClips.value[0] || clips[0]
 })
+const nextFilmVideo = computed(() => {
+  if (previewExport.value) return null
+  const next = filmTimeline.value.clips[(currentFilmClip.value?.index ?? -1) + 1]
+  return next ? {
+    src: next.segment?.video?.output_url || '', start: next.trimStart || 0, speed: next.speed || 1,
+  } : null
+})
 const filmCuts = computed(() => {
   if (!inlineFilmEnabled.value) return []
   const clips = filmTimeline.value.clips
@@ -842,7 +850,7 @@ function selectFilmClip(clip) {
   quickFilmCutId.value = ''
   void seekFilmPreview(clip.start)
 }
-async function seekFilmPreview(value, play = false) {
+async function seekFilmPreview(value, play = false, continuous = false) {
   const { clips, duration } = filmTimeline.value
   const position = Math.min(duration, Math.max(0, Number(value)))
   const clip = clips.findLast(item => item.start <= position)
@@ -859,6 +867,7 @@ async function seekFilmPreview(value, play = false) {
     updateFilmPreview(source)
     filmPlayer.value?.seek(source)
   }
+  if (!continuous) filmSeekRevision.value++
   if (play) void filmPlayer.value?.play()
 }
 function startFilmScrub() {
@@ -884,7 +893,7 @@ function updateFilmPreview(sourceTime) {
 }
 function advanceFilmPreview() {
   const next = filmTimeline.value.clips[(currentFilmClip.value?.index ?? -1) + 1]
-  if (next) void seekFilmPreview(next.start, true)
+  if (next) void seekFilmPreview(next.start, true, true)
 }
 watch(() => episode.value?.id, () => {
   quickFilmCutId.value = ''
@@ -6815,7 +6824,7 @@ onBeforeUnmount(() => {
           </header>
           <p v-if="subtitleBurnError && !productionPreview" class="wb-error" role="alert">{{ subtitleBurnError }}</p>
           <div v-if="!previewExport" class="workbench-film-preview">
-            <StoryVideoPlayer v-if="currentFilmClip" ref="filmPlayer" :src="currentFilmClip.segment.video.output_url"
+            <StoryVideoPlayer v-if="currentFilmClip" ref="filmPlayer" :src="currentFilmClip.segment.video.output_url" :next-video="nextFilmVideo"
               :poster="timelinePreview(currentFilmClip.segment) || undefined"
               :timeline="{ offset: currentFilmClip.start, duration: filmTimeline.duration, clip: inlineFilmEnabled ? { id: currentFilmClip.id, start: currentFilmClip.trimStart || 0, end: wb.data.film?.clips ? currentFilmClip.end : undefined, speed: currentFilmClip.speed || 1, muted: currentFilmClip.muted, volume: currentFilmClip.volume } : undefined }" :motion="filmMotion" film
               @metadata="recordFilmSourceDuration" @timeupdate="updateFilmPreview" @playback="filmPlayback = $event" @seek="seekFilmPreview" @ended="advanceFilmPreview" v-slot="{ videoArea }">
@@ -6846,7 +6855,7 @@ onBeforeUnmount(() => {
             <FilmTimelineTracks ref="filmTrack" :key="episode.id" :episode-id="episode.id" :film="wb.data.film" :output="previewExport"
               :clips="filmTimeline.clips" :movable="!sceneFilter" :duration="filmTimeline.duration" :edit-duration="filmTrackEditDuration"
               :position="filmPlayheadOffset" :edit-position="filmTrackEditPosition"
-              :playing="filmPlayback.playing" :muted="filmPlayback.muted"
+              :playing="filmPlayback.playing" :muted="filmPlayback.muted" :seek-revision="filmSeekRevision"
               :editable="wb.ready && inlineFilmEnabled && !quickFilmSaving" :save="saveQuickFilm" @seek="seekFilmPreview">
               <template #default="{ isSelected, pixelsPerSecond, videoShifts }">
                 <FilmTimelineRuler :duration="filmTimeline.duration" :position="filmPlayheadOffset" :pixels-per-second="pixelsPerSecond"

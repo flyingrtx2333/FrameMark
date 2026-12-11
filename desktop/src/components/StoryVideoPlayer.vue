@@ -1,10 +1,13 @@
 <script setup>
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import WorkbenchIcon from './WorkbenchIcon.vue'
-const props = defineProps({ src: String, poster: String, label: { type: String, default: '视频预览' }, film: Boolean, compact: Boolean, trackFrames: Boolean, timeline: Object, motion: Object })
+const props = defineProps({ src: String, poster: String, label: { type: String, default: '视频预览' }, film: Boolean, compact: Boolean, trackFrames: Boolean, timeline: Object, motion: Object, nextVideo: Object })
 const emit = defineEmits(['timeupdate', 'ended', 'error', 'frame', 'seek', 'playback', 'metadata'])
 const root = ref(null)
 const video = ref(null)
+const activeSlot = ref(0)
+const sources = ref([props.src, ''])
+const players = []
 const playing = ref(false)
 const muted = ref(false)
 const currentTime = ref(0)
@@ -53,6 +56,7 @@ const veilStyle = computed(() => {
     background: props.motion.veil, opacity: props.motion.opacity }
 })
 let clipEnded = false
+let continuing = false
 watch([playing, muted], ([playing, muted]) => emit('playback', { playing, muted }), { flush: 'sync' })
 let pendingSeek = null
 let frameRequest = null
@@ -71,7 +75,11 @@ async function play() {
     clipEnded = false
     if (clip.value) seek(clip.value.start)
   }
-  try { await video.value?.play() } catch (error) { if (error.name !== 'AbortError') failed.value = true }
+  const media = video.value
+  try {
+    await media?.play()
+    if (media === video.value) trackNextFrame()
+  } catch (error) { if (media === video.value && error.name !== 'AbortError') failed.value = true }
 }
 function seekControl(seconds) {
   if (props.timeline) emit('seek', seconds, playing.value)
@@ -86,7 +94,10 @@ function seek(value) {
   }
   pendingSeek = null
   clipEnded = false
-  video.value.currentTime = Math.max(0, Math.min(video.value.duration, seconds))
+  prepareNextVideo()
+  const target = Math.max(0, Math.min(video.value.duration, seconds))
+  // An already prepared in-point must not seek again at the cut.
+  if (Math.abs(video.value.currentTime - target) > .001) video.value.currentTime = target
   updateTime()
 }
 function updateTime() {
@@ -108,6 +119,7 @@ function trackNextFrame() {
   if ((!props.trackFrames && !clip.value) || !media?.requestVideoFrameCallback || frameRequest !== null) return
   frameRequest = media.requestVideoFrameCallback((_, frame) => {
     frameRequest = null
+    if (media !== video.value) return
     reportFrame(frame.mediaTime)
     if (clip.value) updateTime()
     if (!media.paused && !media.ended) trackNextFrame()
@@ -117,8 +129,10 @@ function stopTrackingFrames() {
   if (frameRequest !== null) video.value?.cancelVideoFrameCallback(frameRequest)
   frameRequest = null
 }
-function loadMetadata() {
-  const media = video.value
+function loadMetadata(slot = activeSlot.value) {
+  if (slot !== activeSlot.value) { prepareNextVideo(); return }
+  const media = players[slot]
+  if (!media) return
   duration.value = Number.isFinite(media.duration) ? media.duration : 0
   emit('metadata', props.src, duration.value)
   if (media.videoWidth && media.videoHeight) aspect.value = media.videoWidth / media.videoHeight
@@ -126,6 +140,41 @@ function loadMetadata() {
   media.volume = Math.max(0, Math.min(1, clip.value?.volume ?? 1))
   if (pendingSeek !== null || clip.value) seek(pendingSeek ?? clip.value.start)
 }
+function setPlayer(slot, media) {
+  players[slot] = media
+  if (slot === activeSlot.value) video.value = media
+}
+function prepareNextVideo() {
+  const slot = 1 - activeSlot.value
+  const next = props.nextVideo
+  sources.value[slot] = next?.src || ''
+  const media = players[slot]
+  if (!next?.src || !media || media.readyState < 1 || media.currentSrc !== media.src
+    || media.getAttribute('src') !== next.src) return
+  media.pause()
+  media.muted = true
+  media.playbackRate = next.speed || 1
+  const start = Math.min(media.duration, Math.max(0, next.start || 0))
+  if (Math.abs(media.currentTime - start) > .001) media.currentTime = start
+}
+function onPlay(slot) {
+  if (slot !== activeSlot.value) return
+  playing.value = true
+  failed.value = false
+  trackNextFrame()
+}
+function onPause(slot) {
+  if (slot !== activeSlot.value || continuing || (players[slot]?.ended && props.nextVideo)) return
+  playing.value = false
+  stopTrackingFrames()
+  prepareNextVideo()
+}
+function onError(slot) {
+  if (slot !== activeSlot.value) return
+  failed.value = true
+  emit('error')
+}
+watch(() => props.nextVideo, prepareNextVideo, { immediate: true, flush: 'post' })
 function mute() { muted.value = !muted.value }
 watch([muted, () => clip.value?.muted, () => clip.value?.volume], ([isMuted, clipMuted, volume]) => {
   if (!video.value) return
@@ -175,10 +224,7 @@ function closeMenu(event) { if (!root.value?.querySelector('.story-video-player_
 onMounted(() => {
   measureVideo()
   videoObserver = new ResizeObserver(measureVideo)
-  if (root.value && video.value) {
-    videoObserver.observe(root.value)
-    videoObserver.observe(video.value)
-  }
+  if (root.value) videoObserver.observe(root.value)
   document.addEventListener('pointerdown', closeMenu)
   document.addEventListener('fullscreenchange', syncFullscreen)
 })
@@ -198,23 +244,53 @@ function keyboard(event) {
 function finish() {
   if (clipEnded) return
   clipEnded = true
-  if (clip.value) video.value.pause()
-  playing.value = false
+  // The parent advances the timeline without stopping its music tracks.
+  continuing = Boolean(props.nextVideo)
+  if (clip.value) video.value?.pause()
+  if (!continuing) playing.value = false
   stopTrackingFrames()
   reportFrame()
   emit('ended')
 }
-watch(() => props.src, () => { stopTrackingFrames(); pendingSeek = null; clipEnded = false; playing.value = false; currentTime.value = 0; duration.value = 0; aspect.value = 16 / 9; failed.value = false; menu.value = false })
-watch(() => clip.value?.id, () => { clipEnded = false })
+watch([() => props.src, () => clip.value?.id], () => {
+  stopTrackingFrames()
+  const previous = video.value
+  const nextSlot = 1 - activeSlot.value
+  const prepared = props.src && sources.value[nextSlot] === props.src && players[nextSlot]
+  if (prepared) activeSlot.value = nextSlot
+  else sources.value[activeSlot.value] = props.src
+  video.value = players[activeSlot.value]
+  if (previous !== video.value) previous?.pause()
+  pendingSeek = null
+  clipEnded = false
+  if (!continuing) { video.value?.pause(); playing.value = false }
+  continuing = false
+  currentTime.value = clip.value?.start || 0
+  duration.value = 0
+  failed.value = false
+  menu.value = false
+  if (prepared && video.value.readyState >= 1) {
+    video.value.muted = muted.value || Boolean(clip.value?.muted)
+    loadMetadata()
+  }
+  prepareNextVideo()
+  void nextTick().then(() => { measureVideo(); reportFrame(); if (playing.value) trackNextFrame() })
+})
 watch(() => clip.value?.speed, value => { if (video.value) video.value.playbackRate = value || rate.value })
 defineExpose({ seek, play, playing, pause: () => video.value?.pause() })
 </script>
 
 <template>
   <section ref="root" class="story-video-player" :class="{ 'is-film': film, 'is-compact': compact }" :style="compact ? { '--preview-aspect': aspect } : undefined" tabindex="0" :aria-label="label" @keydown="keyboard">
-    <video ref="video" :src="src" :poster="poster" :style="motionStyle" :muted="muted || Boolean(clip?.muted)" playsinline preload="metadata" @click="toggle" @loadedmetadata="loadMetadata" @timeupdate="updateTime"
-      @loadeddata="reportFrame()" @seeked="reportFrame()" @play="playing = true; failed = false; trackNextFrame()"
-      @pause="playing = false; stopTrackingFrames()" @ended="finish" @error="failed = true; emit('error')"></video>
+    <template v-for="(source, slot) in sources" :key="slot">
+      <video v-if="source" :ref="media => setPlayer(slot, media)" :src="source" :poster="slot === activeSlot ? poster : undefined"
+        :class="{ 'story-video-player__standby': slot !== activeSlot }" :aria-hidden="slot !== activeSlot"
+        :style="slot === activeSlot ? motionStyle : undefined" :muted="slot !== activeSlot || muted || Boolean(clip?.muted)"
+        playsinline :preload="nextVideo || timeline ? 'auto' : 'metadata'" @click="toggle" @loadedmetadata="loadMetadata(slot)"
+        @timeupdate="slot === activeSlot && updateTime()" @loadeddata="slot === activeSlot && reportFrame()"
+        @seeked="slot === activeSlot && reportFrame()" @play="onPlay(slot)" @pause="onPause(slot)"
+        @ended="slot === activeSlot && finish()" @error="onError(slot)"></video>
+    </template>
     <i v-if="veilStyle" class="film-transition-veil" :style="veilStyle" aria-hidden="true"></i>
     <slot :video-area="videoArea" />
     <p v-if="failed" class="story-video-player__error" role="status">视频暂时无法播放<button type="button" @click="failed = false; video.load()">重试</button></p>
