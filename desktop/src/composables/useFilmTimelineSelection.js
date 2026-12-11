@@ -1,4 +1,5 @@
 import { onBeforeUnmount, ref } from 'vue'
+import { snapFilmDelta } from '@/utils/filmSnapping.js'
 
 const itemSelector = '[data-film-kind][data-film-id]'
 const itemKey = element => `${element.dataset.filmKind}:${element.dataset.filmId}`
@@ -27,7 +28,7 @@ export function useFilmTimelineSelection({ track, canMove, planMove, drop }) {
     const { x, y, start, mode, previous } = gesture
     const end = point(x, y, bounds)
     if (mode === 'move') {
-      dragPlan.value = planMove(selection.value, end.x - start.x)
+      dragPlan.value = planMove(selection.value, end.x - start.x, gesture.alt)
       return
     }
 
@@ -63,6 +64,7 @@ export function useFilmTimelineSelection({ track, canMove, planMove, drop }) {
     if (event.pointerId !== gesture?.pointerId) return
     gesture.x = event.clientX
     gesture.y = event.clientY
+    gesture.alt = event.altKey
     if (!gesture.active) {
       if (Math.hypot(gesture.x - gesture.downX, gesture.y - gesture.downY) < 4) return
       gesture.active = true
@@ -91,6 +93,7 @@ export function useFilmTimelineSelection({ track, canMove, planMove, drop }) {
     if (active && released) {
       gesture.x = event.clientX
       gesture.y = event.clientY
+      gesture.alt = event.altKey
       update()
     }
     const plan = dragPlan.value
@@ -104,7 +107,7 @@ export function useFilmTimelineSelection({ track, canMove, planMove, drop }) {
   function start(event) {
     if (!event.isPrimary || event.button !== 0 || gesture) return
     skipClick = false
-    if (event.target.closest('.film-timeline-ruler, .film-track-label, .film-inline-cuts, [data-film-trim]')) return
+    if (event.target.closest('.film-timeline-ruler, .film-track-label, .film-inline-cuts, [data-film-trim], [data-film-markers]')) return
     const item = event.target.closest(itemSelector)
     const key = item && itemKey(item)
     const chosen = key && selection.value.has(key)
@@ -115,6 +118,7 @@ export function useFilmTimelineSelection({ track, canMove, planMove, drop }) {
     gesture = {
       pointerId: event.pointerId, mode, key, start, active: false,
       previous: selection.value, additive,
+      alt: event.altKey,
       downX: event.clientX, downY: event.clientY, x: event.clientX, y: event.clientY,
     }
     window.addEventListener('pointermove', move)
@@ -127,7 +131,7 @@ export function useFilmTimelineSelection({ track, canMove, planMove, drop }) {
       event.stopPropagation()
       return
     }
-    if (event.target.closest('.film-timeline-ruler, .film-track-label, .film-inline-cuts, [data-film-trim]')) return
+    if (event.target.closest('.film-timeline-ruler, .film-track-label, .film-inline-cuts, [data-film-trim], [data-film-markers]')) return
     const item = event.target.closest(itemSelector)
     if (!item) {
       if (!event.shiftKey && !event.metaKey && !event.ctrlKey) selection.value = new Set()
@@ -149,7 +153,7 @@ export function useFilmTimelineSelection({ track, canMove, planMove, drop }) {
   return { boxMode, marquee, dragPlan, isSelected, start, finish, click }
 }
 
-export function planFilmTimelineMove({ clips, audio, subtitles, selection, delta, duration, fps }) {
+export function planFilmTimelineMove({ clips, audio, subtitles, selection, delta, duration, fps, snapPoints = [], pixelsPerSecond = 14 }) {
   const selected = (kind, item) => selection.has(`${kind}:${item.id}`)
   const pickedClips = clips.filter(item => selected('video', item))
   const pickedAudio = audio.filter(item => selected('audio', item))
@@ -160,7 +164,12 @@ export function planFilmTimelineMove({ clips, audio, subtitles, selection, delta
   ]
   const minimum = Math.min(0, -Math.min(...timedItems.map(item => item.start)))
   const maximum = Math.max(0, duration - Math.max(...timedItems.map(item => item.end)))
-  delta = Math.round(delta * fps) / fps
+  let snapTarget = null
+  if (!pickedClips.length) {
+    const result = snapFilmDelta(delta, timedItems.flatMap(item => [item.start, item.end]), snapPoints, pixelsPerSecond, minimum, maximum, fps)
+    delta = result.delta
+    snapTarget = result.target
+  } else delta = Math.round(delta * fps) / fps
   if (Math.abs(delta) < .001) return null
 
   let order
@@ -184,5 +193,5 @@ export function planFilmTimelineMove({ clips, audio, subtitles, selection, delta
     delta = clamp(delta, minimum, maximum)
     if (Math.abs(delta) < .001) return null
   }
-  return { delta, order, audio: pickedAudio, subtitles: pickedSubtitles }
+  return { delta, order, audio: pickedAudio, subtitles: pickedSubtitles, snapTarget }
 }

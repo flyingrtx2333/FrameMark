@@ -1,8 +1,8 @@
 <script setup>
 import { computed, onBeforeUnmount, ref } from 'vue'
 
-const props = defineProps({ duration: Number, position: Number, pixelsPerSecond: { type: Number, default: 14 } })
-const emit = defineEmits(['seek', 'scrub-start', 'scrub-end'])
+const props = defineProps({ duration: Number, position: Number, pixelsPerSecond: { type: Number, default: 14 }, snapTime: Function })
+const emit = defineEmits(['seek', 'scrub-start', 'scrub-end', 'snap-end'])
 const ruler = ref(null)
 const length = computed(() => Math.max(120, Math.ceil(props.duration / 10) * 10))
 const ticks = computed(() => {
@@ -10,7 +10,7 @@ const ticks = computed(() => {
   return Array.from({ length: Math.floor(props.duration / step) + 1 }, (_, index) => index * step)
 })
 const clamped = value => Math.max(0, Math.min(props.duration, value))
-let pointer = null, pointerX = 0, frame = 0, last = null
+let pointer = null, pointerX = 0, frame = 0, last = null, bypass = false
 
 function label(seconds) {
   const value = Math.floor(seconds)
@@ -18,7 +18,8 @@ function label(seconds) {
 }
 function positionAt(x) {
   const rect = ruler.value.getBoundingClientRect()
-  return clamped((x - rect.left) / rect.width * length.value)
+  const time = clamped((x - rect.left) / rect.width * length.value)
+  return props.snapTime ? props.snapTime(time, bypass) : time
 }
 function seekAt(x) {
   const time = positionAt(x)
@@ -44,20 +45,23 @@ function start(event) {
   ruler.value.setPointerCapture(event.pointerId)
   pointer = event.pointerId
   pointerX = event.clientX
+  bypass = event.altKey
   last = null
   emit('scrub-start')
   seekAt(pointerX)
   frame = requestAnimationFrame(dragFrame)
 }
 function move(event) {
-  if (event.pointerId === pointer) pointerX = event.clientX
+  if (event.pointerId === pointer) { pointerX = event.clientX; bypass = event.altKey }
 }
 function finish(event) {
   if (event.pointerId !== pointer) return
+  bypass = event.altKey
   const time = event.type === 'pointerup' ? positionAt(event.clientX) : last ?? props.position
   pointer = null
   cancelAnimationFrame(frame)
   emit('scrub-end', time)
+  emit('snap-end')
 }
 function keyboard(event) {
   const step = event.shiftKey ? 1 : .1

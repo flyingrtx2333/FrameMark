@@ -4924,8 +4924,8 @@ button:has(> .story-close-icon) { display:inline-flex; align-items:center; justi
 .film-inline-cuts > button:is(.applied,[aria-pressed="true"]) { border-color:var(--color-accent); color:var(--color-accent); }
 .production-workbench:has(.film-inline-tools) .workbench-film-preview { height:max(250px,calc(100svh - 378px)); }
 .production-workbench:has(.film-inline-tools) .episode-export-player > .story-video-player { height:max(250px,calc(100svh - 428px)); }
-.production-workbench .episode-production-track.has-film-tracks { --timeline-origin:106px; height:auto; min-height:236px; padding-top:158px; isolation:isolate; user-select:none; }
-.has-film-tracks .film-timeline-playhead { height:auto; bottom:0; }
+.production-workbench .episode-production-track.has-film-tracks { --timeline-origin:106px; height:auto; min-height:236px; padding-top:182px; isolation:isolate; user-select:none; }
+.has-film-tracks .film-timeline-playhead { top:60px; height:auto; bottom:0; }
 .film-detail-tracks { width:calc(var(--timeline-origin) + var(--timeline-length) * var(--timeline-second)); min-width:100%; }
 .film-detail-track { position:relative; min-height:calc(var(--track-rows) * 31px + 7px); border-top:1px solid var(--color-border-subtle); background:var(--color-surface-soft); }
 .film-track-label { position:sticky; z-index:4; left:0; display:flex; align-items:center; justify-content:space-between; gap:6px; width:calc(var(--timeline-origin) - 8px); height:37px; padding:4px 8px; border-right:1px solid var(--color-border-subtle); background:var(--color-surface); font-size:var(--font-size-control); white-space:nowrap; }
@@ -4969,6 +4969,15 @@ button:has(> .story-close-icon) { display:inline-flex; align-items:center; justi
 .wb-film-transition-actions label { display:flex; align-items:center; gap:6px; }
 .film-timeline-ruler > span { position:absolute; left:calc(var(--timeline-offset) * var(--timeline-second)); top:0; font-size:var(--font-size-xs); color:var(--color-text-muted); }
 .film-timeline-playhead { position:absolute; z-index:2; left:calc(var(--timeline-origin) + var(--timeline-offset) * var(--timeline-second)); top:36px; height:116px; width:1px; background:var(--color-accent); pointer-events:none; }
+.film-marker-lane { position:absolute; z-index:7; top:0; left:0; width:100%; height:24px; pointer-events:none; }
+.film-marker-lane > button { position:absolute; top:3px; left:calc(var(--timeline-origin) + var(--timeline-offset) * var(--timeline-second)); transform:translateX(-50%); width:16px; height:20px; min-height:0; min-width:0; padding:0; border:0; border-radius:3px; background:transparent; color:#6897ec; pointer-events:auto; touch-action:none; cursor:ew-resize; }
+.film-marker-lane > button > svg { display:block; width:16px; height:18px; fill:currentColor; stroke:var(--color-surface); stroke-width:1px; }
+.film-marker-lane > button:is(:hover,:focus-visible,[aria-pressed="true"]) { color:var(--color-accent); }
+.film-snap-guide { position:absolute; z-index:8; top:0; bottom:0; left:calc(var(--timeline-origin) + var(--timeline-offset) * var(--timeline-second)); width:1px; border-left:1px dashed #6897ec; pointer-events:none; }
+.has-film-tracks .film-timeline-ruler { top:36px; }
+.production-workbench .has-film-tracks > button { top:64px; }
+.has-film-tracks .film-inline-cuts > button { top:66px; }
+.has-film-tracks .film-clip-trim { top:94px; }
 
 .production-workbench .episode-production-timeline { margin-top:12px; padding:0; border:0; border-radius:10px; background:var(--color-surface); }
 .production-workbench .episode-production-track > button > span > b { height:100%; width:100%; display:grid; place-items:center; background:var(--color-surface-strong); color:var(--color-text-subtle); }

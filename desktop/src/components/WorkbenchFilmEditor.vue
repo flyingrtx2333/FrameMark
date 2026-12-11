@@ -12,6 +12,7 @@ const tab=ref('media'),mediaScope=ref('story'),mediaType=ref('all'),search=ref('
 const clips=ref(copy(props.wb.data.film?.clips || initialFilmClips(props.episode.segments)))
 const text=ref(props.wb.data.film?.text || ''),texts=ref(copy(props.wb.data.film?.texts || [])),audio=ref(copy(props.wb.data.film?.audio || []))
 const transitions=ref(copy(props.wb.data.film?.transitions || []))
+const markers=ref(copy(props.wb.data.film?.markers || []))
 const subtitles=ref(props.wb.data.film?.subtitles?.map(cue=>({...cue})))
 const ratio=ref(props.wb.data.film?.ratio || props.episode.project.aspect_ratio),fps=ref(props.wb.data.film?.fps || 30),background=ref(props.wb.data.film?.background || '#000000'),cover=ref(props.wb.data.film?.cover || 0)
 const imported=ref([]),referencedExports=ref([]),exports=ref([]),drafts=ref([]),exportScope=ref('episode'),loading=ref(false),uploading=ref(false),uploadInput=ref(null),error=ref('')
@@ -68,11 +69,11 @@ const videoStyle=computed(()=>{
 })
 function textStyle(item){const size=monitorSize.value.height/720,stroke=(item.strokeWidth||0)*size;return {fontSize:`${(item.fontSize||48)*size}px`,fontFamily:item.font==='serif'?'serif':item.font==='mono'?'monospace':'sans-serif',color:item.gradient?'transparent':item.color,WebkitTextStroke:`${stroke}px ${item.stroke||'#000000'}`,backgroundImage:item.gradient?`linear-gradient(${item.color},${item.gradient})`:undefined,backgroundClip:item.gradient?'text':undefined,textShadow:item.glow?`0 0 ${8*size}px ${item.color},0 0 ${16*size}px ${item.color}`:undefined}}
 let timer,writeQueue=Promise.resolve(),pendingWrites=0,revisionSaved=false,animation,previousTime=0,observer,resizeGesture
-function snapshot(){return copy({clips:clips.value,text:text.value,texts:texts.value,audio:audio.value,transitions:cuts.value.flatMap(cut=>cut.effect?[cut.effect]:[]),ratio:ratio.value,fps:fps.value,background:background.value,cover:cover.value,...(subtitles.value===undefined?{}:{subtitles:subtitles.value})})}
+function snapshot(){return copy({markers:markers.value,clips:clips.value,text:text.value,texts:texts.value,audio:audio.value,transitions:cuts.value.flatMap(cut=>cut.effect?[cut.effect]:[]),ratio:ratio.value,fps:fps.value,background:background.value,cover:cover.value,...(subtitles.value===undefined?{}:{subtitles:subtitles.value})})}
 function historySnapshot(){return {document:snapshot(),selection:{id:selected.value,kind:selectedKind.value,clip:activeClipId.value,time:position.value}}}
 function restoreHistory(value){setDocument(value.document);selected.value=value.selection.id;selectedKind.value=value.selection.kind;activeClipId.value=value.selection.clip;seekTimeline(value.selection.time)}
 function checkpoint(){const value=JSON.stringify(historySnapshot());if(undoStack.value.at(-1)!==value){undoStack.value.push(value);if(undoStack.value.length>40)undoStack.value.shift()}redoStack.value=[]}
-function setDocument(value){clips.value=copy(value.clips||[]);text.value=value.text||'';texts.value=copy(value.texts||[]);audio.value=copy(value.audio||[]);transitions.value=copy(value.transitions||[]);subtitles.value=value.subtitles?.map(cue=>({...cue}));ratio.value=value.ratio||props.episode.project.aspect_ratio;fps.value=value.fps||30;background.value=value.background||'#000000';cover.value=value.cover||0;selectedKind.value='clip';selected.value=clips.value[0]?.id||'';activeClipId.value=selected.value;seekTimeline(Math.min(position.value,total.value))}
+function setDocument(value){markers.value=copy(value.markers||[]);clips.value=copy(value.clips||[]);text.value=value.text||'';texts.value=copy(value.texts||[]);audio.value=copy(value.audio||[]);transitions.value=copy(value.transitions||[]);subtitles.value=value.subtitles?.map(cue=>({...cue}));ratio.value=value.ratio||props.episode.project.aspect_ratio;fps.value=value.fps||30;background.value=value.background||'#000000';cover.value=value.cover||0;selectedKind.value='clip';selected.value=clips.value[0]?.id||'';activeClipId.value=selected.value;seekTimeline(Math.min(position.value,total.value))}
 function undo(){if(!undoStack.value.length)return;redoStack.value.push(JSON.stringify(historySnapshot()));restoreHistory(JSON.parse(undoStack.value.pop()));changed()}
 function redo(){if(!redoStack.value.length)return;undoStack.value.push(JSON.stringify(historySnapshot()));restoreHistory(JSON.parse(redoStack.value.pop()));changed()}
 async function save(){
@@ -82,7 +83,7 @@ async function save(){
   const operation=writeQueue.catch(()=>{}).then(async()=>{
     const stored=props.wb.data.film
     if(stored?.clips){
-      const saved={clips:stored.clips,text:stored.text||'',texts:stored.texts||[],audio:stored.audio||[],
+      const saved={markers:stored.markers||[],clips:stored.clips,text:stored.text||'',texts:stored.texts||[],audio:stored.audio||[],
         transitions:stored.transitions||[],ratio:stored.ratio||projectRatio,fps:stored.fps||30,
         background:stored.background||'#000000',cover:stored.cover||0,...(stored.subtitles===undefined?{}:{subtitles:stored.subtitles})}
       if(JSON.stringify(saved)===JSON.stringify(value))return

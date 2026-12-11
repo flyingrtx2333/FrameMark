@@ -2,6 +2,8 @@
 import { computed, nextTick, onBeforeUnmount, ref, watch } from 'vue'
 import { storyApi } from '@/api/story.js'
 import { planFilmTimelineMove, useFilmTimelineSelection } from '@/composables/useFilmTimelineSelection.js'
+import FilmTimelineMarkers from './FilmTimelineMarkers.vue'
+import { filmSnapPoints, snapFilmDelta } from '@/utils/filmSnapping.js'
 
 const props = defineProps({
   episodeId: String,
@@ -35,6 +37,47 @@ const currentEditTime = () => roundTime(Math.max(0, Math.min(props.editPosition,
 
 const zoom = ref(100)
 const pixelsPerSecond = computed(() => 14 * zoom.value / 100)
+const snapping = ref(true), snapGuide = ref(null), markerEditor = ref(null)
+const markerOffset = computed(() => props.editPosition - props.position)
+const markers = computed(() => (props.film?.markers || []).map(marker => ({ ...marker, time: marker.time - markerOffset.value }))
+  .filter(marker => marker.time >= 0))
+const snapPoints = computed(() => filmSnapPoints({ clips: props.clips, audio: audio.value, subtitles: subtitles.value,
+  markers: markers.value, position: props.position, duration: props.duration }))
+function snapTime(time, bypass = false) {
+  const result = snapFilmDelta(time, [0], snapping.value && !bypass ? snapPoints.value.filter(point => point.kind !== 'playhead') : [],
+    pixelsPerSecond.value, 0, props.duration, props.film?.fps || 30)
+  snapGuide.value = result.target
+  return result.delta
+}
+function selectMarker(marker) {
+  markerEditor.value = { ...marker }
+  editor.value = null
+  emit('seek', marker.time)
+}
+async function saveMarker(marker, remove = false) {
+  if (!props.editable || props.trimming) return
+  const value = { ...marker, label: marker.label.trim() || '标记', time: marker.time + markerOffset.value }
+  if (!Number.isFinite(marker.time) || marker.time < 0 || marker.time > props.duration) {
+    error.value = '标记时间超出时间轴'; return
+  }
+  error.value = ''
+  if (await props.save(film => {
+    const remaining = (film.markers || []).filter(item => item.id !== value.id)
+    film.markers = (remove ? remaining : [...remaining, value]).sort((left, right) => left.time - right.time)
+  }, { metadataOnly: true })) {
+    markerEditor.value = null
+  }
+}
+async function addMarker() {
+  const time = Math.max(0, Math.min(props.duration, Math.round(props.position * (props.film?.fps || 30)) / (props.film?.fps || 30)))
+  const existing = markers.value.find(marker => Math.abs(marker.time - time) < .5 / (props.film?.fps || 30))
+  if (existing) { selectMarker(existing); return }
+  await saveMarker({ id: crypto.randomUUID(), time, label: `标记 ${(props.film?.markers?.length || 0) + 1}` })
+}
+function timelineKey(event) {
+  if (event.target.closest('input, textarea, select, [contenteditable="true"]') || event.metaKey || event.ctrlKey || event.altKey || event.repeat) return
+  if (event.key.toLowerCase() === 'm' && props.editable && !props.trimming) { event.preventDefault(); void addMarker() }
+}
 
 async function setZoom(value) {
   const track = scrollContainer.value
@@ -50,9 +93,11 @@ async function setZoom(value) {
 const { boxMode, marquee, dragPlan, isSelected, start, finish, click } = useFilmTimelineSelection({
   track: scrollContainer,
   canMove: () => props.editable && props.movable && !props.trimming,
-  planMove: (selection, pixels) => planFilmTimelineMove({
+  planMove: (selection, pixels, bypass) => planFilmTimelineMove({
     clips: props.clips, audio: audio.value, subtitles: subtitles.value, selection,
     delta: pixels / pixelsPerSecond.value, duration: fitDuration.value, fps: props.film?.fps || 30,
+    snapPoints: snapping.value && !bypass ? snapPoints.value.filter(point => !selection.has(`${point.kind}:${point.id}`)) : [],
+    pixelsPerSecond: pixelsPerSecond.value,
   }),
   drop: moveSelection,
 })
@@ -179,6 +224,7 @@ const tracks = computed(() => [
 ])
 
 function selectItem(kind, item, time) {
+  markerEditor.value = null
   error.value = ''
   if (props.editable) editor.value = { kind, item: { ...item }, adding: false }
   emit('seek', time)
@@ -303,8 +349,17 @@ defineExpose({ scrollContainer, activeCaptions, readSubtitles })
     <button type="button" @click="editor = null; error = ''">取消</button>
   </form>
   <p v-if="error" class="wb-error film-track-error" role="alert">{{ error }}</p>
-  <div class="film-timeline-tools">
+  <form v-if="markerEditor" class="film-track-editor film-inline-fields" @submit.prevent="saveMarker(markerEditor)">
+    <label>标记 <input v-model="markerEditor.label" type="text" maxlength="80" aria-label="标记名称" /></label>
+    <label>位置（秒）<input :value="roundTime(markerEditor.time)" @input="markerEditor.time = $event.target.valueAsNumber" type="number" min="0" :max="duration" step=".001" required /></label>
+    <button type="submit" :disabled="!editable || trimming">保存</button>
+    <button type="button" :disabled="!editable || trimming" @click="saveMarker(markerEditor, true)">删除标记</button>
+    <button type="button" @click="markerEditor = null">取消</button>
+  </form>
+  <div class="film-timeline-tools" @keydown="timelineKey">
     <button type="button" :aria-pressed="boxMode" @click="boxMode = !boxMode">框选</button>
+    <button type="button" :disabled="!editable || trimming" title="添加标记 (M)" @click="addMarker">＋ 标记</button>
+    <button type="button" :aria-pressed="snapping" title="吸附，按住 Alt 临时关闭" @click="snapping = !snapping; snapGuide = null">吸附</button>
     <label>缩放
       <input :value="zoom" :disabled="Boolean(marquee || dragPlan || trimming)" type="range" min="50" max="400" step="10" aria-label="时间轴缩放"
         @input="setZoom($event.target.valueAsNumber)" />
@@ -313,8 +368,15 @@ defineExpose({ scrollContainer, activeCaptions, readSubtitles })
   </div>
   <div ref="scrollContainer" class="episode-production-track has-film-tracks" :class="{ 'film-box-mode': boxMode }"
     :style="{ '--timeline-second': `${pixelsPerSecond}px`, '--film-drag-x': `${(dragPlan?.delta || 0) * pixelsPerSecond}px` }"
+    tabindex="0" aria-label="剪辑时间轴" @keydown="timelineKey"
     @pointerdown="start" @lostpointercapture="finish" @click.capture="click" @dragstart.prevent>
-    <slot :is-selected="isSelected" :pixels-per-second="pixelsPerSecond" :video-shifts="videoShifts" />
+    <FilmTimelineMarkers :markers="markers" :duration="duration" :pixels-per-second="pixelsPerSecond" :fps="film?.fps || 30"
+      :track="scrollContainer" :snap-points="snapPoints" :snapping="snapping" :disabled="!editable || trimming" :selected="markerEditor?.id"
+      @select="selectMarker" @change="saveMarker" @snap="snapGuide = $event" />
+    <slot :is-selected="isSelected" :pixels-per-second="pixelsPerSecond" :video-shifts="videoShifts"
+      :snapping="snapping" :snap-points="snapPoints" :snap-time="snapTime" :set-snap-guide="value => snapGuide = value" />
+    <i v-if="(dragPlan?.snapTarget ?? snapGuide) != null" class="film-snap-guide"
+      :style="{ '--timeline-offset': dragPlan?.snapTarget ?? snapGuide }" aria-hidden="true"></i>
     <div class="film-detail-tracks" :style="{ '--timeline-length': Math.max(120, Math.ceil(duration / 10) * 10) }">
       <div v-for="track in tracks" :key="track.kind" class="film-detail-track" :class="`film-detail-track--${track.kind}`"
         :style="{ '--track-rows': track.layout.rows }" :aria-label="track.name" role="group">

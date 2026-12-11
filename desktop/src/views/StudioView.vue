@@ -982,7 +982,7 @@ watch(sceneFilter, () => {
   filmSelectedClipId.value = ''
   quickFilmCutId.value = ''
 })
-async function saveQuickFilm(change) {
+async function saveQuickFilm(change, { metadataOnly = false } = {}) {
   if (quickFilmSaving.value || !wb.ready || !inlineFilmEnabled.value) return false
   const id = episode.value.id
   quickFilmSaving.value = true
@@ -994,10 +994,12 @@ async function saveQuickFilm(change) {
       quickFilmBackup.value = id
     }
     const draft = JSON.parse(JSON.stringify(wb.data.film || {}))
-    draft.clips = (draft.clips || baseFilmClips.value).map((clip, index) => ({ ...clip, id: inlineFilmClips.value[index].id }))
-    draft.ratio ||= project.value.aspect_ratio
-    draft.transitions ||= []
-    draft.revision = crypto.randomUUID()
+    if (!metadataOnly) {
+      draft.clips = (draft.clips || baseFilmClips.value).map((clip, index) => ({ ...clip, id: inlineFilmClips.value[index].id }))
+      draft.ratio ||= project.value.aspect_ratio
+      draft.transitions ||= []
+      draft.revision = crypto.randomUUID()
+    }
     await change(draft)
     if (episode.value?.id !== id) return false
     await wb.persist({ ...wb.data, film: draft })
@@ -6961,8 +6963,9 @@ onBeforeUnmount(() => {
               :position="filmPlayheadOffset" :edit-position="filmTrackEditPosition"
               :playing="filmPlayback.playing" :muted="filmPlayback.muted" :seek-revision="filmSeekRevision"
               :editable="wb.ready && inlineFilmEnabled && !quickFilmSaving" :trimming="Boolean(filmTrim)" :save="saveQuickFilm" @seek="seekFilmPreview">
-              <template #default="{ isSelected, pixelsPerSecond, videoShifts }">
+              <template #default="{ isSelected, pixelsPerSecond, videoShifts, snapping, snapPoints, snapTime, setSnapGuide }">
                 <FilmTimelineRuler :duration="filmTimeline.duration" :position="filmPlayheadOffset" :pixels-per-second="pixelsPerSecond"
+                  :snap-time="snapTime" @snap-end="setSnapGuide(null)"
                   @seek="seekFilmRuler" @scrub-start="startFilmScrub" @scrub-end="finishFilmScrub" />
                 <i class="film-timeline-playhead" :style="{ '--timeline-offset': filmPlayheadOffset }" aria-hidden="true"></i>
                 <div v-if="visibleFilmCuts.length" class="film-inline-cuts">
@@ -6982,6 +6985,7 @@ onBeforeUnmount(() => {
                   :key="currentFilmClip.id" :clip="currentFilmClip" :label="filmClipTitle(currentFilmClip)"
                   :source-duration="filmSegmentDuration(currentFilmClip.segment)" :fps="wb.data.film?.fps || 30"
                   :pixels-per-second="pixelsPerSecond" :track="filmTrack?.scrollContainer" :disabled="!wb.ready || quickFilmSaving || videoShifts.size > 0 || !hasFilmSourceDuration(currentFilmClip.segment)"
+                  :snapping="snapping" :snap-points="snapPoints" @snap="setSnapGuide"
                   @start="startFilmTrim" @preview="previewFilmTrim" @finish="finishFilmTrim" />
               </template>
             </FilmTimelineTracks>

@@ -1,6 +1,7 @@
 <script setup>
 import { onBeforeUnmount, ref } from 'vue'
 import { filmClipTrim } from '@/utils/filmClipTrim.js'
+import { snapFilmDelta } from '@/utils/filmSnapping.js'
 
 const props = defineProps({
   clip: { type: Object, required: true },
@@ -10,19 +11,32 @@ const props = defineProps({
   fps: { type: Number, default: 30 },
   track: Object,
   disabled: Boolean,
+  snapping: Boolean,
+  snapPoints: { type: Array, default: () => [] },
 })
-const emit = defineEmits(['start', 'preview', 'finish'])
+const emit = defineEmits(['start', 'preview', 'finish', 'snap'])
 const dragging = ref(false)
 let gesture, frame
 
-function preview(delta) {
-  const range = filmClipTrim(gesture.clip, gesture.edge, delta, gesture.limit, gesture.fps)
+function preview(delta, allowSnap = false) {
+  const { clip, edge, limit, fps } = gesture
+  const speed = clip.speed || 1
+  const initial = edge === 'start' ? clip.trimStart || 0 : clip.end
+  const minimum = (filmClipTrim(clip, edge, -Infinity, limit, fps)[edge] - initial) / speed
+  const maximum = (filmClipTrim(clip, edge, Infinity, limit, fps)[edge] - initial) / speed
+  const boundary = clip.start + (edge === 'end' ? clip.duration : 0)
+  const result = snapFilmDelta(delta, [boundary], allowSnap && props.snapping && !gesture.alt ? gesture.points : [],
+    props.pixelsPerSecond, minimum, maximum, fps)
+  const range = filmClipTrim(clip, edge, result.delta, limit, fps, false)
+  emit('snap', result.target)
   if (range.start === gesture.range?.start && range.end === gesture.range?.end) return
   gesture.range = range
   emit('preview', { ...range, edge: gesture.edge })
 }
 function update() {
-  preview((gesture.x - gesture.downX + (props.track?.scrollLeft || 0) - gesture.scroll) / gesture.scale)
+  const delta = (gesture.x - gesture.downX + (props.track?.scrollLeft || 0) - gesture.scroll) / gesture.scale
+  gesture.moved ||= Math.abs(delta * gesture.scale) >= 3
+  preview(gesture.moved ? delta : 0, gesture.moved)
 }
 function scroll() {
   const track = props.track
@@ -38,6 +52,7 @@ function scroll() {
 function move(event) {
   if (event.pointerId !== gesture?.pointerId) return
   gesture.x = event.clientX
+  gesture.alt = event.altKey
   update()
 }
 function stop(cancelled = false) {
@@ -52,10 +67,12 @@ function stop(cancelled = false) {
   window.removeEventListener('keydown', keydown)
   if (previous.element?.hasPointerCapture(previous.pointerId)) previous.element.releasePointerCapture(previous.pointerId)
   emit('finish', { ...previous.range, cancelled })
+  emit('snap', null)
 }
 function release(event) {
   if (event.pointerId !== gesture?.pointerId) return
   gesture.x = event.clientX
+  gesture.alt = event.altKey
   update()
   stop()
 }
@@ -65,7 +82,8 @@ function keydown(event) {
 }
 function begin(edge) {
   if (props.disabled || gesture || !(props.sourceDuration > 0)) return false
-  gesture = { clip: { ...props.clip }, edge, limit: props.sourceDuration, fps: props.fps }
+  gesture = { clip: { ...props.clip }, edge, limit: props.sourceDuration, fps: props.fps,
+    points: props.snapPoints.filter(point => !(point.kind === 'video' && point.id === props.clip.id)) }
   emit('start', props.clip)
   return true
 }
@@ -75,6 +93,7 @@ function start(event, edge) {
   Object.assign(gesture, {
     pointerId: event.pointerId, element: event.currentTarget, x: event.clientX, downX: event.clientX,
     scroll: props.track?.scrollLeft || 0, scale: props.pixelsPerSecond,
+    alt: event.altKey, moved: false,
   })
   event.currentTarget.setPointerCapture(event.pointerId)
   dragging.value = true
