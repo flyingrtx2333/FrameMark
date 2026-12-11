@@ -1,7 +1,7 @@
 <script setup>
 import WorkbenchIcon from './WorkbenchIcon.vue'
 import { ref } from 'vue'
-const props = defineProps({ wb: { type: Object, required: true }, items: { type: Array, default: () => [] }, kind: { type: String, required: true } })
+const props = defineProps({ wb: { type: Object, required: true }, items: { type: Array, default: () => [] }, kind: { type: String, required: true }, generationBusy: Boolean })
 const emit = defineEmits(['generate-character', 'preview-look'])
 const upload = ref(null)
 let uploadTarget = null
@@ -36,7 +36,7 @@ async function onUpload(event) {
           <WorkbenchIcon name="library" />
         </button>
         <div class="wb-asset-card-tools" data-wb-menu>
-          <button v-if="kind === 'character' && item.role_type !== 'EXTRA'" type="button" :aria-label="`生成${name(item)}设定图`" :disabled="wb.busy" @click="emit('generate-character', item)"><WorkbenchIcon name="sparkles" /></button>
+          <button v-if="kind === 'character' && item.role_type !== 'EXTRA'" type="button" :aria-label="`生成${name(item)}设定图`" :disabled="wb.busy || generationBusy" @click="emit('generate-character', item)"><WorkbenchIcon name="sparkles" /></button>
           <button v-if="url(item)" type="button" aria-label="图片编辑" @click="wb.imageEditor = { asset: item, kind, url: url(item), name: name(item) }"><WorkbenchIcon name="image" /></button>
           <button v-else-if="kind !== 'character'" type="button" :aria-label="`创作${name(item)}`" @click="wb.openAsset(kind, item)">✧</button>
           <button v-if="kind === 'character'" type="button" title="本地上传" :aria-label="`上传${name(item)}图片`" :disabled="wb.busy" @click="selectUpload(item)"><WorkbenchIcon name="upload" /></button>
@@ -56,7 +56,7 @@ async function onUpload(event) {
             <img :src="look.face_url" alt="" />
           </button>
           <span class="wb-character-look-name" :title="look.name">{{ look.name }}</span>
-          <button type="button" :disabled="wb.busy" :aria-label="`生成${look.name}三视图`"
+          <button type="button" :disabled="wb.busy || generationBusy" :aria-label="`生成${look.name}三视图`"
             @click="emit('generate-character',{...item,lookId:look.id,lookName:look.name})">
             <WorkbenchIcon name="sparkles" /><span v-if="!look.face_url">生成</span>
           </button>

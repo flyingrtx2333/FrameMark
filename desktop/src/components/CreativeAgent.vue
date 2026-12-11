@@ -303,6 +303,7 @@ function sendText(text, attachments, workspace, preserveDraft = false) {
   if (previous?.request.text === text && sameIds(previous.request.attachmentIds || [], attachmentIds)
     && previous.request.context?.sourcePrompt === workspace?.sourcePrompt
     && previous.request.context?.scriptDraft === workspace?.scriptDraft
+    && JSON.stringify(previous.request.context?.selectedCharacters) === JSON.stringify(workspace?.selectedCharacters)
     && previous.request.context?.segmentId === workspace?.segmentId && previous.request.context?.episodeId === workspace?.episodeId) {
     return submitMessage(previous)
   }
@@ -316,6 +317,7 @@ function sendText(text, attachments, workspace, preserveDraft = false) {
       episodeId: workspace.episodeId, projectId: workspace.projectId || activeProjectId.value, segmentId: workspace.segmentId,
       scriptDraft: workspace.scriptDraft, sourcePrompt: workspace.sourcePrompt,
       shotSettings:workspace.shotSettings,
+      selectedCharacters:workspace.selectedCharacters,
       ...(workspace.reviewShot ? { reviewShot:true } : {}),
     } : null,
   }
@@ -325,7 +327,7 @@ function sendText(text, attachments, workspace, preserveDraft = false) {
 let panelReady
 const startingShortcut = ref(false)
 const shortcutBusy = computed(() => startingShortcut.value || busy.value || uploading.value)
-async function sendShotRequest(text, workspace) {
+async function sendWorkspaceRequest(text, workspace, attachments = []) {
   if (shortcutBusy.value) return
   startingShortcut.value = true
   try {
@@ -333,10 +335,13 @@ async function sendShotRequest(text, workspace) {
       openCreativeAgent()
       if (!await panelReady) return
     } else if (!chat.value && error.value && !await start()) return
-    await sendText(text, [], { ...workspace, reviewShot:true }, true)
+    await sendText(text, attachments, workspace, true)
   } finally { startingShortcut.value = false }
 }
-defineExpose({ sendShotRequest, shortcutBusy })
+function sendShotRequest(text, workspace) {
+  return sendWorkspaceRequest(text, { ...workspace, reviewShot:true })
+}
+defineExpose({ sendShotRequest, sendWorkspaceRequest, shortcutBusy })
 
 async function submitMessage(attempt) {
   if (busy.value || uploading.value) return

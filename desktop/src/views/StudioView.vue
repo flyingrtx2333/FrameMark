@@ -1513,25 +1513,33 @@ async function generateScript() {
   }))
 }
 
-function confirmCharacterImages(casts) {
-  if (!casts.length || jobRunning.value || wb.busy) return
-  const id = episode.value.id
-  const targets = casts.flatMap(cast=>cast.lookId || !cast.looks?.length ? [cast] : cast.looks.map(look=>({...cast,lookId:look.id,lookName:look.name})))
-  wb.ask('生成角色三视图', `将按项目画风生成 ${targets.length} 张三视图，费用由图像服务商结算。`, () => wb.guard(async () => {
-    const failures = []
-    for (const cast of targets) {
-      if (episode.value?.id !== id) break
-      try {
-        await wb.waitJob(await storyApi.generateCastCharacter(id, cast.id, cast.lookId))
-      } catch (requestError) {
-        failures.push(`${cast.lookName || cast.extracted_name}：${requestError.message}`)
-      }
-    }
-    if (episode.value?.id !== id) return
-    await refreshEpisodeInPlace()
-    if (failures.length) throw new Error(failures.join('\n'))
-    notice.value = '角色设定图已更新'
-  }))
+function generateCharacterImages(casts) {
+  if (!casts.length || !agentPanel.value || agentPanel.value.shortcutBusy || wb.busy) return
+  const targets = casts.flatMap(cast => cast.lookId || !cast.looks?.length
+    ? [cast] : cast.looks.map(look => ({ ...cast, lookId:look.id, lookName:look.name })))
+  const names = targets.map(cast => `「${cast.extracted_name}」${cast.lookName ? `的「${cast.lookName}」造型` : ''}`)
+  return agentPanel.value.sendWorkspaceRequest(`请为${names.join('、')}生成角色三视图。结合当前项目剧本、画风、角色设定和已有参考图，保持人物身份与各造型特征，使用纯白背景。`, {
+    episodeId: episode.value.id, projectId: project.value.id, scriptDraft: scriptDraft.value,
+    selectedCharacters: targets.map(cast => ({ castId:cast.id, lookId:cast.lookId || null })),
+  })
+}
+
+function generateCharacterDraft() {
+  if (!agentPanel.value || agentPanel.value.shortcutBusy || wb.busy) return
+  if (!wb.assetName.trim()) { wb.error = '请填写角色名称'; return }
+  const cast = wb.asset
+  const text = [
+    cast?.id ? `请为已有角色「${cast.extracted_name}」生成角色三视图。` : `请新建角色「${wb.assetName.trim()}」并生成角色三视图。`,
+    wb.assetVariantName && `本次造型：${wb.assetVariantName}。`,
+    `本次出图要求：${wb.assetPrompt.trim()}`,
+    '结合当前项目剧本、画风和已有参考图，使用纯白背景。',
+  ].filter(Boolean).join('\n')
+  const reference = wb.assetMedia?.id ? [{ ...wb.assetMedia, name:wb.assetName }] : []
+  wb.modal = ''
+  return agentPanel.value.sendWorkspaceRequest(text, {
+    episodeId: episode.value.id, projectId: project.value.id, scriptDraft: scriptDraft.value,
+    selectedCharacters: cast?.id ? [{ castId:cast.id, lookId:null }] : undefined,
+  }, reference)
 }
 
 async function saveScript() {
@@ -5886,10 +5894,11 @@ function openWorkbenchAssetBatch() {
 }
 async function generateWorkbenchBatch(type) {
   if (type === 'asset') {
+    if (wb.batchAssetKind === 'character' && agentPanel.value?.shortcutBusy) return
     const assets = wb.batchAssets.filter(item => wb.selected.includes(item.id || item.sceneKey))
     if (wb.batchAssetKind === 'character') {
       wb.modal = ''
-      confirmCharacterImages(assets)
+      generateCharacterImages(assets)
       return
     }
     wb.ask('批量生成素材', `确认生成 ${assets.length} 个素材图片？费用由当前图片模型结算。`, async () => {
@@ -6285,7 +6294,7 @@ onBeforeUnmount(() => {
             @preview="item => libraryVideoPreview = item"
             @reference="referenceLibraryVideoToShot" @locate="locateLibraryShot" />
           <WorkbenchAssetGrid v-else :wb="wb" :items="workbenchAssets" :kind="workbenchAssetKind"
-            @generate-character="confirmCharacterImages([$event])" @preview-look="look => imagePreview={src:look.face_url,title:look.name,meta:'角色三视图'}" />
+            @generate-character="generateCharacterImages([$event])" :generation-busy="agentPanel?.shortcutBusy" @preview-look="look => imagePreview={src:look.face_url,title:look.name,meta:'角色三视图'}" />
         </template>
 
         <template v-else-if="activeStep === 'shots'">
@@ -6866,7 +6875,7 @@ onBeforeUnmount(() => {
 
     <StoryboardPreview v-if="storyboardPreviewOpen && activeStep === 'shots' && episode" :key="episode.id" :episode="episode" :wb="wb" @close="storyboardPreviewOpen = false" @edit-shot="editPreviewShot" />
     <input ref="shotImageUpload" type="file" hidden accept="image/jpeg,image/png,image/webp" @change="uploadWorkbenchShotImage" />
-    <input ref="localVideoInput" type="file" hidden accept="video/mp4,video/webm" @change="importLocalVideo" /><WorkbenchDialogs v-if="episode" :wb="wb" :episode="episode" :shot="currentShot" :models="videoOptions.models" @reextract="reextractWorkbench" @batch="generateWorkbenchBatch" @insert-preset="insertWorkbenchPresets" @select-model="selectWorkbenchModel" @select-library="selectWorkbenchLibrary" />
+    <input ref="localVideoInput" type="file" hidden accept="video/mp4,video/webm" @change="importLocalVideo" /><WorkbenchDialogs v-if="episode" :wb="wb" :episode="episode" :shot="currentShot" :models="videoOptions.models" :generation-busy="agentPanel?.shortcutBusy" @generate-character="generateCharacterDraft" @reextract="reextractWorkbench" @batch="generateWorkbenchBatch" @insert-preset="insertWorkbenchPresets" @select-model="selectWorkbenchModel" @select-library="selectWorkbenchLibrary" />
     <WorkbenchVideoRegion v-if="wb.videoRegion" :shot="wb.videoRegion" :wb="wb" />
     <WorkbenchVoice v-if="episode && wb.modal === 'voice'" :wb="wb" :episode="episode" />
     <WorkbenchImageEditor v-if="wb.imageEditor" :source="wb.imageEditor" :busy="wb.busy" :fetch-image="url => storyApi.workbenchImageSource(episode.id,url)" :remove-background="file => storyApi.workbenchRemoveBackground(episode.id,file)" @close="wb.imageEditor = null" @save="saveWorkbenchImage" @ai="workbenchImageAi" />
