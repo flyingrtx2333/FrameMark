@@ -49,5 +49,6 @@ export function useFilmSourceDurations(sources) {
     readNext()
   }, { immediate: true })
 
-  return { sourceDuration, recordDuration }
+  const hasSourceDuration = segment => durations.has(segment.video?.output_url)
+  return { sourceDuration, recordDuration, hasSourceDuration }
 }

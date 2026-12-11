@@ -104,7 +104,7 @@ export function useFilmTimelineSelection({ track, canMove, planMove, drop }) {
   function start(event) {
     if (!event.isPrimary || event.button !== 0 || gesture) return
     skipClick = false
-    if (event.target.closest('.film-timeline-ruler, .film-track-label, .film-inline-cuts')) return
+    if (event.target.closest('.film-timeline-ruler, .film-track-label, .film-inline-cuts, [data-film-trim]')) return
     const item = event.target.closest(itemSelector)
     const key = item && itemKey(item)
     const chosen = key && selection.value.has(key)
@@ -127,7 +127,7 @@ export function useFilmTimelineSelection({ track, canMove, planMove, drop }) {
       event.stopPropagation()
       return
     }
-    if (event.target.closest('.film-timeline-ruler, .film-track-label, .film-inline-cuts')) return
+    if (event.target.closest('.film-timeline-ruler, .film-track-label, .film-inline-cuts, [data-film-trim]')) return
     const item = event.target.closest(itemSelector)
     if (!item) {
       if (!event.shiftKey && !event.metaKey && !event.ctrlKey) selection.value = new Set()

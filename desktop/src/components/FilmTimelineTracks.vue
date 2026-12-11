@@ -17,6 +17,7 @@ const props = defineProps({
   playing: Boolean,
   muted: Boolean,
   editable: Boolean,
+  trimming: Boolean,
   save: { type: Function, required: true },
 })
 const emit = defineEmits(['seek'])
@@ -48,7 +49,7 @@ async function setZoom(value) {
 
 const { boxMode, marquee, dragPlan, isSelected, start, finish, click } = useFilmTimelineSelection({
   track: scrollContainer,
-  canMove: () => props.editable && props.movable,
+  canMove: () => props.editable && props.movable && !props.trimming,
   planMove: (selection, pixels) => planFilmTimelineMove({
     clips: props.clips, audio: audio.value, subtitles: subtitles.value, selection,
     delta: pixels / pixelsPerSecond.value, duration: fitDuration.value, fps: props.film?.fps || 30,
@@ -305,7 +306,7 @@ defineExpose({ scrollContainer, activeCaptions, readSubtitles })
   <div class="film-timeline-tools">
     <button type="button" :aria-pressed="boxMode" @click="boxMode = !boxMode">框选</button>
     <label>缩放
-      <input :value="zoom" :disabled="Boolean(marquee || dragPlan)" type="range" min="50" max="400" step="10" aria-label="时间轴缩放"
+      <input :value="zoom" :disabled="Boolean(marquee || dragPlan || trimming)" type="range" min="50" max="400" step="10" aria-label="时间轴缩放"
         @input="setZoom($event.target.valueAsNumber)" />
       <output>{{ zoom }}%</output>
     </label>

@@ -91,7 +91,7 @@ async function exportFilm({episode,film,store,directory,ffmpeg,onProgress,shortE
       const actualDuration=probe.duration||Number(segment?.video?.duration_seconds||segment?.duration_seconds)||5
       const start=Math.max(0,Number(clip.start)||0)
       const storedEnd=Number(segment?.video?.duration_seconds||segment?.duration_seconds||0)
-      const isUntrimmedEnd=clip.full||(!explicitClips)||(storedEnd>0&&Math.abs((Number(clip.end)||0)-storedEnd)<=0.05&&actualDuration>storedEnd)||(Number(clip.end)>=actualDuration-0.05)
+      const isUntrimmedEnd=clip.full!==false&&(clip.full||(!explicitClips)||(storedEnd>0&&Math.abs((Number(clip.end)||0)-storedEnd)<=0.05&&actualDuration>storedEnd)||(Number(clip.end)>=actualDuration-0.05))
       const effectiveEnd=isUntrimmedEnd?actualDuration:Math.min(actualDuration,Math.max(start+0.04,Number(clip.end)||actualDuration))
       const speed=Math.max(.25,Math.min(4,Number(clip.speed)||1))
       const expectedLength=(effectiveEnd-start)/speed

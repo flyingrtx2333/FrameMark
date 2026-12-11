@@ -21,6 +21,8 @@ import WorkbenchFilmEditor from '@/components/WorkbenchFilmEditor.vue'
 import FilmTimelineTracks from '@/components/FilmTimelineTracks.vue'
 import FilmPreviewCaptions from '@/components/FilmPreviewCaptions.vue'
 import FilmTimelineRuler from '@/components/FilmTimelineRuler.vue'
+import FilmClipTrimHandles from '@/components/FilmClipTrimHandles.vue'
+import { filmClipTrim } from '@/utils/filmClipTrim.js'
 import FilmTransitionFields from '@/components/FilmTransitionFields.vue'
 import { filmClipDuration, filmSpeed, filmSpeedPresets, filmTransitionFrame, filmTransitionInfo, initialFilmClips, syncFilmWhipSound, retimeFilmSubtitles } from '@/utils/filmTimeline.js'
 import StoryboardPreview from '@/components/StoryboardPreview.vue'
@@ -696,7 +698,9 @@ const completedExportMatchesCurrentVideos = computed(() => {
   if (!Array.isArray(exported)) return current.length === 0
   return exported.length === current.length && exported.every((item, index) => item.video_id === current[index].video.id)
 })
+const filmTrim = ref(null)
 const previewExport = computed(() => {
+  if (filmTrim.value) return null
   const payload = savedExport.value?.payload_json
   const revision = wb.data.film?.revision
   const exportedRevision = payload?.film_revision
@@ -725,7 +729,7 @@ const quickFilmCutId = ref('')
 const quickFilmSaving = ref(false)
 const quickFilmBackup = ref('')
 const quickFilmError = ref('')
-const { sourceDuration: filmSegmentDuration, recordDuration: recordFilmSourceDuration } = useFilmSourceDurations(
+const { sourceDuration: filmSegmentDuration, recordDuration: recordFilmSourceDuration, hasSourceDuration: hasFilmSourceDuration } = useFilmSourceDurations(
   () => activeStep.value === 'film' ? completedVideoSegments.value.map(segment => segment.video.output_url) : [],
 )
 const baseFilmClips = computed(() => initialFilmClips(completedVideoSegments.value, filmSegmentDuration))
@@ -736,7 +740,9 @@ const inlineFilmClips = computed(() => {
   return draft.map((clip, index) => {
     const segment = byId.get(clip.segmentId)
     const end = Math.min(clip.end, filmSegmentDuration(segment))
-    return { ...clip, id: clip.id || `${clip.segmentId}-${index}`, end, segment }
+    const id = clip.id || `${clip.segmentId}-${index}`
+    const range = filmTrim.value?.id === id ? filmTrim.value.range : null
+    return { ...clip, id, end, ...range, segment }
   }).filter(clip => clip.end > clip.start)
 })
 const inlineFilmEnabled = computed(() => inlineFilmClips.value.length > 0
@@ -850,6 +856,61 @@ function selectFilmClip(clip) {
   quickFilmCutId.value = ''
   void seekFilmPreview(clip.start)
 }
+function startFilmTrim(clip) {
+  const sourceTime = previewExport.value
+    ? (clip.trimStart || 0) + Math.max(0, filmExportTime.value - clip.start) * (clip.speed || 1)
+    : filmSourceTime.value
+  filmPlayer.value?.pause()
+  quickFilmCutId.value = ''
+  filmSelectedClipId.value = clip.id
+  filmTrim.value = {
+    id: clip.id, sourceUrl: clip.segment.video.output_url, sourceTime,
+    initialStart: clip.trimStart || 0, initialEnd: clip.end,
+    range: { start: clip.trimStart || 0, end: clip.end },
+  }
+}
+async function previewFilmTrim(range) {
+  const trim = filmTrim.value
+  if (!trim || trim.id !== range.id) return
+  trim.range = range
+  const previewRange = trim.range
+  await nextTick()
+  if (filmTrim.value !== trim || trim.range !== previewRange) return
+  const clip = currentFilmClip.value
+  if (clip?.id !== trim.id) return
+  const source = range.edge === 'start' ? range.start
+    : Math.max(range.start, range.end - (clip.speed || 1) / (wb.data.film?.fps || 30))
+  updateFilmPreview(source)
+  filmPlayer.value?.seek(source)
+  filmSeekRevision.value++
+}
+async function finishFilmTrim({ cancelled }) {
+  const trim = filmTrim.value
+  if (!trim) return
+  const episodeId = episode.value.id
+  const clip = filmTimeline.value.clips.find(item => item.id === trim.id)
+  let sourceTime = trim.sourceTime
+  const changed = trim.range.start !== trim.initialStart || trim.range.end !== trim.initialEnd
+  if (!cancelled && changed && clip) {
+    const range = filmClipTrim({ ...clip, trimStart: trim.range.start, end: trim.range.end },
+      'end', 0, filmSegmentDuration(clip.segment), wb.data.film?.fps || 30)
+    const saved = await saveQuickFilm(draft => {
+      const target = draft.clips.find(item => item.id === trim.id)
+      const current = segments.value.find(item => item.id === target?.segmentId)
+      if (!target || current?.video?.output_url !== trim.sourceUrl) throw new Error('分镜视频已变化，请重新裁剪')
+      Object.assign(target, { start: range.start, end: range.end, full: false, planned: false })
+    })
+    if (saved) sourceTime = filmSourceTime.value
+  }
+  if (episode.value?.id !== episodeId || filmTrim.value !== trim) return
+  filmTrim.value = null
+  await nextTick()
+  const updated = filmTimeline.value.clips.find(item => item.id === trim.id)
+  if (updated) {
+    const local = (sourceTime - (updated.trimStart || 0)) / (updated.speed || 1)
+    await seekFilmPreview(updated.start + Math.max(0, Math.min(local, updated.duration - .0001)))
+  }
+}
 async function seekFilmPreview(value, play = false, continuous = false) {
   const { clips, duration } = filmTimeline.value
   const position = Math.min(duration, Math.max(0, Number(value)))
@@ -896,6 +957,7 @@ function advanceFilmPreview() {
   if (next) void seekFilmPreview(next.start, true, true)
 }
 watch(() => episode.value?.id, () => {
+  filmTrim.value = null
   quickFilmCutId.value = ''
   quickFilmSpeed.value = false
   quickFilmError.value = ''
@@ -990,7 +1052,7 @@ function previewInlineFilmCut(play = true) {
 }
 watch(() => previewExport.value?.output_url, () => { filmExportTime.value = 0 })
 watch(filmPlayheadOffset, () => {
-  if (filmScrubbing.value) return
+  if (filmScrubbing.value || filmTrim.value) return
   const track = filmTrack.value?.scrollContainer
   const playhead = track?.querySelector('.film-timeline-playhead')
   if (!playhead) return
@@ -6826,7 +6888,7 @@ onBeforeUnmount(() => {
           <div v-if="!previewExport" class="workbench-film-preview">
             <StoryVideoPlayer v-if="currentFilmClip" ref="filmPlayer" :src="currentFilmClip.segment.video.output_url" :next-video="nextFilmVideo"
               :poster="timelinePreview(currentFilmClip.segment) || undefined"
-              :timeline="{ offset: currentFilmClip.start, duration: filmTimeline.duration, clip: inlineFilmEnabled ? { id: currentFilmClip.id, start: currentFilmClip.trimStart || 0, end: wb.data.film?.clips ? currentFilmClip.end : undefined, speed: currentFilmClip.speed || 1, muted: currentFilmClip.muted, volume: currentFilmClip.volume } : undefined }" :motion="filmMotion" film
+              :timeline="{ offset: currentFilmClip.start, duration: filmTimeline.duration, clip: inlineFilmEnabled ? { id: currentFilmClip.id, start: currentFilmClip.trimStart || 0, end: (wb.data.film?.clips || filmTrim) ? currentFilmClip.end : undefined, speed: currentFilmClip.speed || 1, muted: currentFilmClip.muted, volume: currentFilmClip.volume } : undefined }" :motion="filmMotion" film
               @metadata="recordFilmSourceDuration" @timeupdate="updateFilmPreview" @playback="filmPlayback = $event" @seek="seekFilmPreview" @ended="advanceFilmPreview" v-slot="{ videoArea }">
               <FilmPreviewCaptions :cues="filmActiveCaptions" :area="videoArea" />
             </StoryVideoPlayer>
@@ -6856,7 +6918,7 @@ onBeforeUnmount(() => {
               :clips="filmTimeline.clips" :movable="!sceneFilter" :duration="filmTimeline.duration" :edit-duration="filmTrackEditDuration"
               :position="filmPlayheadOffset" :edit-position="filmTrackEditPosition"
               :playing="filmPlayback.playing" :muted="filmPlayback.muted" :seek-revision="filmSeekRevision"
-              :editable="wb.ready && inlineFilmEnabled && !quickFilmSaving" :save="saveQuickFilm" @seek="seekFilmPreview">
+              :editable="wb.ready && inlineFilmEnabled && !quickFilmSaving" :trimming="Boolean(filmTrim)" :save="saveQuickFilm" @seek="seekFilmPreview">
               <template #default="{ isSelected, pixelsPerSecond, videoShifts }">
                 <FilmTimelineRuler :duration="filmTimeline.duration" :position="filmPlayheadOffset" :pixels-per-second="pixelsPerSecond"
                   @seek="seekFilmRuler" @scrub-start="startFilmScrub" @scrub-end="finishFilmScrub" />
@@ -6874,6 +6936,11 @@ onBeforeUnmount(() => {
                   <span><img v-if="clip.segment && timelinePreview(clip.segment)" :src="timelinePreview(clip.segment)" alt="" @error="onShotPosterError" /><b v-else><WorkbenchIcon name="play" /></b></span>
                   <div><strong>{{ filmClipTitle(clip) }}</strong><em>{{ clip.speed && clip.speed !== 1 ? `${clip.speed}× · ` : '' }}{{ formatVideoEditSecond(clip.duration) }} 秒</em></div>
                 </button>
+                <FilmClipTrimHandles v-if="inlineFilmEnabled && currentFilmClip?.segment?.video?.output_url && visibleFilmClips.includes(currentFilmClip)"
+                  :key="currentFilmClip.id" :clip="currentFilmClip" :label="filmClipTitle(currentFilmClip)"
+                  :source-duration="filmSegmentDuration(currentFilmClip.segment)" :fps="wb.data.film?.fps || 30"
+                  :pixels-per-second="pixelsPerSecond" :track="filmTrack?.scrollContainer" :disabled="!wb.ready || quickFilmSaving || videoShifts.size > 0 || !hasFilmSourceDuration(currentFilmClip.segment)"
+                  @start="startFilmTrim" @preview="previewFilmTrim" @finish="finishFilmTrim" />
               </template>
             </FilmTimelineTracks>
           </section><button class="wb-video-history-tab" type="button" @click="wb.openHistory('film')"><span>历史记录</span><WorkbenchIcon name="history" /></button>
