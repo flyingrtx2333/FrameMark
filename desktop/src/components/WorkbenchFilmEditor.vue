@@ -1,6 +1,7 @@
 <script setup>
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import WorkbenchOverlay from './WorkbenchOverlay.vue'
+import WorkbenchIcon from './WorkbenchIcon.vue'
 import FilmTransitionFields from './FilmTransitionFields.vue'
 import FilmPreviewCaptions from './FilmPreviewCaptions.vue'
 import { storyApi } from '@/api/story.js'
@@ -13,6 +14,7 @@ const clips=ref(copy(props.wb.data.film?.clips || initialFilmClips(props.episode
 const text=ref(props.wb.data.film?.text || ''),texts=ref(copy(props.wb.data.film?.texts || [])),audio=ref(copy(props.wb.data.film?.audio || []))
 const transitions=ref(copy(props.wb.data.film?.transitions || []))
 const markers=ref(copy(props.wb.data.film?.markers || []))
+const subtitleFollowSpeed=ref(props.wb.data.film?.subtitleFollowSpeed !== false)
 const subtitles=ref(props.wb.data.film?.subtitles?.map(cue=>({...cue})))
 const ratio=ref(props.wb.data.film?.ratio || props.episode.project.aspect_ratio),fps=ref(props.wb.data.film?.fps || 30),background=ref(props.wb.data.film?.background || '#000000'),cover=ref(props.wb.data.film?.cover || 0)
 const imported=ref([]),referencedExports=ref([]),exports=ref([]),drafts=ref([]),exportScope=ref('episode'),loading=ref(false),uploading=ref(false),uploadInput=ref(null),error=ref('')
@@ -69,11 +71,11 @@ const videoStyle=computed(()=>{
 })
 function textStyle(item){const size=monitorSize.value.height/720,stroke=(item.strokeWidth||0)*size;return {fontSize:`${(item.fontSize||48)*size}px`,fontFamily:item.font==='serif'?'serif':item.font==='mono'?'monospace':'sans-serif',color:item.gradient?'transparent':item.color,WebkitTextStroke:`${stroke}px ${item.stroke||'#000000'}`,backgroundImage:item.gradient?`linear-gradient(${item.color},${item.gradient})`:undefined,backgroundClip:item.gradient?'text':undefined,textShadow:item.glow?`0 0 ${8*size}px ${item.color},0 0 ${16*size}px ${item.color}`:undefined}}
 let timer,writeQueue=Promise.resolve(),pendingWrites=0,revisionSaved=false,animation,previousTime=0,observer,resizeGesture
-function snapshot(){return copy({markers:markers.value,clips:clips.value,text:text.value,texts:texts.value,audio:audio.value,transitions:cuts.value.flatMap(cut=>cut.effect?[cut.effect]:[]),ratio:ratio.value,fps:fps.value,background:background.value,cover:cover.value,...(subtitles.value===undefined?{}:{subtitles:subtitles.value})})}
+function snapshot(){return copy({subtitleFollowSpeed:subtitleFollowSpeed.value,markers:markers.value,clips:clips.value,text:text.value,texts:texts.value,audio:audio.value,transitions:cuts.value.flatMap(cut=>cut.effect?[cut.effect]:[]),ratio:ratio.value,fps:fps.value,background:background.value,cover:cover.value,...(subtitles.value===undefined?{}:{subtitles:subtitles.value})})}
 function historySnapshot(){return {document:snapshot(),selection:{id:selected.value,kind:selectedKind.value,clip:activeClipId.value,time:position.value}}}
 function restoreHistory(value){setDocument(value.document);selected.value=value.selection.id;selectedKind.value=value.selection.kind;activeClipId.value=value.selection.clip;seekTimeline(value.selection.time)}
 function checkpoint(){const value=JSON.stringify(historySnapshot());if(undoStack.value.at(-1)!==value){undoStack.value.push(value);if(undoStack.value.length>40)undoStack.value.shift()}redoStack.value=[]}
-function setDocument(value){markers.value=copy(value.markers||[]);clips.value=copy(value.clips||[]);text.value=value.text||'';texts.value=copy(value.texts||[]);audio.value=copy(value.audio||[]);transitions.value=copy(value.transitions||[]);subtitles.value=value.subtitles?.map(cue=>({...cue}));ratio.value=value.ratio||props.episode.project.aspect_ratio;fps.value=value.fps||30;background.value=value.background||'#000000';cover.value=value.cover||0;selectedKind.value='clip';selected.value=clips.value[0]?.id||'';activeClipId.value=selected.value;seekTimeline(Math.min(position.value,total.value))}
+function setDocument(value){subtitleFollowSpeed.value=value.subtitleFollowSpeed!==false;markers.value=copy(value.markers||[]);clips.value=copy(value.clips||[]);text.value=value.text||'';texts.value=copy(value.texts||[]);audio.value=copy(value.audio||[]);transitions.value=copy(value.transitions||[]);subtitles.value=value.subtitles?.map(cue=>({...cue}));ratio.value=value.ratio||props.episode.project.aspect_ratio;fps.value=value.fps||30;background.value=value.background||'#000000';cover.value=value.cover||0;selectedKind.value='clip';selected.value=clips.value[0]?.id||'';activeClipId.value=selected.value;seekTimeline(Math.min(position.value,total.value))}
 function undo(){if(!undoStack.value.length)return;redoStack.value.push(JSON.stringify(historySnapshot()));restoreHistory(JSON.parse(undoStack.value.pop()));changed()}
 function redo(){if(!redoStack.value.length)return;undoStack.value.push(JSON.stringify(historySnapshot()));restoreHistory(JSON.parse(redoStack.value.pop()));changed()}
 async function save(){
@@ -82,19 +84,21 @@ async function save(){
   const value=snapshot(), projectRatio=props.episode.project.aspect_ratio
   const operation=writeQueue.catch(()=>{}).then(async()=>{
     const stored=props.wb.data.film
+    let metadataOnly=false
     if(stored?.clips){
-      const saved={markers:stored.markers||[],clips:stored.clips,text:stored.text||'',texts:stored.texts||[],audio:stored.audio||[],
+      const saved={subtitleFollowSpeed:stored.subtitleFollowSpeed!==false,markers:stored.markers||[],clips:stored.clips,text:stored.text||'',texts:stored.texts||[],audio:stored.audio||[],
         transitions:stored.transitions||[],ratio:stored.ratio||projectRatio,fps:stored.fps||30,
         background:stored.background||'#000000',cover:stored.cover||0,...(stored.subtitles===undefined?{}:{subtitles:stored.subtitles})}
       if(JSON.stringify(saved)===JSON.stringify(value))return
+      metadataOnly=JSON.stringify({...saved,subtitleFollowSpeed:value.subtitleFollowSpeed})===JSON.stringify(value)
     }
     if(!revisionSaved){
       await props.wb.saveRevision('film','剪辑前自动备份')
       revisionSaved=true
     }
-    if(projectRatio!==props.episode.project.aspect_ratio)value.ratio=ratio.value
+    if(projectRatio!==props.episode.project.aspect_ratio){value.ratio=ratio.value;metadataOnly=false}
     const next=copy(props.wb.data)
-    next.film={...value,revision:crypto.randomUUID()}
+    next.film={...value,revision:metadataOnly?stored.revision:crypto.randomUUID()}
     await props.wb.persist(next)
   })
   writeQueue=operation
@@ -161,7 +165,7 @@ async function setClipSpeed(value){
   const oldDuration=duration(clip)
   checkpoint()
   clip.speed=speed
-  subtitles.value=retimeFilmSubtitles(subtitles.value,offset,oldDuration,duration(clip))
+  subtitles.value=retimeFilmSubtitles(subtitles.value,offset,oldDuration,duration(clip),subtitleFollowSpeed.value)
   const localTime=Math.min(sourceTime/speed,duration(clip)-.0001)
   seekTimeline(offset+localTime)
   changed()
@@ -223,6 +227,8 @@ watch(()=>props.episode.project.aspect_ratio,value=>{ratio.value=value},{flush:'
 <template v-else-if="selectedClip">
   <fieldset class="wb-film-speed">
     <legend>变速</legend>
+    <button class="film-subtitle-follow" type="button" role="switch" :aria-checked="subtitleFollowSpeed" :disabled="retiming || saving"
+      @click="checkpoint();subtitleFollowSpeed=!subtitleFollowSpeed;changed()"><WorkbenchIcon :name="subtitleFollowSpeed ? 'link' : 'unlink'" />字幕跟随变速</button>
     <div class="wb-film-speed-value">
       <label>倍速 <input ref="speedInput" type="number" :value="Number(Number(selectedClip.speed||1).toFixed(3))" :disabled="retiming" min=".25" max="4" step=".01" @change="setClipSpeed($event.target.valueAsNumber)" @keydown.enter="$event.target.blur()" /> ×</label>
       <output aria-label="变速后时长">{{ duration(selectedClip).toFixed(2) }} 秒</output>

@@ -1,6 +1,8 @@
 <script setup>
 defineProps({ name: { type: String, required: true } })
 const paths = {
+  link: 'M10 13a5 5 0 0 0 7 .2l3-3a5 5 0 0 0-7-7l-2 2M14 11a5 5 0 0 0-7-.2l-3 3a5 5 0 0 0 7 7l2-2',
+  unlink: 'm3 3 18 18M8 4l-2 2m12 12-2 2M10 13a5 5 0 0 0 7 .2l3-3a5 5 0 0 0-7-7l-2 2M7 10.8l-3 3a5 5 0 0 0 7 7l2-2',
   library: 'm12 3 9 5-9 5-9-5 9-5ZM3 12l9 5 9-5M3 16l9 5 9-5',
   settings: 'M4 6h16M4 12h16M4 18h16M8 3v6m8 0v6M10 15v6',
   star: 'm12 3 2.8 5.7 6.2.9-4.5 4.4 1.1 6.2-5.6-3-5.6 3 1.1-6.2L3 9.6l6.2-.9Z',

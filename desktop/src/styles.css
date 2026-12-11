@@ -4932,7 +4932,14 @@ button:has(> .story-close-icon) { display:inline-flex; align-items:center; justi
 .film-track-label button { width:24px; min-width:0; min-height:24px; height:24px; padding:0; border-radius:5px; font-size:13px; line-height:1; }
 .film-layer-bar { position:absolute; touch-action:pan-y; top:calc(5px + var(--layer-row) * 31px); left:calc(var(--timeline-origin) + var(--layer-start) * var(--timeline-second)); width:calc(var(--layer-length) * var(--timeline-second)); min-width:0; min-height:0; height:26px; overflow:hidden; padding:0 4px; border:1px solid var(--color-border); border-radius:4px; background:var(--color-surface-raised); color:var(--color-text); text-align:left; text-overflow:ellipsis; white-space:nowrap; font-size:var(--font-size-xs); }
 .film-detail-track--audio .film-layer-bar { background:color-mix(in srgb, #258e73 17%, var(--color-surface-raised)); }
-.film-detail-track--subtitle .film-layer-bar { background:color-mix(in srgb, #4384db 17%, var(--color-surface-raised)); }
+.film-detail-track--subtitle .film-layer-bar { background:var(--color-surface-raised); }
+.film-detail-track--subtitle .film-layer-bar.is-subtitle-linked { background:color-mix(in srgb, #4384db 32%, var(--color-surface-raised)); border-color:color-mix(in srgb, #4384db 65%, var(--color-border)); }
+.film-layer-bar > .wb-icon { display:inline-block; width:13px; height:13px; margin-right:4px; vertical-align:-2px; color:var(--color-text-muted); }
+.film-layer-bar.is-subtitle-linked > .wb-icon { color:var(--color-text); }
+.film-subtitle-follow { display:inline-flex; align-items:center; gap:5px; min-height:28px; padding:0 8px; font-size:var(--font-size-xs); }
+.film-subtitle-follow[aria-checked="true"] { color:var(--color-accent); border-color:var(--color-accent); background:var(--button-selected-bg); }
+.film-subtitle-follow > .wb-icon { width:14px; height:14px; }
+.wb-film-speed > .film-subtitle-follow { margin-bottom:10px; }
 .film-layer-bar[aria-pressed="true"] { border-color:var(--color-accent); transform:translateX(var(--film-drag-x,0px)); }
 .film-timeline-tools { display:flex; flex-wrap:wrap; align-items:center; gap:12px; padding:5px 12px; border-bottom:1px solid var(--color-border-subtle); font-size:var(--font-size-xs); }
 .film-timeline-tools button { min-height:28px; padding:0 8px; font-size:inherit; }

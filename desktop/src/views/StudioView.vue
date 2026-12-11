@@ -1033,7 +1033,7 @@ async function setInlineFilmSpeed(value, input) {
   const newDuration = filmClipDuration({ ...source, speed })
   if (await saveQuickFilm(async draft => {
     const cues = draft.subtitles ?? await filmTrack.value?.readSubtitles()
-    const retimed = retimeFilmSubtitles(cues, offset, filmClipDuration(source), newDuration)
+    const retimed = retimeFilmSubtitles(cues, offset, filmClipDuration(source), newDuration, draft.subtitleFollowSpeed !== false)
     if (retimed !== undefined) draft.subtitles = retimed
     draft.clips.find(item => item.id === clip.id).speed = speed
   })) {

@@ -25,8 +25,8 @@ export function filmSpeed(value, fallback) {
   return Number.isFinite(value) ? Math.max(.25, Math.min(4, Math.round(value * 100) / 100)) : fallback
 }
 
-export function retimeFilmSubtitles(cues, clipStart, oldDuration, newDuration) {
-  if (!cues?.length || oldDuration === newDuration) return cues
+export function retimeFilmSubtitles(cues, clipStart, oldDuration, newDuration, followSpeed = true) {
+  if (!followSpeed || !cues?.length || oldDuration === newDuration) return cues
   const clipEnd = clipStart + oldDuration
   const delta = newDuration - oldDuration
   const scale = newDuration / oldDuration

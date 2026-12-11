@@ -3,6 +3,7 @@ import { computed, nextTick, onBeforeUnmount, ref, watch } from 'vue'
 import { storyApi } from '@/api/story.js'
 import { planFilmTimelineMove, useFilmTimelineSelection } from '@/composables/useFilmTimelineSelection.js'
 import FilmTimelineMarkers from './FilmTimelineMarkers.vue'
+import WorkbenchIcon from './WorkbenchIcon.vue'
 import { filmSnapPoints, snapFilmDelta } from '@/utils/filmSnapping.js'
 
 const props = defineProps({
@@ -28,6 +29,7 @@ const audioAssets = ref([]), inheritedSubtitles = ref([]), editor = ref(null), e
 const players = new Map()
 const audio = computed(() => props.film?.audio || [])
 const subtitles = computed(() => props.film?.subtitles ?? inheritedSubtitles.value)
+const subtitleFollowSpeed = computed(() => props.film?.subtitleFollowSpeed !== false)
 const activeCaptions = computed(() => subtitles.value.filter(cue => props.position >= cue.start && props.position < cue.end))
 const fitDuration = computed(() => Math.min(900, props.editDuration))
 const assetById = computed(() => new Map(audioAssets.value.map(asset => [asset.id, asset])))
@@ -223,6 +225,12 @@ const tracks = computed(() => [
   { kind: 'subtitle', name: '字幕轨', add: '添加字幕片段', layout: subtitleLayout.value },
 ])
 
+async function toggleSubtitleFollowSpeed() {
+  if (!props.editable || props.trimming) return
+  const enabled = !subtitleFollowSpeed.value
+  await props.save(film => { film.subtitleFollowSpeed = enabled }, { metadataOnly: true })
+}
+
 function selectItem(kind, item, time) {
   markerEditor.value = null
   error.value = ''
@@ -360,6 +368,10 @@ defineExpose({ scrollContainer, activeCaptions, readSubtitles })
     <button type="button" :aria-pressed="boxMode" @click="boxMode = !boxMode">框选</button>
     <button type="button" :disabled="!editable || trimming" title="添加标记 (M)" @click="addMarker">＋ 标记</button>
     <button type="button" :aria-pressed="snapping" title="吸附，按住 Alt 临时关闭" @click="snapping = !snapping; snapGuide = null">吸附</button>
+    <button class="film-subtitle-follow" type="button" role="switch" :aria-checked="subtitleFollowSpeed"
+      :disabled="!editable || trimming" @click="toggleSubtitleFollowSpeed">
+      <WorkbenchIcon :name="subtitleFollowSpeed ? 'link' : 'unlink'" />字幕跟随变速
+    </button>
     <label>缩放
       <input :value="zoom" :disabled="Boolean(marquee || dragPlan || trimming)" type="range" min="50" max="400" step="10" aria-label="时间轴缩放"
         @input="setZoom($event.target.valueAsNumber)" />
@@ -388,9 +400,10 @@ defineExpose({ scrollContainer, activeCaptions, readSubtitles })
         <button v-for="bar in track.layout.bars" :key="bar.item.id" type="button" class="film-layer-bar"
           :data-film-kind="track.kind" :data-film-id="bar.item.id" :data-film-selected="isSelected(track.kind, bar.item.id)"
           :style="{ '--layer-start': bar.start, '--layer-length': bar.length, '--layer-row': bar.row }"
-          :class="{ 'is-muted': bar.item.muted }" :aria-pressed="isSelected(track.kind, bar.item.id)"
-          :title="track.kind === 'audio' ? audioName(bar.item) : bar.item.text"
-          @click="selectItem(track.kind, bar.item, bar.start)">{{ track.kind === 'audio' ? audioName(bar.item) : bar.item.text }}</button>
+          :class="{ 'is-muted': bar.item.muted, 'is-subtitle-linked': track.kind === 'subtitle' && subtitleFollowSpeed }" :aria-pressed="isSelected(track.kind, bar.item.id)"
+          :title="track.kind === 'audio' ? audioName(bar.item) : `${bar.item.text} · ${subtitleFollowSpeed ? '跟随片段变速' : '独立计时'}`"
+          @click="selectItem(track.kind, bar.item, bar.start)"><WorkbenchIcon v-if="track.kind === 'subtitle'"
+            :name="subtitleFollowSpeed ? 'link' : 'unlink'" />{{ track.kind === 'audio' ? audioName(bar.item) : bar.item.text }}</button>
       </div>
     </div>
     <div v-if="marquee" class="film-timeline-marquee" :style="marquee" aria-hidden="true"></div>
