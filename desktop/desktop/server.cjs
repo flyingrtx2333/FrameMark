@@ -2192,6 +2192,14 @@ async function startServer({directory,staticDirectory,vault,port=0,ffmpeg,fetchP
       if(parts[4]==='ark-asset'&&method==='DELETE')return store.put(kind+'-version',{...version,ark_asset_id:null},parent)
     }
     if(p==='/api/story/media/uploads'&&method==='POST')return upload(data)
+    if(p==='/api/story/media/video-info'&&method==='GET') {
+      if (!ffmpeg) throw failure('本地视频引擎未安装',503)
+      const {file} = h3Asset(url.searchParams.get('url'),'video')
+      if (!await fsp.access(file).then(()=>true,()=>false)) throw failure('视频素材不存在',404)
+      const info = await require('./film.cjs').probeMedia(ffmpeg,file)
+      if (!info.width || !info.height) throw failure('无法读取视频参数',422)
+      return info
+    }
     if(parts[2]==='media' && parts[4]==='wash-tag' && parts.length===5 && method==='PATCH') {
       const media = domain.require(parts[3], 'media')
       if (!media.frame_library || !media.mime_type?.startsWith('image/') || typeof data.isWashed !== 'boolean') {

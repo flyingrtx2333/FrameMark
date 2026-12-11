@@ -4914,6 +4914,7 @@ button:has(> .story-close-icon) { display:inline-flex; align-items:center; justi
 .production-workbench .episode-production-track > button strong,.production-workbench .episode-production-track > button em { font:11px/1.4 var(--font-sans); white-space:nowrap; }
 :is(.film-inline-tools,.film-inline-fields) { display:flex; flex-wrap:wrap; align-items:center; gap:6px; min-width:0; }
 .film-inline-tools { min-height:42px; padding:6px 12px; border-bottom:1px solid var(--color-border-subtle); font-size:var(--font-size-control); }
+.film-source-info { display:inline-flex; align-items:center; gap:6px; margin-left:auto; color:var(--color-text-muted); font-size:var(--font-size-xs); font-variant-numeric:tabular-nums; white-space:nowrap; }
 .film-inline-fields label { display:flex; align-items:center; gap:4px; white-space:nowrap; }
 .film-inline-fields input[type="number"] { width:64px; }
 .film-inline-tools button,.film-inline-fields :is(input[type="number"],select) { min-height:28px; padding:0 8px; font-size:var(--font-size-xs); }

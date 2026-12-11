@@ -41,8 +41,10 @@ function probeMedia(executable,filename){
       const videoLine=metadata.split('\n').find(line=>line.trimStart().startsWith('Stream #')&&line.includes('Video:')) || ''
       const dimensions=videoLine.split(',').map(field=>field.trim().split(' ')[0].split('x').map(Number))
         .find(parts=>parts.length===2&&parts.every(value=>Number.isInteger(value)&&value>0)) || [0,0]
+      const fpsField=videoLine.split(',').map(field=>field.trim()).find(field=>field.endsWith(' fps'))
+      const fps=Number(fpsField?.slice(0,-4))
       resolve({hasAudio:/Stream #.*Audio:/m.test(metadata),duration:Number.isFinite(duration)?Math.round(duration*1000)/1000:0,
-        width:dimensions[0],height:dimensions[1]})
+        width:dimensions[0],height:dimensions[1],fps:Number.isFinite(fps)&&fps>0?fps:null})
     })
   })
 }

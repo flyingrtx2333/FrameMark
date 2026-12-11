@@ -21,6 +21,7 @@ import WorkbenchFilmEditor from '@/components/WorkbenchFilmEditor.vue'
 import FilmTimelineTracks from '@/components/FilmTimelineTracks.vue'
 import FilmPreviewCaptions from '@/components/FilmPreviewCaptions.vue'
 import FilmTimelineRuler from '@/components/FilmTimelineRuler.vue'
+import FilmSourceInfo from '@/components/FilmSourceInfo.vue'
 import FilmClipTrimHandles from '@/components/FilmClipTrimHandles.vue'
 import { filmClipTrim } from '@/utils/filmClipTrim.js'
 import FilmTransitionFields from '@/components/FilmTransitionFields.vue'
@@ -6943,15 +6944,16 @@ onBeforeUnmount(() => {
           </section>
           <section v-if="filmTimeline.clips.length" class="episode-production-timeline">
             <div v-if="inlineFilmEnabled && currentFilmClip" class="film-inline-tools">
-              <button type="button" :aria-expanded="quickFilmSpeed" :disabled="!wb.ready || quickFilmSaving" @click="quickFilmSpeed = !quickFilmSpeed; quickFilmCutId = ''">变速 · {{ currentFilmClip.speed || 1 }}×</button>
+              <button type="button" :aria-expanded="quickFilmSpeed" :disabled="!wb.ready || quickFilmSaving" @click="quickFilmSpeed = !quickFilmSpeed; quickFilmCutId = ''">变速 · {{ Number((currentFilmClip.speed || 1).toFixed(2)) }}×</button>
               <div v-if="quickFilmSpeed" class="film-inline-fields">
-                <label>倍速 <input type="number" :value="currentFilmClip.speed || 1" min=".25" max="4" step=".01" :disabled="quickFilmSaving" @change="setInlineFilmSpeed($event.target.valueAsNumber, $event.target)" @keydown.enter="$event.target.blur()" /> ×</label>
+                <label>倍速 <input type="number" :value="Number((currentFilmClip.speed || 1).toFixed(2))" min=".25" max="4" step=".01" :disabled="quickFilmSaving" @change="setInlineFilmSpeed($event.target.valueAsNumber, $event.target)" @keydown.enter="$event.target.blur()" /> ×</label>
                 <button v-for="speed in filmSpeedPresets" :key="speed" type="button" :disabled="quickFilmSaving" :aria-pressed="(currentFilmClip.speed || 1) === speed" @click="setInlineFilmSpeed(speed)">{{ speed }}×</button>
               </div>
               <div v-else-if="quickFilmCut" class="film-inline-fields">
                 <FilmTransitionFields :effect="quickFilmCut.effect" :disabled="quickFilmSaving"
                   @change="editInlineFilmCut" @preview="previewInlineFilmCut()" @remove="editInlineFilmCut(null)" />
               </div>
+              <FilmSourceInfo :url="currentFilmClip.segment?.video?.output_url" />
               <p v-if="quickFilmError" class="wb-error" role="alert">{{ quickFilmError }}</p>
             </div>
             <FilmTimelineTracks ref="filmTrack" :key="episode.id" :episode-id="episode.id" :film="wb.data.film" :output="previewExport"

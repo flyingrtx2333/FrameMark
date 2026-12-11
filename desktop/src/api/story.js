@@ -523,6 +523,7 @@ export const storyApi = {
   deleteSceneVersion: (versionId) => request(`/api/story/scene-versions/${versionId}`, { method: 'DELETE' }),
   generateScene: (versionId, options = {}) => request(`/api/story/scene-versions/${versionId}/generate`, { method: 'POST', body: JSON.stringify(options) }),
   lockScene: (versionId) => request(`/api/story/scene-versions/${versionId}/lock`, { method: 'POST' }),
+  videoInfo: (url) => request(`/api/story/media/video-info?${new URLSearchParams({ url })}`),
   uploadMedia: (file, assetType, projectId = '') => {
     const form = new FormData()
     form.append('file', file)
