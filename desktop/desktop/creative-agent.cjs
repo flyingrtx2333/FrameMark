@@ -99,7 +99,7 @@ function contextWindowFor(model) {
   return defaultContextWindow
 }
 
-function creativeAgent({ store, domain, ai, invoke, job, failure, imageAsset, imageInput, saveCover, projectStyle, directShotPrompt, directInsertedShots, sampleImageVideo, videoModels, generateVideo, filmProduction, inspectShotAppearance, bindGeneratedFrame, queueCastPortrait, readFilmSubtitles, editFilmSubtitles, fetchPublic, readableImage }) {
+function creativeAgent({ store, domain, ai, invoke, job, failure, imageAsset, imageInput, saveCover, savePhotoReference, projectStyle, directShotPrompt, directInsertedShots, sampleImageVideo, videoModels, generateVideo, filmProduction, inspectShotAppearance, bindGeneratedFrame, queueCastPortrait, readFilmSubtitles, editFilmSubtitles, fetchPublic, readableImage }) {
   const runningTurns = new Set()
   const executing = new Set()
   const kind = 'creative-agent-chat'
@@ -274,7 +274,7 @@ function creativeAgent({ store, domain, ai, invoke, job, failure, imageAsset, im
       return null
     }
     const list = Array.isArray(attachments) ? attachments : (attachments ? [attachments] : [])
-    const purpose = mode === 'edit' ? 'edit' : source.purpose === 'composition' ? 'composition' : 'scene'
+    const purpose = mode === 'edit' ? 'edit' : ['composition', 'appearance'].includes(source.purpose) ? source.purpose : 'scene'
     if (source.kind === 'shot') {
       const number = normalizeShotNumber(source.shot)
       const shot = resolveShot(source.shot, context)
@@ -321,7 +321,7 @@ function creativeAgent({ store, domain, ai, invoke, job, failure, imageAsset, im
     const asset = imageAsset(picked?.id)
     if (!asset) throw failure('找不到要使用的图片，请选择参考图', 422)
     return { kind: source.kind, asset, label: context.research?.images.get(asset.id)?.label,
-      purpose: mode === 'edit' ? 'edit' : (source.purpose === 'scene' ? 'scene' : 'composition') }
+      purpose: mode === 'edit' ? 'edit' : ['scene', 'appearance'].includes(source.purpose) ? source.purpose : 'composition' }
   }
 
   function resolveShotImageSource(source, mode, context, attachments, previousImageId, visualImages) {
@@ -714,7 +714,7 @@ function creativeAgent({ store, domain, ai, invoke, job, failure, imageAsset, im
   }
 
   function shotReferenceLabel(purpose, number, imageNumber, kind, name) {
-    const label = purpose === 'edit' ? '底图' : purpose === 'composition' ? '画面参考' : '场景参考'
+    const label = purpose === 'edit' ? '底图' : purpose === 'composition' ? '画面参考' : purpose === 'appearance' ? '质感参考' : '场景参考'
     const source = number || name || (kind === 'attachment' ? '本轮附图' : ['previous', 'conversation'].includes(kind) ? '对话图片' : '')
     return source ? `${label} ${source}${imageNumber == null ? '' : ` · 分镜图 ${imageNumber}`}` : `已保存的${label}`
   }
@@ -829,7 +829,7 @@ function creativeAgent({ store, domain, ai, invoke, job, failure, imageAsset, im
         const media = store.get(ref.id)
         return media?.url ? [{ id: media.id, url: media.url, label: ref.label, usage: ref.usage, referenceKey: media.id }] : []
       }) : undefined
-    const sourceLabel = [tool === 'add_shot_image' ? '原图' : sourceIsBase ? '底图' : '参考图', action.referenceLabel].filter(Boolean).join(' · ')
+    const sourceLabel = [tool === 'add_shot_image' ? '原图' : sourceIsBase ? '底图' : action.referencePurpose === 'appearance' ? '质感参考' : '参考图', action.referenceLabel].filter(Boolean).join(' · ')
     const sourceAsset = sourceMedia?.url
       ? { id: sourceMedia.id, url: sourceMedia.url, label: sourceAlsoScene ? `${sourceLabel}与场景参考` : sourceLabel,
         referenceKey: sourceIsBase && sourceAlsoScene ? 'scene' : 'source', removable: removable && (!sourceIsBase || sourceAlsoScene) }
@@ -1165,7 +1165,7 @@ function creativeAgent({ store, domain, ai, invoke, job, failure, imageAsset, im
       context.episode?.segments.length && '已有分镜时，新增或插入镜头用 insert_shots，只提交新增条目。按用户给的位置填 afterShot，例如“在 1-2 与 1-3 之间”填 1-2。时长填 duration。编辑单个现有镜头用 apply_shot_prompt。',
       context.episode && `要彻底重做当前剧集的分镜，或按用户给的整集逐镜稿覆盖分镜，只提交一个 replace_storyboard。shots 按原稿逐镜填写场次 scene、整数时长 duration（1–15 秒）与入画角色 cast。沿用当前画幅，有新稿时同时保存原文。总时长是估计值时按逐镜时长合计。\n${storyboardFieldsGuidance}`,
       context.episode?.segments.length && `新增镜头可选秒数：${durations.join('、')}。`,
-      context.episode?.segments.length && 'shot_image 的 source、sceneReference、editReference 均支持以下来源格式：已有分镜图 {"kind":"shot","shot":"1-4","imageNumber":1}（图片编号未指定可省略）；已有场景图 {"kind":"scene","shot":"1-3"} 或 {"kind":"scene","name":"场景名"}；本轮附图 {"kind":"attachment","imageId":"所选附图的实际编号"}（仅 1 张附图时可省略 imageId）；历史图片 {"kind":"conversation","imageId":"所选图片的实际编号"}。场景参考用 source.purpose=scene，只参考站位或构图用 source.purpose=composition。无需图片时用 null。',
+      context.episode?.segments.length && 'shot_image 的 source、sceneReference、editReference 均支持以下来源格式：已有分镜图 {"kind":"shot","shot":"1-4","imageNumber":1}（图片编号未指定可省略）；已有场景图 {"kind":"scene","shot":"1-3"} 或 {"kind":"scene","name":"场景名"}；本轮附图 {"kind":"attachment","imageId":"所选附图的实际编号"}（仅 1 张附图时可省略 imageId）；历史图片 {"kind":"conversation","imageId":"所选图片的实际编号"}。场景参考用 source.purpose=scene，只参考站位或构图用 source.purpose=composition，只借实拍材质、曝光和反光用 source.purpose=appearance，并用 sceneReference 保持本片地点。需要实拍质感时把照片实际传入 source，不只改写照片文字。无需图片时用 null。',
       context.episode?.segments.length && '局部修改时，source 是保留机位、构图和画面的底图，editReference 是放进底图指定区域的图，使用与 source 相同的来源格式。比如把微信截图贴进手持手机的特写：手持手机图作底图，微信截图作 editReference，保留屏幕外画面。两张图片必须实际传给工具，不能只把第二张描述成文字。只编辑底图本身时填 editReference=null。',
       context.episode?.segments.length && '用户要求核对或沿用另一张场景图的空间关系时，检查对应的图片本身，用 sceneReference 传给分镜生成或微调工具。sceneReference 只约束空间结构，当前镜头的方向、取景和照明按本轮要求写。',
       context.episode?.segments.length && '续改一张分镜时沿用此前明确指定的底图和修改范围，除非用户要求换底图。新附图展示的是目标内容或样式时，它是 editReference，不能替换底图。用户说“我刚才发的截图”时从用户附图中找符合用途的那张，与助手生成的结果区分；以图片本身和最近明确指示判断，如果无法确定才展示候选并询问。待接受的结果只有在用户明确要继续改那张时才作底图。',
@@ -1333,8 +1333,10 @@ function creativeAgent({ store, domain, ai, invoke, job, failure, imageAsset, im
     }
     for (const action of actions) {
       if (action.tool === 'shot_image' && action.referencePurpose !== 'edit') {
+        action.photoResearch = await researchPhoto(action, ai, fetchPublic, savePhotoReference)
+        const photo = action.photoResearch?.image
         const plan = await planShotImage({ ai, context, action, request: text, history,
-          supplied: attachments, sampleVideo: sampleImageVideo }).catch(error => { throw failure(error.message, 502) })
+          supplied: [...attachments, ...(photo ? [photo] : [])], sampleVideo: sampleImageVideo }).catch(error => { throw failure(error.message, 502) })
         action.text = plan.prompt
         action.attachmentId = plan.source?.id || null
         action.sceneReferenceId = plan.scene?.id || null
@@ -1405,7 +1407,7 @@ function creativeAgent({ store, domain, ai, invoke, job, failure, imageAsset, im
         action.referenceLabel = plan.references[0]?.label
         if (actions.length === 1) reply = plan.reply || '将制作本集封面。'
       }
-      action.photoResearch = await researchPhoto(action, ai, fetchPublic)
+      if (action.tool !== 'shot_image' || action.referencePurpose === 'edit') action.photoResearch = await researchPhoto(action, ai, fetchPublic)
       delete action.referenceQueries
     }
     reply = sceneImageReply(actions, autoConfirm) || shotImageReply(actions, autoConfirm) || reply
@@ -1828,11 +1830,17 @@ function creativeAgent({ store, domain, ai, invoke, job, failure, imageAsset, im
     if (decision === 'remove_reference') {
       if (action.status !== 'PROPOSED' || executing.has(actionId)) throw failure('仅可修改待确认的参考', 409)
       if (referenceKey === 'public' && drawsImage(action)) {
+        const photoId = action.photoResearch?.image?.id
+        if (photoId && action.sceneReferenceId === photoId) delete action.sceneReferenceId
+        if (photoId && action.attachmentId === photoId) {
+          for (const field of ['attachmentId', 'referencePurpose', 'referenceShotNumber', 'referenceSegmentId', 'referenceKind', 'referenceImageNumber', 'referenceLabel']) delete action[field]
+        }
         delete action.photoResearch
         return visibleChat(store.put(kind, chat))
       }
       if (action.tool !== 'shot_image') throw failure('这张图片无法移除', 422)
       if (referenceKey === 'source' && action.referencePurpose !== 'edit') {
+        if (action.photoResearch?.image?.id === action.attachmentId) delete action.photoResearch
         if (action.sceneReferenceId === action.attachmentId) delete action.sceneReferenceId
         for (const field of ['attachmentId', 'referencePurpose', 'referenceShotNumber', 'referenceSegmentId', 'referenceKind', 'referenceImageNumber', 'referenceLabel']) {
           delete action[field]

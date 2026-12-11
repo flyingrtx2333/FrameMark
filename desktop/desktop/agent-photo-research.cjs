@@ -12,7 +12,7 @@ function qualifiers(value) {
       && !['@', '://', '\n', '\r'].some(mark => query.includes(mark))))].slice(0, 2)
 }
 
-async function researchPhoto(action, ai, fetchPublic = fetch) {
+async function researchPhoto(action, ai, fetchPublic = fetch, saveReference) {
   if (!drawsImage(action) || action.status !== 'PROPOSED') return
   const brief = { tool: action.tool, subject: action.name, image: action.text, shotContext: action.sourcePrompt }
   try {
@@ -32,7 +32,7 @@ async function researchPhoto(action, ai, fetchPublic = fetch) {
     const photos = (await Promise.all([...candidates.values()].map(async photo => {
       try {
         const image = await loadCommonsReference(photo, fetchPublic)
-        return { photo, dataUrl: `data:${image.mimeType};base64,${image.bytes.toString('base64')}` }
+        return { photo, image, dataUrl: `data:${image.mimeType};base64,${image.bytes.toString('base64')}` }
       } catch { return null }
     }))).filter(Boolean)
     if (!photos.length) return { status: candidates.size ? 'unavailable' : 'empty' }
@@ -43,7 +43,9 @@ async function researchPhoto(action, ai, fetchPublic = fetch) {
     const notes = typeof result?.notes === 'string' ? result.notes.trim().slice(0, 300) : ''
     if (!match || !notes) return { status: 'empty' }
     const { title, page, author, license, license_url } = match.photo
-    return { status: 'matched', notes, title, page, author, license, license_url }
+    const source = { title, page, author, license, license_url }
+    const image = saveReference ? await saveReference(match.image, source) : undefined
+    return { status: 'matched', notes, ...source, ...(image ? { image: { id: image.id, url: image.url, label: title } } : {}) }
   } catch {
     return { status: 'unavailable' }
   }

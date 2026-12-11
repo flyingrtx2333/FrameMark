@@ -651,6 +651,7 @@ async function startServer({directory,staticDirectory,vault,port=0,ffmpeg,fetchP
   const agent = creativeAgent({
     store, domain, ai, job, failure, imageAsset: shotReferenceImage, imageInput: shotImageInput,
     saveCover: async (bytes, ratio) => saveMedia(await comicImages(ffmpeg).fitAspectRatio(bytes, ratio), '.png', 'image/png'),
+    savePhotoReference: (image, source) => saveMedia(image.bytes, path.extname(image.filename), image.mimeType, { source }),
     readFilmSubtitles, editFilmSubtitles, fetchPublic,
     readableImage: item => Boolean(item?.url && fs.existsSync(path.join(directory, 'media', path.basename(item.url)))),
     invoke: (pathname, data, options) => route('POST', { pathname }, data, options),
@@ -2818,6 +2819,8 @@ async function startServer({directory,staticDirectory,vault,port=0,ffmpeg,fetchP
           ? `第 ${referencePosition} 张附图用于延续环境、建筑布局和光线。景别、构图、角色站位和动作按当前镜头及补充要求绘制。`
           : data.referencePurpose === 'composition'
             ? `第 ${referencePosition} 张附图${reference.id === sceneReference?.id ? '也用于' : '只用于'}读取本镜要求沿用的站位或构图。已指定的机位、出镜角色、动作与光线按本镜的画面要求绘制。`
+            : data.referencePurpose === 'appearance'
+              ? `第 ${referencePosition} 张附图只提供质感依据：参考实际曝光、明暗层次、表面反光与光学表现。建筑布局、人物、机位和动作按本镜及场景参考；每个角色保留自身画风。`
             : `参照第 ${referencePosition} 张附图的空间结构、景别、构图和光线。角色外貌和服装按各自的角色参考图及本镜设定绘制。`)
         const opening = [
           `生成一张 ${ratio || '16:9'} 的电影静帧，单一构图铺满画面。按静帧要求选定一个瞬间，未指定时用镜头的起始画面。`,
