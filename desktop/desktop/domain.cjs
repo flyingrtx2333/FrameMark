@@ -95,7 +95,12 @@ class Domain {
     const character = version && this.store.get(version.character_id)
     const looks = (value.looks || []).map(look => {
       const image = this.store.get(look.character_version_id)
-      return {...look,face_url:image?.face_url || '',full_body_url:image?.full_body_url || ''}
+      const media = this.store.get(look.face_media_id)
+      const mediaUrl = media?.mime_type?.startsWith('image/') ? media.url : ''
+      return {...look,face_url:image?.face_url || mediaUrl || look.face_url || '',
+        full_body_url:image?.full_body_url || look.full_body_url || '',
+        half_body_url:image?.half_body_url || look.half_body_url || '',
+        contact_sheet_url:image?.contact_sheet_url || look.contact_sheet_url || ''}
     })
     return {...value,...(version?{...version,id:value.id,character_version_id:version.id,extracted_name:value.extracted_name,description:value.description || version.description,library_name:character?.name,resolution_status:'MATCHED'}:{resolution_status:'UNRESOLVED'}),looks}
   }
@@ -114,7 +119,7 @@ class Domain {
       const look = cast.looks.find(item=>item.id===value.character_look_ids?.[cast.id])
       if (!look) return cast
       return {...cast,character_version_id:look.character_version_id || null,face_media_id:look.face_media_id || null,
-        description:look.description,look_name:look.name,face_url:look.face_url,full_body_url:look.full_body_url,half_body_url:'',contact_sheet_url:'',ark_asset_id:null,ark_asset_ids:[]}
+        description:look.description,look_name:look.name,face_url:look.face_url,full_body_url:look.full_body_url,half_body_url:look.half_body_url,contact_sheet_url:look.contact_sheet_url,ark_asset_id:null,ark_asset_ids:[]}
     })
     const videos = this.store.list('video',value.id)
     const scene = value.scene_version_id && this.store.get(value.scene_version_id)
@@ -263,7 +268,7 @@ class Domain {
         }
       }
       this.store.put('episode',{...episode,cast_revision_request:adjustment},episode.project_id)
-      const pendingLookCount = cast.flatMap(item=>item.looks || []).filter(look=>!this.store.get(look.character_version_id)?.face_url).length
+      const pendingLookCount = cast.flatMap(item=>this.cast(item).looks).filter(look=>!characterReferenceUrl(look)).length
       return {character_count:characters.length,pending_look_count:pendingLookCount}
     })
   }
