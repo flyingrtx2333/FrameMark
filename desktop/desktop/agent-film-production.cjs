@@ -258,6 +258,14 @@ function createFilmProduction({ store, domain, planTake, submitTake, reviewTake,
     }
     const snapshot = episode()
     rows.forEach(current)
+    if (spec.scope === 'range' && rows.length === 1) {
+      const video = store.get(rows[0].accepted)
+      checkpoint({status:'DONE',progress:100,message:'镜头已通过审片',result_json:{output_url:video.output_url,
+        duration_seconds:video.actual_duration_seconds || video.duration_seconds,segment_id:rows[0].id,video_id:video.id},
+        payload_json:{...record.payload_json,videos:[{video_id:video.id}]}})
+      notify(record.id,'DONE')
+      return
+    }
     checkpoint({message:'正在拼接成片',progress:91})
     const result = await exportFilm(snapshot,rows.map(r => ({segmentId:r.id,full:true})),patch => {
       if (!signal.aborted) checkpoint({message:patch.message,progress:91+Math.floor((patch.progress || 0)*0.08)})
@@ -295,7 +303,8 @@ function createFilmProduction({ store, domain, planTake, submitTake, reviewTake,
       throw new Error('同一组镜头正在制作')
     }
     if (!record) {
-      record = store.put('job',{id,episode_id:action.episodeId,job_type:'VIDEO_EXPORT',status:'PENDING',progress:0,
+      const singleShot = action.production.scope === 'range' && action.productionShots.length === 1
+      record = store.put('job',{id,episode_id:action.episodeId,job_type:singleShot ? 'SHOT_REPAIR' : 'VIDEO_EXPORT',status:'PENDING',progress:0,
         message:'等待制作',payload_json:{production:action.production,film_revision:store.get('workbench-'+action.episodeId)?.data?.film?.revision || null},
         production_shots:action.productionShots.map(s => ({...s,attempts:[]}))},action.episodeId)
     } else {

@@ -52,7 +52,7 @@ async function reviewFilmAppearance({shot,video,setView,portraits,directory,ffmp
   const {duration} = await probeMedia(ffmpeg,file)
   if (!duration) return {verdict:'uncertain',note:'无法取样核对人物和地点'}
   const images = [{dataUrl:await shotReviewFrames({filename:file,ffmpeg,detailed:true}),label:'本次成片 · 八帧时间顺序'}]
-  for (const f of [0.12,0.48,0.82]) {
+  for (const f of [0,0.12,0.48,0.82]) {
     const seconds = duration*f
     images.push(imageOf(await shotStill({filename:file,ffmpeg,seconds}),'本次成片 · '+seconds.toFixed(2)+' 秒大图'))
   }
@@ -74,21 +74,24 @@ async function reviewFilmAppearance({shot,video,setView,portraits,directory,ffmp
     const prompt = [
       '你是动画角色总监和场记，只核对实际成片与绑定原图。角色名、发色、衣服、角、翅膀相同只能定位人，不能据此判定同一张脸。先看定装原图的脸，再逐一在成片大图和八帧里找对应人物。',
       '逐人对照眼睛占脸比例、眼形、鼻梁与嘴唇、脸颊和下颌轮廓、年龄感、头身比，以及着色方式。动漫脸被拍成真人妆造、写实演员扮演卡通角色、群像里两个位置复用同一造型、要求出场的人消失，都判 mismatch。表情、光向和观察角度允许变化。后脑或远景按原稿需要的可辨认特征和整体画风判断，近景脸看不清时用 unreadable。原稿仅画外出声或仅拍手脚，按对应可见部分判断。',
+      '逐帧统计每位列名角色的实例。参考图多视角仍是同一个人；前景新增一人而背景保留其原身、同一个人同时坐在两把轮椅上，都属于重复角色，判 mismatch。在 observed 写出秒数、位置和数量，并检查随人物复制的道具。当前定装图决定身份，旧文字档案与实图冲突时按实图核对。',
+      'unreadable 要区分证据不足与拍摄失败。如果原稿明确需要看清脸部表演，而实际连续取样证明摄影机一直在背后或遮挡使表演没有被拍到，填写 reshoot:true，并用 observed 指明缺失的原稿表演、时间和遮挡，fix 给出能拍清的机位。未要求露脸的背影、短暂遮挡、取样缺失或画质不足以判断身份，不据此要求重拍，reshoot:false。',
       'location.status 评价观众看到的是否是同一地点。核对主地标及其相对布局、路面、地貌、背景与光线。换了场地、主要地标或剧情依赖的道具出现明确矛盾，判 mismatch。空间一致时，背景小物的型号、纹饰或零件差异单列在 location.detail 并判 match；原稿明确要求特定道具细节或镜头以其为主体时逐项核实。特写和反打按实际可见证据判断。动作或台词正确不能抵消换脸或换地点。',
       '地点参考是一个取景范围。有未裁切原帧时核对原帧两侧的布景。以同一位置确实互相矛盾的物体、地貌或天气作为换景证据；裁幅外没有拍到的空间、换角度后才看见的道具允许存在。群像的景别和遮挡可以变化，在连续画面中追踪每个人，区分短暂遮挡与人物被替换、漏演。',
       '比较的是同一布景中的机位，不要求每镜复刻来源镜头的摄影机位置。同一条道路上前移、偏转或改变焦距都会改变前景侧物是否入画。仅因地标未出现而判换景时，须说明两图机位和景深如何确证其应当可见。主地貌、固定建筑或碑列形制、路面和天气均吻合时，把与本镜动作无关的单件陈设出入记入 detail。实际起点、行动轴线或出口相冲突仍判 mismatch。',
       '本镜若明确从一处移向另一处，分开判断起点、越界瞬间和终点。给了落幅地点实图时对照其地貌与角色最终位置；只在原地跑远须指出。若地点不符的原因是模型反复停在起点，而下一镜的地点实图可用于补足终点，在 location 中加 useNextLocation:true。',
       '本轮 location 负责地点和空间矛盾。若实拍中起、落幅位置均正确，快速动作是否完整仅在 detail 写出取样所见，交给带剪点加密帧的表演审片。末帧仍在原地点、人物走入反方向或根本没有抵达时须判 mismatch。',
       '若无对白，前段身份与主要动作均已拍对、可以剪用，且只有终点或落幅确实拍错，可在 location 加 tailPickup:{"start":原片可用入点秒,"cut":可顺接的动作剪出秒,"prompt":"仅需补拍的尾段，写明出镜角色项目名、目的地、动作和落幅"}。剪点以实拍为准。前段也有问题时省略。',
-      '返回 JSON {"characters":[{"name":"原名","status":"match|mismatch|unreadable","reference":"原图脸型及画法","observed":"具体秒数的实拍差异或相符特征","fix":"需修正时给出拍法"}],"location":{"status":"match|mismatch|unreadable","observed":"两幅图的具体空间证据","fix":"需修正时填写"}}。只评价这批列名的角色。地点没有参考图时 location 填 null。',
+      '返回 JSON {"characters":[{"name":"原名","status":"match|mismatch|unreadable","reference":"原图脸型及画法","observed":"具体秒数的实拍差异或相符特征","reshoot":false,"fix":"需修正时给出拍法"}],"location":{"status":"match|mismatch|unreadable","observed":"两幅图的具体空间证据","fix":"需修正时填写"}}。只评价这批列名的角色。地点没有参考图时 location 填 null。',
       JSON.stringify({角色:group.map(p=>p.name),场景:shot.location,场景实图说明:shot.scene?.description,本镜原稿:source}),
     ].join('\n')
     const result = readStoryboardJson(await writeDirection(prompt,inputs,{signal,detail:'high',maxDimension:1600,onImageInput:labels=>{seen=labels}}))
     if (!inputs.every(i=>seen.includes(i.label))) return {verdict:'uncertain',note:'人物定装或场景实图未完整送达审片模型'}
     const record = (item,name) => {
       if (!item || !['match','mismatch','unreadable'].includes(item.status) || !item.observed?.trim()) throw new Error('人物或场景审片缺少逐项比对结果')
-      if (item.status==='mismatch') problems.push({name,note:item.observed,fix:item.fix || item.reference || item.observed})
-      if (item.status==='unreadable') unreadable.push(name+'：'+item.observed)
+      const coverageFailure = item.status==='unreadable' && item.reshoot===true && typeof item.fix==='string' && item.fix.trim()
+      if (item.status==='mismatch' || coverageFailure) problems.push({name,note:item.observed,fix:item.fix || item.reference || item.observed})
+      if (item.status==='unreadable' && !coverageFailure) unreadable.push(name+'：'+item.observed)
     }
     for (const person of group) {
       const item = result?.characters?.find(row=>row.name===person.name)

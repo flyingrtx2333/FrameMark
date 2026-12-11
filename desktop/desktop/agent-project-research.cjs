@@ -105,10 +105,12 @@ function projectResearch({ store, episode, chat, scriptDraft, readable }) {
       const source = { chatId: history.id, messageId: user.id, turn: index + 1, date, shot: user.workspace?.shot }
       const where = [episodes.get(episodeId)?.title, user.workspace?.shot && '镜头 ' + user.workspace.shot].filter(Boolean).join(' · ')
       add('memory', user.id, where, user.text, episodeId, null, source)
-      if (reply?.text) {
+      const withdrawn = reply?.actions?.length && reply.actions.every(action =>
+        action.status === 'CANCELLED' || action.reviewStatus === 'REJECTED')
+      if (reply?.text && !withdrawn) {
         const decisions = (reply.actions || []).map(action => [action.label, action.reviewStatus || action.status].join(' '))
         add('memory', reply.id, where + ' · 助手回复', [reply.text, ...decisions].join('\n'), episodeId, null,
-          { ...source, messageId: reply.id })
+          { ...source, messageId: reply.id, role: 'assistant' })
       }
       for (const item of user.attachments?.length ? user.attachments : [user.attachment].filter(Boolean)) {
         add('upload', user.id + ':' + item.id, '历史附图 · ' + where, user.text, episodeId, item.url, source)

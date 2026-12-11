@@ -396,7 +396,7 @@ async function startServer({directory,staticDirectory,vault,port=0,ffmpeg,fetchP
       ? { ...draft, text:domain.cleanShotPrompt(prompts[i].trim()) } : draft)
   }
 
-  async function directShotPrompt({ episode, shot, source, script, instruction, proposal, supplied = [], format, preserveDialogue = false, target, continuityShotId, requireTake = false, matchTail = false, signal }) {
+  async function directShotPrompt({ episode, shot, source, script, instruction, proposal, supplied = [], format, preserveDialogue = false, target, continuityShotId, requireTake = false, matchTail = false, allowReferenceChoice = false, signal }) {
     source = domain.cleanShotPrompt(source)
     proposal = domain.cleanShotPrompt(proposal)
     const index = episode.segments.findIndex(item => item.id === shot.id)
@@ -411,6 +411,12 @@ async function startServer({directory,staticDirectory,vault,port=0,ffmpeg,fetchP
     const selectedImages = new Set(shotImageReferences(shot, target?.shotImageReferenceIds).map(image => image.media_id))
     const boards = (shot.shot_images || []).filter(image => selectedImages.has(image.media_id) || hasShotImageMention(source || '', image.number))
     const images = [...supplied, ...boards.map(image => ({ url:image.url, label:'本镜构图参考 @' + shotImageMentionNameFor(image.number) })), ...castDirectionImages(cast)]
+    const referenceId = shotVideoInputs(shot,target,false).videoReferenceAssetId
+    const referenceVideo = referenceId && domain.require(referenceId,'media')
+    const referenceFrames = referenceVideo && await takeFrames({output_url:referenceVideo.url})
+    if (referenceVideo && !referenceFrames) throw failure('无法审看本镜引用的视频，请重新选择参考片段',422)
+    const referenceLabel = '本镜将提交的参考视频 · 按时间顺序四帧，仅供理解该视频'
+    if (referenceFrames) images.push({dataUrl:referenceFrames,label:referenceLabel})
     if (shot.scene?.reference_url) images.push({ url:shot.scene.reference_url, label:'本镜绑定场景' })
     if (shot.frame_url) images.push({ url:shot.frame_url, label:'本镜已有构图 @分镜图' })
     const review = shot.video
@@ -433,7 +439,8 @@ async function startServer({directory,staticDirectory,vault,port=0,ffmpeg,fetchP
       cast:cast.map(person => ({ name:person.extracted_name, look:person.look_name,
         description:characterReferenceUrl(person) ? undefined : person.description })),
       currentPrompt:source, creativeBrief:proposal, instruction,
-      currentShotLastTake:takeImage ? { prompt:review.source_prompt, review:review.continuity_review?.note } : undefined,
+      currentShotLastTake:takeImage ? { prompt:review.source_prompt || review.provider_prompt || review.prompt, review:review.continuity_review?.note } : undefined,
+      videoReference:referenceFrames ? {label:referenceLabel,duration:referenceVideo.duration_seconds,allowChoice:allowReferenceChoice} : undefined,
     }, format)
     const prompt = withProjectWritingInstruction(appendProductionRules(request, rulesFor('storyboard', source, shot)), episode.project)
     let seen = []
@@ -456,6 +463,14 @@ async function startServer({directory,staticDirectory,vault,port=0,ffmpeg,fetchP
         if (!matchesDialogue(plan)) throw failure('新提示词未保留原对白，请重新调优', 422)
       }
     }
+    if (referenceFrames && !seen.includes(referenceLabel)) throw failure('未能审看本镜参考视频，请重试',422)
+    let referenceInput
+    if (referenceVideo && allowReferenceChoice && plan?.referenceInput) {
+      const {mode,seconds,crop} = plan.referenceInput
+      if (!['video','still','none'].includes(mode) || (mode==='still' && (!Number.isFinite(seconds) || seconds<0 || seconds>=referenceVideo.duration_seconds))) throw failure('参考视频取用方式无效，请重新调优',422)
+      if (crop != null && (mode!=='still' || !Array.isArray(crop) || crop.length!==4 || !crop.every(Number.isFinite) || crop[0]<0 || crop[1]<0 || crop[2]<=0 || crop[3]<=0 || crop[0]+crop[2]>1.001 || crop[1]+crop[3]>1.001)) throw failure('参考视频裁幅无效，请重新调优',422)
+      referenceInput = {assetId:referenceId,mode,...(mode==='still' ? {seconds,...(crop ? {crop} : {})} : {})}
+    }
     const reviewedPrevious = samples.some(s => seen.includes(s.label))
     if (requireTake && !reviewedPrevious) throw failure('未能审看前镜成片，请重试接戏', 422)
     const chosen = matchTail ? samples.find(s => s.url) : Number.isInteger(plan?.referenceSample) && samples[plan.referenceSample - 1]
@@ -468,7 +483,7 @@ async function startServer({directory,staticDirectory,vault,port=0,ffmpeg,fetchP
       number:numbers.get(previous.id), version:previousVideo.version_no, adjacent:!continuityShotId,
       mode:sample ? (matchTail ? 'first' : 'reference') : 'cut',
       ...(sample?.url ? { url:sample.url } : sample ? { seconds:sample.seconds } : {}) } : null
-    return { videoPrompt:requireText(plan?.videoPrompt, '分镜提示词', format ? 30000 : 4000), continuity,
+    return { videoPrompt:requireText(plan?.videoPrompt, '分镜提示词', format ? 30000 : 4000), continuity, referenceInput,
       framing:typeof plan?.framing === 'string' ? plan.framing.trim().slice(0, 300) : '',
       observation:takeImage && seen.includes(takeImage.label) && typeof plan?.observation === 'string' ? plan.observation.trim().slice(0, 240) : '' }
   }
@@ -525,12 +540,14 @@ async function startServer({directory,staticDirectory,vault,port=0,ffmpeg,fetchP
     })
   }
   async function inspectShotAppearance(shot,video,signal) {
+    const renderedCast = domain.segment(shot,video.source_prompt || shot.video_prompt).characters
+    const cast = [...new Map([...shot.characters,...renderedCast].map(person=>[person.id,person])).values()]
     const plate = shot.scene?.reference_media_id && store.get(shot.scene.reference_media_id)
     const source = plate?.scene_plate_video_id && store.get(plate.scene_plate_video_id)
     const file = source?.output_url && h3Asset(source.output_url,'video').file
     const setView = file && fs.existsSync(file) && {file,seconds:plate.source_time_seconds}
     const arrival = shot.arrival || video.reference_assets_json?.find(ref=>ref.purpose==='destination_scene')
-    return reviewFilmAppearance({shot:{...shot,arrival},video,setView,portraits:await filmPortraits(shot.characters),directory,ffmpeg,writeDirection,signal})
+    return reviewFilmAppearance({shot:{...shot,arrival},video,setView,portraits:await filmPortraits(cast),directory,ffmpeg,writeDirection,signal})
   }
   async function locateFilmArrival(episode,shot,ref,signal,pickupBrief) {
     const source = episode.segments.find(s=>s.id===ref.shotId)
@@ -573,27 +590,43 @@ async function startServer({directory,staticDirectory,vault,port=0,ffmpeg,fetchP
     store,domain,notify:notifyAgentJob,lockScene:lockFilmScene,locateArrival:locateFilmArrival,joinPickup:joinFilmPickup,
     planTake:(episode,shot,spec,previous,signal) => directShotPrompt({
       episode,shot:previous?.videoId ? {...shot,video:store.get(previous.videoId)} : shot,signal,
-      source:shot.video_prompt || shot.description,preserveDialogue:true,
+      source:shot.video_prompt || shot.description,preserveDialogue:true,allowReferenceChoice:true,
       ...(shot.pickup ? {script:shot.video_prompt,continuityShotId:false} : {}),
       supplied:shot.arrival ? [{url:shot.arrival.url,label:'本镜落幅要抵达的地点 · 实拍环境参考'}] : [],
       target:{durationSeconds:shot.duration_seconds,resolution:spec.resolution},
       instruction:[shot.pickup ? '本次只实拍已抵达后的尾段。用当前补拍稿和去向参考定稿。前段动作已由原片保留，剪辑时会接入。' : spec.instruction,'当前只拍这一镜。按工作台本镜剧情确定焦点、发声人和剪出动作，集体行动写出实际在场角色的项目名，沿用绑定造型。把审片意见写成观众能看见的表演、机位和能听见的声音。项目角色可选：'+episode.cast.map(c=>c.extracted_name).join('、'),
         shot.arrival && (shot.pickup ? '仅依照落幅地点构建这段戏的空间：' : '本镜有两份环境实图。场景图交代起点，落幅地点图交代终点。按本镜要求选择能清楚交代这两个空间和越界动作的新机位，用落幅地点的可见地貌收镜：')+shot.arrival.description,
+        previous && '本镜最近未通过版本的实际拍法与审片记录（只用于复盘失败，不覆盖本轮剧情）：'+JSON.stringify(store.list('video',shot.id)
+          .filter(video=>video.production_review?.verdict==='retake').sort((a,b)=>a.version_no-b.version_no).slice(-3)
+          .map(video=>({version:video.version_no,prompt:(video.source_prompt || video.prompt || '').slice(0,2200),review:video.production_review.note}))),
+        previous && '比较这些版本。若同一错误重复出现，改变造成它的镜头组织或调度，不仅在原拍法上增加否定句。短镜里跨切导致状态提前或复位时，考虑用一个连续镜头保持因果顺序；多项动作挤占时间时，让静态前提从起幅就成立，把时间留给关键动作。保留已拍对的身份、场地和情节落点。',
         previous?.review && '对照上版实拍与音轨作具体修正：'+previous.review.note+'。'+previous.review.revision].filter(Boolean).join('\n'),
     }),
-    submitTake:(episode,shot,spec,attempt,jobId,beforeSubmit) => {
+    submitTake:async (episode,shot,spec,attempt,jobId,beforeSubmit) => {
       const plan = attempt.plan
       const model = videoModels().models.find(m => m.model_name === spec.modelName)
       if (!model) throw failure('制作使用的视频模型已停用',422)
       const cast = domain.segment(shot,plan.videoPrompt).characters
+      const inputs = shotVideoInputs(shot,null,shot.independent_opening)
+      if (plan.referenceInput && plan.referenceInput.mode!=='video') {
+        const reference = plan.referenceInput
+        if (inputs.videoReferenceAssetId!==reference.assetId) throw failure('参考视频已变更，请重新调优',409)
+        inputs.videoReferenceAssetId = ''
+        if (reference.mode==='still') {
+          const source = domain.require(reference.assetId,'media')
+          const bytes = await require('./film.cjs').shotStill({filename:h3Asset(source.url,'video').file,seconds:reference.seconds,crop:reference.crop,ffmpeg})
+          const media = await saveMedia(bytes,'.jpg','image/jpeg',{source_media_id:source.id,source_time_seconds:reference.seconds})
+          inputs.previousFrameAssetIds = [...(inputs.previousFrameAssetIds || []),media.id]
+        }
+      }
       return generateAgentVideo(shot.id,{modelName:spec.modelName,resolution:spec.resolution,aspectRatio:spec.ratio,
         durationSeconds:shot.duration_seconds,prompt:plan.videoPrompt,sourcePrompt:plan.videoPrompt,directed:true,useOriginalPrompt:true,
         generateAudio:model.supports_audio,useCharacterReferences:cast.some(c => characterReferenceUrl(c)),
         destinationReferenceId:shot.arrival?.mediaId,
         useSceneReference:Boolean(shot.scene?.reference_url),useCurrentFrame:Boolean(shot.frame_url),
-        ...shotVideoInputs(shot,null,shot.independent_opening)},false,plan.continuity,attempt.key,{jobId,beforeSubmit})
+        ...inputs},false,plan.continuity,attempt.key,{jobId,beforeSubmit})
     },
-    reviewTake:(shot,video,previous,spec,signal,nextPrompt,cutNote) => reviewFilmTake({shot,video,previous,nextPrompt,cutNote,instruction:spec.instruction,
+    reviewTake:(shot,video,previous,spec,signal,nextPrompt,cutNote) => reviewFilmTake({shot,video,previous,nextPrompt,cutNote,instruction:spec.instruction,userRequest:spec.userRequest,
       cast:shot.characters,directory,ffmpeg,writeDirection,signal,inspectAppearance:inspectShotAppearance,
       transcribe:async (source,signal,speechOnly) => {
         const host = settings().speechHost || ''
@@ -1395,6 +1428,11 @@ async function startServer({directory,staticDirectory,vault,port=0,ffmpeg,fetchP
             url: item.url,
             label: [item.label, aliases.get(item.name), item.role === 'composition' ? '参考画面（可按剧情作为起帧、落帧或构图参考）' : item.purpose].filter(Boolean).join(' — '),
           }))
+    if (optimize) for (const reference of rewriteReferences.filter(item=>item.kind==='video')) {
+      const frames = await takeFrames({output_url:reference.url})
+      if (!frames) throw failure('无法读取参考视频画面，请重新选择参考片段',422)
+      visualInputs.push({dataUrl:frames,label:reference.label+' — time-ordered samples of this reference video, not a separate image asset'})
+    }
     const context = {
       source:aliasSource,
       cast:shot.characters.map(item => ({

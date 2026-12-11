@@ -3,7 +3,7 @@ const { probeMedia, shotReviewFrames, shotStill } = require('./film.cjs')
 const { castDirectionImages, readStoryboardJson } = require('./storyboard.cjs')
 const { readStoredShotDialogue, shotPromptDialogue } = require('./shot-prompt.cjs')
 
-async function reviewFilmTake({ shot, video, previous, nextPrompt, cutNote, cast, instruction, directory, ffmpeg, writeDirection, transcribe, inspectAppearance, signal }) {
+async function reviewFilmTake({ shot, video, previous, nextPrompt, cutNote, cast, instruction, userRequest, directory, ffmpeg, writeDirection, transcribe, inspectAppearance, signal }) {
   const local = take => path.join(directory,'media',path.basename(take.output_url))
   const file = local(video)
   const uncertain = note => ({verdict:'uncertain',note})
@@ -41,6 +41,7 @@ async function reviewFilmTake({ shot, video, previous, nextPrompt, cutNote, cast
   if (dialogue.length && !info.hasAudio) return {verdict:'retake',note:'原片没有音轨，剧本有对白。',revision:'生成有声版本，让指定人物在镜内说完原话。'}
   const prompt = [
     '你是剪辑审片员。核对实际分镜视频是否能剪进这段戏。用本镜原稿确定这几秒负责的情节，制作要求只在与本镜有关时适用。定装图用于认人。',
+    '用户原话和本镜原稿决定必须达到的结果；助手拍摄方案是实现方式，不自动成为新的验收硬条件。逐项区分原作要求与助手自行补出的首帧站位、逐人露面、指定机位或细微响应时序。功能等价、人物身份稳定、主要动作可读且因果不被误解时可以采用；不能以忽略人物复制、换脸、漏掉主动作或提前出现结果来放宽验收。用户明确指定的细节仍须遵守。',
     '依次读八帧，指出镜头中谁做了什么，开头与结尾发生了什么变化。有前镜时看两镜切点，允许有意反打、视点跳转和换场。检查人物身份、主体动作、物理关系和应交代的去向。',
     '用下镜剧本判断切点，区分本镜要交代的事和留给下镜的动作。身份、布景、对白、主动作与本镜明确指定的结果须由实拍证实。步数、先伸哪只手、站位微调等导演设计以实际叙事功能衡量，功能等价且能顺剪时记录差异并采用。群戏明确指定人数和落点时，逐人核对行动和最终去向。',
     '对白按本镜原话、音轨识别的顺序与时刻、同一时刻的画面一起判断。重视漏整句、换人、明显错词或凭空说话。识别同音、断句、数字写法视为同一句；单帧不能确定口型同步。环境声、呼喊和喘息不当作对白。无对白的镜头以行动为主。',
@@ -48,7 +49,7 @@ async function reviewFilmTake({ shot, video, previous, nextPrompt, cutNote, cast
     cutNote ? '剪辑复核一条已有实拍。结合实际取样、音轨和紧邻镜头的分工，独立判断上次指出的差异会不会造成观众理解困难或违反创作者要求。写清剪出时的主动作与下镜能否接上。人物、地点、对白及明确要求的情节落点仍逐项核实。上次的意见：'+cutNote : '',
     '返回 JSON {"verdict":"accept|retake|uncertain","issue":"picture|speech|both|none","focusSeconds":[],"note":"实际取样与音轨中的具体依据","revision":"仅重拍时填写下一版如何拍摄"}。怀疑快速动作或短暂反应没拍到时，在 focusSeconds 写一至两个需要加密取样的中心秒数。仅对白有疑点时 issue 选 speech。',
     '若无对白、开场身份和主要动作已拍对，唯一的实质问题发生在抵达后的尾部，retake 时可另给 tailPickup:{"start":已拍可用段入点秒,"cut":其动作剪出秒,"prompt":"单独拍摄终点的角色名、环境、动作、稳定落幅"}，供剪辑保留正确的前段。',
-    JSON.stringify({本镜原稿:source,下镜剧本:nextPrompt?.slice(0,800),本次制作要求:instruction,落幅地点:shot.arrival?.description,
+    JSON.stringify({本镜原稿:source,下镜剧本:nextPrompt?.slice(0,800),用户原话:userRequest,助手拍摄方案:instruction,落幅地点:shot.arrival?.description,
       地点实图比对:shot.arrival ? appearance.location?.observed : undefined,本镜原对白:dialogue,音轨存在:info.hasAudio,实际时长:info.duration,音轨识别:transcript.cues}),
   ].join('\n')
   const portraits = castDirectionImages(cast)
