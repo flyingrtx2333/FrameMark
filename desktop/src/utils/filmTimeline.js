@@ -5,7 +5,7 @@ export function filmSourceDuration(segment) {
 }
 
 export function initialFilmClips(segments, sourceDuration = filmSourceDuration) {
-  return segments.filter(segment => segment.video?.output_url).map(segment => ({
+  return segments.map(segment => ({
     id: segment.id,
     segmentId: segment.id,
     kind: 'video',
@@ -14,7 +14,23 @@ export function initialFilmClips(segments, sourceDuration = filmSourceDuration) 
     speed: 1,
     volume: 1,
     muted: false,
+    ...(!segment.video?.output_url ? { planned: true } : {}),
   }))
+}
+
+// Remember known shots so deliberately removed clips stay removed on reopening.
+export function storyboardFilmClips(segments, film, sourceDuration = filmSourceDuration) {
+  const initial = initialFilmClips(segments, sourceDuration)
+  if (!film?.clips) return initial
+  const clips = film.clips.map(clip => ({ ...clip }))
+  const known = new Set(film.storyboardIds || [])
+  for (const [index, clip] of initial.entries()) {
+    if (!clip.planned || known.has(clip.segmentId) || clips.some(item => item.segmentId === clip.segmentId)) continue
+    const following = new Set(initial.slice(index + 1).map(item => item.segmentId))
+    const before = clips.findIndex(item => following.has(item.segmentId))
+    clips.splice(before < 0 ? clips.length : before, 0, clip)
+  }
+  return clips
 }
 
 export function filmClipDuration(clip) {
@@ -63,9 +79,11 @@ export function retimeFilmSubtitles(cues, clipStart, oldDuration, newDuration, f
 export const filmTransitions = [
   { type: 'whip', label: '甩镜', icon: '⇆' },
   { type: 'dip-black', label: '淡黑', icon: '◐' },
-  { type: 'flash', label: '白闪', icon: '✦' },
+  { type: 'flash', label: '柔和闪白', icon: '✦', duration: .4 },
   { type: 'zoom', label: '推近', icon: '⊕' },
-  { type: 'blur', label: '柔焦', icon: '◌' },
+  { type: 'blur', label: '泪眼虚化', icon: '◌', duration: .6 },
+  { type: 'dissolve', label: '叠化', icon: '◑', duration: .8 },
+  { type: 'match-cut', label: '匹配硬切', icon: '⋈', duration: 0 },
 ]
 export const filmTransitionInfo = effect => filmTransitions.find(item => item.type === (effect?.type || 'whip'))
 
@@ -76,6 +94,8 @@ export function filmTransitionFrame(cut, time) {
   const entering = time >= cut.time
   const strength = weight ** 2
   switch (cut.effect.type || 'whip') {
+    case 'match-cut': return null
+    case 'dissolve': return { dissolve: (time - cut.time + cut.half) / (2 * cut.half) }
     case 'dip-black': return { veil: '#000', opacity: weight }
     case 'flash': return { veil: '#fff', opacity: weight }
     case 'zoom': return { scale: 1 + (entering ? .38 : .65) * strength }
@@ -98,4 +118,15 @@ export function syncFilmWhipSound(element, cut, time, playing, force = false) {
   element.volume = .55
   if (force || element.paused || Math.abs(element.currentTime - target) > .08) element.currentTime = target
   if (element.paused) element.play().catch(() => {})
+}
+
+// Edge extension keeps clip, lyric and marker times fixed during a centered dissolve.
+export function filmDissolveLayer(cut, time, source) {
+  if (cut?.effect?.type !== 'dissolve' || !cut.half) return null
+  const progress = (time - cut.time + cut.half) / (2 * cut.half)
+  return [cut.left, cut.right].map((clip, index) => ({
+    url: source(clip)?.url, look: clip.look, mirrorX: clip.mirrorX === true,
+    time: index ? (clip.trimStart ?? clip.start ?? 0) : Math.max(clip.trimStart ?? clip.start ?? 0, clip.end - (clip.speed || 1) / 30),
+    opacity: progress <= 0 || progress >= 1 ? 0 : index ? (progress < .5 ? progress : 0) : (progress >= .5 ? 1 - progress : 0),
+  }))
 }

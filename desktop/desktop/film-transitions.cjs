@@ -1,6 +1,6 @@
 const fs = require('node:fs/promises')
 const path = require('node:path')
-const transitionTypes = new Set(['whip', 'dip-black', 'flash', 'zoom', 'blur'])
+const transitionTypes = new Set(['whip', 'dip-black', 'flash', 'zoom', 'blur', 'dissolve', 'match-cut'])
 
 function transitionWindows(clips, durations, transitions) {
   const windows = []
@@ -12,7 +12,7 @@ function transitionWindows(clips, durations, transitions) {
     const transition = transitions?.find(item => item.fromClipId === left.id && item.toClipId === right.id)
     if (!transition) continue
     const { type = 'whip', direction = 'left', duration } = transition
-    if (!transitionTypes.has(type) || !['left', 'right'].includes(direction) || !Number.isFinite(duration) || duration < .2 || duration > .8) {
+    if (!transitionTypes.has(type) || !['left', 'right'].includes(direction) || !Number.isFinite(duration) || (type === 'match-cut' ? duration !== 0 : duration < .2 || duration > 1)) {
       throw new Error('转场参数无效')
     }
     const half = Math.min(duration, durations[index], durations[index + 1]) / 2
@@ -27,7 +27,7 @@ async function renderTransitions(run, ffmpeg, paths, durations, windows, width, 
   const outgoing = new Map(windows.map(window => [window.index, window]))
   for (const [index, input] of paths.entries()) {
     const enter = incoming.get(index), exit = outgoing.get(index)
-    if (!enter && !exit) continue
+    if (![enter, exit].some(window => window && window.type !== 'dissolve')) continue
     const cut = Math.round(durations[index] * fps) / fps
     const strength = (window, starts, type, clock) => {
       if (window?.type !== type) return '0'
@@ -60,6 +60,30 @@ async function renderTransitions(run, ffmpeg, paths, durations, windows, width, 
     const output = path.join(path.dirname(input), `transition-${index}.mp4`)
     await run(ffmpeg, ['-y', '-nostdin', '-i', input, '-vf', filter, '-map', '0:v:0', '-map', '0:a:0',
       '-c:v', 'libx264', '-preset', 'fast', '-crf', '20', '-c:a', 'copy', output])
+    paths[index] = output
+  }
+  // Blend neighboring edge frames without shortening the timeline or shifting audio.
+  const sources = [...paths]
+  for (const [index, input] of sources.entries()) {
+    const enter = incoming.get(index), exit = outgoing.get(index)
+    const edges = [[enter, index - 1, true], [exit, index + 1, false]].filter(([window]) => window?.type === 'dissolve')
+    if (!edges.length) continue
+    const args = ['-y', '-nostdin', '-i', input]
+    const filters = []
+    let base = '[0:v]'
+    for (const [edgeIndex, [window, neighbor, starts]] of edges.entries()) {
+      const sourceTime = starts ? Math.max(0, durations[neighbor] - 1 / fps) : 0
+      args.push('-ss', String(sourceTime), '-i', sources[neighbor])
+      const label = `[edge${edgeIndex}]`, output = `[mix${edgeIndex}]`
+      filters.push(`[${edgeIndex + 1}:v]trim=end_frame=1,setpts=PTS-STARTPTS,tpad=stop_mode=clone:stop_duration=${durations[index]}${label}`)
+      const weight = starts ? `clip((${window.half}-T)/${2 * window.half},0,.5)`
+        : `clip((T-${durations[index] - window.half})/${2 * window.half},0,.5)`
+      filters.push(`${base}${label}blend=all_expr='A*(1-${weight})+B*${weight}':shortest=1${output}`)
+      base = output
+    }
+    const output = path.join(path.dirname(input), `dissolve-${index}.mp4`)
+    await run(ffmpeg, [...args, '-filter_complex_threads', '1', '-filter_complex', filters.join(';'), '-map', base, '-map', '0:a:0',
+      '-t', String(durations[index]), '-c:v', 'libx264', '-preset', 'fast', '-crf', '20', '-c:a', 'copy', output])
     paths[index] = output
   }
 }

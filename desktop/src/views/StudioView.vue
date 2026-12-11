@@ -25,8 +25,9 @@ import FilmTimelineRuler from '@/components/FilmTimelineRuler.vue'
 import FilmSourceInfo from '@/components/FilmSourceInfo.vue'
 import FilmClipTrimHandles from '@/components/FilmClipTrimHandles.vue'
 import { filmClipTrim } from '@/utils/filmClipTrim.js'
+import FilmLookFields from '@/components/FilmLookFields.vue'
 import FilmTransitionFields from '@/components/FilmTransitionFields.vue'
-import { filmClipDuration, filmSpeed, filmSpeedPresets, filmTransitionFrame, filmTransitionInfo, isMissingShotFilmClip, initialFilmClips, syncFilmWhipSound, retimeFilmSubtitles } from '@/utils/filmTimeline.js'
+import { filmClipDuration, filmSpeed, filmSpeedPresets, filmTransitionFrame, filmTransitionInfo, filmDissolveLayer, isMissingShotFilmClip, storyboardFilmClips, syncFilmWhipSound, retimeFilmSubtitles } from '@/utils/filmTimeline.js'
 import StoryboardPreview from '@/components/StoryboardPreview.vue'
 import StylePickerDialog from '@/components/StylePickerDialog.vue'
 import WorkbenchProjectOptions from '@/components/WorkbenchProjectOptions.vue'
@@ -750,7 +751,7 @@ const quickFilmError = ref('')
 const { sourceDuration: filmSegmentDuration, recordDuration: recordFilmSourceDuration, hasSourceDuration: hasFilmSourceDuration } = useFilmSourceDurations(
   () => activeStep.value === 'film' ? completedVideoSegments.value.map(segment => segment.video.output_url) : [],
 )
-const baseFilmClips = computed(() => (wb.data.film?.clips ?? initialFilmClips(completedVideoSegments.value, filmSegmentDuration))
+const baseFilmClips = computed(() => storyboardFilmClips(segments.value, wb.data.film, filmSegmentDuration)
   .map((clip, index) => ({ ...clip, id: clip.id || `${clip.segmentId}-${index}` })))
 const filmShotIds = computed(() => new Set(segments.value.map(shot => shot.id)))
 const missingFilmClipIds = computed(() => new Set(baseFilmClips.value
@@ -843,6 +844,31 @@ const visibleFilmCuts = computed(() => {
 const quickFilmCut = computed(() => filmCuts.value.find(cut => cut.left.id === quickFilmCutId.value))
 const activeFilmCut = computed(() => !previewExport.value && filmCuts.value.find(cut =>
   cut.effect && cut.half >= .05 && Math.abs(cut.time - filmPlayheadOffset.value) < cut.half))
+const quickFilmLook = ref(false)
+const filmDissolve = computed(() => {
+  if (previewExport.value) return null
+  const cut = filmCuts.value.find(cut => cut.effect?.type === 'dissolve' && Math.abs(cut.time - filmPlayheadOffset.value) < cut.half + .5)
+  return filmDissolveLayer(cut, filmPlayheadOffset.value, clip => ({ url: clip.segment?.video?.output_url }))
+})
+async function editInlineFilmLook(look) {
+  const id = currentFilmClip.value?.id
+  if (!id) return
+  await saveQuickFilm(draft => {
+    const clip = draft.clips.find(item => item.id === id)
+    if (clip) clip.look = look
+  })
+}
+async function toggleInlineFilmMirror() {
+  const clip = currentFilmClip.value
+  if (!clip?.segment?.video?.output_url || filmTrim.value) return
+  const exported = Boolean(previewExport.value)
+  const time = filmPlayheadOffset.value
+  const playing = filmPlayer.value?.playing
+  if (await saveQuickFilm(draft => {
+    const target = draft.clips.find(item => item.id === clip.id)
+    if (target) target.mirrorX = target.mirrorX !== true
+  }) && exported) await seekFilmPreview(time, playing)
+}
 const filmMotion = computed(() => filmTransitionFrame(activeFilmCut.value, filmPlayheadOffset.value))
 function syncFilmSound() {
   syncFilmWhipSound(filmSound.value, activeFilmCut.value, filmPlayheadOffset.value,
@@ -1069,6 +1095,28 @@ async function removeMissingFilmClips(clipId) {
   if (target) await seekFilmPreview(target.start + (stayOnClip && target.id === current.id ? localTime : 0))
 }
 
+async function setInlineFilmDuration(value, input) {
+  const clip = currentFilmClip.value
+  if (!clip) return
+  const seconds = Math.max(.04, Math.min(900, Number(value) || clip.duration))
+  input.value = seconds
+  const playing = filmPlayer.value?.playing
+  if (await saveQuickFilm(draft => {
+    const target = draft.clips.find(item => item.id === clip.id)
+    target.end = target.start + seconds * (target.speed || 1)
+    target.planned = true
+    target.full = false
+  })) {
+    const updated = filmTimeline.value.clips.find(item => item.id === clip.id)
+    if (updated) await seekFilmPreview(updated.start, playing)
+  }
+}
+function editFilmShot() {
+  const shot = currentFilmClip.value?.segment
+  if (!shot) return
+  openWorkbenchStep('shots')
+  scrollToRequestedShot(shot.id)
+}
 async function setInlineFilmSpeed(value, input) {
   const clip = currentFilmClip.value
   if (!clip) return
@@ -1100,6 +1148,7 @@ async function setInlineFilmSpeed(value, input) {
 }
 function selectInlineFilmCut(cut) {
   quickFilmSpeed.value = false
+  quickFilmLook.value = false
   quickFilmCutId.value = cut.left.id
 }
 async function editInlineFilmCut(changes) {
@@ -7041,7 +7090,7 @@ onBeforeUnmount(() => {
             <StoryVideoPlayer v-if="currentFilmClip" ref="filmPlayer" :src="currentFilmClip.segment?.video?.output_url" :placeholder-aspect="project.aspect_ratio" :next-video="nextFilmVideo"
               :poster="currentFilmClip.segment ? timelinePreview(currentFilmClip.segment) || undefined : undefined" clip-navigation
               @previous="filmTrack?.selectAdjacent(-1)" @next="filmTrack?.selectAdjacent(1)"
-              :timeline="{ offset: currentFilmClip.start, duration: filmTimeline.duration, clip: inlineFilmEnabled ? { id: currentFilmClip.id, start: currentFilmClip.trimStart || 0, end: currentFilmClip.end, speed: currentFilmClip.speed || 1, muted: currentFilmClip.muted, volume: currentFilmClip.volume } : undefined }" :motion="filmMotion" film
+              :timeline="{ offset: currentFilmClip.start, duration: filmTimeline.duration, clip: inlineFilmEnabled ? { id: currentFilmClip.id, start: currentFilmClip.trimStart || 0, end: currentFilmClip.end, speed: currentFilmClip.speed || 1, muted: currentFilmClip.muted, volume: currentFilmClip.volume } : undefined }" :motion="filmMotion" :mirror-x="currentFilmClip.mirrorX === true" :look="currentFilmClip.look" :dissolve="filmDissolve" film
               @metadata="recordFilmSourceDuration" @timeupdate="updateFilmPreview" @playback="filmPlayback = $event" @seek="seekFilmPreview" @ended="advanceFilmPreview" v-slot="{ videoArea }">
               <FilmPreviewCaptions :cues="filmActiveCaptions" :area="videoArea" />
             </StoryVideoPlayer>
@@ -7059,7 +7108,13 @@ onBeforeUnmount(() => {
               <button v-if="currentFilmClip && missingFilmClipIds.has(currentFilmClip.id)" type="button"
                 :disabled="!wb.ready || quickFilmSaving || Boolean(filmTrim)" @click="removeMissingFilmClips(currentFilmClip.id)">删除此缺失片段</button>
               <template v-else-if="inlineFilmEnabled && currentFilmClip">
-                <button type="button" :aria-expanded="quickFilmSpeed" :disabled="!wb.ready || quickFilmSaving" @click="quickFilmSpeed = !quickFilmSpeed; quickFilmCutId = ''">变速 · {{ Number((currentFilmClip.speed || 1).toFixed(3)) }}×</button>
+                <label class="film-inline-duration">时长 <input type="number" :value="Number(currentFilmClip.duration.toFixed(2))" min=".04" max="900" step=".01" :disabled="!wb.ready || quickFilmSaving" @change="setInlineFilmDuration($event.target.valueAsNumber, $event.target)" @keydown.enter="$event.target.blur()" /> 秒</label>
+                <button v-if="currentFilmClip.segment" type="button" @click="editFilmShot">编辑分镜</button>
+                <button type="button" :aria-expanded="quickFilmSpeed" :disabled="!wb.ready || quickFilmSaving" @click="quickFilmSpeed = !quickFilmSpeed; quickFilmCutId = ''; quickFilmLook = false">变速 · {{ Number((currentFilmClip.speed || 1).toFixed(3)) }}×</button>
+                <button type="button" :aria-expanded="quickFilmLook" :disabled="!wb.ready || quickFilmSaving" @click="quickFilmLook = !quickFilmLook; quickFilmSpeed = false; quickFilmCutId = ''">画面效果</button>
+                <button v-if="currentFilmClip.segment?.video?.output_url" type="button" :aria-pressed="currentFilmClip.mirrorX === true"
+                  :disabled="!wb.ready || quickFilmSaving || Boolean(filmTrim)" @click="toggleInlineFilmMirror">左右镜像</button>
+                <FilmLookFields v-if="quickFilmLook" :look="currentFilmClip.look" :disabled="quickFilmSaving" @change="editInlineFilmLook" />
                 <div v-if="quickFilmSpeed" class="film-inline-fields">
                   <label>倍速 <input type="number" :value="Number((currentFilmClip.speed || 1).toFixed(3))" min=".25" max="4" step=".01" :disabled="quickFilmSaving" @change="setInlineFilmSpeed($event.target.valueAsNumber, $event.target)" @keydown.enter="$event.target.blur()" /> ×</label>
                   <button v-for="speed in filmSpeedPresets" :key="speed" type="button" :disabled="quickFilmSaving" :aria-pressed="(currentFilmClip.speed || 1) === speed" @click="setInlineFilmSpeed(speed)">{{ speed }}×</button>
@@ -7094,7 +7149,7 @@ onBeforeUnmount(() => {
                   data-film-kind="video" :data-film-id="clip.id" :data-film-selected="isSelected('video', clip.id)"
                   :style="{ '--timeline-offset': clip.start, '--clip-duration': clip.duration, '--film-video-shift': videoShifts.get(clip.id) }" :aria-pressed="currentFilmClip === clip"
                   :title="`${filmClipTitle(clip)} · ${formatVideoEditSecond(clip.duration)} 秒`" type="button" @click="selectFilmClip(clip)">
-                  <span><img v-if="clip.segment?.video?.output_url && timelinePreview(clip.segment)" :src="timelinePreview(clip.segment)" alt="" @error="onShotPosterError" /><b v-else-if="clip.segment">{{ clip.segment.video?.output_url ? '▷' : '待生成' }}</b></span>
+                  <span><img v-if="clip.segment?.video?.output_url && timelinePreview(clip.segment)" :src="timelinePreview(clip.segment)" :style="clip.mirrorX === true ? { transform: 'scaleX(-1)' } : undefined" alt="" @error="onShotPosterError" /><b v-else-if="clip.segment">{{ clip.segment.video?.output_url ? '▷' : '待生成' }}</b></span>
                   <div><strong>{{ filmClipTitle(clip) }}</strong><em>{{ clip.speed && clip.speed !== 1 ? `${Number(Number(clip.speed).toFixed(3))}× · ` : '' }}{{ formatVideoEditSecond(clip.duration) }} 秒</em></div>
                 </button>
                 <FilmClipTrimHandles v-if="inlineFilmEnabled && currentFilmClip?.segment?.video?.output_url && visibleFilmClips.includes(currentFilmClip)"

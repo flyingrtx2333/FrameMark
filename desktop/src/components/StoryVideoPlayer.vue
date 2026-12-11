@@ -1,7 +1,10 @@
 <script setup>
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
+import FilmLookOverlay from './FilmLookOverlay.vue'
+import FilmDissolveOverlay from './FilmDissolveOverlay.vue'
+import { filmLookCss } from '../../desktop/film-look.mjs'
 import WorkbenchIcon from './WorkbenchIcon.vue'
-const props = defineProps({ src: String, poster: String, label: { type: String, default: '视频预览' }, film: Boolean, clipNavigation: Boolean, compact: Boolean, trackFrames: Boolean, timeline: Object, motion: Object, nextVideo: Object, placeholderAspect: { type: String, default: '16:9' } })
+const props = defineProps({ src: String, poster: String, label: { type: String, default: '视频预览' }, film: Boolean, clipNavigation: Boolean, compact: Boolean, trackFrames: Boolean, timeline: Object, motion: Object, mirrorX: Boolean, look: Object, dissolve: Array, nextVideo: Object, placeholderAspect: { type: String, default: '16:9' } })
 const emit = defineEmits(['timeupdate', 'ended', 'error', 'frame', 'seek', 'playback', 'metadata', 'previous', 'next'])
 const root = ref(null)
 const video = ref(null)
@@ -51,10 +54,11 @@ const videoArea = computed(() => {
 const motionStyle = computed(() => {
   const motion = props.motion
   const width = videoArea.value?.width
-  if (!motion || !width) return
+  const position = width && (motion?.shift || motion?.scale)
+    ? `translateX(${(motion.shift || 0) * width}px) scale(${motion.scale || 1})` : ''
   return {
-    transform: motion.shift || motion.scale ? `translateX(${(motion.shift || 0) * width}px) scale(${motion.scale || 1})` : undefined,
-    filter: motion.blur ? `blur(${width * motion.blur}px)` : undefined,
+    transform: [position, props.mirrorX && 'scaleX(-1)'].filter(Boolean).join(' ') || undefined,
+    filter: `${filmLookCss(props.look)} ${width && motion?.blur ? `blur(${width * motion.blur}px)` : ''}`,
   }
 })
 const veilStyle = computed(() => {
@@ -353,6 +357,8 @@ defineExpose({ seek, play, playing, pause })
         @ended="slot === activeSlot && mediaEnded()" @error="onError(slot)"></video>
     </template>
     <div v-if="blank" ref="blankSurface" class="story-video-player__blank" :style="{ aspectRatio: placeholderRatio }" aria-label="空白分镜" @click="toggle"></div>
+    <FilmLookOverlay v-if="look" :look="look" :area="videoArea" />
+    <FilmDissolveOverlay :layer="dissolve" :area="videoArea" />
     <i v-if="veilStyle" class="film-transition-veil" :style="veilStyle" aria-hidden="true"></i>
     <slot :video-area="videoArea" />
     <p v-if="failed" class="story-video-player__error" role="status">视频暂时无法播放<button type="button" @click="failed = false; video.load()">重试</button></p>
