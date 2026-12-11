@@ -379,6 +379,7 @@ class Domain {
         if (index <= anchorIndex) continue
         this.store.put('segment',{...this.require(shot.id,'segment'),segment_index:index+1+ids.length},episodeId)
       }
+      this.insertFilmClips(episodeId, ids)
       return ids
     })
   }
@@ -443,6 +444,28 @@ class Domain {
     }
     return this.segment(this.store.put('segment',{...current,...patch},current.episode_id))
   }
+  insertFilmClips(episodeId, segmentIds) {
+    const workbench = this.store.get('workbench-'+episodeId)
+    if (!Array.isArray(workbench?.data?.film?.clips)) return
+    const shots = this.store.list('segment',episodeId).sort((a,b)=>a.segment_index-b.segment_index)
+    const clips = [...workbench.data.film.clips]
+    for (const id of segmentIds) {
+      const index = shots.findIndex(shot=>shot.id===id)
+      if (index<0 || clips.some(clip=>clip.segmentId===id)) continue
+      const following = new Set(shots.slice(index+1).map(shot=>shot.id))
+      const before = clips.findIndex(clip=>following.has(clip.segmentId))
+      clips.splice(before<0 ? clips.length : before,0,{
+        id,segmentId:id,kind:'video',start:0,end:shots[index].duration_seconds || 8,
+        full:false,speed:1,volume:1,muted:false,
+      })
+    }
+    if (clips.length===workbench.data.film.clips.length) return
+    this.store.put('workbench',{
+      ...workbench,revision:workbench.revision+1,
+      data:{...workbench.data,film:{...workbench.data.film,clips,revision:randomUUID(),
+        storyboardIds:shots.map(shot=>shot.id)}},
+    },episodeId)
+  }
   newSegment(episodeId,body,copy) {
     const episode=this.require(episodeId,'episode'),segments=this.episode(episodeId).segments
     const at=body.afterSegmentId ? segments.findIndex(item=>item.id===body.afterSegmentId)+1 : segments.length
@@ -473,6 +496,7 @@ class Domain {
         }
       }
       this.store.put('segment',fresh,episodeId)
+      this.insertFilmClips(episodeId,[fresh.id])
     })
     return copy ? this.segment(fresh) : this.episode(episodeId)
   }
