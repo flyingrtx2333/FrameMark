@@ -1283,6 +1283,8 @@ async function load({ showLoading = false } = {}) {
       // 普通参考模式里继续占用“图片 1”，否则场景和角色会被错误标为未引用。
       const strictFrameMode = continuityMode === 'STRICT_FIRST_FRAME'
         && (storedFirstFrameKey !== 'current' || Boolean(segment.frame_url))
+        && (!supportsFrameInputs({ modelName }) || Boolean(storedFirstFrameKey
+          && (storedFirstFrameKey === 'current' ? segment.frame_url : storedFirstFrameUrl)))
       const firstFrameKey = strictFrameMode ? storedFirstFrameKey : ''
       const firstFrameUrl = firstFrameKey === 'current' ? segment.frame_url : (strictFrameMode ? storedFirstFrameUrl : '')
       const lastFrameKey = strictFrameMode && (storedLastFrameKey !== 'current' || segment.frame_url) ? storedLastFrameKey : ''
@@ -2327,8 +2329,13 @@ async function setExtraShotImageReference(segment, enabled, number) {
     error.value = '请选用支持多图参考的视频模型'
     return
   }
-  if (enabled && settings.continuityMode === 'STRICT_FIRST_FRAME') {
-    error.value = '请切换到参考素材生成后再引用多张分镜图'
+  const emptyFirstFrame = settings.continuityMode === 'STRICT_FIRST_FRAME'
+    && supportsFrameInputs(settings) && !settings.firstFrameUrl
+  const frameChanges = emptyFirstFrame ? {
+    continuityMode: 'REFERENCE', firstFrameKey: '', firstFrameUrl: '', lastFrameKey: '', lastFrameUrl: '',
+  } : {}
+  if (enabled && settings.continuityMode === 'STRICT_FIRST_FRAME' && !emptyFirstFrame) {
+    error.value = '请先取消首帧设置，再引用分镜图'
     return
   }
   const ids = new Set((segment.shot_images || []).filter(item =>
@@ -2336,13 +2343,14 @@ async function setExtraShotImageReference(segment, enabled, number) {
   if (enabled) ids.add(image.media_id)
   else ids.delete(image.media_id)
   const shotImageReferenceIds = [...ids]
-  if (enabled && videoReferenceCount(segment, { ...settings, shotImageReferenceIds }) > 9) {
+  if (enabled && videoReferenceCount(segment, { ...settings, ...frameChanges, shotImageReferenceIds }) > 9) {
     error.value = '参考图已满 9 张'
     return
   }
   savingShotImageReference.value = segment.id
   try {
-    const updated = await storyApi.updateSegmentVideoSettings(segment.id, { shotImageReferenceIds })
+    const updated = await storyApi.updateSegmentVideoSettings(segment.id, { ...frameChanges, shotImageReferenceIds })
+    Object.assign(settings, frameChanges)
     segment.video_settings_json = updated.video_settings_json
     segment.video_prompt = updated.video_prompt
     settings.shotImageReferenceIds = updated.video_settings_json?.shot_image_reference_ids
