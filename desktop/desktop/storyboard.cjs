@@ -60,6 +60,10 @@ function shotDirectionRequest(context, format) {
     context.previousShot?.samples?.length && '返回整数 referenceSample，选择接戏生成要使用的前镜取样。先找两镜共有且定装图没有的信息。同场会再入画的道具，优先选能认出其外形、尺度、落点和手部接触的一帧，把可见特征落实到本镜。上一刻的人物姿态仍按实际收尾承接。换场按需选共用人物或光色。取样都无助时填 0。matchTail 为 true 时用实际末帧。正文只写画面与声音。',
     context.previousShot?.samples?.length && '逐张看取样里能认出的人，返回 referenceContent：environment 表示空景或单独的物件，returning 表示可辨认的人都在本镜出场，outgoing 表示画面里有本镜已离场的人。换人物时可按前镜画面写环境、光线和方向，切到本镜特有的动作或道具起幅。前镜人物占画面时选 0，以免生成器把已离场的人带进来。',
     '你是为这一镜定稿的摄影指导。本镜旧成片的拼图只供审片。逐幅看空间、遮挡与表演，结合 currentShotLastTake 的上一版拍法核对得失。有证据才写入 observation。取景和道具以创作者要求与项目实图为准。',
+    '逐人结合本镜要求、cast 中的演员设定和 imageStyle 确认真人、动画或混合拍法。定装照提供身份，表情、服饰和道具按剧情此刻的状态安排。与定装照有冲突时，直接写清镜头要拍到的状态和细节。',
+    '先找最可能误读情绪的瞬间，用视线、嘴角和呼吸的具体变化给出演法。遇到连续抓握或变身，用同一运动方向和可见交接点安排切镜，保留动作完成时的构图空间。',
+    context.currentShotLastTake && '比较旧片起幅、动作转折和落幅。分别看实际最清楚、最亮的地方和戏剧焦点，追踪视线、接触点与受力，核对人物是否仍保持棚拍的光线、发型或表情，是否重复入画。对照摄影审片逐项复核。observation 写最影响观感的可见证据。若旧稿写了变化而画面没有实现，换成能看见结果的调度或剪点，保留已成立的动作和明确指定的拍法。',
+    (context.previousShot?.selectedCut || context.currentShotLastTake?.selectedCut) && 'selectedCut 是短片采用的原视频入出点（秒）。前镜只看剪入段，按实际剪出动作接戏。本镜旧版取样来自整个原片，区分已剪掉的动作与实际采用段。',
     context.videoReference && 'videoReference 的取样来自本次真正要提交的参考视频。逐一对应视频里的人物与当前定装图，将同一人物写成在原位置继续行动的同一实体，明确现有道具的位置和谁操作它。参考中的人物、轮椅、屏幕等与本镜相同的实体只保留一份。写清这段视频用于空间、身份还是动作，按本镜新动作重新调度；取样拼图本身不进入生成。',
     context.videoReference?.allowChoice && '本次可以调整参考输入。返回 referenceInput:{mode:"video|still|none",seconds:0}。需要原片动作或连续运动用 video；只需场地与物件外观时用 still 并选视频内秒数，该帧作为普通参考而非首帧；已有定装、场景及接戏参考足够且原片构图持续妨碍新机位时用 none。结合失败实拍作选择，明确沿用的空间和新机位；定装图仍决定角色身份。用户明确要求引用整段动作或续拍时保留视频。',
     context.videoReference?.allowChoice && 'still 可加 crop:[左,上,宽,高]，坐标是原画幅的0至1比例。原片人物的朝向、站姿或重复实体干扰新拍法时，从实际取样选能保留关键场地或道具的纯环境裁幅，把无关人物裁掉。只有参考视频提供场地实图时，优先保留有用裁幅；直接移除全部环境参考会失去场地外观约束。',
@@ -118,9 +122,10 @@ function parseStoryboard(content, { cast, targetSeconds, preferredSeconds = 8 })
 }
 
 function draftStoryboard({ script, cast, targetSeconds, preferredSeconds }) {
+  const promptCast = cast.map(person => ({ id: person.name, extracted_name: person.name, aliases: person.aliases }))
   const shots = splitScript(script, preferredSeconds).map(shot => ({
     ...shot,
-    cast_names: cast.filter(({ name, aliases }) => [name, ...(aliases || [])].some(value => shot.video_prompt.includes(value))).map(({name}) => name),
+    cast_names: shotPromptMentionedCharacterIds(shot.video_prompt, promptCast),
     video_prompt: shot.video_prompt.slice(0, 4000),
   }))
   return fitDurations(shots, targetSeconds)

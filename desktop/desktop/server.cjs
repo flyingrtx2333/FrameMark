@@ -26,7 +26,7 @@ const { createFrameLibrary } = require('./frame-library.cjs')
 const { defaultUpscaleHost, defaultUpscaleModel, upscaleModels, upscaleVideo, validUpscaleHost } = require('./video-upscale.cjs')
 const comfyImage = require('./comfy-image.cjs')
 const { prepareCharacterSheet } = require('./character-sheet.cjs')
-const { conciseShotGuidance, quotedShotText, shotPromptDialogue, shotPromptMentionedCharacterIds, readStoredShotDialogue, applyShotAliases, namesFor, characterNameIndex } = require('./shot-prompt.cjs')
+const { conciseShotGuidance, quotedShotText, shotPromptDialogue, shotPromptMentionedCharacterIds, readStoredShotDialogue, applyShotAliases, characterNameIndex } = require('./shot-prompt.cjs')
 const { formatShotFrameMentions, formatShotImageMention, hasShotImageMention, nextShotImageNumber, removeShotImageMention, shotImageMentionNameFor } = require('./shot-image-mention.mjs')
 const { promptMentionParts } = require('./prompt-mentions.mjs')
 const { shotNumbers } = require('./shot-numbers.mjs')
@@ -1499,7 +1499,11 @@ async function startServer({directory,staticDirectory,vault,port=0,ffmpeg,checkU
     for (const cast of shot.characters) {
       if (!aliases.has(cast.extracted_name)) aliases.set(cast.extracted_name,`Character ${aliases.size+1}`)
     }
-    const sourceAliases = new Map(shot.characters.flatMap(item=>namesFor(item).map(name=>[name,aliases.get(item.extracted_name)])))
+    const sourceAliases = new Map()
+    for (const [name, character] of characterNameIndex(project.cast)) {
+      const subject = aliases.get(character.extracted_name)
+      if (subject) sourceAliases.set(name, subject)
+    }
     const aliasSource = applyShotAliases(resolvedSource,sourceAliases)
     const productionRules = rulesFor('video',source,{dialogue:dialogue.map(item=>item.line).join('\n')}).map(item=>item.instruction)
     if (project.ai_writer_instruction?.trim()) productionRules.push(project.ai_writer_instruction.trim())
@@ -1798,7 +1802,7 @@ async function startServer({directory,staticDirectory,vault,port=0,ffmpeg,checkU
     const frameIndex = data.useCurrentFrame && frame ? urls.indexOf(frame) : -1
     if (['compshare', 'vgenv'].includes(providerKey) && characterImages.size) {
       const mentions = []
-      for (const [name, character] of characterNameIndex(shot.characters)) {
+      for (const [name, character] of characterNameIndex(store.list('cast',segment.project_id))) {
         const image = characterImages.get(character.id)
         if (image) mentions.push({
           id: character.id, name, kind: '角',
@@ -2383,8 +2387,10 @@ async function startServer({directory,staticDirectory,vault,port=0,ffmpeg,checkU
         const project = domain.require(episode.project_id,'project')
         const adjustment = typeof data.adjustment === 'string' ? data.adjustment.trim().slice(0,4000) : ''
         let projectCast = store.list('cast',episode.project_id)
-        const cast = projectCast.map(({extracted_name,aliases,description,looks})=>({
-          name:extracted_name,aliases,description,looks:looks?.map(({name,description})=>({name,description})),
+        const projectNames = characterNameIndex(projectCast)
+        const cast = projectCast.map(({id,extracted_name,aliases,description,looks})=>({
+          name:extracted_name,aliases:aliases?.filter(name=>projectNames.get(name)?.id===id),
+          description,looks:looks?.map(({name,description})=>({name,description})),
         }))
         const idea = project.idea || project.summary || ''
         const revisingCast = parts[5] === 'cast'
@@ -2564,6 +2570,10 @@ async function startServer({directory,staticDirectory,vault,port=0,ffmpeg,checkU
           const revision=domain.require(parts[6],'revision')
           if(parts[7]==='restore'){
             if(revision.episode_id!==id)throw failure('历史记录不属于当前剧集',422)
+            if (revision.scope === 'shots' && revision.scene_layout) {
+              domain.applySceneLayout(id, revision.scene_layout)
+              return domain.episode(id)
+            }
             if(!['script','shots','assets','film'].includes(revision.scope))throw failure('此历史类型暂不支持恢复',422)
             if(revision.scope!=='script'&&!revision.snapshot)throw failure('此历史记录不包含可恢复快照',422)
             if(revision.scope==='film'&&!revision.workbench)throw failure('此历史记录不包含剪辑草稿',422)

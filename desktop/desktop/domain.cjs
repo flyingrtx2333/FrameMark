@@ -1,6 +1,7 @@
 const { randomUUID } = require('node:crypto')
-const { removeShotReferenceIds, shotPromptDialogue, readStoredShotDialogue, shotPromptMentionedCharacterIds, shotPromptCharacterIds } = require('./shot-prompt.cjs')
+const { removeShotReferenceIds, shotPromptDialogue, readStoredShotDialogue, shotPromptMentionedCharacterIds, shotPromptCharacterIds, characterNameIndex } = require('./shot-prompt.cjs')
 const { characterReferenceUrl } = require('./character-reference.mjs')
+const { sceneLayout } = require('./scene-layout.cjs')
 
 const projectAspectRatios = ['16:9', '9:16', '1:1']
 const shotReferenceKinds = new Set(['media','cast','character','character-version','scene','scene-version','segment','video'])
@@ -129,7 +130,12 @@ class Domain {
     const reference = this.store.get(videoSettings.video_reference_asset_id || videoSettings.videoReferenceAssetId)
     const characters = this.shotCharacterIds(value,source,allCast).flatMap(id=>{
       const cast = allCast.find(item=>item.id===id)
-      return cast ? [{...cast,link_source:value.manual_character_ids?.includes(id) ? 'MANUAL' : 'SCRIPT'}] : []
+      if (!cast) return []
+      // Only use the single figure extracted from this exact sheet, never another look's portrait.
+      const sheet = cast.face_media_id && this.store.get(cast.face_media_id)
+      const portrait = sheet?.url && sheet.url === cast.face_url && sheet.full_body_url
+      return [{...cast,...(portrait ? {video_identity_url:portrait} : {}),
+        link_source:value.manual_character_ids?.includes(id) ? 'MANUAL' : 'SCRIPT'}]
     })
     return {...value,video_prompt:this.cleanShotPrompt(value.video_prompt),description:this.cleanShotPrompt(value.description),
       characters,scene:scene?{...scene,name:this.store.get(scene.scene_id)?.name}:null,video:videos.find(item=>item.id===value.current_video_id)||null,
@@ -256,7 +262,7 @@ class Domain {
       }))
       for (const shot of this.store.list('segment',episodeId)) {
         const source = [shot.script_text, shot.description, shot.dialogue, shot.video_prompt].filter(Boolean).join('\n')
-        const added = cast.filter(item => castNames(item).some(name => source.includes(name))).map(item => item.id)
+        const added = shotPromptMentionedCharacterIds(source,cast)
         const characterIds = [...new Set([...(shot.character_ids || []),...added])]
         const characterLookIds = {...shot.character_look_ids}
         for (const id of characterIds) {
@@ -286,7 +292,7 @@ class Domain {
       for(const segment of segments){
         const names=segment.dialogue.split('\n').map(line=>line.match(/^([^：:]+)[：:]/)?.[1]).filter(name=>name&&name!=='台词')
         for(const name of names)if(!cast.some(item=>item.extracted_name===name))cast.push(this.store.put('cast',{project_id:episode.project_id,extracted_name:name,description:'',role_type:'MAJOR'},episode.project_id))
-        segment.character_ids=cast.filter(item=>castNames(item).some(name=>segment.video_prompt.includes(name))).map(item=>item.id)
+        segment.character_ids=shotPromptMentionedCharacterIds(segment.video_prompt,cast)
         this.store.put('segment',{...segment,episode_id:episodeId,project_id:episode.project_id},episodeId)
       }
       this.store.put('episode',{...episode,script:body.content||episode.script,status:'APPROVED',analysis_method:'LOCAL_PARAGRAPHS'},episode.project_id)
@@ -319,6 +325,7 @@ class Domain {
         include_shots:true,workbench:this.store.get('workbench-'+episodeId),
       },episodeId)
       const cast = rewritesScript ? this.mergeCast(projectId,characters) : previous.cast
+      const byName = characterNameIndex(cast)
       const sceneKey = (location, time) => (location + (time || '')).replace(/[\s/／·]+/gu, '')
       const sceneBindings = new Map()
       for (const shot of previous.segments) {
@@ -330,11 +337,12 @@ class Domain {
       for (const shot of previous.segments) this.store.delete(shot.id)
       for (const {cast_names, ...shot} of shots) {
         const bindings = sceneBindings.get(sceneKey(shot.location,shot.time_of_day))
+        const people = new Set(cast_names.map(name => byName.get(name)))
         this.store.put('segment',{
           ...shot,video_prompt:this.cleanShotPrompt(shot.video_prompt),description:this.cleanShotPrompt(shot.description),
           episode_id:episodeId,project_id:projectId,status:'DRAFT',
           scene_version_id:bindings?.size === 1 ? [...bindings][0] : null,
-          character_ids:cast.filter(item => castNames(item).some(name => cast_names.includes(name))).map(item => item.id),
+          character_ids:cast.filter(item => people.has(item)).map(item => item.id),
         },episodeId)
       }
       this.store.put('episode',{
@@ -386,6 +394,29 @@ class Domain {
       }
       this.insertFilmClips(episodeId, ids)
       return ids
+    })
+  }
+  applySceneLayout(episodeId, after, before) {
+    return this.store.transaction(() => {
+      const shots = this.store.list('segment', episodeId).sort((a, b) => a.segment_index - b.segment_index)
+      const current = sceneLayout(shots)
+      if (!Array.isArray(after) || after.length !== shots.length || shots.some((shot, i) => shot.id !== after[i]?.id)) {
+        throw Object.assign(new Error('分镜或镜序已变化，请重新分场'), { status: 409 })
+      }
+      if (JSON.stringify(current) === JSON.stringify(after)) return
+      if (before && JSON.stringify(current) !== JSON.stringify(before)) {
+        throw Object.assign(new Error('预览后分场有变化，请重新分场'), { status: 409 })
+      }
+      this.store.put('revision', {
+        episode_id: episodeId, scope: 'shots', label: before ? '调整分场前' : '恢复分场前',
+        scene_layout: current, data: { segments: shots },
+      }, episodeId)
+      for (const [i, shot] of shots.entries()) {
+        const { scene_key, scene_order } = after[i]
+        if (shot.scene_key !== scene_key || shot.scene_order !== scene_order) {
+          this.store.put('segment', { ...shot, scene_key, scene_order }, episodeId)
+        }
+      }
     })
   }
   reorderSegments(episodeId, { segmentIds, expectedOrder }) {

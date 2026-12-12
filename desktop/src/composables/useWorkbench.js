@@ -81,7 +81,7 @@ export function useWorkbench(context) {
     else state.historyPreview = await storyApi.workbenchRevision(episodeId(), item.id)
   }
   function restoreHistory(item) {
-    ask('恢复历史版本', '将当前内容替换为所选版本？当前分镜会先保存到历史版本。', async () => {
+    ask('恢复历史版本', item.scene_layout ? '仅恢复分场和镜号，保留当前镜头内容和剪辑。' : '将当前内容替换为所选版本？当前分镜会先保存到历史版本。', async () => {
       await storyApi.restoreWorkbenchRevision(episodeId(), item.id); await context.reload(); await loadDocument(); state.modal = ''; context.notice('历史版本已恢复')
     })
   }
@@ -105,7 +105,7 @@ export function useWorkbench(context) {
     return shotLabels.value.get(shot.id) || `${shot.scene_order || 1}-${shot.segment_index || 1}`
   }
   function openAsset(kind, asset = null) {
-    state.assetKind = kind; state.asset = asset; state.assetVariantName = ''; state.assetName = asset?.extracted_name || asset?.name || asset?.location || ''
+    state.assetKind = kind; state.asset = kind === 'prop' && asset ? JSON.parse(JSON.stringify(asset)) : asset; state.assetVariantName = ''; state.assetName = asset?.extracted_name || asset?.name || asset?.location || ''
     state.assetPrompt = asset?.description || asset?.sceneDescription || asset?.prompt || ''
     state.assetMedia = null; state.modal = 'asset'; state.menu = ''; state.error = ''
   }
@@ -113,11 +113,27 @@ export function useWorkbench(context) {
     const asset = state.asset
     if (!asset) return state.assetMedia ? [state.assetMedia] : []
     const items = state.assetKind === 'character' ? state.data.cast?.[asset.id]?.variants || [] : asset.variants || []
-    const original = { id: asset.face_media_id || asset.mediaId || asset.selectedScene?.reference_media_id, sceneVersionId: asset.selectedScene?.id, sceneId: asset.selectedScene?.sceneId, url: asset.face_url || asset.url || asset.selectedScene?.reference_url, characterVersionId: asset.character_version_id, name: '当前素材', prompt: asset.description || asset.prompt || '' }
+    const original = { id: asset.face_media_id || asset.mediaId || asset.selectedScene?.reference_media_id, sceneVersionId: asset.selectedScene?.id, sceneId: asset.selectedScene?.sceneId, url: asset.face_url || asset.url || asset.selectedScene?.reference_url, characterVersionId: asset.character_version_id, name: '当前素材', prompt: asset.description || asset.prompt || '', sourceVideoId: asset.sourceVideoId, sourceTimeSeconds: asset.sourceTimeSeconds }
     const values = [...items,original,state.assetMedia].filter(item => item?.url)
     return values.filter((item,index) => values.findIndex(value => value.url === item.url) === index)
   }
-  function chooseAssetVariant(item) { state.assetMedia = item; if (item.prompt) state.assetPrompt = item.prompt }
+  function chooseAssetVariant(item) { state.assetMedia = item; state.assetVariantName = item.name || ''; if (item.prompt) state.assetPrompt = item.prompt }
+  function editPropVariants(keepOnly = false) {
+    if (state.assetKind !== 'prop' || state.busy) return
+    const variants = assetVariants()
+    const selectedUrl = state.assetMedia?.url || state.asset?.url
+    const selected = variants.find(item => item.url === selectedUrl)
+    if (!selected) return
+    ask(keepOnly ? '仅保留此版本' : '删除此版本', '保存后从道具候选中移除，已有分镜和视频不变。', () => {
+      const remaining = variants.filter(item => keepOnly ? item.url === selectedUrl : item.url !== selectedUrl)
+      const current = keepOnly ? selected : remaining[0]
+      state.asset = { ...(state.asset || { id: crypto.randomUUID() }), variants: remaining, mediaId: current?.id || null, url: current?.url || '',
+        sourceVideoId: current?.sourceVideoId || null, sourceTimeSeconds: current?.sourceTimeSeconds ?? null }
+      state.assetMedia = current || null
+      state.assetVariantName = current?.name || ''
+      state.assetPrompt = current?.prompt || state.assetPrompt
+    }, true)
+  }
   function newAssetVariant() { const original = assetVariants()[0]; state.assetMedia = original || null; state.assetVariantName = ''; state.assetPrompt = state.asset?.description || ''; }
   async function saveAsset() {
     await guard(async () => {
@@ -152,7 +168,7 @@ export function useWorkbench(context) {
         const next = structuredClone(JSON.parse(JSON.stringify(state.data)))
         next.props ||= []
         const index = next.props.findIndex(item => item.id === asset?.id)
-        const value = { ...(asset || { id: crypto.randomUUID() }), name: state.assetName.trim(), description: state.assetPrompt, variants, ...(state.assetMedia ? { mediaId: state.assetMedia.id, url: state.assetMedia.url } : {}) }
+        const value = { ...(asset || { id: crypto.randomUUID() }), name: state.assetName.trim(), description: state.assetPrompt, variants, ...(state.assetMedia ? { mediaId: state.assetMedia.id, url: state.assetMedia.url, sourceVideoId: state.assetMedia.sourceVideoId || null, sourceTimeSeconds: state.assetMedia.sourceTimeSeconds ?? null } : {}) }
         if (index < 0) next.props.push(value); else next.props[index] = value
         await persist(next)
       }
@@ -289,5 +305,5 @@ export function useWorkbench(context) {
     })
   }
   async function applyMedia() { await guard(async () => { await storyApi.applyWorkbenchMedia(episodeId(), state.assetMedia.id); await context.reload(); state.modal = ''; context.notice('已应用处理结果，原视频保留在历史版本中') }) }
-  return Object.assign(state, { cancelPending, openAppearances, toggleAppearances, saveAppearances, applyMedia, assetVariants, chooseAssetVariant, newAssetVariant, props, cast, selectedAsset, guard, persist, loadDocument, close, toggleMenu, ask, confirmAction: confirm, downloadAsset, saveRevision, openHistory, previewHistory, restoreHistory, previewImport, importShots, undoImport, newEpisode, createEpisode, copyShot, shotLabel, openAsset, saveAsset, removeAsset, uploadAsset, generateAsset, waitJob, openBatch, toggleSelection, openLibrary, selectLibraryScope, loadLibraryFavorites, loadMoreLibrary, propRefs, toggleProp, openVoice, saveVoice, cancelVideo, mediaOperation })
+  return Object.assign(state, { cancelPending, openAppearances, toggleAppearances, saveAppearances, applyMedia, assetVariants, chooseAssetVariant, newAssetVariant, editPropVariants, props, cast, selectedAsset, guard, persist, loadDocument, close, toggleMenu, ask, confirmAction: confirm, downloadAsset, saveRevision, openHistory, previewHistory, restoreHistory, previewImport, importShots, undoImport, newEpisode, createEpisode, copyShot, shotLabel, openAsset, saveAsset, removeAsset, uploadAsset, generateAsset, waitJob, openBatch, toggleSelection, openLibrary, selectLibraryScope, loadLibraryFavorites, loadMoreLibrary, propRefs, toggleProp, openVoice, saveVoice, cancelVideo, mediaOperation })
 }

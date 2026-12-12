@@ -473,7 +473,7 @@ function createWorkbenchShotImage() {
 const shotSettingsOpen = ref(false)
 watch(() => currentShot.value?.id, () => { shotSettingsOpen.value = false })
 const visibleShots = computed(() => currentShot.value ? [currentShot.value] : [])
-const sceneFilterOptions = computed(() => [{ value: '', label: '全部场次' }, ...sceneGroups.value.map(group => ({ value: String(group.segments[0]?.scene_key || group.location), label: group.location }))])
+const sceneFilterOptions = computed(() => [{ value: '', label: '全部场次' }, ...sceneGroups.value.map(group => ({ value: String(group.segments[0]?.scene_key || group.location), label: `第 ${group.sceneOrder} 场 · ${group.location}` }))])
 const workbenchSteps = [{ key: 'script', label: '项目设置', icon: 'M6 3h8l4 4v14H6zM14 3v5h4M9 12h6M9 16h6' }, { key: 'assets', label: '资料库', icon: 'M4 6a2 2 0 0 1 2-2h4l2 2h6a2 2 0 0 1 2 2v10a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2Z' }, { key: 'shots', label: '分镜', icon: 'M3 3h7v7H3zM14 3h7v7h-7zM3 14h7v7H3zM14 14h7v7h-7z' }, { key: 'film', label: '短片', icon: 'M4 8h16v13H4zM4 3h16v5H4zM8 3l3 5M15 3l3 5M10 12l5 3-5 3z' }]
 function openWorkbenchStep(step) {
   activeStep.value = step
@@ -2545,8 +2545,13 @@ function openPromptFramePreview(segment, source, frame = null) {
   }
 }
 
+function promptCharacterUrl(segment, character, settings = segmentSettings.value[segment.id]) {
+  const h3 = usesCloudVideo(settings) || modelForSegment(segment.id)?.provider_key === 'local-h3'
+  return (h3 && character.video_identity_url) || characterReferenceUrl(character)
+}
+
 function openPromptCharacterPreview(segment, character) {
-  const url = characterReferenceUrl(character)
+  const url = promptCharacterUrl(segment, character)
   if (!url) return
   imagePreview.value = {
     src: url,
@@ -2593,7 +2598,7 @@ function promptImageReferenceDescriptors(segment, settings = segmentSettings.val
     const current = settings.useCurrentFrame ? [{key:'current',url:segment.frame_url}] : []
     const extras = extraShotImageReferences(segment, settings).map(image => ({key:shotImageKey(image),url:image.url}))
     const cast = promptReferenceCharacters(segment, settings)
-      .map(character => ({key:`character:${character.id}`,url:characterReferenceUrl(character)}))
+      .map(character => ({key:`character:${character.id}`,url:promptCharacterUrl(segment, character, settings)}))
     const scene = usesSceneImage(segment, settings) ? [{key:'scene',url:segment.scene.reference_url}] : []
     const custom = settings.useCustomReference && settings.customReferenceAssetId ? [{key:'custom',url:settings.customReferenceUrl}] : []
     const ordered = !localH3 ? [...cast,...scene,...custom,...current,...frames,...extras] : segment.comic_source_asset_id
@@ -3112,8 +3117,10 @@ async function saveSegment(segment) {
   savingSegmentId.value = segment.id
   try {
     const draft = segmentDrafts.value[segment.id]
-    const promptChanged = String(draft.videoPrompt || '').trim() !== String(segment.video_prompt || '').trim()
+    const submittedPrompt = draft.videoPrompt
+    const promptChanged = String(submittedPrompt || '').trim() !== String(segment.video_prompt || '').trim()
     const updatedSegment = await storyApi.updateSegment(segment.id, draft)
+    if (draft.videoPrompt === submittedPrompt) draft.videoPrompt = updatedSegment.video_prompt
     for (const key of [
       'framing', 'camera_angle', 'movement', 'video_prompt', 'script_text', 'dialogue', 'action_text',
       'first_frame_description', 'image_prompt', 'negative_prompt', 'continuity_note', 'status',
@@ -3554,8 +3561,42 @@ function shotVideoPromptRequest(segment, settings) {
   return request
 }
 
-async function openVideoConfirmation(segment) {
-  if (savingSegmentDurationId.value === segment.id) return
+function needsVideoPromptSave(targets, resume) {
+  const changed = targets.filter(segmentDraftChanged)
+  const empty = targets.find(item => !storyboardPromptText(item))
+  if (!empty && !changed.length) return false
+  wb.error = ''
+  if (empty) {
+    wb.ask('提示词为空', `请先填写分镜 ${wb.shotLabel(empty)} 的提示词。`, () => {
+      wb.modal = ''
+      selectWorkbenchShot(empty)
+    })
+    wb.confirm.confirmLabel = '返回编辑'
+    return true
+  }
+  const label = changed.length === 1 ? `分镜 ${wb.shotLabel(changed[0])} 的提示词` : `${changed.length} 个分镜的提示词`
+  wb.ask('提示词未保存', `${label}有修改，请先保存再生成视频。`, async () => {
+    for (const item of changed) {
+      if (!segments.value.includes(item)) throw new Error('分镜已更新，请重新选择')
+      if (!segmentDraftChanged(item)) continue
+      if (!await saveSegment(item)) throw new Error(error.value || '提示词保存失败')
+      if (segmentDraftChanged(item)) throw new Error('提示词已变更，请重新保存')
+    }
+    await resume()
+  })
+  wb.confirm.confirmLabel = '保存并继续'
+  return true
+}
+
+async function openVideoConfirmation(segment, remaining = []) {
+  if (savingSegmentDurationId.value === segment.id || savingSegmentId.value === segment.id) return
+  if (needsVideoPromptSave([segment], () => openVideoConfirmation(segment, remaining))) return
+  const blockReason = videoGenerationBlockReason(segment)
+  if (blockReason) {
+    error.value = blockReason
+    return
+  }
+  const savedPrompt = segment.video_prompt
   const settings = segmentSettings.value[segment.id]
   if (!settings?.modelName) {
     error.value = '当前没有可用的视频模型'
@@ -3647,8 +3688,11 @@ async function openVideoConfirmation(segment) {
       }),
       promptRequest ? storyApi.previewVideoPrompt(segment.id, promptRequest) : null,
     ])
+    if (!segments.value.includes(segment) || segmentDraftChanged(segment) || segment.video_prompt !== savedPrompt) return
     videoConfirmation.value = {
       segment,
+      remaining,
+      savedPrompt,
       settings: requestSettings,
       model,
       styleVersionId: '',
@@ -5660,6 +5704,7 @@ function videoInputSummary(segment) {
 }
 
 function videoGenerationBlockReason(segment) {
+  if (savingSegmentId.value === segment.id) return '正在保存提示词'
   if (savingSegmentDurationId.value === segment.id) return '正在保存分镜时长'
   if (savingVideoModelId.value === segment.id) return '正在保存视频模型'
   if (savingShotImageReference.value === segment.id) return '正在保存分镜图引用'
@@ -5668,6 +5713,8 @@ function videoGenerationBlockReason(segment) {
   if (shotVideoProcessing(segment)) return '当前视频正在生成'
   const model = modelForSegment(segment.id)
   if (aiWritingScope.value === segment.id) return '正在优化提示词'
+  // Saving can change the cast and reference count. Validate those against the saved shot.
+  if (segmentDraftChanged(segment)) return ''
   const selectedDuration = Number(segmentSettings.value[segment.id]?.durationSeconds || segment.duration_seconds)
   if (model && !supportedVideoDurations(model).includes(selectedDuration)) return `当前模型不支持 ${selectedDuration} 秒`
   const settings = segmentSettings.value[segment.id]
@@ -5743,6 +5790,10 @@ async function confirmVideoGeneration(explicitConfirmation = null) {
   const { segment, settings, finalPrompt, promptRequest, vgenvTier, styleVersionId } = confirmation
   const episodeId = episode.value?.id
   if (videoConfirmation.value === confirmation) videoConfirmation.value = null
+  if (!segments.value.includes(segment)) return
+  if (segmentDraftChanged(segment) || segment.video_prompt !== confirmation.savedPrompt) {
+    return openVideoConfirmation(segment, confirmation.remaining)
+  }
   error.value = ''
   let submitted = false
   try {
@@ -5840,7 +5891,8 @@ async function confirmVideoGeneration(explicitConfirmation = null) {
     notice.value = directCompshare
       ? `分镜 ${wb.shotLabel(segment)} 已提交优云智算视频生成`
       : `分镜 ${wb.shotLabel(segment)} 已提交视频生成`
-    if (workbenchBatch.value.length) await openVideoConfirmation(workbenchBatch.value.shift())
+    const [next, ...remaining] = confirmation.remaining
+    if (next) await openVideoConfirmation(next, remaining)
     await pollVideo(video.id, segment.id)
   } catch (requestError) {
     if (episode.value?.id !== episodeId) return
@@ -6185,11 +6237,11 @@ async function generateWorkbenchBatch(type) {
   if (type === 'video') {
     const selected = segments.value.filter(item => wb.selected.includes(item.id))
     if (!selected.length) return
+    if (needsVideoPromptSave(selected, () => generateWorkbenchBatch(type))) return
     wb.modal = ''
     for (const item of selected) { if (wb.modelName) { segmentSettings.value[item.id].modelName = wb.modelName; onModelChange(item.id) } }
     // Each provider request retains its existing cost review and immutable snapshot.
-    workbenchBatch.value = [...selected]
-    await openVideoConfirmation(workbenchBatch.value.shift())
+    await openVideoConfirmation(selected[0], selected.slice(1))
   } else {
     const selected = segments.value.filter(item => wb.selected.includes(item.id))
     wb.ask('批量生成图片', `确认生成 ${selected.length} 个${type === 'position' ? '站位图' : '分镜图'}？费用由当前图片模型结算。`, async () => {
@@ -6318,7 +6370,6 @@ async function saveWorkbenchShotFrame({ episodeId, segmentId, expectedUrl }, med
   }
   notice.value = mediaId || mediaUrl ? '分镜图已添加' : '分镜图已移除'
 }
-const workbenchBatch = ref([])
 function exportWorkbenchDialogue() {
   const text=segments.value.filter(item=>String(item.dialogue||'').trim()).map(item=>`镜头 ${wb.shotLabel(item)}\n${String(item.dialogue).trim()}`).join('\n\n')
   if(!text){notice.value='当前剧集暂无台词';return}
@@ -6361,7 +6412,7 @@ function closeStudioOverlay(event) {
   if(continuityFramePicker.value){if(!continuityFramePicker.value.saving)closeContinuityFramePicker();return}
   if(customReferenceUploader.value){if(!customReferenceUploader.value.uploading)customReferenceUploader.value=null;return}
   if(frameConfirmation.value){frameConfirmation.value=null;return}
-  if(videoConfirmation.value){videoConfirmation.value=null;workbenchBatch.value=[];return}
+  if(videoConfirmation.value){videoConfirmation.value=null;return}
   if(stylePicker.value){closeStylePicker();return}
   if(scenePicker.value||shotFramePicker.value){closeImagePicker();return}
   if(castPicker.value){castPicker.value=null;return}
@@ -6816,11 +6867,11 @@ onBeforeUnmount(() => {
                       </article>
                       <article v-for="character in shotCharacterReferences" :key="`prompt-character-${character.id}`" class="prompt-reference-card is-character" :class="{ inactive: segmentSettings[segment.id]?.continuityMode === 'STRICT_FIRST_FRAME' }">
                         <button class="prompt-reference-card__preview" :disabled="!characterReferenceUrl(character)" type="button" :title="characterReferenceUrl(character) ? `查看${character.extracted_name}角色参考图` : `${character.extracted_name}使用方舟可信素材`" @click="openPromptCharacterPreview(segment, character)">
-                          <img v-if="characterReferenceUrl(character)" :src="characterReferenceUrl(character)" :alt="`${character.extracted_name}角色参考图`" />
+                          <img v-if="characterReferenceUrl(character)" :src="promptCharacterUrl(segment, character)" :alt="`${character.extracted_name}角色参考图`" />
                           <b v-else class="prompt-reference-card__placeholder">{{ character.extracted_name?.slice(0, 1) || '角' }}</b>
                           <span><small>{{ promptImageReferenceToken(segment, `character:${character.id}`) }}</small><strong>{{ character.extracted_name }}</strong></span>
                         </button>
-                        <button v-if="character.link_source === 'MANUAL'" class="prompt-reference-card__remove" :disabled="savingSegmentCharacterId === character.id" type="button" :aria-label="`移除角色${character.extracted_name}`" :title="`移除角色${character.extracted_name}`" @click="removePromptCharacterReference(segment, character)"><StoryCloseIcon /></button>
+                        <button class="prompt-reference-card__remove" :disabled="savingSegmentCharacterId === character.id" type="button" :aria-label="`移除角色${character.extracted_name}`" :title="`移除角色${character.extracted_name}`" @click="removePromptCharacterReference(segment, character)"><StoryCloseIcon /></button>
                       </article>
                       <article v-if="segmentSettings[segment.id]?.useVideoReference && segmentSettings[segment.id]?.videoReferenceUrl" class="prompt-reference-card">
                         <button class="prompt-reference-card__preview" type="button" title="预览或更换视频参考" @click="openVideoReferencePicker(segment)">
@@ -7236,7 +7287,7 @@ onBeforeUnmount(() => {
             <span>分镜 {{ wb.shotLabel(videoConfirmation.segment) }}</span>
             <h2 id="video-confirmation-title">确认生成视频</h2>
           </div>
-          <button type="button" aria-label="关闭视频生成确认弹窗" :disabled="optimizingConfirmationPrompt" @click="videoConfirmation = null; workbenchBatch = []; copiedConfirmationPrompt = false"><StoryCloseIcon /></button>
+          <button type="button" aria-label="关闭视频生成确认弹窗" :disabled="optimizingConfirmationPrompt" @click="videoConfirmation = null; copiedConfirmationPrompt = false"><StoryCloseIcon /></button>
         </header>
         <div class="video-confirmation-body">
           <dl>
@@ -7312,7 +7363,7 @@ onBeforeUnmount(() => {
         <footer class="video-confirmation-footer">
           <p v-if="videoConfirmation.finalPrompt?.error" class="error" role="alert">{{ videoConfirmation.finalPrompt.error }}</p>
           <div class="cost-modal__actions">
-            <button class="cost-modal__cancel" type="button" :disabled="optimizingConfirmationPrompt" @click="videoConfirmation = null; workbenchBatch = []; copiedConfirmationPrompt = false">取消</button>
+            <button class="cost-modal__cancel" type="button" :disabled="optimizingConfirmationPrompt" @click="videoConfirmation = null; copiedConfirmationPrompt = false">取消</button>
             <button class="cost-modal__confirm" type="button" :disabled="!videoConfirmation.estimate?.sufficient || optimizingConfirmationPrompt || videoConfirmation.refreshingStyle" @click="requestConfirmVideoGeneration">{{ optimizingConfirmationPrompt ? '正在优化…' : videoConfirmation.refreshingStyle ? '正在更新…' : '确认并生成' }}</button>
           </div>
         </footer>

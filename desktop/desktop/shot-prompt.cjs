@@ -29,7 +29,20 @@ function removeShotReferenceIds(source, isReferenceId) {
 }
 const namesFor = character => [character.extracted_name,...(character.aliases || [])].filter(Boolean)
 function characterNameIndex(cast) {
-  const byName = new Map(cast.flatMap(character => namesFor(character).map(name => [name, character])))
+  const byName = new Map()
+  const owners = new Map()
+  for (const character of cast) {
+    // An original cast_name survives a rename. It can conflict with an alias
+    // but should not become a new alias on its own.
+    for (const name of [character.cast_name, ...(character.aliases || [])]) {
+      if (!name) continue
+      if (!owners.has(name)) owners.set(name, character)
+      else if (owners.get(name) !== character) owners.set(name, null)
+    }
+  }
+  for (const [name, owner] of owners) {
+    if (owner?.aliases?.includes(name)) byName.set(name, owner)
+  }
   for (const character of cast) if (character.extracted_name) byName.set(character.extracted_name, character)
   return byName
 }
@@ -43,7 +56,10 @@ const conciseShotGuidance = [
   '群戏先选叙事视点，再按动作分配前、中、后景与朝向。可以贴着一个人看，让其余人暂时在画外；观众需要弄清合围、散开或共同目标时，再用能读出距离与出路的构图。惊变要留出揭晓时机，关键反应要看得见。按给定时长取舍过程，优先留下引发变化的一下和它造成的结果。左右关系和视线在换机位后应接得上。',
   '群体关系要能从距离和动作变化看出来。谁先发现变化，谁挡住或让出了位置，谁最后才反应，按剧情取舍。短镜只给改变局面的人单独动作。除非剧情需要列队，按人物各自离事件的远近和反应先后安排站位。',
   '两人轮流说话时，让当前说话人在自己的画面里整句说完、收口，再把近景交给接话人；接话人的叹气和开口放在交接之后。同框可用视线或焦点交接，时间紧时让动作伴随各自的台词。原稿明确安排画外音、声音跨切或打断时保留该安排：点名声音来源，用目光或手势表现听者反应，只让当下的发声者对口型。动作段用“说完收口”等可见动作标切点，原话只写在对应人物的对白行。',
-  '让角色和场景共享一种有来源的光、一种能看见的物理作用。选择在当前景别读得出的变化：全景看重量、轮廓、接触地面的动作，中近景才看细部。参考图固定身份，重新设计人物在现场的受光、材质状态与姿态。依照作品画风取舍，把这些写成可见的画面。',
+  '每个节拍只留一个视觉中心。要从眼神交到动作，写视线落点、动作何时占满画面、原主体如何退到暗部、虚焦或画外。按原稿选择连续移焦或顺动作切入局部。低分辨率和短镜优先让关键反应或接触点占足画幅。保留情节需要的全景与同框关系。',
+  '以现场可见光源决定亮面、暗面与轮廓，让同一处光影变化落到环境、脸和衣料上。选一种能看清的现场作用，交代它怎样改变发丝、衣料、皮肤或道具，动作停下后仍有什么在动。定装仅定身份与造型，神态、受力和受光按此刻处境重建。服从作品画风，省去画质标签。',
+  '动作戏跟住同一接触点。先拍发力处，再让衣料或道具受力，身体随后移动，留出运动方向上的空间和判断位移的环境参照。换景别时接住同一侧肢体、握点和动作进度。短镜优先把这一下拍清。',
+  '人物变身时沿同一条运动轨迹拍一个主体。给出旧形态最后可见的细节、消失的瞬间和新形态最先出现的局部。若借遮挡切镜，旧形态在遮挡前收尽，新形态从遮挡后接出。',
   '按原稿保留明确指定的景别、运镜、音效、配乐、字幕、花字和字卡，其余镜头只补必要动作。音效、配乐或字幕没有要求时留空。',
   '每个动作和结果只写一次，省略不影响剧情的修辞、重复设定与解释。原台词照录，写清说话人；没有对白或特殊音效时不要硬凑音频说明。',
 ].join('\n')

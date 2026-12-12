@@ -1083,6 +1083,7 @@ html[data-theme='dark'] .studio-alert.pending { color: #f3e7c9; }
 .wb-asset-editor-form > :is(.wb-field,.wb-error) { margin:0; }
 .wb-asset-editor-form > :is(.wb-asset-description,.wb-error) { grid-column:1 / -1; }
 .wb-asset-editor-actions { display:flex; flex-wrap:wrap; gap:8px; }
+.wb-prop-version-actions { display:flex; justify-content:flex-end; flex-wrap:wrap; gap:8px; }
 .wb-asset-editor-actions:last-child { margin-left:auto; }
 .wb-asset-editor-actions > button { display:inline-flex; align-items:center; justify-content:center; min-height:var(--button-height); padding:0 12px; white-space:nowrap; }
 @media (max-width:600px) {
