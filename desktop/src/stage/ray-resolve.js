@@ -272,9 +272,12 @@ export function rayResolve(renderer, invalidate) {
     if (lens) lens.renderNative(output, width, height, shot.bloom, quality)
     else output.render(renderer)
   }
-  function reset() {
+  function recompose() {
     sensor.reset()
     u.depthPlate.value = u.varianceMap.value = null
+  }
+  function reset() {
+    recompose()
     done = false
     error = null
   }
@@ -300,6 +303,7 @@ export function rayResolve(renderer, invalidate) {
     enabled,
     observe,
     render,
+    recompose,
     reset,
     park,
     defer,

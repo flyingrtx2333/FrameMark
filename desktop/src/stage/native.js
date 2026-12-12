@@ -292,6 +292,17 @@ export function nativeLighting(renderer, invalidate, issue, proxy) {
         frame < last.frame ||
         frame > last.frame + (playing ? 3 : 0))
     if (cut) {
+      if (
+        plate && !busy && !failed && resolve.settled && resolve.enabled(state) && stills.canReuse(state, last)
+      ) {
+        // Re-evaluate the shutter and moving media at the new time. The
+        // existing linear HDR image and variance are still valid.
+        last = state
+        state.reusedLighting = true
+        uploadBytes = 0
+        resolve.recompose()
+        return true
+      }
       resolve.reset()
       bands.reset()
       epoch++
@@ -368,6 +379,7 @@ export function nativeLighting(renderer, invalidate, issue, proxy) {
             probes: uniforms.fmGain.value ? 512 : 0,
             faces: (geometry.length + animated.length) / 32,
             uploadBytes,
+            reusedLighting: !!last?.reusedLighting,
             ...last?.recalled?.stats,
           }
         : null,

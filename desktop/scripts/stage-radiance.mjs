@@ -148,6 +148,7 @@ async function run() {
     const saved = read()
     view.seek(12)
     view.draw(false)
+    if (stats.native?.cached || stats.native?.reusedLighting) throw Error('运动物体错误复用旧光照')
     view.seek(0)
     view.draw(false)
     const restored = read()
