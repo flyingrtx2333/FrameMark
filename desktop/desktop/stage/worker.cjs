@@ -20,7 +20,7 @@ const localBlender =
 const engine = path.join(__dirname, 'engine.py')
 const output = path.join(__dirname, 'output.py')
 const reconstruction = path.join(__dirname, 'reconstruction.py')
-const neuralFiles = Object.freeze(['neural.py', 'reconstruct.cl', 'reconstruct_gpu.py'])
+const neuralKernels = Object.freeze(['reconstruct.cl', 'reconstruct_gpu.py'])
 const app = path.resolve(__dirname, '../..')
 const metalLibrary = path.join(
   path.basename(app) === 'app.asar' ? path.dirname(app) : path.join(app, '.vendor', 'mac', process.arch),
@@ -212,12 +212,14 @@ async function render({
     settings.profile,
     delivery,
   )
+  // Repairs reproduce path sampling but never run the temporal GPU pass.
+  const kernels = delivery.sampling === 'neural' && !repair ? neuralKernels : []
   await fs.copyFile(engine, path.join(dir, 'engine.py'))
   signal.throwIfAborted()
+  for (const name of kernels) await fs.copyFile(path.join(__dirname, name), path.join(dir, name))
   await fs.copyFile(output, path.join(dir, 'output.py'))
   if (delivery.temporal) await fs.copyFile(reconstruction, path.join(dir, 'reconstruction.py'))
-  const kernels = delivery.sampling === 'neural' ? neuralFiles : []
-  for (const name of kernels) await fs.copyFile(path.join(__dirname, name), path.join(dir, name))
+  if (delivery.sampling === 'neural') await fs.copyFile(path.join(__dirname, 'neural.py'), path.join(dir, 'neural.py'))
   if (machine) {
     const check = {}
     for (const [id, value] of Object.entries(snapshot.assets)) {
@@ -292,9 +294,10 @@ async function render({
       }
       const inputs = (await fs.readdir(dir)).filter(
         (x) =>
-          ['engine.py', 'output.py', 'reconstruction.py', ...kernels, 'assets.json', 'shot.json'].includes(x) ||
+          ['engine.py', 'output.py', 'reconstruction.py', 'neural.py', 'assets.json', 'shot.json'].includes(x) ||
           (x.startsWith('rig-') && x.endsWith('.glb')),
       )
+      inputs.push(...kernels)
       for (let i = 0; i < inputs.length; i += 32)
         await upload(
           inputs.slice(i, i + 32).map((name) => path.join(dir, name)),
@@ -364,4 +367,4 @@ async function render({
   stats.elapsedMs = Date.now() - started
   return { bytes, still, resolution, device, master: sequence, duration: count / clock(rate).fps, stats }
 }
-module.exports = { render, preflight, convert, exec, localBlender, videoArguments, neuralFiles }
+module.exports = { render, preflight, convert, exec, localBlender, videoArguments, neuralKernels }
