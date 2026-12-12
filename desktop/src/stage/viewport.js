@@ -160,7 +160,7 @@ export function viewport(canvas, events) {
   const lens = lensPreview(renderer)
   const planar = planarPreview(renderer)
   const bounce = sunBounce(renderer)
-  const levels = detailLevels(invalidateScene)
+  const levels = detailLevels(invalidateDetail)
   const geometry = geometryStream(renderer, invalidate, events.issue)
   const native = nativeLighting(renderer, invalidate, events.issue, geometry.proxy)
   const virtual = virtualTextures(renderer, invalidate)
@@ -344,8 +344,15 @@ export function viewport(canvas, events) {
   }
   function invalidateScene() {
     native.reset()
-    geometry.occlusion.reset()
     virtual.reset()
+    invalidateDetail()
+  }
+  // Only the raster batches exchange their geometry IDs when an LOD
+  // arrives. The ray scene reads the source meshes, including off-screen
+  // reflectors, so rebuilding it here can abort a full scene upload.
+  function invalidateDetail() {
+    geometry.occlusion.reset()
+    lens.temporal.reset()
     instancesDirty = true
     renderer.shadowMap.needsUpdate = true
     invalidate()
@@ -1139,7 +1146,7 @@ export function viewport(canvas, events) {
         planar.render(scene, cam, records.get(shot.mirror)?.surface, width, height, quality, shot.reflections)
         lens.render(
           scene, cam, active.n, shot, width, height, quality, sun || null,
-          single, playing ? frame : null, false, geometry.occlusion.submit,
+          single && !native.provisional(), playing ? frame : null, false, geometry.occlusion.submit,
         )
       }
     }

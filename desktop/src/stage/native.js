@@ -331,7 +331,11 @@ export function nativeLighting(renderer, invalidate, issue, proxy) {
     // A response that only moves the band cursor must not repaint the
     // previous HDR frame or trigger a second full raster preview.
     partial: () => !failed && bands.partial,
-    waiting: () => resolve.defer(busy && token && last && resolve.enabled(last) && !last.playing && !failed && !plate),
+    waiting() {
+      const pending = busy && last && resolve.enabled(last) && !last.playing && !failed && !plate
+      return resolve.defer(pending ? last : null, !!token)
+    },
+    provisional: () => resolve.provisional,
     update: (state) => update(state) && !bands.partial,
     present: (lens) => resolve.render(plate, last, present, lens),
     reset,

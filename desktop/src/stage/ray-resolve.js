@@ -186,23 +186,41 @@ export function rayResolve(renderer, invalidate) {
   let version = -1,
     done = false,
     error = null
-  // Never block interaction on a stalled GPU. One deadline covers all
-  // invalidations until a dispatch completes, including rapid seeks.
+  // Show a current raster view on a cold upload. When a scene is
+  // resident give the new ray frame a short head start. Page uploads,
+  // TAA and LOD callbacks can invalidate the same view dozens of times
+  // while the tracer is busy. A different camera or seek can paint again.
   let fallback,
+    shown,
     expired = false
-  function defer(pending) {
-    if (!pending) {
+  function defer(state, resident) {
+    if (!state) {
       clearTimeout(fallback)
-      fallback = undefined
+      fallback = shown = undefined
       expired = false
       return false
     }
-    if (expired) return false
-    fallback ??= setTimeout(() => {
-      expired = true
-      invalidate()
-    }, 240)
-    return true
+    const { width, height } = renderer.domElement
+    const { camera, frame, shot, quality } = state
+    if (
+      shown &&
+      shown.camera === camera &&
+      shown.frame === frame &&
+      shown.shot === shot &&
+      shown.quality === quality &&
+      shown.width === width &&
+      shown.height === height
+    )
+      return true
+    if (resident && !expired) {
+      fallback ??= setTimeout(() => {
+        expired = true
+        invalidate()
+      }, 240)
+      return true
+    }
+    shown = { camera, frame, shot, quality, width, height }
+    return false
   }
   // Continuous playback owns its own pause/promotion policy. Keep its
   // sampling target intact even after its last live frame has retired.
@@ -285,6 +303,9 @@ export function rayResolve(renderer, invalidate) {
     reset,
     park,
     defer,
+    get provisional() {
+      return !!shown
+    },
     dispose,
     get settled() {
       return done
