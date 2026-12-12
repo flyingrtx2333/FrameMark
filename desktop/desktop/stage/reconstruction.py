@@ -3,6 +3,8 @@
 Use the view-transformed RGB values once, so EXR highlights, the original
 colour transform and the renderer's dithering stay independent of the filter.
 """
+import struct
+
 import numpy as np
 import OpenImageIO as oiio
 
@@ -10,6 +12,39 @@ import OpenImageIO as oiio
 def read_guides(path, size):
     keys = ['Depth.Z'] + ['Normal.' + c for c in 'XYZ'] + ['Vector.' + c for c in 'XYZW']
     return read_planes(path, size, keys)
+
+
+def guide_rows(path, spec):
+    """Map only the packed, uncompressed float scanlines written for temporary guides."""
+    if (spec.tile_width or spec.x or spec.y or spec.get_string_attribute('compression') != 'none'
+            or spec.get_string_attribute('openexr:lineOrder') != 'increasingY'):
+        return None
+    # OIIO sorts colour components into RGB order. The EXR on disk is planar
+    # within each row, in the exact order of its channel list (usually BGR).
+    w, h = spec.width, spec.height
+    names = sorted(spec.channelnames)
+    pitch = 8 + 4*w*len(names)
+    try:
+        raw = np.memmap(path, dtype=np.uint8, mode='r')
+    except (OSError, ValueError, MemoryError):
+        return None
+    table = raw.size - (pitch+8)*h
+    if not 8 < table <= 65536 or bytes(raw[:8]) not in (b'v/1\x01\x02\x00\x00\x00', b'v/1\x01\x02\x04\x00\x00'):
+        return None
+    # Require 32-bit floats with unit sampling, single part, no tiles or
+    # extra chunks. Other writers and all ZIP masters stay on the OIIO path.
+    fmt = struct.pack('<4I', 2, 0, 1, 1)
+    channels = b''.join(name.encode() + b'\0' + fmt for name in names) + b'\0'
+    if b'channels\0chlist\0' + struct.pack('<I', len(channels)) + channels not in bytes(raw[8:table]):
+        return None
+    start = table + 8*h
+    offsets = np.ndarray(h, '<u8', raw, table)
+    rows = np.ndarray((h, 2), '<u4', raw, start, (pitch, 4))
+    y = np.arange(h, dtype=np.int64)
+    if (not np.array_equal(offsets, start + pitch*y) or not np.array_equal(rows[:, 0], y)
+            or not np.all(rows[:, 1] == pitch-8)):
+        return None
+    return names, np.ndarray((h, w, len(names)), '<f4', raw, start+8, (pitch, 4, w*4))
 
 
 def read_planes(path, size, keys, allocate=np.empty):
@@ -21,7 +56,7 @@ def read_planes(path, size, keys, allocate=np.empty):
         w, h = size
         if (spec.width, spec.height) != (w, h):
             raise ValueError('时域采样分辨率不匹配')
-        names = spec.channelnames
+        names, mapped = guide_rows(path, spec) or (spec.channelnames, None)
         indices = [k if callable(k) else names.index(
             'Composite.' + k if k.startswith('Combined.') and 'Composite.' + k in names else 'ViewLayer.' + k
         ) for k in keys]
@@ -33,7 +68,8 @@ def read_planes(path, size, keys, allocate=np.empty):
         data = allocate((len(indices), h, w), dtype=np.float32)
         for y in range(0, h, 64):
             end = min(y+64, h)
-            strip = source.read_scanlines(0, 0, y, end, 0, first, last, oiio.FLOAT)
+            strip = (mapped[y:end, :, first:last] if mapped is not None else
+                     source.read_scanlines(0, 0, y, end, 0, first, last, oiio.FLOAT))
             if strip is None:
                 raise ValueError('时域采样帧不完整')
             if derived:
