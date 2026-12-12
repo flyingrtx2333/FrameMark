@@ -1,12 +1,14 @@
 const { projectResearch } = require('./agent-project-research.cjs')
 const { planEpisodeCover } = require('./agent-episode-cover.cjs')
 const { planShotImage } = require('./agent-shot-image.cjs')
+const { readLightCut } = require('./film-light-cut.cjs')
 const { archiveScene } = require('./agent-scene-archive.cjs')
 const { randomUUID } = require('node:crypto')
 const { queryGuide, researchPhoto, drawsImage } = require('./agent-photo-research.cjs')
 const { requireText, shotLayout, characterReferenceUrl, projectAspectRatios, snake } = require('./domain.cjs')
 const { normalizeVideoModelName } = require('./vgenv-model.mjs')
 const { shotNumbers } = require('./shot-numbers.mjs')
+const { sceneRanges, planSceneLayout } = require('./scene-layout.cjs')
 const { productionRange, hasCutCandidate } = require('./agent-film-production.cjs')
 const { normalizeShotImageMention, hasShotImageMention, shotImageMention, shotImageMentionNameFor } = require('./shot-image-mention.mjs')
 const { characterNameIndex, conciseShotGuidance, shotPromptDialogue, readStoredShotDialogue, storyboardFieldsGuidance, formatStoryboardPrompt } = require('./shot-prompt.cjs')
@@ -21,9 +23,11 @@ const tools = {
   set_project_aspect_ratio: { label: '修改项目画幅', fields: `ratio=${projectAspectRatios.join('、')} 中的一项`, needs: 'episode' },
   apply_script: { label: '应用剧本', fields: '新写或修订填 text=完整剧本；直接保存用户原文填 scriptSource=message，可选 scriptStart、scriptEnd；明确只保存时填 splitStoryboard=false', needs: 'episode' },
   storyboard: { label: '生成分镜', fields: 'text=分镜生成要求，只用于空的分镜列表', needs: 'episode' },
+  regroup_shots: { label: '调整分场', fields: 'splitBefore=从这些镜头开始新场的原镜号数组，mergeBefore=取消这些原场首、并入前场的原镜号数组。至少填一项，镜号均取调整前的工作台。其余分界保留，后续自动连续编号', needs: 'shot' },
   replace_storyboard: { label: '重做整集分镜', fields: 'shots=[{scene,location,time,duration,cast,framing,action,dialogue,effects,screenText}]，按新稿顺序列出全片所有镜头；shotCount=原稿指定的镜数（可空）；targetSeconds=原稿要求的精确总秒数（可空）；提供新稿时用 scriptSource=message 和原文边界 scriptStart、scriptEnd，或用 text 填自行创作的新稿', needs: 'episode' },
   insert_shots: { label: '插入分镜', fields: 'afterShot=插入位置前一镜的界面镜头号，shots=[{text:单镜剧情、素材标记和逐句原对白,duration:整数秒,speakers:本镜说话人姓名或称谓数组，含临时出场人物}]。每镜按剧情节拍分配时长，由导演结合插入点前后成片设计机位。用户指定逐字插入现成分镜稿时填 verbatim=true', needs: 'episode' },
   apply_shot_prompt: { label: '应用镜头提示词', fields: 'shot=界面镜头号。调优或重写选 mode=polish，text 只交代剧情目标和用户点名的约束，由导演查看实图和已有成片定稿。按指定改字、局部微调或原样保存选 mode=edit，text 为完整正文。把本镜改成独立起镜填 fromShot=false；改回与指定前镜接戏填 fromShot=镜头号', needs: 'shot' },
+  rewrite_shot_prompts: { label: '批量改写提示词', fields: 'firstShot=起始镜号，lastShot=结束镜号或 end（到本集最后一镜）。shots=[{shot:界面镜头号,text:本镜完整提示词}]，范围内逐镜提交，保留原对白与素材标记，每镜正文最多 4000 字', needs: 'episode' },
   cast: { label: '整理角色设定', fields: 'text=从剧本批量提取角色，或整理已有角色、别名和造型的要求', needs: 'episode' },
   create_character: { label: '新建角色', fields: 'name=新角色档案名称，text=角色设定，默认建档并生成三视图，明确只建档时填 generateSheet=false；source=参考图来源，referenceUsage=参考图用于角色的哪部分（有图时填写）', needs: 'episode' },
   character: { label: '生成角色三视图', fields: 'name=项目角色的档案名称，castId=角色档案编号（可空），look=已有造型名称（可空），lookId=造型编号（可空），text=本次出图要求（可空）', needs: 'episode' },
@@ -31,8 +35,9 @@ const tools = {
   image: { label: '生成图片', fields: 'text=画面要求，ratio=16:9、9:16 或 1:1；为当前剧集制作封面时填 destination=episode_cover' },
   add_shot_image: { label: '添加原图', fields: 'shot=用户明确指定的镜头号，省略时用当前选中的镜头；source=要添加的已有图片来源（必填）', needs: 'shot' },
   shot_image: { label: '生成分镜图', fields: 'shot=当前镜头号，或 continueActionId=要续改的历史分镜操作编号，二选一；mode=generate 或 edit，save=append 或 replace，source=底图/参考图来源或 null，editReference=局部内容参考（可空），sceneReference=空间布局参考（可空），text=画面要求或要改的内容，characters=[{id:项目角色档案编号,name:本镜角色名}]，也可填无歧义的项目角色名', needs: 'shot' },
-  video: { label: '生成视频', fields: 'shot=要制作的目标镜头号（可空），text=拍摄要求，duration=秒数（可空）。项目内默认由导演核对上一镜选用的成片。用户点名前镜时填 fromShot=参考镜头号，明确独立制作填 fromShot=false。仅明确要求从前镜末帧无缝续拍时填 matchTail=true。用户指定的视频模型和清晰度用 modelName、resolution。' },
-  inspect_shot_appearance:{label:'核对人物与场景',fields:'shot=镜头号，version=要检查的成片版本数字，默认当前采用版本。逐人对比定装与实拍，并核对场景实图。',needs:'shot'},
+  video: { label: '生成视频', fields: 'shot=要制作的目标镜头号（可空），text=拍摄要求，duration=秒数（可空）。项目内默认由导演核对上一镜选用的成片。用户点名前镜时填 fromShot=参考镜头号，明确独立制作填 fromShot=false。仅明确要求从前镜末帧无缝续拍时填 matchTail=true。用户指定的视频模型和清晰度用 modelName、resolution。试拍对比或保留当前采用版时填 candidateOnly=true，单次生成后审看，等待用户决定是否采用。' },
+  inspect_shot_appearance:{label:'审看镜头',fields:'shot=镜头号，version=要检查的成片版本数字，默认当前采用版本。核对定装、场景、光影、受力、焦点和表演。',needs:'shot'},
+  post_shot:{label:'制作后期版',fields:'shot=镜头号，version=来源版本数字，默认采用版，text=对已有视频的后期要求。按实际画面调冷暖、反差、高光柔化、水光、局部压暗和虚化，按关键帧移焦、保护肤色和纹理。仅当用户指定蓝光转场及确切帧范围时另用 lightCut={startFrame,endFrame}，从0计，含起点不含终点，2帧至半秒，用两侧画面和蓝光替换区间，单独执行。本机另存候选版，保留原剪辑。',needs:'shot'},
   produce_film: { label:'制作成片', fields:'scope=scene（scene 填整数场号）、range（firstShot 和 lastShot 填起止镜头号）或 episode。reviewFrom=从哪一镜开始审看和修正，之前采用的版本沿用。跨镜指定同一实景时 sceneSourceShot=已采用的地点来源镜头号。需要改剧情、缩时或重拍时用 shotEdits=[{shot:镜头号,duration:目标整数秒,prompt:改后本镜完整剧情、出镜项目名、逐句原对白，每句单列}]。指定从这镜已有成片先审再用时在该条改稿加 version=实际数字版本。跨越空间、有已采用的到达地镜头时加 destinationShot=该镜号，取其实拍环境作落幅参考。只需补拍尾段时同条加 pickup={version:保留开头的实拍版本,start:原片入点秒,cut:原片剪出秒,seconds:补拍原片整数秒,prompt:仅尾段补拍内容}，将保留原片区间与新拍尾部按本镜目标时长剪合后审片。同场补拍默认从 pickup.version 的保留区间取场景参考；只有需要其他地点的实拍参考时才填写 destinationShot。不要填写同层 version；pickup.seconds 须覆盖目标时长减去保留区间。已有实拍尾段可在 pickup 加 tailVersion=本镜已有版本号，此时使用现有素材剪合。版本和剪辑指令只写在结构化参数，镜稿正文只写画面和声音；用户明确要改对白才填 changeDialogue=true。text=剧情和交付要求，modelName=模型编号，resolution=清晰度，maxRetakes=每镜最多追加重拍次数（0 至 2，默认 1）', needs:'shot' },
   list_subtitles: { label: '查看成片字幕', fields: 'cueNumbers=字幕编号的整数数组（可空），startSeconds/endSeconds=按成片秒数筛选（可空）', needs: 'episode' },
   edit_subtitles: { label: '编辑成片字幕', fields: 'edits=[{operation:add|update|delete,cue:原字幕编号,startSeconds:开始秒数,endSeconds:结束秒数,text:字幕}]；新增须给起止和文字，修改只填要改的字段，删除只填编号', needs: 'episode' },
@@ -237,6 +242,7 @@ function creativeAgent({ store, domain, ai, invoke, job, failure, imageAsset, im
           })).slice(0, 6),
         } : {}),
       })).slice(0, 30),
+      sceneRanges: sceneRanges(episode.segments, labels),
       shots: episode.segments.map(item => ({
         number: labels.get(item.id),
         ...(item.independent_opening ? { independentOpening:true } : {}),
@@ -252,10 +258,10 @@ function creativeAgent({ store, domain, ai, invoke, job, failure, imageAsset, im
         videoVersions:store.list('video',shot.id).filter(video=>video.output_url && ['SUCCEEDED','STALE'].includes(video.status))
           .sort((a,b)=>a.version_no-b.version_no).slice(-8).map(video=>({version:video.version_no,selected:video.id===shot.current_video_id,
             resolution:video.resolution,duration:video.duration_seconds,
-            review:limit(video.production_review?.note || video.continuity_review?.note,350)})),
+            review:limit(video.production_review?.note || video.appearance_review?.note || video.continuity_review?.note,350)})),
         ...(shot.video?.output_url ? { selectedVideo:{ version:shot.video.version_no, modelName:shot.video.model_name,
           resolution:shot.video.resolution, duration:shot.video.actual_duration_seconds || shot.video.duration_seconds,
-          references:shot.video.reference_assets_json?.map(ref=>({type:ref.media_type,purpose:ref.purpose,name:ref.name || ref.label})),
+          references:shot.video.reference_assets_json?.map(ref=>({type:ref.media_type,purpose:ref.purpose,name:ref.name || ref.label,look:ref.look_name})),
           review:shot.video.production_review || shot.video.appearance_review || shot.video.continuity_review } } : {}),
         ...(shot.independent_opening ? { independentOpening:true } : {}),
         hasSceneImage: Boolean(shot.scene?.reference_url),
@@ -440,6 +446,16 @@ function creativeAgent({ store, domain, ai, invoke, job, failure, imageAsset, im
     return message.slice(first, last + end.length).trim()
   }
 
+  function storyboardDraftError(message) {
+    return Object.assign(failure(message, 422), { storyboardDraft: true })
+  }
+
+  function validateStoryboardPrompt(prompt, label) {
+    if (typeof prompt !== 'string' || !prompt.trim()) throw storyboardDraftError(`${label}缺少提示词`)
+    if (prompt.trim().length > 4000) throw storyboardDraftError(`${label}的提示词超过 4000 字`)
+    return prompt.trim()
+  }
+
   function actionFor(raw, context, attachments, previousImageId, durations, visualImages, message) {
     const attachmentList = Array.isArray(attachments) ? attachments : (attachments ? [attachments] : [])
     const attachmentId = attachmentList[0]?.id || null
@@ -457,11 +473,14 @@ function creativeAgent({ store, domain, ai, invoke, job, failure, imageAsset, im
       return { id: randomUUID(), tool: raw.tool, label: tool.label, status: 'DONE', result: { projects } }
     }
     const { episode, shot } = context
-    if (raw.tool === 'inspect_shot_appearance') {
+    if (['inspect_shot_appearance','post_shot'].includes(raw.tool)) {
       const target = raw.shot ? resolveShot(raw.shot,context) : shot
-      const video = target && (raw.version ? store.list('video',target.id).find(v=>v.version_no===raw.version) : target.video)
+      const video = target && (raw.version != null ? store.list('video',target.id).find(v=>v.version_no===raw.version) : target.video)
       if (!video?.output_url) throw failure('所选镜头版本没有可供核对的视频',422)
+      const lightCut = raw.tool==='post_shot' && readLightCut(raw.lightCut)
       return {id:randomUUID(),tool:raw.tool,label:tool.label,status:'PROPOSED',episodeId:episode.id,segmentId:target.id,videoId:video.id,
+        ...(lightCut && {lightCut}),
+        sourceVersion:video.version_no,...(raw.tool==='post_shot' ? {candidateOnly:true,text:requireText(raw.text,'后期要求',2000)} : {userRequest:limit(message,2000)}),
         shotNumber:context.labels.get(target.id),scope:episode.project.title+' · '+context.labels.get(target.id)+' · V'+video.version_no}
     }
     if (raw.tool === 'produce_film') {
@@ -562,6 +581,30 @@ function creativeAgent({ store, domain, ai, invoke, job, failure, imageAsset, im
         episodeId: episode.id, segmentId: target.id, shotNumber, attachmentId: source.asset.id,
       }
     }
+    if (raw.tool === 'rewrite_shot_prompts') {
+      if (!episode?.segments.length) return null
+      const existing = episode.segments
+      const first = existing.findIndex(item => context.labels.get(item.id) === normalizeShotNumber(raw.firstShot))
+      const last = raw.lastShot === 'end' ? existing.length - 1
+        : existing.findIndex(item => context.labels.get(item.id) === normalizeShotNumber(raw.lastShot))
+      if (first < 0 || last < first) throw failure('请给出要改写提示词的起止镜号', 422)
+      const targets = existing.slice(first, last + 1)
+      const byNumber = new Map((Array.isArray(raw.shots) ? raw.shots : [])
+        .map(item => [normalizeShotNumber(item?.shot), item?.text]))
+      const drafts = targets.map(item => {
+        const number = context.labels.get(item.id)
+        const prompt = validateStoryboardPrompt(domain.cleanShotPrompt(byNumber.get(number)), `镜头 ${number}`)
+        return { id: item.id, number, seconds: item.duration_seconds, text: normalizeShotImageMention(prompt, number) }
+      })
+      if (raw.shots.length !== targets.length || byNumber.size !== targets.length) {
+        throw storyboardDraftError('批量改写草案含重复或范围外的镜头')
+      }
+      return {
+        id: randomUUID(), tool: raw.tool, label: tool.label, status: 'PROPOSED', episodeId: episode.id,
+        scope: `${episode.project.title} · ${drafts[0].number} 至 ${drafts.at(-1).number}`,
+        drafts, scriptBefore: episode.script || '', layoutBefore: shotLayout(existing),
+      }
+    }
     if (raw.tool === 'storyboard' && episode?.segments.length) return null
     if (raw.tool === 'replace_storyboard') {
       if (!Array.isArray(raw.shots) || !raw.shots.length || raw.shots.length > 120
@@ -583,7 +626,9 @@ function creativeAgent({ store, domain, ai, invoke, job, failure, imageAsset, im
         }
         const framing = limit(item.framing, 120)
         const action = limit(item.action, 4000)
-        const text = requireText(domain.cleanShotPrompt(action ? formatStoryboardPrompt({ ...item, framing, action }) : item.text), `第 ${i + 1} 镜提示词`, 4000)
+        const legacyText = typeof item.text === 'string' && item.text.trim()
+        const prompt = action || !legacyText ? formatStoryboardPrompt({ ...item, framing, action }) : legacyText
+        const text = validateStoryboardPrompt(domain.cleanShotPrompt(prompt), `草案第 ${i + 1} 条`)
         const cast_names = (Array.isArray(item.cast) ? item.cast : [])
           .map(name => context.castByName.get(name)?.extracted_name).filter(Boolean)
         const dialogue = !action && Array.isArray(item.dialogue) ? item.dialogue.map(line => limit(line, 1000)).filter(Boolean).join('\n')
@@ -600,6 +645,14 @@ function creativeAgent({ store, domain, ai, invoke, job, failure, imageAsset, im
         text:submittedScript(raw, message) || episode.script || '', scope:episode.project.title,
         episodeId:episode.id, drafts, targetSeconds, ratio:episode.project.aspect_ratio || '16:9',
         scriptBefore:episode.script || '', layoutBefore:shotLayout(episode.segments),
+      }
+    }
+    if (raw.tool === 'regroup_shots') {
+      if (!episode?.segments.length) throw failure('请先打开已有分镜的剧集', 422)
+      const layout = planSceneLayout(episode.segments, context.labels, raw, normalizeShotNumber)
+      return {
+        id: randomUUID(), tool: raw.tool, label: tool.label, status: 'PROPOSED', episodeId: episode.id,
+        scope: [episode.project.title, episode.title].filter(Boolean).join(' · '), layout,
       }
     }
     if (raw.tool === 'insert_shots') {
@@ -689,6 +742,7 @@ function creativeAgent({ store, domain, ai, invoke, job, failure, imageAsset, im
       ...(raw.tool === 'apply_shot_prompt' && raw.mode === 'polish' ? { refineDirection:true } : {}),
       ...(raw.tool === 'apply_shot_prompt' && continuityShotId !== undefined ? { continuityShotId } : {}),
       ...(raw.tool === 'video' && target ? { continuityShotId:continuityShotId ?? (target.independent_opening && raw.matchTail !== true ? false : undefined), matchTail:raw.matchTail === true,
+        candidateOnly:raw.candidateOnly === true,
         modelName:limit(raw.modelName,120) || undefined, resolution:limit(raw.resolution,16).toLowerCase() || undefined } : {}),
       splitStoryboard: splitStoryboard || undefined,
       referenceQueries: raw.referenceQueries,
@@ -780,13 +834,14 @@ function creativeAgent({ store, domain, ai, invoke, job, failure, imageAsset, im
 
   function actionPreview(action, layout) {
     const { tool, submission, status } = action
+    if (tool === 'regroup_shots') return { sceneChanges: action.layout.changes }
     if (tool === 'produce_film') {
       const job = action.task && store.get(action.task.id)
       const reviewedShots = job?.production_shots?.filter(row => row.keep || row.attempts.some(a => a.review)).map(row => {
         const take = row.attempts.find(a=>a.videoId===row.accepted) || row.attempts.findLast(a => a.review)
         const video = store.get(row.accepted || take?.videoId)
         return {id:row.id,number:row.number,version:video?.version_no,verdict:row.keep ? 'keep' : take?.review?.verdict,
-          note:take?.review?.note}
+          note:take?.review?.note,picture:take?.review?.appearance?.picture}
       })
       return {reviewedShots}
     }
@@ -798,6 +853,7 @@ function creativeAgent({ store, domain, ai, invoke, job, failure, imageAsset, im
           number:labels.get(shot.id), seconds:shot.duration_seconds, text:shot.video_prompt,
         })) }
     }
+    if (tool === 'rewrite_shot_prompts') return { shots: action.drafts }
     const episode = action.episodeId && store.get(action.episodeId)
     const task = action.task && store.get(action.task.id)
     const finished = task ? ['DONE', 'SUCCEEDED'].includes(task.status) : status === 'DONE'
@@ -812,7 +868,10 @@ function creativeAgent({ store, domain, ai, invoke, job, failure, imageAsset, im
       aspectRatio: submission?.aspectRatio || (tool === 'video' ? action.ratio : undefined),
       targetDuration: submission?.targetDurationSeconds || submission?.durationSeconds || (tool === 'video' ? action.duration : undefined),
       ...(action.continuity ? { continuity:action.continuity } : {}),
-      ...(tool === 'video' ? { resolution:action.resolution } : {}),
+      ...(tool === 'video' ? { modelName:action.modelName, resolution:action.resolution, candidateOnly:action.candidateOnly,
+        selectedLooks:action.videoInputs?.lookChoices?.map(({name,look})=>({name,look})) } : {}),
+      ...(action.sourceVersion ? {sourceVersion:action.sourceVersion} : {}),
+      ...(tool === 'post_shot' ? {candidateOnly:true,lightCut:action.lightCut} : {}),
       inputCount: submission?.pages?.length || submission?.referenceAssetIds?.length,
       portraits: portraits.length ? portraits : undefined,
       storyboardDraft: finished && task?.result_json?.method === 'LOCAL_PARAGRAPHS',
@@ -873,9 +932,9 @@ function creativeAgent({ store, domain, ai, invoke, job, failure, imageAsset, im
       ? { id: sceneMedia.id, url: sceneMedia.url, label: '场景参考', referenceKey: 'scene', removable } : null
     const deleted = segmentId && layout && !layout.labels.has(segmentId)
     const anchorRemoved = tool === 'insert_shots' && layout && !layout.labels.has(action.afterSegmentId)
-    const retryToken = deleted || anchorRemoved ? undefined : action.task?.id || action.attemptId || id
+    const retryToken = deleted || anchorRemoved || tool === 'regroup_shots' ? undefined : action.task?.id || action.attemptId || id
     const reviewStatus = action.reviewStatus || null
-    const canReview = !action.submission && !action.splitStoryboard && !['list_projects', 'create_project', 'add_shot_image', 'edit_subtitles', 'set_project_aspect_ratio', 'replace_storyboard', 'apply_shot_prompt','produce_film','inspect_shot_appearance'].includes(tool)
+    const canReview = !action.submission && !action.splitStoryboard && !['list_projects', 'create_project', 'add_shot_image', 'edit_subtitles', 'set_project_aspect_ratio', 'regroup_shots', 'replace_storyboard', 'apply_shot_prompt', 'rewrite_shot_prompts', 'produce_film','inspect_shot_appearance'].includes(tool)
     const details = { id, label, autoStarting: status === 'PROPOSED' && Date.now() - action.submittedAt < 15000, ...actionPreview(action, layout), scope: action.submission && layout?.title ? layout.title : layout ? shotScope(action, layout) : scope, text, status, error, episodeId, segmentId, tool,
       shotNumber: layout ? layout.labels.get(segmentId) : action.shotNumber,
       originalShotNumber: layout && layout.labels.get(segmentId) !== action.shotNumber ? action.shotNumber : undefined,
@@ -905,9 +964,12 @@ function creativeAgent({ store, domain, ai, invoke, job, failure, imageAsset, im
     const result = action.task.kind === 'video' ? task : task.result_json
     if (!['DONE', 'SUCCEEDED'].includes(task.status)) return { ...details, status: 'FAILED', error: '任务已结束' }
     if (details.portraits?.some(item => activeStates.has(item.status))) return { ...details, status: 'RUNNING', phase: '正在生成角色设定图' }
+    const take = tool==='post_shot' ? store.get(result?.video_id) : task
     return {
-      ...details, status: 'DONE', ...assetResult(result, action.task.kind === 'video' || ['produce_film','edit_subtitles'].includes(tool) ? 'video' : 'image'),
+      ...details, status: 'DONE', ...assetResult(result, action.task.kind === 'video' || ['produce_film','edit_subtitles','post_shot'].includes(tool) ? 'video' : 'image'),
       ...(result?.inspection ? {inspection:result.inspection} : {}),
+      ...(tool === 'post_shot' && take ? {postVersion:take.version_no,post:take.edit?.post} : {}),
+      ...(take?.candidate_only && take.appearance_review ? {inspection:take.appearance_review} : {}),
       ...(task.continuity_review ? { continuityReview:task.continuity_review } : {}),
       ...(task.payload_json?.deferred_frame_binding ? { deferredFrameBinding: true } : {}),
       ...(reviewStatus === 'REJECTED' && retryToken ? { retryToken } : {}),
@@ -983,7 +1045,10 @@ function creativeAgent({ store, domain, ai, invoke, job, failure, imageAsset, im
         ...(message.images?.length ? { images: message.images.map(image => image.label).filter(Boolean) } : {}),
         actions: message.actions?.map(action => ({ actionId: action.id, name: action.label, shot: action.shotNumber,
           formerShot: action.originalShotNumber, status: action.status, scope: action.scope,
+          ...(action.tool === 'regroup_shots' && action.status === 'DONE' ? { renumbered: action.sceneChanges.map(({ from, to }) => [from, to]) } : {}),
           ...(action.reviewStatus ? { review: action.reviewStatus } : {}),
+          sourceVersion:action.sourceVersion,postVersion:action.postVersion,post:action.post,lightCut:action.lightCut,
+          ...(action.inspection?.picture ? {photography:action.inspection.picture} : {}),
           text: action.status === 'CANCELLED' || action.reviewStatus === 'REJECTED' ? undefined : limit(action.text, 700),
           baseImageId: action.sourceAsset?.id, editReferenceImageId: action.editReferenceAsset?.id, sceneReferenceImageId: action.sceneReferenceAsset?.id,
           resultImageId: action.asset?.mediaType === 'image' ? action.asset.id : undefined })),
@@ -1135,7 +1200,7 @@ function creativeAgent({ store, domain, ai, invoke, job, failure, imageAsset, im
       const cast = context.episode.cast.find(item => item.id === target.castId)
       const look = cast.looks?.find(item => item.id === target.lookId)
       return [
-        { url:characterReferenceUrl(cast), label:`${target.name} · 当前绑定人物参考` },
+        { url:characterReferenceUrl(cast), label:`${target.name} · 项目默认定装` },
         ...(look ? [{ url:characterReferenceUrl(look), label:`${target.name} · ${look.name} · 当前造型参考` }] : []),
       ].flatMap(reference => {
         const image = [...context.research.images.values()].find(item => item.url === reference.url)
@@ -1167,16 +1232,20 @@ function creativeAgent({ store, domain, ai, invoke, job, failure, imageAsset, im
     const actionLimit = Math.max(3, context.selectedCharacters.length)
     const available = Object.entries(tools).filter(([, tool]) => tool.needs !== 'episode' || context.episode)
       .filter(([, tool]) => tool.needs !== 'shot' || context.episode?.segments.length)
-      .filter(([key]) => key === 'storyboard' ? !context.episode?.segments.length : key !== 'insert_shots' || context.episode?.segments.length)
+      .filter(([key]) => key === 'storyboard' ? !context.episode?.segments.length
+        : !['insert_shots', 'rewrite_shot_prompts'].includes(key) || context.episode?.segments.length)
       .map(([key, tool]) => `${key}（${tool.label}，${tool.fields}）`)
     const prompt = [
       '你是帧章的通用创作 Agent。你可以连续对话、分析附图、写剧本和提示词，也可以调用创作工具。用中文回复。',
-      '用户要求把某场、连续数镜或整集制作成片时，发起一项 produce_film。它逐镜读取已选前镜、导演定稿、实拍、检查画面和音轨、修正重拍并按工作台顺序剪出视频。继续做后半段时用 reviewFrom 表明首个待审镜头，将前面已经采用的镜头一并收进成片。同场连续戏优先参考此前已采用的地点全景。把项目里本次涉及的角色与创作者的结尾要求写进 text。单镜也要求自动审片重拍时用相同起止镜号的 range。单次出片用 video，仅调提示词用 apply_shot_prompt，核对已生成版本的人物或地点用 inspect_shot_appearance。',
+      '用户只要一条试拍、对照样片或明确保留当前采用版时，使用一次 video 并填 candidateOnly=true，保留原片等待选择，不自动重拍。只检查画面质感、表情和动作时用 inspect_shot_appearance。',
+      '用户要在已有视频上调色、改善明暗、虚化、移焦或做光影后期时用 post_shot，指定来源版本；无需调用 video 或 produce_film。沿用已确认的动作和人物，保留原片。已有摄影审片时用其中的可见证据确定需要处理的位置。换脸、缺失的动作或物理穿帮需要重拍，不能承诺用调色修复。',
+      '继续修正后期时，结合上次候选的摄影审片，将应保留的效果、需要保护的主体、动作时刻和需要调整的强度一起交给后期。优先用该候选的来源原片，避免反复压缩。原片可用而问题出在后期时只返修后期，保留当前采用版。',
+      '用户要求把某场、连续数镜或整集制作成片时，发起一项 produce_film。它逐镜读取已选前镜、导演定稿、实拍、检查画面和音轨、修正重拍并按工作台顺序剪出视频。继续做后半段时用 reviewFrom 表明首个待审镜头，将前面已经采用的镜头一并收进成片。同场连续戏优先参考此前已采用的地点全景。把项目里本次涉及的角色与创作者的结尾要求写进 text。单镜也要求自动审片重拍时用相同起止镜号的 range。单次出片用 video，核对已生成版本的人物或地点用 inspect_shot_appearance。',
       '先根据本轮要求和目标镜头的实际素材确定要处理的媒介。当前镜头已有视频，用户要求检查问题、修复并重做时，用 produce_film 的单镜 range，先审当前采用版本，再按实拍问题修正、生成并复查。只检查不重做时用 inspect_shot_appearance。用户明确要求图片或仍在续改某张图片时才用 shot_image；历史图片操作不改变本轮视频修复目标。',
       '检查并修复已有视频时，text 写用户要求与待检查项，沿用工作台当前剧情及生成规格；未要求改剧情时省略 shotEdits，让制作流程先审当前版本。不要在看视频之前用旧剧本或历史图稿覆盖当前提示词，也不要将检查和重拍拆成互不等待的操作。',
       '用户点名已有视频版本（包括未采用的新版本）时，produce_film 必须在 shotEdits 对应镜头填写 version。只换审片版本、不改剧情时，该条 prompt 原样沿用工作台当前全文，duration 沿用当前秒数。只在 text 中说版本不会选中它。videoVersions 列出当前镜头实际可用版本及审片记录。',
       '用户要求实际创建、修改或生成时，选择能完成目标的工具，参数用具体可执行的内容。只问问题、要建议或要文案时直接回答。不要声称已执行。修改类工具返回完整内容。',
-      context.episode && '用户要求接着已选成片直接做后一个镜头的视频时，只提交一个 video 操作。shot 填要生成的镜头，fromShot 填点名的来源镜头。只写或调整提示词用 apply_shot_prompt，明确要静态分镜图用 shot_image。接剪或保持连续通常用普通参考，用户指定同一画面连续延长才用 matchTail。当前可用视频模型：' + JSON.stringify(options?.models.map(m => ({modelName:m.model_name,name:m.display_name,resolutions:m.resolutions}))),
+      context.episode && '用户要求接着已选成片直接做后一个镜头的视频时，只提交一个 video 操作。shot 填要生成的镜头，fromShot 填点名的来源镜头。明确要静态分镜图用 shot_image。接剪或保持连续通常用普通参考，用户指定同一画面连续延长才用 matchTail。当前可用视频模型：' + JSON.stringify(options?.models.map(m => ({modelName:m.model_name,name:m.display_name,resolutions:m.resolutions}))),
       context.episode && 'independentOpening 是创作者已定的独立起镜。直接制作或调优它时沿用独立起幅，只有创作者明确要求重新接前镜才指定来源镜头。用户要求把镜头改为独立起镜，apply_shot_prompt 填 fromShot=false。',
       `create_project、create_story 与 import_script 的 name 使用以下命名要求。\n${projectTitleGuidance}`,
       '要从创意创建新的完整剧集时，用 create_story，自动创作并拆分镜头。要把现成剧本导入为一个新项目时，用 import_script，保留用户原文。当前已有项目且用户要修改本集剧本时用 apply_script；只创建空项目时用 create_project。',
@@ -1185,7 +1254,7 @@ function creativeAgent({ store, domain, ai, invoke, job, failure, imageAsset, im
       context.episode && '用户要求改变当前整个项目的画幅时，用 set_project_aspect_ratio。该操作调整全部剧集的画幅和剪辑画布，后续生成沿用新画幅。已有图像、视频和导出保留原规格。本轮先提交画幅修改，确认后再按要求重新生成。缺少目标画幅时先询问。',
       'shot 填界面镜头号，格式为“场次-镜头”。“1-3”指第 1 场第 3 镜；范围用“到”“至”表示，比如“镜头 1-1 到 1-3”。需要镜头且支持省略 shot 的工具默认使用当前镜头。',
       '续改对话中某次场景图或分镜图时，用已绑定目标的历史操作 actionId 填 continueActionId，它会定位原来的镜头，即使镜头已重编号或工作区选中了别的镜头。历史里的 formerShot 是操作创建时的镜头号，shot 是它的当前编号。目标明确但旧操作没有绑定时直接填当前镜头号；用户改了目标也用 shot。',
-      '将现成图片原样添加或保存到工作区的分镜图，用 add_shot_image。用户没指定镜头时，省略 shot，使用发送时选中的镜头；不要沿用历史镜头。只有用户明确要求生成或修改画面才用 shot_image。修改镜头提示词用 apply_shot_prompt。',
+      '将现成图片原样添加或保存到工作区的分镜图，用 add_shot_image。用户没指定镜头时，省略 shot，使用发送时选中的镜头；不要沿用历史镜头。只有用户明确要求生成或修改画面才用 shot_image。',
       '用户发出制作封面的指令时，每个新的用户回合都提交 image 且 destination=episode_cover，即使此前已经有候选封面或用户再次发送相同要求。发送重试由系统按请求编号处理。只有要求查看已有作品时才用 images 展示旧图。工具自行查阅本集剧本、定稿分镜及角色实图。source 只填用户明确指向的图。用户接受成品后保存到当前剧集封面。',
       'add_shot_image 必须用 source 明确选出要添加的原图。可用本轮附图 { "kind":"attachment" }，或按图片编号选择历史附图和助手结果 { "kind":"conversation","imageId":"实际编号" }。已有分镜图可用镜头号和分镜图编号选择。明确要求添加现成图时只提交添加操作。',
       `改写镜头时保留仍适用的素材引用标记。引用目标镜头的分镜图，使用 shotImages 中已有的名称，如 ${shotImageMention} 或 @分镜图2，直接写标记。`,
@@ -1194,10 +1263,12 @@ function creativeAgent({ store, domain, ai, invoke, job, failure, imageAsset, im
       context.episode && '新增独立角色、把别名或造型设为独立角色时，只提交一个 create_character，填写新的档案名和角色设定。默认建档并生成三视图，同一角色无需另发 character。仅当用户明确只建档或暂不出图时填 generateSheet=false。附图与角色设计有关时通过 source 选用实际图片，并在 referenceUsage 写清用于头部、服装等具体部位。',
       context.episode && '从剧本批量提取角色、整理已有角色或为已有角色增加造型用 cast。为已有角色出三视图用 character，name 填角色档案名称；明确指定已有造型时通过 look 填造型名称。create_character 与 character 的 text 写人物外貌、服装与体型特征，三视图统一使用纯白背景。只预览图片用 image。生成场景图用 scene。',
       context.episode && '为具体镜头制作场景图时用 scene，并填 shot 或 continueActionId，接受后会把原图追加到该镜头的分镜图。继续调整画风、陈设或光线时保留对话已确定的目标镜头，即使用户切到设定页。单独制作场景图才省略目标。scene 的 source 与分镜图工具的来源格式相同，修改已有场景图时按图片编号选择实际要改的图。',
-      context.episode && `apply_shot_prompt、insert_shots、replace_storyboard 和有目标镜头的 video 的写法。\n${conciseShotGuidance}`,
+      context.episode && `apply_shot_prompt、rewrite_shot_prompts、insert_shots、replace_storyboard 和有目标镜头的 video 的写法。\n${conciseShotGuidance}`,
       context.episode?.segments.length && 'shot_image 的 text 会直接提交给图像模型。优先采用用户原话，只补足必要的画面信息。明确指定的机位、站位、人物、动作和素材用途按原意写。characters 按实际入画人物填 {id,name}，id 使用项目档案编号，name 为剧本人物名。档案同名时，结合绑定的 libraryName、剧本和图片辨认不同人物，用对应编号；微调时只填新增人物。剧本人物缺少可用角色图时，在 text 里补其已确定的可见造型。',
       context.episode?.segments.length && '已有分镜时，新增或插入镜头用 insert_shots，只提交新增条目。按用户给的位置填 afterShot，例如“在 1-2 与 1-3 之间”填 1-2。时长填 duration。编辑单个现有镜头用 apply_shot_prompt。',
-      context.episode && `要彻底重做当前剧集的分镜，或按用户给的整集逐镜稿覆盖分镜，只提交一个 replace_storyboard。shots 按原稿逐镜填写场次 scene、整数时长 duration（1–15 秒）与入画角色 cast。沿用当前画幅，有新稿时同时保存原文。总时长是估计值时按逐镜时长合计。\n${storyboardFieldsGuidance}`,
+      context.episode?.segments.length && '调整已有镜头的幕次、分场、场界与顺延编号只提交一个 regroup_shots，保留镜序、内容、素材和视频。按 sceneRanges 和工作台原镜号定位，剧本和历史对话里的旧编号仅供对照。拆出一场只填新场首，原场尾后已有的分界无需再写。单独拆出场内一段，填该段首镜和余段首镜。移动分界时同时取消原场首并指定新场首。用户已经给出清楚的分场要求就直接提交预览。整集重新创作才用 replace_storyboard。',
+      context.episode?.segments.length && '批量整理、精简或重写现有镜头的提示词，用一个 rewrite_shot_prompts。保持镜序、时长和素材关联。比如从 2-1 及以后重写：firstShot 填 2-1，lastShot 填 end，shots 从 2-1 连续提交到本集最后一镜。整集只改提示词时也用此工具。',
+      context.episode && `明确要求重新拆分整集分镜，或按用户给的整集逐镜稿覆盖分镜时，只提交一个 replace_storyboard。shots 按原稿逐镜填写场次 scene、整数时长 duration（1–15 秒）与入画角色 cast。沿用当前画幅，有新稿时同时保存原文。总时长是估计值时按逐镜时长合计。\n${storyboardFieldsGuidance}`,
       context.episode?.segments.length && `新增镜头可选秒数：${durations.join('、')}。`,
       context.episode?.segments.length && 'shot_image 的 source、sceneReference、editReference 均支持以下来源格式：已有分镜图 {"kind":"shot","shot":"1-4","imageNumber":1}（图片编号未指定可省略）；已有场景图 {"kind":"scene","shot":"1-3"} 或 {"kind":"scene","name":"场景名"}；本轮附图 {"kind":"attachment","imageId":"所选附图的实际编号"}（仅 1 张附图时可省略 imageId）；历史图片 {"kind":"conversation","imageId":"所选图片的实际编号"}。场景参考用 source.purpose=scene，只参考站位或构图用 source.purpose=composition，只借实拍材质、曝光和反光用 source.purpose=appearance，并用 sceneReference 保持本片地点。需要实拍质感时把照片实际传入 source，不只改写照片文字。无需图片时用 null。',
       context.episode?.segments.length && '局部修改时，source 是保留机位、构图和画面的底图，editReference 是放进底图指定区域的图，使用与 source 相同的来源格式。比如把微信截图贴进手持手机的特写：手持手机图作底图，微信截图作 editReference，保留屏幕外画面。两张图片必须实际传给工具，不能只把第二张描述成文字。只编辑底图本身时填 editReference=null。',
@@ -1229,6 +1300,13 @@ function creativeAgent({ store, domain, ai, invoke, job, failure, imageAsset, im
     ].filter(Boolean).join('\n')
     function prepareReply(parsed) {
       let plans = Array.isArray(parsed?.actions) ? parsed.actions.slice(0, actionLimit).filter(Boolean) : []
+      const regroup = plans.find(plan => plan.tool === 'regroup_shots')
+      if (regroup) {
+        if (plans.filter(plan => plan.tool === 'regroup_shots').length > 1) throw failure('请在一次分场中指定所有分界', 422)
+        plans = [regroup]
+      }
+      const batchRewrite = plans.find(plan => plan.tool === 'rewrite_shot_prompts')
+      if (batchRewrite) plans = [batchRewrite]
       const replacement = plans.find(plan => plan.tool === 'replace_storyboard')
       if (replacement) plans = [replacement]
       const production = plans.find(plan => plan.tool === 'produce_film')
@@ -1272,6 +1350,7 @@ function creativeAgent({ store, domain, ai, invoke, job, failure, imageAsset, im
     let lookups = 0
     let repairing = false
     let productionRepair
+    let draftRepair
     let reviewedCover = false
     let candidates = []
     while (!prepared) {
@@ -1301,6 +1380,15 @@ function creativeAgent({ store, domain, ai, invoke, job, failure, imageAsset, im
         continue
       }
       try {
+        if (draftRepair) {
+          const revision = Array.isArray(parsed?.actions) && parsed.actions.find(plan => plan?.tool === draftRepair.tool)
+          if (!revision || (draftRepair.tool === 'rewrite_shot_prompts'
+            && (normalizeShotNumber(revision.firstShot) !== normalizeShotNumber(draftRepair.firstShot)
+              || normalizeShotNumber(revision.lastShot) !== normalizeShotNumber(draftRepair.lastShot)))) {
+            throw storyboardDraftError('改写草案的范围在重试时发生变化')
+          }
+          parsed.actions = [revision]
+        }
         if (productionRepair) {
           const revision = Array.isArray(parsed?.actions) && parsed.actions.find(plan => plan?.tool === 'produce_film')
           const range = ['scope','scene','firstShot','lastShot']
@@ -1327,6 +1415,16 @@ function creativeAgent({ store, domain, ai, invoke, job, failure, imageAsset, im
             '保持 produce_film 和原镜头范围，按工具字段约束修正一次。保留用户指定的模型、清晰度、总时长和重拍次数。补拍来源版本写 pickup.version，不同时填写同层 version；同场补拍无需 destinationShot，只有需要其他地点参考时才填写。pickup.seconds 至少覆盖目标时长减去保留区间。返回完整修正计划。')
           continue
         }
+        if (error.storyboardDraft && !draftRepair) {
+          const plans = Array.isArray(parsed?.actions) ? parsed.actions : []
+          draftRepair = plans.find(plan => plan?.tool === 'rewrite_shot_prompts')
+            || plans.find(plan => plan?.tool === 'replace_storyboard')
+          if (draftRepair) {
+            const range = draftRepair.firstShot ? ` 范围为 ${draftRepair.firstShot} 至 ${draftRepair.lastShot}。` : ''
+            notes.push(`分镜草案未通过预览校验：${error.message}。保持工具 ${draftRepair.tool} 和原起止范围。${range}补全每镜提示词，每镜 1 至 4000 字。输出完整修正草案。`)
+            continue
+          }
+        }
         if (error.imageReference && !repairing) {
           repairing = true
           const available = context.research?.search({ kinds: ['scene','result','frame','upload'] }).items.filter(item => item.imageId) || []
@@ -1338,7 +1436,8 @@ function creativeAgent({ store, domain, ai, invoke, job, failure, imageAsset, im
           continue
         }
         const images = error.imageReference ? [...new Map(candidates.map(item => [item.id, item])).values()].slice(0, 4) : []
-        prepared = { plans: [], actions: [], images, reply: images.length ? '这次要沿用哪张参考图？' : error.message }
+        prepared = { plans: [], actions: [], images, reply: images.length ? '这次要沿用哪张参考图？'
+          : error.storyboardDraft ? `预览未生成，分镜未修改。${error.message}。` : error.message }
       }
       if (parsed?.lookup && !prepared.reply && !prepared.actions.length) {
         prepared.reply = '目前的项目资料还不足以确定目标。你指的是哪一个场景或镜头？'
@@ -1364,6 +1463,14 @@ function creativeAgent({ store, domain, ai, invoke, job, failure, imageAsset, im
     if (actions[0]?.tool === 'replace_storyboard') {
       const { drafts, targetSeconds } = actions[0]
       reply = `整集重做 · ${drafts.length} 镜 · ${targetSeconds} 秒`
+    }
+    if (actions[0]?.tool === 'regroup_shots') {
+      const { oldCount, newCount } = actions[0].layout
+      reply = `分场调整 · ${oldCount} 场 → ${newCount} 场。保留镜序、镜头内容和已采用的视频。`
+    }
+    if (actions[0]?.tool === 'rewrite_shot_prompts') {
+      const { drafts } = actions[0]
+      reply = `改写 ${drafts[0].number} 至 ${drafts.at(-1).number} 的提示词，共 ${drafts.length} 镜。`
     }
     for (const action of actions) {
       if (action.tool === 'shot_image' && action.referencePurpose !== 'edit') {
@@ -1410,18 +1517,20 @@ function creativeAgent({ store, domain, ai, invoke, job, failure, imageAsset, im
         }
         const plan = await directShotPrompt({ episode:context.episode, shot, script:data.context?.scriptDraft,
           source:action.sourcePrompt || shot.video_prompt || shot.description, proposal:action.text, instruction:text,
+          chooseLooks:directVideo,
           preserveDialogue:directVideo || (data.context?.reviewShot === true && action.segmentId === context.shot?.id),
           target:directVideo ? { ...shotSettings, resolution:action.resolution, durationSeconds:action.duration } : shotSettings,
           continuityShotId:action.continuityShotId, matchTail:action.matchTail,
           requireTake:directVideo && Boolean(action.continuityShotId || action.matchTail),
           supplied:attachments.map((image, index) => ({ url:image.url, label:`本轮附图 ${index + 1}` })) })
         action.text = normalizeShotImageMention(plan.videoPrompt, action.shotNumber)
+        if (directVideo && plan.lookChoices?.length) action.videoInputs.lookChoices = plan.lookChoices
         if (plan.continuity) action.continuity = directVideo && action.videoInputs.firstFrameUrl && !action.matchTail
           ? { ...plan.continuity, mode:'cut' } : plan.continuity
         action.framing = plan.framing
         if (plan.framing) action.framingBefore = shot.framing || ''
         if (actions.length === 1) {
-          reply = directVideo ? `将${action.continuity ? '接着镜头 ' + action.continuity.number : ''}生成镜头 ${action.shotNumber} 的视频。`
+          reply = directVideo ? `将${action.continuity ? '接着镜头 ' + action.continuity.number : ''}${action.candidateOnly ? '试拍' : '生成'}镜头 ${action.shotNumber} 的视频${action.candidateOnly ? '，保留当前版本' : ''}。`
             : [plan.observation, autoConfirm ? `将更新镜头 ${action.shotNumber} 的提示词。` : `请确认镜头 ${action.shotNumber} 的新提示词。`].filter(Boolean).join('')
         }
         delete action.refineDirection
@@ -1570,11 +1679,16 @@ function creativeAgent({ store, domain, ai, invoke, job, failure, imageAsset, im
       return { result: { episodeId: created.id, step: 'shots' }, ...(task ? { task: { kind: 'job', id: task.id } } : {}) }
     }
     switch (tool) {
+      case 'post_shot': {
+        const task=await invoke(segmentPath+'/videos/'+action.videoId+'/post',{instruction:text,lightCut:action.lightCut})
+        return {task:{kind:'job',id:task.id},result:{episodeId,segmentId,step:'shots'},
+          rollback:{currentVideoId:rawSegment.current_video_id || null}}
+      }
       case 'inspect_shot_appearance': {
         const video = store.get(action.videoId)
         if (video?.segment_id!==segmentId || !video.output_url) throw failure('原镜头视频已变更',409)
         const inspection = job(episodeId,'SHOT_APPEARANCE_REVIEW',async()=>{
-          const check = await inspectShotAppearance(domain.segment(segment,video.source_prompt || segment.video_prompt),video,AbortSignal.timeout(210000))
+          const check = await inspectShotAppearance(domain.segment(segment,video.source_prompt || segment.video_prompt),video,AbortSignal.timeout(210000),true,action.userRequest)
           const latest = store.get(video.id)
           if (latest?.output_url!==video.output_url) throw failure('原镜头视频已变更',409)
           store.put('video',{...latest,appearance_review:check},segmentId)
@@ -1657,10 +1771,31 @@ function creativeAgent({ store, domain, ai, invoke, job, failure, imageAsset, im
         task = await invoke(episodePath + '/scripts/storyboard', { adjustment: text, initialOnly:true })
         return { task: { kind: 'job', id: task.id }, rollback }
       }
+      case 'regroup_shots': {
+        domain.applySceneLayout(episodeId, action.layout.after, action.layout.before)
+        return { result: { episodeId, segmentId: action.layout.changes[0].id, step: 'shots' } }
+      }
       case 'insert_shots': {
         const rollback = { segments: store.list('segment', episodeId) }
         const insertedIds = domain.insertShots(episodeId,action.afterSegmentId,action.drafts,action.layoutBefore)
         return {result:{episodeId,segmentId:insertedIds[0],insertedIds,step:'shots'}, rollback}
+      }
+      case 'rewrite_shot_prompts': {
+        store.transaction(() => {
+          const current = domain.episode(episodeId)
+          const changed = action.drafts.filter(draft => store.get(draft.id)?.video_prompt !== draft.text)
+          if ((current.script || '') !== action.scriptBefore
+            || (changed.length && shotLayout(current.segments) !== action.layoutBefore)) {
+            throw failure('预览后剧本或分镜有改动，请重新生成提示词预览', 409)
+          }
+          if (!changed.length) return
+          snapshot(current, 'shots')
+          for (const draft of changed) {
+            const shot = domain.require(draft.id, 'segment')
+            store.put('segment', { ...shot, video_prompt: draft.text }, episodeId)
+          }
+        })
+        return { result: { episodeId, segmentId: action.drafts[0].id, step: 'shots' } }
       }
       case 'replace_storyboard': {
         domain.applyStoryboard(episodeId, {
@@ -1754,7 +1889,8 @@ function creativeAgent({ store, domain, ai, invoke, job, failure, imageAsset, im
         const rollback = { segmentId: segment?.id || null, currentVideoId: rawSegment?.current_video_id || null, segmentStatus: rawSegment?.status || 'DRAFT' }
         const payload = { modelName: model.model_name, resolution: action.resolution || options.default_resolution,
           aspectRatio: ratio, durationSeconds, prompt: text, sourcePrompt: text,
-          directed:Boolean(segment && action.modelName), useCharacterReferences:Boolean(segment?.characters.some(c => c.role_type !== 'EXTRA' && characterReferenceUrl(c))),
+          directed:Boolean(segment && action.modelName), candidateOnly:action.candidateOnly,
+          useCharacterReferences:Boolean(action.videoInputs?.lookChoices?.length || segment?.characters.some(c => c.role_type !== 'EXTRA' && characterReferenceUrl(c))),
           useSceneReference:Boolean(segment?.scene?.reference_url),
           useCurrentFrame: !source && Boolean(segment?.frame_url), useOriginalPrompt:true, generateAudio:Boolean(model.supports_audio),
           ...action.videoInputs,
@@ -1912,6 +2048,15 @@ function creativeAgent({ store, domain, ai, invoke, job, failure, imageAsset, im
       executing.add(actionId)
       try {
         const saveReview = () => {
+          if (decision === 'accept' && ['video','post_shot'].includes(action.tool) && action.candidateOnly) {
+            const take = domain.require(action.tool==='post_shot' ? store.get(action.task.id)?.result_json?.video_id : action.task.id,'video')
+            const shot = domain.require(action.segmentId,'segment')
+            if (take.segment_id !== shot.id || !take.output_url || take.status !== 'SUCCEEDED') throw failure('试拍版本已不可用',409)
+            if (shot.current_video_id !== take.id) {
+              if ((shot.current_video_id || null) !== action.rollback.currentVideoId) throw failure('采用版已更改，请在镜头历史中选择试拍版本',409)
+              domain.saveSegment(shot.id,{currentVideoId:take.id,status:'READY'})
+            }
+          }
           const latest = domain.require(chatId, kind)
           const nextResult = decision === 'reject' && action.rollback?.createdCast && action.result
             ? { ...action.result, characterId: null } : action.result

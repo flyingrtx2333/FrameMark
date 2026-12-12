@@ -1,6 +1,7 @@
 <script setup>
 import { computed, ref, watch } from 'vue'
 import { roleLabel } from '@/utils/labels.js'
+import { postControls } from '../../desktop/film-post.mjs'
 import WorkbenchIcon from './WorkbenchIcon.vue'
 
 const props = defineProps({
@@ -19,12 +20,22 @@ const stageNames = {
   comic: ['导入画格', '创建分镜'],
 }
 const icons = {
+  post_shot:'sparkles', inspect_shot_appearance:'play',
   create_story: 'file', import_script: 'import', apply_script: 'file', storyboard: 'batch',
-  insert_shots: 'batch', replace_storyboard: 'batch', apply_shot_prompt: 'edit', polish_prompt: 'sparkles', create_project: 'plus',
-  comic: 'image', quick_video: 'play', video: 'play', produce_film: 'play', character: 'image', create_character: 'image',
+  regroup_shots: 'batch', insert_shots: 'batch', replace_storyboard: 'batch', rewrite_shot_prompts: 'batch', apply_shot_prompt: 'edit', polish_prompt: 'sparkles', create_project: 'plus',
+  comic: 'image', quick_video: 'play', video: 'play', produce_film: 'play', upscale_video: 'sparkles', character: 'image', create_character: 'image',
   cast: 'batch', shot_image: 'image', image: 'image', scene: 'image', add_shot_image: 'image',
 }
 const tool = computed(() => props.action.tool)
+const postValues = computed(() => {
+  const post = props.action.post
+  if (!post) return ''
+  const values = postControls
+    .filter(([key]) => post[key] && (key !== 'radius' || post.blur || post.shade || post.protect))
+    .map(([key, label]) => label + ' ' + Math.round(post[key] * 100) + '%')
+  if (post.points?.length) values.push(post.points.length + ' 个焦点关键帧')
+  return values.join(' · ')
+})
 const promptChange = computed(() => ['polish_prompt', 'apply_shot_prompt'].includes(tool.value))
 const rewritten = computed(() => props.action.rewrittenPrompt || (tool.value === 'apply_shot_prompt' ? props.action.text : ''))
 const before = computed(() => tool.value === 'apply_shot_prompt'
@@ -52,6 +63,10 @@ const currentStage = computed(() => {
   return 0
 })
 const meta = computed(() => [
+  props.action.modelName,
+  ...(props.action.selectedLooks || []).map(({name,look})=>name+' · '+look),
+  props.action.sourceVersion ? 'V' + props.action.sourceVersion + (props.action.postVersion ? ' → V' + props.action.postVersion : '') : '',
+  props.action.lightCut && `蓝光转场 · ${props.action.lightCut.startFrame}–${props.action.lightCut.endFrame - 1} 帧`,
   props.action.aspectRatio,
   props.action.resolution,
   props.action.targetDuration ? `${props.action.targetDuration} 秒` : '',
@@ -100,17 +115,43 @@ async function copyPrompt() {
       <span>{{ action.phase && action.phase !== '正在处理' ? action.phase : '正在处理任务' }}</span>
       <button v-if="tool === 'produce_film' && action.status === 'RUNNING'" type="button" :disabled="busy" @click="emit('cancel')">停止制作</button>
     </div>
+    <div v-if="action.upscale && active" class="agent-task-progress">
+      <progress :value="action.progress" max="100" aria-label="超分进度"></progress>
+      <span>{{ action.progress }}%</span>
+    </div>
+    <div v-if="action.upscale?.total > 1" class="agent-upscale-summary">
+      <span>已完成 {{ action.upscale.completed }}/{{ action.upscale.total }}</span>
+      <details v-if="action.upscale.failures.length">
+        <summary>失败 {{ action.upscale.failures.length }} 个</summary>
+        <ul>
+          <li v-for="item in action.upscale.failures" :key="item.segmentId">{{ item.shot ? `镜头 ${item.shot}` : '已移除镜头' }} · {{ item.error }}</li>
+        </ul>
+      </details>
+    </div>
     <details v-if="action.reviewedShots?.length" class="agent-task-script">
       <summary>逐镜审片</summary>
       <p v-for="shot in action.reviewedShots" :key="shot.id">
         <strong>{{ shot.number }} · V{{ shot.version }} · {{ {keep:'沿用',accept:'通过',retake:'重拍',uncertain:'待核对'}[shot.verdict] }}</strong>
         <span v-if="shot.note">　{{ shot.note }}</span>
+        <span v-if="shot.picture?.observed && shot.picture.observed !== shot.note">　{{ shot.picture.observed }}</span>
       </p>
     </details>
-    <p v-if="action.inspection" class="agent-task-requirements">
-      {{ action.inspection.note || [...action.inspection.characters.map(c => c.name + ' · ' + c.observed), action.inspection.location?.observed].filter(Boolean).join('　') }}
+    <details v-if="postValues" class="agent-task-script">
+      <summary>后期参数</summary>
+      <p>{{ postValues }}</p>
+    </details>
+    <small v-if="action.inspection?.verdict === 'pending'" role="status">{{ action.tool==='post_shot' ? '正在对照原片' : '正在审看试拍版' }}</small>
+    <p v-else-if="action.inspection" class="agent-task-requirements">
+      <strong>{{ {accept:'审看通过',retake:action.tool==='post_shot'?'建议返修':'建议重拍',uncertain:'待核对'}[action.inspection.verdict] }}</strong>
+      {{ action.inspection.note || [...(action.inspection.characters || []).map(c => c.name + ' · ' + c.observed), action.inspection.location?.observed].filter(Boolean).join('　') }}
     </p>
 
+    <details v-if="action.inspection?.picture?.lighting" class="agent-task-script">
+      <summary>摄影审片</summary>
+      <template v-for="[key, label] in [['lighting','光影'],['physics','受力'],['focus','焦点'],['performance','表演'],['fix','建议']]" :key="key">
+        <p v-if="action.inspection.picture[key]"><strong>{{ label }}</strong>　{{ action.inspection.picture[key] }}</p>
+      </template>
+    </details>
     <div v-if="promptChange && (before || rewritten)" class="agent-task-prompt">
       <div class="agent-task-prompt-toolbar">
         <nav v-if="before && rewritten && before !== rewritten" class="agent-task-prompt-tabs" aria-label="提示词版本">
@@ -131,6 +172,11 @@ async function copyPrompt() {
     <details v-else-if="action.text && !proposed && action.retryToken && !shots.length" class="agent-task-script">
       <summary>查看要求</summary><p tabindex="0">{{ action.text }}</p>
     </details>
+    <ol v-if="action.sceneChanges?.length" class="agent-scene-changes" aria-label="镜号变更">
+      <li v-for="change in action.sceneChanges" :key="change.id">
+        <span>{{ change.from }}</span><span aria-hidden="true">→</span><strong>{{ change.to }}</strong>
+      </li>
+    </ol>
     <section v-if="shots.length" class="agent-task-storyboard" aria-label="分镜预览">
       <strong>{{ shots.length }} 个分镜{{ action.storyboardDraft ? '草稿' : '' }}</strong>
       <ol>

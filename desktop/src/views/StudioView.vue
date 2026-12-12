@@ -6474,6 +6474,8 @@ async function syncAgentWorkspace(event) {
     return
   }
   const scriptBefore = episode.value.script
+  const batchPromptsBefore = action.tool === 'rewrite_shot_prompts'
+    ? new Map(segments.value.map(item => [item.id, item.video_prompt])) : null
   const segment = segments.value.find(item => item.id === action.segmentId)
   const promptBefore = segment?.video_prompt
   const framingBefore = segment?.framing
@@ -6481,9 +6483,16 @@ async function syncAgentWorkspace(event) {
   try {
     await refreshEpisodeInPlace()
     if (route.params.episodeId !== id) return
+    if (action.tool === 'regroup_shots') sceneFilter.value = ''
     if (action.tool === 'scene' && action.reviewStatus === 'ACCEPTED') await wb.loadDocument()
     if (route.params.episodeId !== id) return
     if (action.tool === 'apply_script' && scriptDraft.value === (scriptBefore || '')) scriptDraft.value = episode.value.script
+    if (batchPromptsBefore) {
+      for (const item of segments.value) {
+        const draft = segmentDrafts.value[item.id]
+        if (draft && draft.videoPrompt === batchPromptsBefore.get(item.id)) draft.videoPrompt = item.video_prompt
+      }
+    }
     if (action.tool === 'apply_shot_prompt' && segment && segmentDrafts.value[segment.id]) {
       const draft = segmentDrafts.value[segment.id]
       if (draft.videoPrompt === promptBefore || storyboardPromptText(segment) === action.sourcePrompt) draft.videoPrompt = segment.video_prompt
@@ -7670,7 +7679,7 @@ onBeforeUnmount(() => {
           <div class="video-history-list">
             <article v-for="video in videoHistory.items" :key="video.id" :class="{ active: videoHistory.preview?.id === video.id, current: video.is_current }">
               <button class="video-history-thumb" type="button" @click="previewVideoVersion(video)"><img v-if="segmentVideoPoster(video, videoHistory.segment)" :src="segmentVideoPoster(video, videoHistory.segment)" alt="" /><span v-else>{{ statusLabel(video.status) }}</span></button>
-              <div><strong>第 {{ video.version_no }} 版 <i v-if="video.edit">剪辑版</i><i v-else-if="video.upscale">超分版</i></strong><span>{{ video.resolution?.toUpperCase() }} · {{ video.duration_seconds }} 秒 · {{ formatVideoTime(video.created_at) }}</span><em v-if="video.prompt_outdated">与当前提示词不同</em></div>
+              <div><strong>第 {{ video.version_no }} 版 <i v-if="video.edit?.mode === 'POST'">后期版 · 源 V{{ video.edit.source_version }}</i><i v-else-if="video.edit">剪辑版</i><i v-else-if="video.upscale">超分版</i></strong><span>{{ video.resolution?.toUpperCase() }} · {{ video.duration_seconds }} 秒 · {{ formatVideoTime(video.created_at) }}</span><em v-if="video.prompt_outdated">与当前提示词不同</em></div>
               <button class="video-history-select" :disabled="!videoHasPlayableOutput(video) || selectingVideoId === video.id || (video.is_current && video.status === 'SUCCEEDED')" type="button" @click="selectVideoVersion(video)">{{ video.is_current && video.status === 'SUCCEEDED' ? '当前使用' : (selectingVideoId === video.id ? '切换中' : '设为当前') }}</button>
             </article>
           </div>

@@ -22,7 +22,10 @@ const { creativeAgent, shotVideoInputs } = require('./creative-agent.cjs')
 const { createFilmProduction } = require('./agent-film-production.cjs')
 const { reviewFilmTake } = require('./agent-film-review.cjs')
 const { selectScenePlate, reviewFilmAppearance } = require('./agent-film-appearance.cjs')
+const { planShotPost } = require('./agent-shot-post.cjs')
 const { selectShotLooks, withShotLooks, takePortrait } = require('./agent-shot-looks.cjs')
+const { readLightCut } = require('./film-light-cut.cjs')
+const { readPost, activePost } = require('./film-post.mjs')
 const { createFrameLibrary } = require('./frame-library.cjs')
 const { defaultUpscaleHost, defaultUpscaleModel, upscaleModels, upscaleVideo, validUpscaleHost } = require('./video-upscale.cjs')
 const comfyImage = require('./comfy-image.cjs')
@@ -176,6 +179,45 @@ async function startServer({directory,staticDirectory,vault,port=0,ffmpeg,checkU
   function videoUpscaleInput(segment, videoId, targetHeight) {
     if (![768, 1080].includes(targetHeight)) throw failure('请选择 768P 或 1080P', 422)
     return shotVideoFile(segment,videoId)
+  }
+  function submitShotPost(segment, videoId, data) {
+    const { source, file } = shotVideoFile(segment,videoId)
+    const manual = readPost(data.post)
+    const lightCut = readLightCut(data.lightCut)
+    if (data.post != null && !activePost(manual)) throw failure('请选择后期效果',422)
+    if (manual && lightCut) throw failure('请分开应用调色和蓝光转场',422)
+    const instruction = manual || lightCut ? '' : requireText(data.instruction,'后期要求',2000)
+    return job(segment.episode_id,'VIDEO_EDIT',async (_current,update)=>{
+      update({progress:5,message:lightCut ? '正在处理切点' : '正在分析光影与焦点'})
+      const {post,note} = lightCut ? {note:'蓝光转场'} : manual ? {post:manual} : await planShotPost({filename:file,ffmpeg,video:source,shot:segment,instruction,writeDirection})
+      const temp = await fsp.mkdtemp(path.join(directory,'post-'))
+      try {
+        const output = path.join(temp,'graded.mp4')
+        update({progress:25,message:'正在渲染后期版'})
+        const rendered = await require('./film.cjs').renderPostTake({filename:file,output,post,lightCut,ffmpeg,
+          onTime:t=>update({progress:25+Math.min(70,Math.round(t*70))})})
+        if (closing) return
+        const media = await saveMedia(await fsp.readFile(output),'.mp4','video/mp4')
+        const tail = await saveVideoTail(media.url)
+        const latest = domain.require(segment.id,'segment')
+        if (latest.episode_id!==segment.episode_id || store.get(videoId)?.output_url!==source.output_url) throw failure('原镜头视频已变更',409)
+        const saved = store.put('video',{
+          segment_id:segment.id,episode_id:segment.episode_id,project_id:segment.project_id,
+          status:'SUCCEEDED',output_url:media.url,last_frame_url:tail,version_no:nextVideoVersion(segment.id),
+          duration_seconds:source.duration_seconds,actual_duration_seconds:rendered.duration,
+          prompt:source.prompt,source_prompt:source.source_prompt,model_name:source.model_name,
+          reference_assets_json:source.reference_assets_json,
+          aspect_ratio:source.aspect_ratio,resolution:source.resolution,billing_mode:'LOCAL',
+          candidate_only:true,comparison_video_id:source.id,
+          ...(!manual ? {appearance_review:{verdict:'pending'}} : {}),
+          edit:{mode:'POST',source_video_id:source.id,source_version:source.version_no,post,note,instruction,...(lightCut && {lightCut})},
+        },segment.id)
+        if (!manual) void reviewCandidate(saved)
+        return {video_id:saved.id,output_url:media.url,version:saved.version_no,note}
+      } finally {
+        await fsp.rm(temp,{recursive:true,force:true})
+      }
+    },{videoId,mode:'POST'})
   }
   async function renderVideoUpscale({ source, file }, targetHeight, update, adopt = false) {
     const temp = await fsp.mkdtemp(path.join(directory, 'upscale-'))
@@ -2867,6 +2909,7 @@ async function startServer({directory,staticDirectory,vault,port=0,ffmpeg,checkU
           domain.saveSegment(id,{currentVideoId:video.id})
           return {...video,is_current:true}
         }
+        if(parts[6]==='post'&&method==='POST')return submitShotPost(segment,parts[5],data)
         if(parts[6]==='upscale'&&method==='POST'){
           const { targetHeight = 1080 } = data
           const input = videoUpscaleInput(segment, parts[5], targetHeight)

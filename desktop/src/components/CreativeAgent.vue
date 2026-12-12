@@ -152,11 +152,11 @@ function handlePanelEscape() {
 onMounted(() => document.addEventListener('pointerdown', closeContextOnOutside))
 onBeforeUnmount(() => document.removeEventListener('pointerdown', closeContextOnOutside))
 const actions = computed(() => chat.value?.messages.flatMap(item => item.actions || []) || [])
-const hasPending = computed(() => actions.value.some(item => item.status === 'RUNNING' || item.autoStarting || item.continuityReview?.status === 'pending'))
+const hasPending = computed(() => actions.value.some(item => item.status === 'RUNNING' || item.autoStarting || item.continuityReview?.status === 'pending' || item.inspection?.verdict === 'pending'))
 const busy = computed(() => scopePending.value || creativeAgentHandoff.value?.status === 'submitting' || loading.value || sending.value || compacting.value || Boolean(confirming.value))
 const statusLabels = { RUNNING: '处理中', DONE: '已完成', CANCELLED: '已取消', FAILED: '失败' }
 const actionStatusLabel = action => action.status === 'DONE'
-    ? (action.coverId ? '已设为封面' : action.reviewStatus === 'REJECTED' ? '已拒绝' : action.tool === 'apply_shot_prompt' ? '已应用' : action.reviewStatus === 'ACCEPTED' ? '已接受' : action.canReview ? '待确认结果' : '已完成')
+    ? (action.upscale?.failures.length ? '部分完成' : action.coverId ? '已设为封面' : action.reviewStatus === 'REJECTED' ? '已拒绝' : action.tool === 'apply_shot_prompt' ? '已应用' : action.reviewStatus === 'ACCEPTED' ? '已接受' : action.canReview ? '待确认结果' : '已完成')
     : statusLabels[action.status] || ''
 const proposals = message => message.actions?.filter(action => action.status === 'PROPOSED' && !action.autoStarting) || []
 const pendingReviews = message => message.actions?.filter(action => action.status === 'DONE' && action.canReview && !action.reviewStatus) || []
@@ -342,7 +342,10 @@ async function sendWorkspaceRequest(text, workspace, attachments = []) {
 function sendShotRequest(text, workspace) {
   return sendWorkspaceRequest(text, { ...workspace, reviewShot:true })
 }
-defineExpose({ sendShotRequest, sendWorkspaceRequest, shortcutBusy })
+function workspaceChatId() {
+  return chat.value?.projectId === activeProjectId.value ? chat.value?.id : undefined
+}
+defineExpose({ sendShotRequest, sendWorkspaceRequest, shortcutBusy, workspaceChatId })
 
 async function submitMessage(attempt) {
   if (busy.value || uploading.value) return
@@ -700,7 +703,7 @@ function openResult(action) {
             </footer>
             <footer v-else-if="action.status === 'DONE' && action.canReview && !action.reviewStatus" class="creative-agent-review-actions">
               <button type="button" class="creative-agent-reject" :disabled="busy" @click="decide([action], 'reject')">拒绝</button>
-              <button class="primary" type="button" :disabled="busy" @click="decide([action], 'accept')">{{ action.destination === 'episode_cover' ? '接受为封面' : '接受' }}</button>
+              <button class="primary" type="button" :disabled="busy" @click="decide([action], 'accept')">{{ action.tool === 'post_shot' ? '采用后期版' : action.candidateOnly ? '采用试拍版' : action.destination === 'episode_cover' ? '接受为封面' : '接受' }}</button>
             </footer>
             <footer v-else-if="action.retryToken">
               <button v-if="action.episodeId" type="button" @click="openResult(action)">打开工作台</button>

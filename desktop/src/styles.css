@@ -5341,7 +5341,7 @@ html[data-window-controls] .workbench-account {
 .agent-task-heading { display:grid; grid-template-columns:36px minmax(0,1fr) auto; gap:10px; align-items:center; }
 .agent-task-icon { width:36px; height:36px; border-radius:10px; display:grid; place-items:center; background:var(--button-selected-bg); color:var(--color-accent-strong); }
 .agent-task-icon .wb-icon { width:19px; height:19px; }
-.agent-task-card:is([data-tool='storyboard'],[data-tool='insert_shots'],[data-tool='replace_storyboard'],[data-tool='comic']) .agent-task-icon { background:color-mix(in srgb,#8278e8 17%,var(--color-surface-raised)); color:light-dark(#5148aa,#b0a5ff); }
+.agent-task-card:is([data-tool='storyboard'],[data-tool='regroup_shots'],[data-tool='insert_shots'],[data-tool='replace_storyboard'],[data-tool='comic']) .agent-task-icon { background:color-mix(in srgb,#8278e8 17%,var(--color-surface-raised)); color:light-dark(#5148aa,#b0a5ff); }
 .agent-task-card:is([data-tool='apply_shot_prompt'],[data-tool='polish_prompt']) .agent-task-icon { background:color-mix(in srgb,#4b9bce 16%,var(--color-surface-raised)); color:light-dark(#225979,#9ad6fb); }
 .agent-task-card:is([data-tool='quick_video'],[data-tool='video']) .agent-task-icon { background:color-mix(in srgb,#38977b 17%,var(--color-surface-raised)); color:light-dark(#276953,#88dbbc); }
 .agent-task-heading-text { display:grid; gap:3px; min-width:0; }
@@ -5357,6 +5357,10 @@ html[data-window-controls] .workbench-account {
 .agent-task-stages :is(.is-done,.is-active) > span { border-color:currentColor; }
 .agent-task-stages .is-active > span::after { content:''; width:5px; height:5px; border-radius:50%; background:currentColor; }
 .agent-task-running { display:flex; align-items:center; gap:8px; color:var(--color-text-secondary); font-size:12px; }
+.agent-task-progress { display:flex; align-items:center; gap:8px; font-size:12px; font-variant-numeric:tabular-nums; color:var(--color-text-secondary); }
+.agent-task-progress progress { flex:1; width:0; height:8px; accent-color:var(--color-accent); }
+.agent-upscale-summary { display:grid; gap:4px; color:var(--color-text-muted); font-size:12px; }
+.agent-upscale-summary ul { margin:4px 0 0; padding-inline-start:18px; overflow-wrap:anywhere; }
 .agent-task-spinner { flex:none; width:13px; height:13px; border:2px solid var(--color-border); border-top-color:var(--color-accent); border-radius:50%; animation:agent-task-spin .9s linear infinite; }
 @keyframes agent-task-spin { to { transform:rotate(360deg); } }
 @media (prefers-reduced-motion: reduce) { .agent-task-spinner { animation:none; } }
@@ -5376,6 +5380,10 @@ html[data-window-controls] .workbench-account {
 .agent-task-prompt-copy { margin-inline-start:auto; }
 .agent-task-card[data-tool='apply_shot_prompt'] .creative-agent-status { padding:0; background:transparent; }
 .agent-task-prompt-copy .wb-icon,.agent-task-expand .wb-icon { width:14px; height:14px; }
+.agent-scene-changes { margin:0; padding:0; max-height:220px; overflow:auto; font-size:13px; font-variant-numeric:tabular-nums; color:var(--color-text-muted); }
+.agent-scene-changes li { display:grid; grid-template-columns:1fr auto 1fr; align-items:center; gap:12px; padding:6px 0; }
+.agent-scene-changes li + li { border-top:1px solid var(--color-border-subtle); }
+.agent-scene-changes strong { text-align:right; color:var(--color-text); }
 .agent-task-storyboard { display:grid; gap:7px; font-size:12px; }
 .agent-task-storyboard > ol { display:grid; gap:5px; max-height:340px; padding:0; margin:0; list-style:none; overflow:auto; }
 .agent-task-storyboard li > button { width:100%; display:grid; grid-template-columns:48px minmax(0,1fr) auto; align-items:center; gap:9px; padding:5px; text-align:left; background:var(--color-surface-soft); border:1px solid var(--color-border-subtle); border-radius:8px; }
