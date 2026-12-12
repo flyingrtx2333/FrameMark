@@ -211,7 +211,10 @@ else {
     let port=0
     try { port=JSON.parse(await fs.readFile(path.join(directory,'server.json'),'utf8')).port || 0 } catch {}
     const ffmpeg=app.isPackaged?path.join(process.resourcesPath,process.platform==='win32'?'ffmpeg.exe':'ffmpeg'):require('ffmpeg-static')
-    server = await startServer({ directory, staticDirectory: path.join(__dirname, '..', 'dist'), vault, port, ffmpeg,
+    const checkUpdate = app.isPackaged && process.platform === 'win32' && process.arch === 'x64'
+      ? () => require('./windows-updates.cjs').checkWindowsUpdate(app.getVersion(), (url, options) => net.fetch(url, options))
+      : undefined
+    server = await startServer({ directory, staticDirectory: path.join(__dirname, '..', 'dist'), vault, port, ffmpeg, checkUpdate,
       fetchPublic: (url, options) => net.fetch(url,options), onVideoCompleted:notifyVideoCompleted, onAgentCompleted:notifyAgentCompleted })
     await fs.writeFile(path.join(directory,'server.json'),JSON.stringify({port:Number(new URL(server.origin).port)}))
     session.defaultSession.setPermissionRequestHandler((contents, permission, callback, details) => {
@@ -226,6 +229,16 @@ else {
     app.on('activate', activate)
     app.on('second-instance', activate)
     await openWindow()
+    if (checkUpdate) {
+      checkUpdate().then(async update => {
+        if (!update.available || !window || window.isDestroyed()) return
+        const choice = await dialog.showMessageBox(window, {
+          type: 'info', message: '帧章 ' + update.version + ' 已发布',
+          buttons: ['前往官网下载', '稍后'], cancelId: 1,
+        })
+        if (choice.response === 0) await shell.openExternal(update.downloadPage)
+      }).catch(() => {}) // Offline startup should stay quiet.
+    }
   }).catch(error => { dialog.showErrorBox('帧章启动失败', error.message); app.quit() })
   app.on('window-all-closed', () => { if (process.platform !== 'darwin') app.quit() })
   app.on('before-quit', () => server?.close())

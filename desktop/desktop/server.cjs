@@ -47,7 +47,7 @@ function validateTextReasoningEffort(value) {
   return value
 }
 
-async function startServer({directory,staticDirectory,vault,port=0,ffmpeg,fetchPublic,fetchCloudVideo=fetch,cloudPollMs=5000,onVideoCompleted,onAgentCompleted}) {
+async function startServer({directory,staticDirectory,vault,port=0,ffmpeg,checkUpdate,fetchPublic,fetchCloudVideo=fetch,cloudPollMs=5000,onVideoCompleted,onAgentCompleted}) {
   const store = new Store(directory), domain = new Domain(store)
   let origin, memoryCredentials={},closing=false
   vault ||= {load:async()=>memoryCredentials,save:async value=>{memoryCredentials=value}}
@@ -2034,7 +2034,11 @@ async function startServer({directory,staticDirectory,vault,port=0,ffmpeg,fetchP
       try { await h3.startRender(config) } catch (error) { throw failure(error.message, 503) }
       return { started: true }
     }
-    if(p==='/api/local/info')return {directory,version:require('../package.json').version,projects:store.list('project').length,media:store.list('media').length}
+    if (p === '/api/local/windows-update' && method === 'GET' && checkUpdate) {
+      try { return await checkUpdate() }
+      catch { throw failure('暂时无法检查更新，请稍后重试', 502) }
+    }
+    if(p==='/api/local/info')return {directory,canCheckUpdate:Boolean(checkUpdate),version:require('../package.json').version,projects:store.list('project').length,media:store.list('media').length}
     if(p==='/api/local/backup'&&method==='GET'){
       const documents=store.db.prepare('SELECT kind,parent,body FROM documents').all().map(row=>({...row,body:JSON.parse(row.body)}))
       const media=[]
