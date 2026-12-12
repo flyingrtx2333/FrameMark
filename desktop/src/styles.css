@@ -4639,6 +4639,10 @@ main:has(> .story-platform-header) .create-project-panel form > footer { positio
 .story-close-icon { display:block; width:16px; height:16px; flex:none; fill:none; stroke:currentColor; stroke-width:1.8; stroke-linecap:round; stroke-linejoin:round; pointer-events:none; }
 button:has(> .story-close-icon) { display:inline-flex; align-items:center; justify-content:center; padding:0; line-height:1; }
 .story-task-status { position:fixed; z-index:80; right:22px; bottom:80px; width:min(380px,calc(100vw - 44px)); display:grid; gap:12px; padding:16px; border:1px solid var(--color-border); border-radius:var(--radius-md); background:var(--color-surface); box-shadow:var(--shadow-md); }
+:is(.story-task-status, .creative-agent-launcher, .creative-agent-heading) {
+  cursor:grab; touch-action:none; user-select:none; -webkit-app-region:no-drag;
+}
+:is(.story-task-status, .creative-agent-launcher, .creative-agent-heading):active { cursor:grabbing; }
 .story-task-status > header { display:flex; align-items:center; justify-content:space-between; gap:12px; color:var(--color-text-muted); font-size:12px; }
 .story-task-status > header > b { color:var(--color-accent-strong); font-size:12px; font-weight:500; font-variant-numeric:tabular-nums; }
 .story-task-status > p { margin:0; min-width:0; color:var(--color-text); font-size:13px; line-height:1.6; overflow-wrap:anywhere; }

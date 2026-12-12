@@ -14,6 +14,7 @@ import StorySelect from '@/components/StorySelect.vue'
 import WorkbenchIcon from '@/components/WorkbenchIcon.vue'
 import WorkbenchOverlay from '@/components/WorkbenchOverlay.vue'
 import CreativeAgentTaskCard from './CreativeAgentTaskCard.vue'
+import { vFloatingDrag } from '@/utils/floatingDrag.js'
 
 const route = useRoute()
 const router = useRouter()
@@ -616,11 +617,11 @@ function openResult(action) {
 
 <template>
   <Teleport to="body">
-    <button v-if="!creativeAgentOpen" ref="launcher" class="creative-agent-launcher" type="button" @click="openCreativeAgent()">
+    <button v-if="!creativeAgentOpen" v-floating-drag:launcher ref="launcher" class="creative-agent-launcher" type="button" @click="openCreativeAgent()">
       <WorkbenchIcon name="sparkles" />创作 Agent
       <span v-if="unreadCount" class="creative-agent-launcher-badge" :aria-label="`${unreadCount} 条未读消息`">{{ unreadCount > 99 ? '99+' : unreadCount }}</span>
     </button>
-    <aside v-show="creativeAgentOpen" class="creative-agent-panel" aria-label="创作 Agent" @keydown.esc.stop="handlePanelEscape" @dragover="allowReferenceDrop" @drop.prevent="dropReference">
+    <aside v-show="creativeAgentOpen" v-floating-drag:panel="'.creative-agent-heading'" class="creative-agent-panel" aria-label="创作 Agent" @keydown.esc.stop="handlePanelEscape" @dragover="allowReferenceDrop" @drop.prevent="dropReference">
       <header class="creative-agent-heading">
         <div class="creative-agent-toolbar">
           <span class="creative-agent-brand" aria-hidden="true"><WorkbenchIcon name="sparkles" /></span>
