@@ -15,7 +15,9 @@ const { characterNameIndex, conciseShotGuidance, shotPromptDialogue, readStoredS
 const { projectTitleGuidance } = require('./creative-script.cjs')
 const { describeCue, planSubtitleEdits } = require('./subtitle-cues.cjs')
 
+const stageAssistant = require('./stage/assistant.cjs')
 const tools = {
+  stage3d: {label:'三维演播厅',fields:stageAssistant.fields,needs:'shot'},
   list_projects: { label: '我的项目', fields: '无参数，读取已有项目' },
   create_project: { label: '新建项目', fields: '仅建项目档案；name=项目名，text=项目简介或想法（可空）' },
   create_story: { label: '创作剧本与分镜', fields: 'name=片名，text=创作简报，ratio=画幅（可空），duration=全片目标秒数（可空）' },
@@ -267,6 +269,7 @@ function creativeAgent({ store, domain, ai, invoke, job, failure, imageAsset, im
         hasSceneImage: Boolean(shot.scene?.reference_url),
         prompt: limit(data.sourcePrompt || shot.video_prompt, 4000) } : null,
     } : null
+    if (episode) summary.stage3d=stageAssistant.contextFor(store,episode,labels,shot,data.stage3d)
     return { episode, shot, labels, byNumber, castByName, selectedCharacters, summary, draft: limit(data.sourcePrompt, 16000) }
   }
 
@@ -473,6 +476,15 @@ function creativeAgent({ store, domain, ai, invoke, job, failure, imageAsset, im
       return { id: randomUUID(), tool: raw.tool, label: tool.label, status: 'DONE', result: { projects } }
     }
     const { episode, shot } = context
+    if (raw.tool === 'stage3d') {
+      const target = resolveShot(raw.shot,context)
+      if (!target) throw failure('请选中三维镜头',422)
+      const stage = store.get('stage-'+episode.id)
+      const plan = stageAssistant.plan(stage,target,raw)
+      return {id:randomUUID(),tool:raw.tool,label:tool.label,text:limit(raw.text,1000),status:'PROPOSED',
+        episodeId:episode.id,segmentId:target.id,shotNumber:context.labels.get(target.id),scope:episode.project.title,
+        stagePlan:plan,stageVersion:stage?.version,revision:stage?.revision||0}
+    }
     if (['inspect_shot_appearance','post_shot'].includes(raw.tool)) {
       const target = raw.shot ? resolveShot(raw.shot,context) : shot
       const video = target && (raw.version != null ? store.list('video',target.id).find(v=>v.version_no===raw.version) : target.video)
@@ -934,7 +946,7 @@ function creativeAgent({ store, domain, ai, invoke, job, failure, imageAsset, im
     const anchorRemoved = tool === 'insert_shots' && layout && !layout.labels.has(action.afterSegmentId)
     const retryToken = deleted || anchorRemoved || tool === 'regroup_shots' ? undefined : action.task?.id || action.attemptId || id
     const reviewStatus = action.reviewStatus || null
-    const canReview = !action.submission && !action.splitStoryboard && !['list_projects', 'create_project', 'add_shot_image', 'edit_subtitles', 'set_project_aspect_ratio', 'regroup_shots', 'replace_storyboard', 'apply_shot_prompt', 'rewrite_shot_prompts', 'produce_film','inspect_shot_appearance'].includes(tool)
+    const canReview = !action.submission && !action.splitStoryboard && !['stage3d', 'list_projects', 'create_project', 'add_shot_image', 'edit_subtitles', 'set_project_aspect_ratio', 'regroup_shots', 'replace_storyboard', 'apply_shot_prompt', 'rewrite_shot_prompts', 'produce_film','inspect_shot_appearance'].includes(tool)
     const details = { id, label, autoStarting: status === 'PROPOSED' && Date.now() - action.submittedAt < 15000, ...actionPreview(action, layout), scope: action.submission && layout?.title ? layout.title : layout ? shotScope(action, layout) : scope, text, status, error, episodeId, segmentId, tool,
       shotNumber: layout ? layout.labels.get(segmentId) : action.shotNumber,
       originalShotNumber: layout && layout.labels.get(segmentId) !== action.shotNumber ? action.shotNumber : undefined,
@@ -966,7 +978,7 @@ function creativeAgent({ store, domain, ai, invoke, job, failure, imageAsset, im
     if (details.portraits?.some(item => activeStates.has(item.status))) return { ...details, status: 'RUNNING', phase: '正在生成角色设定图' }
     const take = tool==='post_shot' ? store.get(result?.video_id) : task
     return {
-      ...details, status: 'DONE', ...assetResult(result, action.task.kind === 'video' || ['produce_film','edit_subtitles','post_shot'].includes(tool) ? 'video' : 'image'),
+      ...details, status: 'DONE', ...assetResult(result, action.task.kind === 'video' || (tool==='stage3d'&&action.stagePlan.render==='shot') || ['produce_film','edit_subtitles','post_shot'].includes(tool) ? 'video' : 'image'),
       ...(result?.inspection ? {inspection:result.inspection} : {}),
       ...(tool === 'post_shot' && take ? {postVersion:take.version_no,post:take.edit?.post} : {}),
       ...(take?.candidate_only && take.appearance_review ? {inspection:take.appearance_review} : {}),
@@ -1240,6 +1252,7 @@ function creativeAgent({ store, domain, ai, invoke, job, failure, imageAsset, im
       '用户只要一条试拍、对照样片或明确保留当前采用版时，使用一次 video 并填 candidateOnly=true，保留原片等待选择，不自动重拍。只检查画面质感、表情和动作时用 inspect_shot_appearance。',
       '用户要在已有视频上调色、改善明暗、虚化、移焦或做光影后期时用 post_shot，指定来源版本；无需调用 video 或 produce_film。沿用已确认的动作和人物，保留原片。已有摄影审片时用其中的可见证据确定需要处理的位置。换脸、缺失的动作或物理穿帮需要重拍，不能承诺用调色修复。',
       '继续修正后期时，结合上次候选的摄影审片，将应保留的效果、需要保护的主体、动作时刻和需要调整的强度一起交给后期。优先用该候选的来源原片，避免反复压缩。原片可用而问题出在后期时只返修后期，保留当前采用版。',
+      context.episode && stageAssistant.guidance,
       '用户要求把某场、连续数镜或整集制作成片时，发起一项 produce_film。它逐镜读取已选前镜、导演定稿、实拍、检查画面和音轨、修正重拍并按工作台顺序剪出视频。继续做后半段时用 reviewFrom 表明首个待审镜头，将前面已经采用的镜头一并收进成片。同场连续戏优先参考此前已采用的地点全景。把项目里本次涉及的角色与创作者的结尾要求写进 text。单镜也要求自动审片重拍时用相同起止镜号的 range。单次出片用 video，核对已生成版本的人物或地点用 inspect_shot_appearance。',
       '先根据本轮要求和目标镜头的实际素材确定要处理的媒介。当前镜头已有视频，用户要求检查问题、修复并重做时，用 produce_film 的单镜 range，先审当前采用版本，再按实拍问题修正、生成并复查。只检查不重做时用 inspect_shot_appearance。用户明确要求图片或仍在续改某张图片时才用 shot_image；历史图片操作不改变本轮视频修复目标。',
       '检查并修复已有视频时，text 写用户要求与待检查项，沿用工作台当前剧情及生成规格；未要求改剧情时省略 shotEdits，让制作流程先审当前版本。不要在看视频之前用旧剧本或历史图稿覆盖当前提示词，也不要将检查和重拍拆成互不等待的操作。',
@@ -1679,6 +1692,15 @@ function creativeAgent({ store, domain, ai, invoke, job, failure, imageAsset, im
       return { result: { episodeId: created.id, step: 'shots' }, ...(task ? { task: { kind: 'job', id: task.id } } : {}) }
     }
     switch (tool) {
+      case 'stage3d': {
+        const current=store.get('stage-'+episodeId)
+        const previous=action.stageVersion&&store.get(action.stageVersion)
+        const unchanged=JSON.stringify(current?.shots[segmentId])===JSON.stringify(previous?.shots[segmentId])
+        const revision=unchanged&&current?current.revision:action.revision
+        const response=await invoke(episodePath+'/stage3d/edits',{revision,segmentId,...action.stagePlan})
+        return {result:{episodeId,segmentId,step:'stage3d',revision:response.revision},
+          ...(response.job?{task:{kind:'job',id:response.job.id}}:{})}
+      }
       case 'post_shot': {
         const task=await invoke(segmentPath+'/videos/'+action.videoId+'/post',{instruction:text,lightCut:action.lightCut})
         return {task:{kind:'job',id:task.id},result:{episodeId,segmentId,step:'shots'},
