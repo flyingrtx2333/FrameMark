@@ -42,7 +42,7 @@ const styleFamilies = new Map(presets.filter(preset => preset.family).map(preset
 
 const types = {'.html':'text/html; charset=utf-8','.js':'text/javascript; charset=utf-8','.css':'text/css; charset=utf-8','.json':'application/json','.svg':'image/svg+xml','.webp':'image/webp','.png':'image/png','.jpg':'image/jpeg','.jpeg':'image/jpeg','.gif':'image/gif','.mp4':'video/mp4','.webm':'video/webm','.mp3':'audio/mpeg','.wav':'audio/wav','.woff2':'font/woff2','.srt':'text/plain; charset=utf-8'}
 const filmAudioTypes = {'.mp3':'audio/mpeg','.wav':'audio/wav','.m4a':'audio/mp4','.aac':'audio/aac','.flac':'audio/flac','.ogg':'audio/ogg','.opus':'audio/ogg'}
-Object.assign(types, filmAudioTypes)
+Object.assign(types, filmAudioTypes, {'.glb':'model/gltf-binary','.hdr':'image/vnd.radiance'})
 const failure = (message,status=400) => Object.assign(new Error(message),{status})
 const sameProvider = (left,right) => URL.canParse(left) && URL.canParse(right) && new URL(left).origin === new URL(right).origin
 const textReasoningEfforts = new Set(['', 'low', 'medium', 'high', 'xhigh', 'max'])
@@ -124,7 +124,7 @@ async function startServer({directory,staticDirectory,vault,port=0,ffmpeg,checkU
     store.put('style',{...preset,id,preset_key:preset.key,preset_category:preset.category,is_preset:true})
     store.put('style-version',{id:id+'-v1',style_id:id,version_no:1,prompt:preset.prompt,reference_url:preset.preview_url,status:'LOCKED'},id)
   }
-  for(const job of store.list('job').filter(item=>!item.payload_json?.production && ['PENDING','RUNNING'].includes(item.status)))store.put('job',{...job,status:'FAILED',error_message:'上次任务随应用退出中断。请先检查服务商任务，避免重复生成。'},job.episode_id||null)
+  for(const job of store.list('job').filter(item=>item.job_type!=='STAGE_RENDER'&&!item.payload_json?.production && ['PENDING','RUNNING'].includes(item.status)))store.put('job',{...job,status:'FAILED',error_message:'上次任务随应用退出中断。请先检查服务商任务，避免重复生成。'},job.episode_id||null)
   const frameLibrary = createFrameLibrary(store)
   frameLibrary.backfill()
   backfillScenes(store, domain)
@@ -2105,8 +2105,15 @@ async function startServer({directory,staticDirectory,vault,port=0,ffmpeg,checkU
     store.put('video',{...video,job_id:task.id},quick?'quick':segmentId)
     return video
   }
+  const stage = require('./stage/service.cjs').stageService({
+    directory, store, domain, ffmpeg, saveMedia, nextVideoVersion,
+    host: () => settings().upscaleHost || defaultUpscaleHost, notify: notifyAgentJob,
+  })
   async function route(method,url,data,{deferFrameBinding=false,searchPublic=true,importMedia}={}) {
     const p=url.pathname,parts=p.split('/').filter(Boolean)
+    if (parts[2] === 'episodes' && parts[4] === 'stage3d' || parts[2] === 'projects' && parts[4] === 'assets-3d') {
+      return stage.route(method, parts, data)
+    }
     if (parts[2] === 'creative-agent') {
       const [, , , chatId, action, actionId] = parts
       if (chatId === 'submissions' && !action && method === 'POST') return agent.submit(data)
@@ -3217,6 +3224,9 @@ async function startServer({directory,staticDirectory,vault,port=0,ffmpeg,checkU
       res.setHeader('X-Content-Type-Options','nosniff')
       res.setHeader('Referrer-Policy','no-referrer')
       res.setHeader('Content-Security-Policy',"default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob: https:; media-src 'self' blob: https:; connect-src 'self'; frame-src 'none'; object-src 'none'; base-uri 'none'; frame-ancestors 'none'")
+      // Only the bundled mesh simplifier worker compiles WebAssembly.
+      if (req.headers['sec-fetch-dest'] === 'worker' && url.pathname.startsWith('/assets/lod-worker-') && url.pathname.endsWith('.js'))
+        res.setHeader('Content-Security-Policy', "default-src 'none'; script-src 'self' 'wasm-unsafe-eval'")
       if(url.pathname==='/health'){res.writeHead(200,{'Content-Type':'application/json'});return res.end('{"status":"ok","mode":"desktop-local"}')}
       if(req.headers.origin&&req.headers.origin!==origin)throw failure('不允许跨站请求',403)
       if(req.headers['sec-fetch-site']&&!['same-origin','none'].includes(req.headers['sec-fetch-site']))throw failure('不允许跨站请求',403)
@@ -3227,12 +3237,24 @@ async function startServer({directory,staticDirectory,vault,port=0,ffmpeg,checkU
         return await serveFile(req, res, thumbnail)
       }
       if(url.pathname.startsWith('/api/')){
+        if(req.method==='POST'&&url.pathname==='/api/stage/native')return await stage.trace(req,res)
+        const parts=url.pathname.split('/').filter(Boolean)
+        if(req.method==='GET'&&parts.length===8&&parts[1]==='story'&&parts[2]==='projects'&&parts[4]==='assets-3d'&&parts[6]==='geometry'){
+          const file=await stage.geometry(parts[3],parts[5],parts[7],url.searchParams.has('verify'))
+          res.setHeader('Cache-Control','no-store')
+          if(!file){res.writeHead(204);return res.end()}
+          return await serveFile(req,res,file)
+        }
+        if(req.method==='GET'&&parts.length===8&&parts[1]==='story'&&parts[2]==='episodes'&&parts[4]==='stage3d'&&parts[5]==='masters'&&parts[7]==='archive'){
+          return await stage.archive(parts[3],parts[6],res)
+        }
+        const isStageUpload=req.method==='POST'&&parts.length===5&&parts[1]==='story'&&parts[2]==='projects'&&parts[4]==='assets-3d'
         if (url.pathname==='/api/local/backup'&&req.method==='GET'&&url.searchParams.get('format')==='archive') {
           return await archives.download(directory,store,res,url.searchParams.get('project'))
         }
         const isArchive=url.pathname==='/api/local/restore'&&req.method==='POST'&&url.searchParams.get('confirm')==='archive'
         const result=isArchive ? await archives.restore(directory,req,(backup,importMedia)=>route('POST',url,{backup,confirm:true},{importMedia}))
-          : await route(req.method,url,['GET','HEAD'].includes(req.method)?{}:await body(req))
+          : isStageUpload ? await stage.upload(req,url,parts[3]) : await route(req.method,url,['GET','HEAD'].includes(req.method)?{}:await body(req))
         res.writeHead(200,{'Content-Type':'application/json; charset=utf-8','Cache-Control':'no-store'});return res.end(JSON.stringify(result))
       }
       const relative=decodeURIComponent(url.pathname).replace(/^\/+/,''),base=relative.startsWith('media/')?directory:staticDirectory
@@ -3258,7 +3280,8 @@ async function startServer({directory,staticDirectory,vault,port=0,ffmpeg,checkU
   for (const project of store.list('project').filter(item => item.entry_mode === 'COMIC')) {
     for (const episode of store.list('episode', project.id)) exportComicWhenReady(episode.id)
   }
+  stage.resume()
   filmProduction.resume()
-  return {origin,store,domain,close:async()=>{closing=true;const drained=filmProduction.close();upscaleController.abort();speechController.abort();comfyImage.closeTunnels();cloudH3.close();h3.close();require('./film.cjs').cancelAll();await drained;return new Promise(resolve=>server.close(()=>{store.close();resolve()}))}}
+  return {origin,store,domain,close:async()=>{closing=true;const drained=filmProduction.close();upscaleController.abort();speechController.abort();comfyImage.closeTunnels();cloudH3.close();h3.close();require('./film.cjs').cancelAll();await stage.close();await drained;return new Promise(resolve=>server.close(()=>{store.close();resolve()}))}}
 }
 module.exports={startServer}
