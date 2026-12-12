@@ -4,7 +4,10 @@ import { filmSourceDuration } from '@/utils/filmTimeline.js'
 export function useFilmSourceDurations(sources) {
   const durations = reactive(new Map())
 
-  function recordDuration(url, seconds) {
+  const dimensions = reactive(new Map())
+
+  function recordDuration(url, seconds, width, height) {
+    if (url && width && height) dimensions.set(url, { width, height })
     if (url && Number.isFinite(seconds) && seconds > 0) durations.set(url, seconds)
   }
 
@@ -36,7 +39,7 @@ export function useFilmSourceDurations(sources) {
 
     media.onloadedmetadata = () => {
       if (media.currentSrc !== media.src) return
-      recordDuration(pending[index - 1], media.duration)
+      recordDuration(pending[index - 1], media.duration, media.videoWidth, media.videoHeight)
       readNext()
     }
     media.onerror = readNext
@@ -50,5 +53,5 @@ export function useFilmSourceDurations(sources) {
   }, { immediate: true })
 
   const hasSourceDuration = segment => durations.has(segment.video?.output_url)
-  return { sourceDuration, recordDuration, hasSourceDuration }
+  return { sourceDuration, recordDuration, hasSourceDuration, dimensions }
 }

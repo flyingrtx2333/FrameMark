@@ -5440,6 +5440,11 @@ html[data-window-controls] .workbench-account {
 .film-look-overlay .film-look-bars { box-sizing:border-box; border:0 solid #000; }
 .film-dissolve-overlay { position:absolute; pointer-events:none; overflow:hidden; background:#000; }
 .film-dissolve-overlay > video { display:block; width:100%; height:100%; object-fit:contain; }
+.film-upscale-hint { position:fixed; inset:auto; margin:0; width:284px; overflow:auto; padding:6px 14px 10px; color:var(--color-text); background:var(--color-surface-raised); border:1px solid var(--color-border); border-radius:var(--radius-md); box-shadow:var(--shadow-lg); font-size:var(--font-size-control); font-variant-numeric:tabular-nums; }
+.film-upscale-hint > div { display:flex; justify-content:space-between; gap:12px; align-items:baseline; padding:6px 0; }
+.film-upscale-hint > div:first-child { position:sticky; top:-6px; margin-bottom:4px; padding-block:9px; background:inherit; border-bottom:1px solid var(--color-border-subtle); }
+.film-upscale-hint strong + span { color:var(--color-text-muted); font-size:var(--font-size-xs); }
+.film-upscale-hint small { margin-right:10px; color:var(--color-text-muted); font-size:var(--font-size-xs); }
 
 /* 三维演播厅 */
 .production-workbench .workbench-topbar .workbench-steps {width:auto;white-space:nowrap}

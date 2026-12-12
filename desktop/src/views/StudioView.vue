@@ -18,6 +18,7 @@ import { isFavorite, libraryFavoriteId } from '@/composables/assetFavorites.js'
 import WorkbenchMediaLibraryGrid from '@/components/WorkbenchMediaLibraryGrid.vue'
 import WorkbenchImageEditor from '@/components/WorkbenchImageEditor.vue'
 import WorkbenchVoice from '@/components/WorkbenchVoice.vue'
+import FilmUpscaleButton from '@/components/FilmUpscaleButton.vue'
 import WorkbenchFilmEditor from '@/components/WorkbenchFilmEditor.vue'
 import FilmTimelineTracks from '@/components/FilmTimelineTracks.vue'
 import FilmPreviewCaptions from '@/components/FilmPreviewCaptions.vue'
@@ -32,7 +33,7 @@ import StoryboardPreview from '@/components/StoryboardPreview.vue'
 import StylePickerDialog from '@/components/StylePickerDialog.vue'
 import WorkbenchProjectOptions from '@/components/WorkbenchProjectOptions.vue'
 import FrameLibraryGrid from '@/components/FrameLibraryGrid.vue'
-import { creativeAgentContext, draggedFilmstripPreview, filmstripReferenceMime as filmstripMime, openCreativeAgent } from '@/composables/creativeAgent.js'
+import { creativeAgentContext, creativeAgentTaskChat, draggedFilmstripPreview, filmstripReferenceMime as filmstripMime, openCreativeAgent } from '@/composables/creativeAgent.js'
 import { useWorkbench } from '@/composables/useWorkbench.js'
 import { useFilmSourceDurations } from '@/composables/useFilmSourceDurations.js'
 import { aiSettingsRevision, openAiSettings } from '@/composables/aiSettings.js'
@@ -119,7 +120,6 @@ const preparingJob = ref(false)
 const backgroundJobId = ref('')
 const loadingJobKey = computed(() => {
   if (preparingJob.value) return 'preparing'
-  if (batchUpscaling.value?.jobId && activeJob.value?.id === batchUpscaling.value.jobId) return batchUpscaling.value.id
   return activeJob.value?.id || ''
 })
 const showCreativeLoading = computed(() => !error.value && (preparingJob.value || ['PENDING', 'RUNNING'].includes(activeJob.value?.status)) && backgroundJobId.value !== loadingJobKey.value)
@@ -749,7 +749,7 @@ const quickFilmCutId = ref('')
 const quickFilmSaving = ref(false)
 const quickFilmBackup = ref('')
 const quickFilmError = ref('')
-const { sourceDuration: filmSegmentDuration, recordDuration: recordFilmSourceDuration, hasSourceDuration: hasFilmSourceDuration } = useFilmSourceDurations(
+const { sourceDuration: filmSegmentDuration, recordDuration: recordFilmSourceDuration, hasSourceDuration: hasFilmSourceDuration, dimensions: filmDimensions } = useFilmSourceDurations(
   () => activeStep.value === 'film' ? completedVideoSegments.value.map(segment => segment.video.output_url) : [],
 )
 const baseFilmClips = computed(() => storyboardFilmClips(segments.value, wb.data.film, filmSegmentDuration)
@@ -4487,8 +4487,16 @@ const upscalable1080pSegments = computed(() => {
   })
 })
 
+const batchUpscaleHeight = computed(() => batchUpscaling.value?.targetHeight || (upscalable480pSegments.value.length ? 768 : 1080))
+const batchUpscaleTargets = computed(() => batchUpscaleHeight.value === 768 ? upscalable480pSegments.value : upscalable1080pSegments.value)
+const batchUpscaleRows = computed(() => batchUpscaleTargets.value.map(segment => {
+  const size = filmDimensions.get(segment.video.output_url)
+  const height = size ? Math.min(size.width, size.height) : videoResolutionHeight(segment)
+  return { id: segment.id, label: wb.shotLabel(segment), size, resolution: height + 'P' }
+}))
+
 function confirmBatchUpscale(targetHeight) {
-  const targets = targetHeight === 1080 ? [...upscalable1080pSegments.value] : [...upscalable480pSegments.value]
+  const targets = [...batchUpscaleTargets.value]
   if (!targets.length || batchUpscaling.value) return
   wb.ask(
     `批量超分到 ${targetHeight}P`,
@@ -4497,45 +4505,32 @@ function confirmBatchUpscale(targetHeight) {
   )
 }
 
+async function submitUpscaleToAgent(episodeId, targets, targetHeight, adopt = false) {
+  const chatId = agentPanel.value?.workspaceChatId()
+  const { job, chat } = await storyApi.submitVideoUpscale(episodeId, { targets, targetHeight, adopt, chatId })
+  creativeAgentTaskChat.value = chat
+  if (route.params.episodeId === episodeId) openCreativeAgent()
+  return job
+}
+
 async function runBatchUpscale(targets, targetHeight) {
-  if (!targets.length || batchUpscaling.value) return
-  const episodeId = episode.value?.id
-  batchUpscaling.value = { id: crypto.randomUUID(), jobId: '', targetHeight, total: targets.length, done: 0, failed: 0 }
+  if (!targets.length || batchUpscaling.value || videoUpscaleTarget.value) return
+  const episodeId = episode.value.id
+  batchUpscaling.value = { targetHeight, total: targets.length, done: 0 }
   error.value = ''
-  notice.value = `开始批量超分 ${targets.length} 个镜头到 ${targetHeight}P…`
+  let job
   try {
-    for (const segment of targets) {
-      if (episode.value?.id !== episodeId) break
-      const videoId = segment.video?.id
-      if (!videoId) continue
-      try {
-        let job = await storyApi.upscaleSegmentVideo(segment.id, videoId, targetHeight)
-        batchUpscaling.value.jobId = job.id
-        activeJob.value = job
-        while (['PENDING', 'RUNNING'].includes(job.status)) {
-          await new Promise(resolve => window.setTimeout(resolve, 1200))
-          job = await storyApi.job(job.id)
-          activeJob.value = job
-        }
-        if (job.status !== 'DONE' || !job.result_json?.video_id) {
-          throw new Error(job.error_message || '视频超分失败')
-        }
-        await storyApi.selectSegmentVideo(segment.id, job.result_json.video_id)
-        batchUpscaling.value.done += 1
-      } catch (shotError) {
-        batchUpscaling.value.failed += 1
-        error.value = `镜头 ${wb.shotLabel(segment)} 超分失败：${shotError.message || '未知错误'}`
-      }
+    job = await submitUpscaleToAgent(episodeId, targets.map(segment => ({
+      segmentId: segment.id, videoId: segment.video.id,
+    })), targetHeight, true)
+    while (route.params.episodeId === episodeId && ['PENDING', 'RUNNING'].includes(job.status)) {
+      await new Promise(resolve => window.setTimeout(resolve, 1700))
+      job = await storyApi.job(job.id)
+      batchUpscaling.value.done = job.completed_count || 0
     }
-    if (episode.value?.id === episodeId) {
-      await load()
-      const { done, total, failed } = batchUpscaling.value
-      notice.value = failed
-        ? `${targetHeight}P 批量超分结束：成功 ${done}/${total}，失败 ${failed} 个`
-        : `已完成全部 ${done} 个镜头的 ${targetHeight}P 超分`
-    }
+    if (route.params.episodeId === episodeId && job.status === 'DONE') await refreshEpisodeInPlace()
   } catch (requestError) {
-    error.value = requestError.message || '批量超分失败'
+    if (!job && route.params.episodeId === episodeId) error.value = requestError.message || '提交超分任务失败'
   } finally {
     batchUpscaling.value = null
   }
@@ -4551,32 +4546,17 @@ function videoUpscaleTargets(video) {
 
 async function submitVideoUpscale(targetHeight) {
   const history = videoHistory.value
-  if (videoUpscaleTarget.value || !videoUpscaleTargets(history?.preview).includes(targetHeight)) return
+  if (batchUpscaling.value || videoUpscaleTarget.value || !videoUpscaleTargets(history?.preview).includes(targetHeight)) return
+  const episodeId = episode.value.id
   videoUpscaleTarget.value = targetHeight
   history.upscaleStatus = { message: '正在提交超分…' }
   try {
-    let job = await storyApi.upscaleSegmentVideo(history.segment.id, history.preview.id, targetHeight)
-    activeJob.value = job
-    while (['PENDING', 'RUNNING'].includes(job.status)) {
-      history.upscaleStatus = { message: job.message || '正在超分…' }
-      await new Promise(resolve => window.setTimeout(resolve, 1200))
-      job = await storyApi.job(job.id)
-      activeJob.value = job
-    }
-    if (job.status !== 'DONE') throw new Error(job.error_message || '视频超分失败')
-    const message = `${targetHeight}P 超分版本已生成`
-    history.upscaleStatus = { message }
-    if (videoHistory.value === history) {
-      history.items = await storyApi.segmentVideoHistory(history.segment.id)
-      const output = history.items.find(item => item.id === job.result_json?.video_id)
-      if (output) previewVideoVersion(output)
-    } else {
-      notice.value = message
-    }
+    await submitUpscaleToAgent(episodeId, [{ segmentId: history.segment.id, videoId: history.preview.id }], targetHeight)
+    if (videoHistory.value === history) closeVideoHistory()
   } catch (requestError) {
-    const message = requestError.message || '视频超分失败'
+    const message = requestError.message || '提交超分任务失败'
     history.upscaleStatus = { message, failed: true }
-    if (videoHistory.value !== history) error.value = message
+    if (videoHistory.value !== history && route.params.episodeId === episodeId) error.value = message
   } finally {
     videoUpscaleTarget.value = null
   }
@@ -7124,18 +7104,9 @@ onBeforeUnmount(() => {
             </div>
             <div class="workspace-header-actions film-workbench-actions">
               <span>{{ completedVideoSegments.length }}/{{ segments.length }} 已完成</span>
-              <button v-if="upscalable480pSegments.length || batchUpscaling?.targetHeight === 768" type="button"
-                :disabled="Boolean(batchUpscaling) || subtitleBurning || exportRunning || jobRunning"
-                @click="confirmBatchUpscale(768)">
-                <WorkbenchIcon name="sparkles" />
-                <span>{{ batchUpscaling?.targetHeight === 768 ? `超分中 ${batchUpscaling.done}/${batchUpscaling.total}` : `超到768P (${upscalable480pSegments.length})` }}</span>
-              </button>
-              <button v-else-if="upscalable1080pSegments.length || batchUpscaling?.targetHeight === 1080" type="button"
-                :disabled="Boolean(batchUpscaling) || subtitleBurning || exportRunning || jobRunning"
-                @click="confirmBatchUpscale(1080)">
-                <WorkbenchIcon name="sparkles" />
-                <span>{{ batchUpscaling?.targetHeight === 1080 ? `超分中 ${batchUpscaling.done}/${batchUpscaling.total}` : `超到1080P (${upscalable1080pSegments.length})` }}</span>
-              </button>
+              <FilmUpscaleButton v-if="batchUpscaleTargets.length || batchUpscaling" :height="batchUpscaleHeight"
+                :targets="batchUpscaleRows" :progress="batchUpscaling"
+                :disabled="Boolean(batchUpscaling) || subtitleBurning || exportRunning || jobRunning" @confirm="confirmBatchUpscale" />
               <button type="button" :disabled="quickFilmSaving" @click="wb.filmEditor = true" aria-label="✂ 剪辑"><WorkbenchIcon name="scissors" /><span>剪辑</span></button>
               <button type="button" @click="exportWorkbenchDialogue">导出台词</button>
               <nav v-if="completedExport" class="episode-export-downloads" aria-label="成片操作">

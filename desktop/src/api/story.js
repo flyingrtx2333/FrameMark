@@ -642,10 +642,9 @@ export const storyApi = {
   segmentVideoHistory: (segmentId) => request(`/api/story/segments/${segmentId}/videos`),
   selectSegmentVideo: (segmentId, videoId) =>
     request(`/api/story/segments/${segmentId}/videos/${videoId}/current`, { method: 'PUT' }),
-  upscaleSegmentVideo: (segmentId, videoId, targetHeight) =>
-    request(`/api/story/segments/${segmentId}/videos/${videoId}/upscale`, {
-      method: 'POST', body: JSON.stringify({ targetHeight }),
-    }),
+  submitVideoUpscale: (episodeId, payload) => request(`/api/story/episodes/${episodeId}/video-upscales`, {
+    method: 'POST', body: JSON.stringify(payload),
+  }),
   editSegmentVideo: (segmentId, videoId, payload) =>
     request(`/api/story/segments/${segmentId}/videos/${videoId}/edits`, {
       method: 'POST', body: JSON.stringify(payload),
