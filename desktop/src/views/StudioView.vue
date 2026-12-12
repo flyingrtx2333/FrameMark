@@ -7142,7 +7142,7 @@ onBeforeUnmount(() => {
                 <div v-if="visibleFilmCuts.length" class="film-inline-cuts">
                   <button v-for="cut in visibleFilmCuts" :key="cut.left.id" type="button" :style="{ '--timeline-offset': cut.time }" :class="{ applied: cut.effect }" :disabled="!wb.ready || quickFilmSaving"
                     :aria-label="cut.effect ? `编辑${filmTransitionInfo(cut.effect)?.label || ''}转场` : '添加转场'" :title="cut.effect ? `编辑${filmTransitionInfo(cut.effect)?.label || ''}转场` : '添加转场'" :aria-pressed="quickFilmCut?.left.id === cut.left.id"
-                    @click="selectInlineFilmCut(cut)">{{ cut.effect ? filmTransitionInfo(cut.effect)?.icon : '+' }}</button>
+                    @click="selectInlineFilmCut(cut)"><WorkbenchIcon :name="cut.effect && filmTransitionInfo(cut.effect)?.icon || 'plus'" /></button>
                 </div>
                 <button v-for="clip in visibleFilmClips" :key="clip.id"
                   :class="{ ready: !!clip.segment?.video?.output_url, current: currentFilmClip === clip }"

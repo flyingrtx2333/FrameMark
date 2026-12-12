@@ -77,13 +77,13 @@ export function retimeFilmSubtitles(cues, clipStart, oldDuration, newDuration, f
 }
 
 export const filmTransitions = [
-  { type: 'whip', label: '甩镜', icon: '⇆' },
-  { type: 'dip-black', label: '淡黑', icon: '◐' },
-  { type: 'flash', label: '柔和闪白', icon: '✦', duration: .4 },
-  { type: 'zoom', label: '推近', icon: '⊕' },
-  { type: 'blur', label: '泪眼虚化', icon: '◌', duration: .6 },
-  { type: 'dissolve', label: '叠化', icon: '◑', duration: .8 },
-  { type: 'match-cut', label: '匹配硬切', icon: '⋈', duration: 0 },
+  { type: 'whip', label: '甩镜', icon: 'whip' },
+  { type: 'dip-black', label: '淡黑', icon: 'dipBlack' },
+  { type: 'flash', label: '柔和闪白', icon: 'sparkles', duration: .4 },
+  { type: 'zoom', label: '推近', icon: 'zoomIn' },
+  { type: 'blur', label: '泪眼虚化', icon: 'defocus', duration: .6 },
+  { type: 'dissolve', label: '叠化', icon: 'dissolve', duration: .8 },
+  { type: 'match-cut', label: '匹配硬切', icon: 'matchCut', duration: 0 },
 ]
 export const filmTransitionInfo = effect => filmTransitions.find(item => item.type === (effect?.type || 'whip'))
 

@@ -388,7 +388,7 @@ defineExpose({ scrollContainer, activeCaptions, readSubtitles, selectAdjacent })
   </form>
   <div class="film-timeline-tools" @keydown="timelineKey">
     <button type="button" :aria-pressed="boxMode" @click="boxMode = !boxMode">框选</button>
-    <button type="button" :disabled="!editable || trimming" title="添加标记 (M)" @click="addMarker">＋ 标记</button>
+    <button type="button" :disabled="!editable || trimming" aria-label="添加标记" title="添加标记 (M)" @click="addMarker"><WorkbenchIcon name="plus" />标记</button>
     <button type="button" :aria-pressed="snapping" title="吸附，按住 Alt 临时关闭" @click="snapping = !snapping; snapGuide = null">吸附</button>
     <button class="film-subtitle-follow" type="button" role="switch" :aria-checked="subtitleFollowSpeed"
       :disabled="!editable || trimming" @click="toggleSubtitleFollowSpeed">
@@ -417,7 +417,7 @@ defineExpose({ scrollContainer, activeCaptions, readSubtitles, selectAdjacent })
         <div class="film-track-label">
           <span>{{ track.name }}</span>
           <button type="button" :aria-label="track.add" :title="track.add" :disabled="!editable || loadingAudio"
-            @click="track.kind === 'audio' ? uploadInput.click() : addSubtitle()">＋</button>
+            @click="track.kind === 'audio' ? uploadInput.click() : addSubtitle()"><WorkbenchIcon name="plus" /></button>
         </div>
         <button v-for="bar in track.layout.bars" :key="bar.item.id" type="button" class="film-layer-bar"
           :data-film-kind="track.kind" :data-film-id="bar.item.id" :data-film-selected="isSelected(track.kind, bar.item.id)"
