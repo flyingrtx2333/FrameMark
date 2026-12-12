@@ -1,4 +1,4 @@
-import { mkdirSync, statSync } from 'node:fs'
+import { mkdirSync, renameSync, rmSync, statSync } from 'node:fs'
 import { spawnSync } from 'node:child_process'
 import { fileURLToPath } from 'node:url'
 import path from 'node:path'
@@ -40,5 +40,39 @@ if (platform && (platform === 'mac' || process.arch === 'x64')) {
           windowsVerbatimArguments: true,
         })
     if (result.status !== 0) console.warn('未构建原生光照预览，保留 WebGL 预览')
+  }
+  if (mac && process.arch === 'arm64') {
+    const input = path.join(source, 'reconstruct.mm')
+    const library = path.join(cwd, 'stage-reconstruct.dylib')
+    if (statSync(input).mtimeMs > (statSync(library, { throwIfNoEntry: false })?.mtimeMs || 0)) {
+      mkdirSync(cwd, { recursive: true })
+      const temp = library + '.' + process.pid
+      const result = spawnSync(
+        'xcrun',
+        [
+          'clang++',
+          input,
+          '-std=c++17',
+          '-fobjc-arc',
+          '-O3',
+          '-arch',
+          'arm64',
+          '-dynamiclib',
+          '-framework',
+          'Metal',
+          '-framework',
+          'Foundation',
+          '-o',
+          temp,
+        ],
+        { cwd, stdio: 'inherit' },
+      )
+      if (result.status === 0) renameSync(temp, library)
+      else {
+        rmSync(temp, { force: true })
+        rmSync(library, { force: true })
+        console.warn('未构建 Metal 神经重建，使用 CPU')
+      }
+    }
   }
 }

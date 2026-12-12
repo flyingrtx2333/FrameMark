@@ -100,7 +100,8 @@
         "filter": [
           "ffmpeg*",
           "stage-trace",
-          "stage-trace.exe"
+          "stage-trace.exe",
+          "stage-reconstruct.dylib"
         ]
       }
     ],
