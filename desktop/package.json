@@ -5,7 +5,7 @@
   "type": "module",
   "scripts": {
     "dev": "vite --host 127.0.0.1",
-    "prebuild": "npm run check:styles",
+    "prebuild": "npm run check:styles && node scripts/build-stage-native.mjs",
     "build": "vite build",
     "start": "node scripts/start-desktop.mjs --build",
     "desktop": "node scripts/start-desktop.mjs",
@@ -98,7 +98,9 @@
         "from": ".vendor/${os}/${arch}",
         "to": ".",
         "filter": [
-          "ffmpeg*"
+          "ffmpeg*",
+          "stage-trace",
+          "stage-trace.exe"
         ]
       }
     ],

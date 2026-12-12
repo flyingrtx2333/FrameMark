@@ -1,0 +1,123 @@
+const { spawn } = require('node:child_process')
+const { randomUUID } = require('node:crypto')
+const path = require('node:path')
+
+function failure(status = 503) {
+  return Object.assign(new Error('原生光照预览不可用'), { status })
+}
+
+// One persistent GPU process and one in-flight dispatch per workspace.
+// A scene token identifies the BVH resident on that device, including across tabs.
+function nativeRenderer() {
+  const mac = process.platform === 'darwin'
+  const binary = mac ? 'stage-trace' : 'stage-trace.exe'
+  const root = path.resolve(__dirname, '../..')
+  const helper =
+    path.basename(root) === 'app.asar'
+      ? path.resolve(root, '..', binary)
+      : path.join(root, '.vendor', mac ? 'mac' : 'win', process.arch, binary)
+  let child,
+    token,
+    pending,
+    idle,
+    closed = false
+  function stop(worker) {
+    if (!worker || child !== worker) return
+    child = token = null
+    clearTimeout(idle)
+    pending?.reject(failure())
+    pending = null
+    worker.kill()
+  }
+  function launch() {
+    const worker = spawn(helper, [], { windowsHide: true, stdio: ['pipe', 'pipe', 'ignore'] })
+    child = worker
+    const failed = () => stop(worker)
+    worker.on('error', failed).on('exit', failed)
+    worker.stdin.on('error', failed)
+    worker.stdout.on('error', failed).on('data', (chunk) => {
+      if (worker !== child) return
+      if (!pending || pending.offset + chunk.length > pending.bytes.length) return failed()
+      chunk.copy(pending.bytes, pending.offset)
+      pending.offset += chunk.length
+      if (pending.offset === pending.bytes.length) {
+        pending.resolve(pending.bytes)
+        pending = null
+        clearTimeout(idle)
+        idle = setTimeout(failed, 60000)
+        idle.unref()
+      }
+    })
+  }
+  async function trace(req, res) {
+    const size = Number(req.headers['content-length'])
+    if (
+      req.headers['content-type'] !== 'application/octet-stream' ||
+      !Number.isInteger(size) ||
+      size < 128 ||
+      size > 16 * 1024 * 1024 ||
+      size % 16
+    )
+      throw failure(400)
+    const chunks = []
+    let count = 0
+    for await (const chunk of req) {
+      count += chunk.length
+      if (count > size) throw failure(400)
+      chunks.push(chunk)
+    }
+    if (count !== size) throw failure(400)
+    const scene = Buffer.concat(chunks, size)
+    const [mode, w, h, spp, triangles, lights] = Array.from({ length: 6 }, (_, i) => scene.readFloatLE(i * 4))
+    if (
+      ![mode, w, h, spp, triangles, lights].every(Number.isInteger) ||
+      ![0, 1].includes(mode) ||
+      w < 1 ||
+      h < 1 ||
+      w > 1280 ||
+      h > 1280 ||
+      (!mode && (w !== 48 || h !== 64)) ||
+      spp < 1 ||
+      spp > (mode ? 4 : 64) ||
+      w * h * spp > 2000000 ||
+      (size > 128 &&
+        (lights < 0 ||
+          lights > 24 ||
+          triangles < 0 ||
+          triangles > 120000 ||
+          size !== 128 + 48 * lights + 128 * triangles))
+    )
+      throw failure(400)
+    if (closed || (!mac && process.platform !== 'win32')) throw failure()
+    if (pending) throw failure(429)
+    const update = scene.readFloatLE(116)
+    if ((size === 128 || !triangles || update) && (!token || token !== req.headers['x-stage-scene'])) throw failure(409)
+    if (!child) launch()
+    if (size > 128) token = randomUUID()
+    const prefix = Buffer.alloc(4)
+    prefix.writeUInt32LE(size)
+    clearTimeout(idle)
+    idle = setTimeout(stop, 12000, child)
+    const bytes = await new Promise((resolve, reject) => {
+      pending = { resolve, reject, bytes: Buffer.allocUnsafe(w * h * 16), offset: 0 }
+      child.stdin.write(prefix)
+      child.stdin.write(scene)
+    })
+    res.writeHead(200, {
+      'Content-Type': 'application/octet-stream',
+      'Content-Length': bytes.length,
+      'Cache-Control': 'no-store',
+      'X-Stage-Scene': token,
+      'X-Stage-GPU': mac ? 'Metal' : 'D3D12',
+    })
+    res.end(bytes)
+  }
+  return {
+    trace,
+    close() {
+      closed = true
+      stop(child)
+    },
+  }
+}
+module.exports = { nativeRenderer }
