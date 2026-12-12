@@ -67,7 +67,7 @@ let modelRequest = 0
 async function load() {
   const saved = await storyApi.aiSettings()
   savedTextOrigin.value = originOf(saved.baseUrl)
-  config.value = { textReasoningEffort: '', imageBackend: 'openai', imageBaseUrl: '', imageHost: 'encode-host', imagePort: 8194, comfyImageModel: 'juggernautXL_juggXIByRundiffusion.safetensors', minimaxBaseUrl: 'https://api.minimaxi.com', useMinimaxIr: false, ...saved, apiKey: '', imageApiKey: '', videoApiKey: '', compshareApiKey: '', autodlApiKey: '', vgenvApiKey: '', minimaxApiKey: '' }
+  config.value = { textReasoningEffort: '', imageBackend: 'openai', imageBaseUrl: '', imageHost: '', imagePort: 8194, comfyImageModel: 'juggernautXL_juggXIByRundiffusion.safetensors', minimaxBaseUrl: 'https://api.minimaxi.com', useMinimaxIr: false, ...saved, apiKey: '', imageApiKey: '', videoApiKey: '', compshareApiKey: '', autodlApiKey: '', vgenvApiKey: '', minimaxApiKey: '' }
 }
 
 async function loadInitialSettings() {
@@ -217,10 +217,14 @@ onMounted(loadInitialSettings)
             <label>ComfyUI 启动脚本<input v-model.trim="config.h3RestartScript" :required="config.videoBackend==='h3-single'" /></label>
           </template>
           <h2 class="desktop-upscale-heading">视频超分</h2>
-          <label>单机 SSH 主机<input v-model.trim="config.upscaleHost" placeholder="render-host" /></label>
-          <label>超分模型<input value="SeedVR2 3B FP8" readonly /></label>
+          <label>单机 SSH 主机<input v-model.trim="config.upscaleHost" placeholder="SSH 主机名" /></label>
+          <label>超分模型
+            <select v-model="config.upscaleModel" :disabled="Boolean(action)">
+              <option v-for="model in config.upscaleModels" :key="model" :value="model">{{ model }}</option>
+            </select>
+          </label>
           <h2 class="desktop-upscale-heading">字幕识别</h2>
-          <label>单机 SSH 主机<input v-model.trim="config.speechHost" placeholder="render-host" /></label>
+          <label>单机 SSH 主机<input v-model.trim="config.speechHost" placeholder="SSH 主机名" /></label>
           <label>识别模型<input value="Whisper medium (GPU)" readonly /></label>
         </section>
         <section aria-labelledby="settings-text-image-heading">
@@ -270,7 +274,7 @@ onMounted(loadInitialSettings)
           </label>
           <template v-if="config.imageBackend === 'comfyui'">
             <div class="desktop-settings-columns desktop-machine-fields">
-              <label>SSH 主机<input v-model.trim="config.imageHost" placeholder="encode-host" required /></label>
+              <label>SSH 主机<input v-model.trim="config.imageHost" placeholder="SSH 主机名" required /></label>
               <label>ComfyUI 端口<input v-model.number="config.imagePort" type="number" min="1" max="65535" required /></label>
             </div>
             <label>绘图模型 (Checkpoint)<input v-model.trim="config.comfyImageModel" placeholder="juggernautXL_juggXIByRundiffusion.safetensors" /></label>

@@ -7,12 +7,13 @@ const { setTimeout: delay } = require('node:timers/promises')
 
 const exec = promisify(execFile)
 const modelName = 'FrameMark-H3-Q3'
+const { encodeHost, renderHost } = require('./machine-defaults.cjs')
 const defaults = {
-  h3EncodeHost: 'encode-host', h3EncodePort: 8194,
-  h3RenderHost: 'render-host', h3RenderPort: 8190,
+  h3EncodeHost: encodeHost, h3EncodePort: 8194,
+  h3RenderHost: renderHost, h3RenderPort: 8190,
   h3RestartScript: 'D:/ComfyUI-H3/start-h3.ps1',
 }
-const localConfig = config => ({ ...defaults, ...config, videoBackend: config.videoBackend || (config.videoModel ? 'ark' : 'h3-split') })
+const localConfig = config => ({ ...defaults, ...config, videoBackend: config.videoBackend || (config.videoModel ? 'ark' : renderHost ? 'h3-split' : 'vgenv') })
 const isLocal = config => ['h3-single', 'h3-split'].includes(localConfig(config).videoBackend)
 const canvas = { '16:9': [832, 480], '9:16': [480, 832], '1:1': [480, 480] }
 const model = {
@@ -50,7 +51,7 @@ function validateConfig(config) {
 function sshArgs(host) {
   return ['-o', 'BatchMode=yes', '-o', 'StrictHostKeyChecking=yes', '-o', 'ConnectTimeout=5',
     '-o', 'ServerAliveInterval=15', '-o', 'ServerAliveCountMax=2',
-    ...(host === 'render-host' ? ['-o', 'ProxyJump=none'] : [])]
+    ...(renderHost && host === renderHost ? ['-o', 'ProxyJump=none'] : [])]
 }
 
 async function freePort() {

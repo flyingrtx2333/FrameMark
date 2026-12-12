@@ -142,6 +142,21 @@ function creativeAgent({ store, domain, ai, invoke, job, failure, imageAsset, im
     }))
   }
 
+  function trackUpscale(episode, task, chatId) {
+    const selected = chatId && store.kindOf(chatId) === kind && store.get(chatId)
+    const chat = selected && chatProject(selected).projectId === episode.project_id ? selected
+      : store.list(kind).find(item => chatProject(item).projectId === episode.project_id)
+    const targets = task.payload_json.targets
+    const segmentId = targets.length === 1 ? targets[0].segmentId : undefined
+    const label = segmentId ? '视频超分' : '批量超分'
+    const action = { id: task.id, tool: 'upscale_video', label, status: 'RUNNING', episodeId: episode.id, segmentId,
+      scope: `${targets.length} 个分镜`, task: { id: task.id, kind: 'job' } }
+    const messages = [...(chat?.messages || []), { id: randomUUID(), role: 'assistant', actions: [action] }]
+    return visibleChat(store.put(kind, {
+      title: label, project_id: episode.project_id, episode_id: episode.id, ...chat, messages,
+    }))
+  }
+
   function submit(data) {
     const chatId = data.requestId
     if (typeof chatId !== 'string' || chatId.length !== 36) throw failure('创作请求编号无效', 422)
@@ -816,6 +831,25 @@ function creativeAgent({ store, domain, ai, invoke, job, failure, imageAsset, im
 
   function visibleAction(action, layout) {
     const { id, label, scope, status, error, episodeId, segmentId, tool } = action
+    if (tool === 'upscale_video') {
+      const task = store.get(action.task.id)
+      const current = layout?.labels.get(task?.current_segment_id)
+      const failures = task?.upscale_failures || []
+      return {
+        id, label, episodeId, segmentId, tool, step: segmentId ? 'shots' : 'film',
+        scope: segmentId ? shotScope(action, layout) : [layout?.title, scope].filter(Boolean).join(' · '),
+        resolution: task ? `${task.payload_json.targetHeight}P` : undefined,
+        status: task ? (activeStates.has(task.status) ? 'RUNNING' : task.status) : 'FAILED',
+        progress: task?.progress,
+        phase: [current && `镜头 ${current}`, task?.message].filter(Boolean).join(' · '),
+        error: !task ? '任务记录已移除' : task.error_message,
+        upscale: {
+          total: task?.payload_json.targets.length, completed: task?.completed_count || 0,
+          failures: failures.map(item => ({ ...item, shot: layout?.labels.get(item.segmentId) })),
+        },
+        ...assetResult(task?.result_json, 'video'),
+      }
+    }
     const text = tool === 'apply_shot_prompt' || (tool === 'video' && segmentId) ? domain.cleanShotPrompt(action.text) : action.text
     const removable = tool === 'shot_image' && status === 'PROPOSED'
     const sourceMedia = action.attachmentId ? store.get(action.attachmentId) : null
@@ -1961,6 +1995,7 @@ function creativeAgent({ store, domain, ai, invoke, job, failure, imageAsset, im
     get: id => visibleChat(domain.require(id, kind)),
     turn,
     submit,
+    trackUpscale,
     compact,
     decide,
   }

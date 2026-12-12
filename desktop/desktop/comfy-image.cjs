@@ -6,7 +6,7 @@ const { sshArgs } = require('./local-h3.cjs')
 const { validUpscaleHost } = require('./video-upscale.cjs')
 
 const exec = promisify(execFile)
-const DEFAULT_IMAGE_HOST = 'encode-host'
+const DEFAULT_IMAGE_HOST = require('./machine-defaults.cjs').encodeHost
 const DEFAULT_IMAGE_PORT = 8194
 const DEFAULT_COMFY_MODEL = 'juggernautXL_juggXIByRundiffusion.safetensors'
 const DEFAULT_NEGATIVE_PROMPT = 'blurry, low quality, worst quality, deformed, bad anatomy, extra limbs, watermark, text, signature, jpeg artifacts'

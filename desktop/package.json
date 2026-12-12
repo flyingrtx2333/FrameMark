@@ -41,11 +41,15 @@
     "files": [
       "dist/**/*",
       "desktop/**/*",
+      "!desktop/machine-defaults.mac.cjs",
       "package.json",
       "build/icon.png"
     ],
     "asar": true,
     "mac": {
+      "files": [
+        "desktop/machine-defaults.mac.cjs"
+      ],
       "category": "public.app-category.video",
       "target": [
         "zip"

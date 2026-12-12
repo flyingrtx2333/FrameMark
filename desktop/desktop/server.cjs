@@ -23,7 +23,7 @@ const { createFilmProduction } = require('./agent-film-production.cjs')
 const { reviewFilmTake } = require('./agent-film-review.cjs')
 const { selectScenePlate, reviewFilmAppearance } = require('./agent-film-appearance.cjs')
 const { createFrameLibrary } = require('./frame-library.cjs')
-const { defaultUpscaleHost, modelName: upscaleModel, upscaleVideo, validUpscaleHost } = require('./video-upscale.cjs')
+const { defaultUpscaleHost, defaultUpscaleModel, upscaleModels, upscaleVideo, validUpscaleHost } = require('./video-upscale.cjs')
 const comfyImage = require('./comfy-image.cjs')
 const { prepareCharacterSheet } = require('./character-sheet.cjs')
 const { conciseShotGuidance, quotedShotText, shotPromptDialogue, shotPromptMentionedCharacterIds, readStoredShotDialogue, applyShotAliases, namesFor, characterNameIndex } = require('./shot-prompt.cjs')
@@ -165,6 +165,76 @@ async function startServer({directory,staticDirectory,vault,port=0,ffmpeg,checkU
       }
     })
     return initial
+  }
+  function shotVideoFile(segment, videoId) {
+    const source = domain.require(videoId, 'video')
+    if (source.segment_id !== segment.id) throw failure('视频不属于该镜头', 422)
+    if (!source.output_url || !['SUCCEEDED', 'STALE'].includes(source.status)) throw failure('请选择可播放的视频', 422)
+    return { source, file: h3Asset(source.output_url, 'video').file }
+  }
+  function videoUpscaleInput(segment, videoId, targetHeight) {
+    if (![768, 1080].includes(targetHeight)) throw failure('请选择 768P 或 1080P', 422)
+    return shotVideoFile(segment,videoId)
+  }
+  async function renderVideoUpscale({ source, file }, targetHeight, update, adopt = false) {
+    const temp = await fsp.mkdtemp(path.join(directory, 'upscale-'))
+    try {
+      const output = path.join(temp, 'output.mp4')
+      const host = settings().upscaleHost || defaultUpscaleHost
+      const result = await upscaleVideo({ host, model: settings().upscaleModel, source: file, output, targetHeight, onProgress: update, signal: upscaleController.signal })
+      if (closing) return
+      const media = await saveMedia(await fsp.readFile(output), '.mp4', 'video/mp4')
+      return store.transaction(() => {
+        const segment = domain.require(source.segment_id, 'segment')
+        const saved = store.put('video', {
+          segment_id: segment.id, episode_id: segment.episode_id, project_id: segment.project_id,
+          status: 'SUCCEEDED', output_url: media.url, duration_seconds: source.duration_seconds,
+          version_no: nextVideoVersion(segment.id), prompt: source.prompt, model_name: source.model_name,
+          aspect_ratio: source.aspect_ratio, resolution: `${targetHeight}p`, billing_mode: 'LOCAL',
+          upscale: { source_video_id: source.id, ...result },
+        }, segment.id)
+        if (adopt && segment.current_video_id === source.id) domain.saveSegment(segment.id, { currentVideoId: saved.id })
+        return { ...result, video_id: saved.id, output_url: media.url }
+      })
+    } finally {
+      await fsp.rm(temp, { recursive: true, force: true })
+    }
+  }
+  function submitVideoUpscale(episode, { targets, targetHeight, adopt, chatId }) {
+    if (!Array.isArray(targets) || !targets.length || targets.length > 200
+      || new Set(targets.map(item => item?.segmentId)).size !== targets.length) throw failure('请选择要超分的镜头视频', 422)
+    const inputs = targets.map(item => {
+      const segment = domain.require(item?.segmentId, 'segment')
+      if (segment.episode_id !== episode.id) throw failure('镜头不在当前剧集中', 422)
+      return videoUpscaleInput(segment, item.videoId, targetHeight)
+    })
+    if (store.list('job', episode.id).some(item => item.job_type === 'VIDEO_UPSCALE' && ['PENDING', 'RUNNING'].includes(item.status))) {
+      throw failure('当前剧集已有超分任务', 409)
+    }
+    return store.transaction(() => {
+      const task = job(episode.id, 'VIDEO_UPSCALE', async (_initial, update) => {
+        const results = [], failures = []
+        const total = inputs.length
+        for (const [index, input] of inputs.entries()) {
+          if (closing) return
+          const segmentId = input.source.segment_id
+          update({ current_segment_id: segmentId, message: '等待超分', progress: Math.round(index * 100 / total) })
+          try {
+            const result = await renderVideoUpscale(input, targetHeight, patch => update({
+              ...patch, progress: Math.round((index * 100 + patch.progress) / total),
+            }), adopt === true)
+            if (!result) return
+            results.push({ segmentId, ...result })
+          } catch (error) {
+            failures.push({ segmentId, error: error.message })
+          }
+          update({ completed_count: results.length, upscale_failures: failures })
+        }
+        if (!results.length) throw failure(total === 1 ? failures[0].error : '全部镜头超分失败')
+        return total === 1 ? results[0] : { count: results.length }
+      }, { targets, targetHeight, adopt: adopt === true })
+      return { job: task, chat: agent.trackUpscale(episode, task, chatId) }
+    })
   }
   function requireFilmExport(episodeId, exportId) {
     const exported = store.get(exportId)
@@ -1962,6 +2032,8 @@ async function startServer({directory,staticDirectory,vault,port=0,ffmpeg,checkU
           vgenvTier:preferredVgenvTier(),
           vgenvTiers,
           upscaleHost:settings().upscaleHost||defaultUpscaleHost,
+          upscaleModel:settings().upscaleModel || defaultUpscaleModel,
+          upscaleModels,
           speechHost:settings().speechHost||defaultUpscaleHost,
           imageBackend:settings().imageBackend||'openai',
           imageBaseUrl:settings().imageBaseUrl||'',
@@ -1993,6 +2065,10 @@ async function startServer({directory,staticDirectory,vault,port=0,ffmpeg,checkU
         for(const field of ['baseUrl','imageBaseUrl','videoBaseUrl'])if(data[field]){try{require('./ai.cjs').endpoint(data[field],'')}catch(error){throw failure(error.message,422)}}
         if(data.minimaxBaseUrl){try{normalizeMinimaxBaseUrl(data.minimaxBaseUrl)}catch(error){throw failure(error.message,422)}}
         const next = localConfig({ ...settings(), ...Object.fromEntries(allowed.filter(key => key in data).map(key => [key, String(data[key] ?? '').trim()])) })
+        if ('upscaleModel' in data) {
+          if (!upscaleModels.includes(data.upscaleModel)) throw failure('请选择有效的超分模型', 422)
+          next.upscaleModel = data.upscaleModel
+        }
         if ('vgenvTier' in data) {
           if (!vgenvTiers.some(option => option.value === data.vgenvTier)) throw failure('请选择有效的 vgenv 视频档位', 422)
           next.vgenvTier = data.vgenvTier
@@ -2284,6 +2360,7 @@ async function startServer({directory,staticDirectory,vault,port=0,ffmpeg,checkU
     if(parts[2]==='episodes'){
       const id=parts[3],episode=domain.require(id,'episode'),suffix=parts[4]
       if(!suffix)return domain.episode(id)
+      if (suffix === 'video-upscales' && method === 'POST') return submitVideoUpscale(episode, data)
       if (suffix === 'shot-video-state' && method === 'GET') {
         return store.db.prepare(`
           SELECT s.id AS segment_id, json_extract(s.body, '$.current_video_id') AS current_id,
@@ -2696,36 +2773,17 @@ async function startServer({directory,staticDirectory,vault,port=0,ffmpeg,checkU
         }
         if(parts[6]==='upscale'&&method==='POST'){
           const { targetHeight = 1080 } = data
-          if (![768, 1080].includes(targetHeight)) throw failure('请选择 768P 或 1080P',422)
-          const source = domain.require(parts[5],'video')
-          if(source.segment_id!==id) throw failure('视频不属于该镜头',422)
-          if(!source.output_url||!['SUCCEEDED','STALE'].includes(source.status)) throw failure('请选择可播放的视频',422)
-          const {file} = h3Asset(source.output_url,'video')
-          const host = settings().upscaleHost || defaultUpscaleHost
+          const input = videoUpscaleInput(segment, parts[5], targetHeight)
           const active = store.list('job',segment.episode_id).find(item=>item.job_type==='VIDEO_UPSCALE'
-            && ['PENDING','RUNNING'].includes(item.status) && item.payload_json?.videoId===source.id
+            && ['PENDING','RUNNING'].includes(item.status) && item.payload_json?.videoId===input.source.id
             && (item.payload_json.targetHeight ?? 1080) === targetHeight)
           if(active) return active
-          return job(segment.episode_id,'VIDEO_UPSCALE',async(_current,update)=>{
-            const temp = await fsp.mkdtemp(path.join(directory,'upscale-'))
-            try {
-              const output = path.join(temp,'output.mp4')
-              const result = await upscaleVideo({host,source:file,output,targetHeight,onProgress:update,signal:upscaleController.signal})
-              if(closing) return
-              const media = await saveMedia(await fsp.readFile(output),'.mp4','video/mp4')
-              const saved = store.put('video',{
-                segment_id:id, episode_id:segment.episode_id, project_id:segment.project_id,
-                status:'SUCCEEDED', output_url:media.url, duration_seconds:source.duration_seconds,
-                version_no:nextVideoVersion(id), prompt:source.prompt,
-                model_name:source.model_name, aspect_ratio:source.aspect_ratio,
-                resolution:`${targetHeight}p`, billing_mode:'LOCAL',
-                upscale:{source_video_id:source.id, model:upscaleModel, ...result},
-              },id)
-              return {video_id:saved.id,output_url:media.url,...result}
-            } finally {
-              await fsp.rm(temp,{recursive:true,force:true})
-            }
-          },{videoId:source.id,targetHeight})
+          if (store.list('job', segment.episode_id).some(item => item.job_type === 'VIDEO_UPSCALE'
+            && ['PENDING', 'RUNNING'].includes(item.status) && item.payload_json?.targets?.some(target => target.videoId === input.source.id))) {
+            throw failure('该视频正在超分', 409)
+          }
+          return job(segment.episode_id, 'VIDEO_UPSCALE', (_current, update) => renderVideoUpscale(input, targetHeight, update),
+            { videoId: input.source.id, targetHeight })
         }
         if(parts[6]==='edits'&&method==='POST'){
           const sourceVideo=domain.require(parts[5],'video')
