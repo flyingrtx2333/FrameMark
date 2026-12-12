@@ -1,4 +1,5 @@
 import * as T from 'three'
+import { aperturePixels } from './ray-sensor.js'
 
 // Reuse authored particle positions and their current transform. The
 // native triangle set omits points. Blend in linear HDR, depth testing
@@ -56,12 +57,7 @@ export function rayParticles() {
       uniforms.alpha.value = n.opacity
       uniforms.radius.value = n.size * w * camera.projectionMatrix.elements[0]
       uniforms.light.value.set(n.color).multiplyScalar((n.glow || 0) + shot.ambient)
-      const blur =
-        optics?.aperture > 0 && optics.focus > 0
-          ? (w * optics.lens ** 2) /
-            ((optics.sensor || 36) * optics.aperture * Math.max(1, 1000 * optics.focus - optics.lens))
-          : 0
-      uniforms.aperture.value.set(blur, optics?.focus || 1)
+      uniforms.aperture.value.set(aperturePixels(w, optics), optics?.focus || 1)
       o.updateWorldMatrix(true, false)
       points.matrix.copy(o.matrixWorld)
       points.matrixWorldNeedsUpdate = true

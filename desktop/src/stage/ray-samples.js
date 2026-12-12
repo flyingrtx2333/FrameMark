@@ -35,9 +35,10 @@ function pathLimit(quality) {
 }
 
 export function settled(quality, count, error) {
-  // Keep the full-quality tier deterministic for reference checks.
+  // A null estimate keeps fixed-budget previews deterministic.
   return (
     count >= pathLimit(quality) ||
+    (quality === 'high' && count >= 8 && error != null && error.rms < 0.032 && error.tail < 0.04) ||
     (quality === 'balanced' && count >= 8 && error != null && error.rms < 0.035 && error.tail < 0.05)
   )
 }

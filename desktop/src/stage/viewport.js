@@ -1090,6 +1090,7 @@ export function viewport(canvas, events) {
       events.stats?.({ fps: 0, calls: 1, triangles: 1, native: native.stats(), pages: pages.stats() })
       return
     }
+    if (native.partial()) return
     // A resident ray request is normally faster than a redundant full
     // raster pass. Keep the last presentation until a new one is ready.
     if (native.waiting()) {

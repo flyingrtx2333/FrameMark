@@ -3,6 +3,7 @@ import { FullScreenQuad } from 'three/addons/postprocessing/Pass.js'
 import { at, cameraAt, evaluate, rotation } from '../../desktop/stage/timeline.mjs'
 import { rayMedia, mediaShader } from './ray-media.js'
 import { rayParticles } from './ray-particles.js'
+import { raySensor } from './ray-sensor.js'
 import { patchError, settled } from './ray-samples.js'
 
 // Raw alpha is the camera-axis depth, with misses at zero. Sample depth
@@ -33,7 +34,8 @@ const develop = `
     vec2 velocity=.5*(b.xy/b.w-a.xy/a.w);
     float span=length(velocity*vec2(textureSize(image,0)));
     if(span<.6) return center.rgb;
-    velocity*=min(1.,28./span);
+    float resolution=max(float(textureSize(image,0).x),float(textureSize(image,0).y))/768.;
+    velocity*=min(1.,28.*max(1.,resolution)/span);
     // Spread the exposure perpendicular to the motion on noisy glossy
     // surfaces. Gather a footprint rather than widening a lone outlier.
     vec2 texel=1./vec2(textureSize(image,0));
@@ -164,6 +166,7 @@ export function rayResolve(renderer, invalidate) {
   const optics = new FullScreenQuad(
     new T.ShaderMaterial({ uniforms: u, vertexShader, fragmentShader: develop, depthTest: false, depthWrite: false }),
   )
+  const sensor = raySensor()
   const clean = new T.WebGLRenderTarget(1, 1, {
     type: T.HalfFloatType,
     depthBuffer: false,
@@ -204,7 +207,9 @@ export function rayResolve(renderer, invalidate) {
   function observe(plate, data, w, h, count, spp, quality) {
     if (!count) reset()
     defer(false)
-    if (supported && plate && quality === 'balanced' && count + spp >= 8)
+    const expanded = quality === 'high' && Math.max(w, h) > 1280
+    const minimum = expanded || quality === 'balanced' ? 8 : Infinity
+    if (supported && plate && count + spp >= minimum)
       error = patchError(plate.image.data, data, w, h, count, spp, renderer.toneMappingExposure)
     done = settled(quality, count + spp, error)
   }
@@ -212,7 +217,12 @@ export function rayResolve(renderer, invalidate) {
     const { camera, quality, shot } = state
     if (!plate || !supported || quality === 'draft') return draw(lens)
     const { width, height } = plate.image
-    if (u.depthPlate.value !== plate || version !== plate.version) {
+    const expanded = quality === 'high' && Math.max(width, height) > 1280
+    if (
+      u.depthPlate.value !== plate ||
+      version !== plate.version ||
+      u.exposure.value !== renderer.toneMappingExposure
+    ) {
       const previous = renderer.getRenderTarget()
       try {
         clean.setSize(width, height)
@@ -230,28 +240,43 @@ export function rayResolve(renderer, invalidate) {
       u.image.value = clean.texture
       u.depthPlate.value = plate
       u.exposure.value = renderer.toneMappingExposure
+      if (expanded) sensor.expose(renderer, optics, plate, state.optics)
+      else sensor.release()
       version = plate.version
     }
-    if (lens) lens.renderNative(optics, width, height, shot.bloom, quality)
-    else optics.render(renderer)
+    const output = expanded ? sensor.reconstruct : optics
+    if (lens) lens.renderNative(output, width, height, shot.bloom, quality)
+    else output.render(renderer)
   }
   function reset() {
+    sensor.reset()
     u.depthPlate.value = u.varianceMap.value = null
     done = false
     error = null
+  }
+  // Release the full-frame intermediates when leaving still mode. Reuse
+  // them across seeks on the same timeline to avoid reallocating per cut.
+  function park() {
+    reset()
+    defer(false)
+    clean.setSize(1, 1)
+    sensor.release()
   }
   function dispose() {
     defer(false)
     particles.dispose()
     media.dispose()
+    sensor.dispose()
     clean.dispose()
     optics.material.dispose()
     optics.dispose()
   }
   return {
+    supported,
     observe,
     render,
     reset,
+    park,
     defer,
     dispose,
     get settled() {

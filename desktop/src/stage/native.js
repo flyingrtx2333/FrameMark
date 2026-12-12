@@ -1,3 +1,4 @@
+import { rayBands } from './ray-bands.js'
 import { rayResolve, lampFlux } from './ray-resolve.js'
 import * as T from 'three'
 import { FullScreenQuad } from 'three/addons/postprocessing/Pass.js'
@@ -53,6 +54,8 @@ export function nativeLighting(renderer, invalidate, issue, proxy) {
     uploadBytes = 0
   const linear = renderer.extensions.has('OES_texture_float_linear')
   const resolve = rayResolve(renderer, invalidate)
+  const bands = rayBands(resolve.supported ? renderer.domElement : null)
+  let calibratedLights = false
   function configure(scene, enabled) {
     scene.traverse((o) => {
       const m = o.material
@@ -84,7 +87,8 @@ export function nativeLighting(renderer, invalidate, issue, proxy) {
     plate = null
   }
   function reset() {
-    resolve.reset()
+    resolve.park()
+    bands.reset()
     epoch++
     last = token = geometry = animated = lights = shapeFrame = lightFrame = probeKey = gpu = null
     failed = false
@@ -108,7 +112,13 @@ export function nativeLighting(renderer, invalidate, issue, proxy) {
     probeKey = key
   }
   function accumulate(data, w, h, spp) {
+    const batch = bands.receive(data, w, h, count)
+    if (!batch) return
+    data = batch.data
+    w = batch.w
+    h = batch.h
     resolve.observe(plate, data, w, h, count, spp, last.quality)
+    if (resolve.settled) bands.release()
     if (!plate) {
       plate = new T.DataTexture(data, w, h, T.RGBAFormat, T.FloatType)
       if (linear) plate.minFilter = plate.magFilter = T.LinearFilter
@@ -187,7 +197,7 @@ export function nativeLighting(renderer, invalidate, issue, proxy) {
           shapeFrame = frame
         }
         if (relight) {
-          const next = lampFlux(traceLights(roots))
+          const next = traceLights(roots)
           if (next.length !== lights?.length) token = null
           lights = next
           lightFrame = frame
@@ -195,6 +205,7 @@ export function nativeLighting(renderer, invalidate, issue, proxy) {
       }
       // Only the sample/camera header normally crosses the loopback boundary.
       // A light-only update retains the resident triangle hierarchy as well.
+      if (job.band) bands.aim(header, job.band)
       const parts = [header]
       const partial = token && rebuild && animated.length
       if (!token || relight || partial) {
@@ -208,6 +219,15 @@ export function nativeLighting(renderer, invalidate, issue, proxy) {
         if (!partial) parts.push(geometry)
         if (animated.length) parts.push(animated)
       }
+      // A mode switch may reuse the resident geometry and static lights.
+      // Keep the original flux packet for probes, drafts and live frames.
+      const calibrated = resolve.supported && state.quality !== 'draft' && !job.live && !job.origin
+      if (lights.length && calibrated !== calibratedLights && !header[5]) {
+        header[5] = lights.length / 12
+        parts.splice(1, 0, lights)
+      }
+      if (header[5] && calibrated) parts[1] = lampFlux(lights.slice())
+      calibratedLights = calibrated
       const body = new Blob(parts, { type: 'application/octet-stream' })
       const response = await fetch('/api/stage/native', {
         method: 'POST',
@@ -249,6 +269,9 @@ export function nativeLighting(renderer, invalidate, issue, proxy) {
   function update(state) {
     const { camera, quality, frame, playing, monitor, shot, focus, shapesMove, lampsMove } = state
     const probes = shot.probeGI > 0 && quality !== 'draft'
+    if (!monitor) bands.reset()
+    const leavingStill = !monitor || state.live || quality === 'draft'
+    if (leavingStill && last?.monitor && !last.live && last.quality !== 'draft') resolve.park()
     if (!probes && !monitor) {
       if (last) reset()
       return false
@@ -256,6 +279,7 @@ export function nativeLighting(renderer, invalidate, issue, proxy) {
     const cut =
       last &&
       (last.camera !== camera ||
+        bands.resized() ||
         last.quality !== quality ||
         last.monitor !== monitor ||
         last.playing !== playing ||
@@ -263,6 +287,7 @@ export function nativeLighting(renderer, invalidate, issue, proxy) {
         frame > last.frame + (playing ? 3 : 0))
     if (cut) {
       resolve.reset()
+      bands.reset()
       epoch++
       // A superseded request may have updated the resident lights or geometry.
       if (busy) token = null
@@ -278,7 +303,8 @@ export function nativeLighting(renderer, invalidate, issue, proxy) {
         const w = Math.round(max * Math.min(1, camera.aspect)),
           h = Math.round(max / Math.max(1, camera.aspect))
         const spp = w * h <= 500000 && count >= 4 ? 4 : w * h <= 1000000 ? 2 : 1
-        if (!count || !resolve.settled) void dispatch(state, { w, h, spp, offset: count })
+        if (!count || !resolve.settled)
+          void dispatch(state, bands.request(state, { w, h, spp, offset: count }))
       } else if (probes) {
         const step = (shot.probeSpan ?? 12) / 7
         const origin = camera
@@ -302,8 +328,11 @@ export function nativeLighting(renderer, invalidate, issue, proxy) {
   return {
     configure,
     patch,
+    // A response that only moves the band cursor must not repaint the
+    // previous HDR frame or trigger a second full raster preview.
+    partial: () => !failed && bands.partial,
     waiting: () => resolve.defer(busy && token && last?.monitor && !last.live && !last.playing && !failed && !plate),
-    update,
+    update: (state) => update(state) && !bands.partial,
     present: (lens) => resolve.render(plate, last, present, lens),
     reset,
     stats: () =>
