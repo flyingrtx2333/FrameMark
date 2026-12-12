@@ -20,7 +20,7 @@ const localBlender =
 const engine = path.join(__dirname, 'engine.py')
 const output = path.join(__dirname, 'output.py')
 const reconstruction = path.join(__dirname, 'reconstruction.py')
-const neuralFiles = Object.freeze(['neural.py', 'reconstruct.cl'])
+const neuralFiles = Object.freeze(['neural.py', 'reconstruct.cl', 'reconstruct_gpu.py'])
 const app = path.resolve(__dirname, '../..')
 const metalLibrary = path.join(
   path.basename(app) === 'app.asar' ? path.dirname(app) : path.join(app, '.vendor', 'mac', process.arch),
@@ -175,6 +175,7 @@ async function render({
     futureSum = 0,
     reconstructionMs = 0,
     metalFrames = 0,
+    openclFrames = 0,
     cpuFrames = 0
   const dir = path.join(directory, 'stage-cache', token)
   await fs.mkdir(dir, { recursive: true })
@@ -239,8 +240,9 @@ async function render({
     if (Number(history) > 0 || Number(future) > 0) stats.filtered++
     if (Number(history) > 0) historySum += Number(history)
     if (Number(future) > 0) futureSum += Number(future)
-    if (mode === 'rendered' && (compute === 'METAL' || compute === 'CPU')) {
+    if (mode === 'rendered' && (compute === 'METAL' || compute === 'OPENCL' || compute === 'CPU')) {
       if (compute === 'METAL') metalFrames++
+      else if (compute === 'OPENCL') openclFrames++
       else cpuFrames++
       reconstructionMs += Number(ms)
     }
@@ -356,6 +358,7 @@ async function render({
     stats.futureFraction = Math.round((10000 * futureSum) / count) / 10000
     stats.reconstructionMs = Math.round(reconstructionMs * 100) / 100
     stats.metalFrames = metalFrames
+    stats.openclFrames = openclFrames
     stats.cpuFrames = cpuFrames
   }
   stats.elapsedMs = Date.now() - started

@@ -1,4 +1,5 @@
 """Bidirectional reconstruction in scene-linear light, after Cycles spatial denoising."""
+import sys
 import time
 from pathlib import Path
 import numpy as np
@@ -242,16 +243,19 @@ def metal_kernel(library, source, params):
     return apply
 
 
-def accelerator(library):
+def accelerator(library, size):
     """Only load the shader bundled with this renderer revision."""
-    if not library:
+    if not library and sys.platform != 'win32':
         return None, None
     params = np.concatenate([x.ravel() for x in (L1, B1, L2, B2)])
     if params.size != 207:
         return None, None
     try:
         source = Path(__file__).with_name('reconstruct.cl').read_bytes()
-        return metal_kernel(library, source, params), 'METAL'
+        if library:
+            return metal_kernel(library, source, params), 'METAL'
+        from reconstruct_gpu import OpenCL
+        return OpenCL(size, source, params), 'OPENCL'
     except (ImportError, OSError, MemoryError, AttributeError) as exc:
         print('FrameMark reconstruction:', exc, flush=True)
         return None, None
@@ -272,7 +276,10 @@ class NeuralReconstruction:
     def __init__(self, size, samples, library=None):
         self.size = size
         self.samples = samples
-        self.gpu, self.backend = accelerator(library)
+        # Wait for a real pair before compiling OpenCL or reserving VRAM.
+        # Metal needs page-aligned storage from the first EXR read.
+        self.opencl_pending = not library and sys.platform == 'win32'
+        self.gpu, self.backend = accelerator(library, size) if library else (None, None)
         self.reset()
 
     def reset(self):
@@ -290,6 +297,9 @@ class NeuralReconstruction:
         if neighbour is None or np.array_equal(frame[11:14], neighbour[11:14]):
             return first
         start = time.perf_counter()
+        if self.opencl_pending:
+            self.opencl_pending = False
+            self.gpu, self.backend = accelerator(None, self.size)
         result = None
         if self.gpu:
             try:
