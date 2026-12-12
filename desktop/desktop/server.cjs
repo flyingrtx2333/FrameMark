@@ -2294,9 +2294,10 @@ async function startServer({directory,staticDirectory,vault,port=0,ffmpeg,checkU
       if (!ffmpeg) throw failure('本地视频引擎未安装',503)
       const {file} = h3Asset(url.searchParams.get('url'),'video')
       if (!await fsp.access(file).then(()=>true,()=>false)) throw failure('视频素材不存在',404)
-      const info = await require('./film.cjs').probeMedia(ffmpeg,file)
+      const info = await require('./film.cjs').probeMedia(ffmpeg,file,true)
       if (!info.width || !info.height) throw failure('无法读取视频参数',422)
-      return info
+      const { size } = await fsp.stat(file)
+      return { ...info, size, format: path.extname(file).slice(1).toUpperCase() }
     }
     if(parts[2]==='media' && parts[4]==='wash-tag' && parts.length===5 && method==='PATCH') {
       const media = domain.require(parts[3], 'media')
@@ -2632,20 +2633,24 @@ async function startServer({directory,staticDirectory,vault,port=0,ffmpeg,checkU
           if (method !== 'POST') return {items:store.list('film-asset',id)}
           const isAudio = Object.hasOwn(filmAudioTypes, data.extension)
           if (url.searchParams.get('kind') === 'audio' && !isAudio) throw failure('请选择音频文件',422)
+          if (url.searchParams.get('kind') === 'visual' && isAudio) throw failure('请选择视频或图片文件',422)
+          const isVideo = ['.mp4','.webm'].includes(data.extension)
+          if (!isVideo && !isAudio && !['.jpg','.jpeg','.png','.webp'].includes(data.extension)) throw failure('请选择视频、图片或音频文件',422)
           let duration
-          if (isAudio) {
-            if (!ffmpeg) throw failure('本地音频引擎未安装',503)
-            const scratch = await fsp.mkdtemp(path.join(directory,'audio-import-'))
+          if (isAudio || isVideo) {
+            if (!ffmpeg) throw failure('本地媒体引擎未安装',503)
+            const scratch = await fsp.mkdtemp(path.join(directory,'film-import-'))
             try {
-              const source = path.join(scratch, 'audio'+data.extension)
+              const source = path.join(scratch, 'source'+data.extension)
               await fsp.writeFile(source,data.bytes)
               const info = await require('./film.cjs').probeMedia(ffmpeg,source)
-              if (!info.hasAudio || !info.duration || info.duration > 900) throw failure('无法读取音频，或音频超过 15 分钟',422)
+              if (isAudio && (!info.hasAudio || !info.duration || info.duration > 900)) throw failure('无法读取音频，或音频超过 15 分钟',422)
+              if (isVideo && (!info.width || !info.height || !info.duration)) throw failure('无法读取视频',422)
               duration = info.duration
             } finally { await fsp.rm(scratch,{recursive:true,force:true}) }
           }
           const media=await upload(data)
-          return store.put('film-asset',{...media,episode_id:id,kind:isAudio?'audio':media.mime_type.startsWith('image/')?'image':'video',duration},id)
+          return store.put('film-asset',{...media,id:randomUUID(),episode_id:id,kind:isAudio?'audio':isVideo?'video':'image',duration},id)
         }
         if (parts[5] === 'film-exports') {
           return { items: store.list('job', id).filter(item => item.job_type === 'VIDEO_EXPORT' && item.status === 'DONE').map(item => ({
@@ -2713,6 +2718,15 @@ async function startServer({directory,staticDirectory,vault,port=0,ffmpeg,checkU
           })
           return { ...source.result_json, ...subtitle, ...video }
         }, { ...source.payload_json, subtitleSourceId: source.id })
+      }
+      if (suffix === 'export-preview' && method === 'POST') {
+        const episode = domain.episode(id)
+        try {
+          return await require('./film.cjs').previewFilmExport({ episode, film:data.film, store, directory, ffmpeg })
+        } catch (error) {
+          if (error.code) throw failure('无法读取导出素材', 422)
+          throw failure(error.message, 422)
+        }
       }
       if(suffix==='exports'){
         if(data.confirmExport!==true)throw failure('请确认导出',422)

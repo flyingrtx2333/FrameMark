@@ -1,6 +1,6 @@
 const fs = require('node:fs/promises')
 const path = require('node:path')
-const transitionTypes = new Set(['whip', 'dip-black', 'flash', 'zoom', 'blur', 'dissolve', 'match-cut'])
+const transitionTypes = new Set(['whip', 'dip-black', 'flash', 'glow-flash', 'zoom', 'blur', 'dissolve', 'match-cut'])
 
 function transitionWindows(clips, durations, transitions) {
   const windows = []
@@ -47,13 +47,14 @@ async function renderTransitions(run, ffmpeg, paths, durations, windows, width, 
       }
     }
     for (const [starts, window] of [[true, enter], [false, exit]]) {
-      if (window?.type !== 'dip-black' && window?.type !== 'flash') continue
-      const color = window.type === 'flash' ? 'white' : 'black'
+      if (!['dip-black', 'flash', 'glow-flash'].includes(window?.type)) continue
+      const color = window.type === 'dip-black' ? 'black' : 'white'
       filters.push(`fade=t=${starts ? 'in' : 'out'}:st=${starts ? 0 : Math.max(0, cut - window.half)}:d=${window.half}:color=${color}`)
     }
-    if (enter?.type === 'blur' || exit?.type === 'blur') {
-      const blur = clock => `(${strength(enter, true, 'blur', clock)}+${strength(exit, false, 'blur', clock)})`
-      filters.push(`split[sharp][soft];[soft]gblur=sigma=${Math.max(3, Math.round(width * .025))}:enable='gt(${blur('t')},.001)'[defocused];[sharp][defocused]blend=all_expr='A+(B-A)*${blur('T')}':enable='gt(${blur('t')},.001)'`)
+    for (const [type, radius] of [['blur', .025], ['glow-flash', .012]]) {
+      if (enter?.type !== type && exit?.type !== type) continue
+      const blur = clock => `(${strength(enter, true, type, clock)}+${strength(exit, false, type, clock)})`
+      filters.push(`split[sharp][soft];[soft]gblur=sigma=${Math.max(3, Math.round(width * radius))}:enable='gt(${blur('t')},.001)'[defocused];[sharp][defocused]blend=all_expr='A+(B-A)*${blur('T')}':enable='gt(${blur('t')},.001)'`)
     }
     filters.push('setsar=1')
     const filter = filters.join(',')

@@ -1,3 +1,6 @@
+import { filmFilterGraph, readFilmFilter } from './film-filter.mjs'
+import { activePost, readPost } from './film-post.mjs'
+
 export const filmLookPresets = [
   { id: 'original', label: '原画', value: {} },
   { id: 'memory', label: '暖色回忆', value: { warmth: .3, glow: .18, vignette: .2, grain: .08, frame: 'source' } },
@@ -17,14 +20,16 @@ export function filmLookInsets(value, width, height) {
   return { x: Math.max(0, (width - height * ratio) / 2), y: Math.max(0, (height - width / ratio) / 2) }
 }
 
-export function filmLookCss(value) {
+export function filmLookCss(value, filterId) {
   const look = filmLook(value)
-  return `sepia(${look.warmth * .55}) saturate(${1 - look.warmth * .12}) brightness(${1 + look.glow * .08})`
+  const grade = filterId && readFilmFilter(value?.filter)?.strength ? `url(#${filterId}) ` : ''
+  const post = filterId && activePost(readPost(value?.post)) ? `url(#${filterId}-post) ` : ''
+  return post + grade + `sepia(${look.warmth * .55}) saturate(${1 - look.warmth * .12}) brightness(${1 + look.glow * .08})`
 }
 
 // Applied to each normalized clip before transitions, captions and soundtrack.
-export function filmLookFilters(value, width, height) {
-  const look = filmLook(value), filters = []
+export function filmLookFilters(value, width, height, start = 0, speed = 1) {
+  const look = filmLook(value), filters = filmFilterGraph(value?.filter, width, start, speed)
   if (look.warmth) filters.push(`colorchannelmixer=rr=${1 + look.warmth * .08}:rg=${look.warmth * .04}:bb=${1 - look.warmth * .18}:bg=${look.warmth * .05}`)
   if (look.glow) filters.push(`split[lookSharp][lookSoft];[lookSoft]gblur=sigma=${Math.max(1, width * .008)}[lookBloom];[lookSharp][lookBloom]blend=all_expr='A+(255-A)*B/255*${look.glow * .35}'`)
   if (look.vignette) filters.push(`vignette=angle=${look.vignette * .65}:eval=init`)

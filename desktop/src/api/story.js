@@ -641,6 +641,9 @@ export const storyApi = {
   exportStoryboardPreview: (episodeId, settings) => request(`/api/story/episodes/${episodeId}/storyboard-previews`, {
     method: 'POST', body: JSON.stringify(settings),
   }),
+  previewFilmExport: (episodeId, film) => request(`/api/story/episodes/${episodeId}/export-preview`, {
+    method: 'POST', body: JSON.stringify({ film }),
+  }),
   createVideoExport: (episodeId, film = null) => request(`/api/story/episodes/${episodeId}/exports`, {
     method: 'POST', body: JSON.stringify({ confirmExport: true, generateSrt: true, ...(film ? { film } : {}) }),
   }),
