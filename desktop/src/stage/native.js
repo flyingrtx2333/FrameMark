@@ -1,3 +1,4 @@
+import { rayStills } from './ray-stills.js'
 import { rayBands } from './ray-bands.js'
 import { rayResolve, lampFlux } from './ray-resolve.js'
 import * as T from 'three'
@@ -54,6 +55,7 @@ export function nativeLighting(renderer, invalidate, issue, proxy) {
     uploadBytes = 0
   const linear = renderer.extensions.has('OES_texture_float_linear')
   const resolve = rayResolve(renderer, invalidate)
+  const stills = rayStills(renderer)
   const bands = rayBands(resolve.supported ? renderer.domElement : null)
   let calibratedLights = false
   function configure(scene, enabled) {
@@ -87,6 +89,7 @@ export function nativeLighting(renderer, invalidate, issue, proxy) {
     plate = null
   }
   function reset() {
+    stills.clear()
     resolve.park()
     bands.reset()
     epoch++
@@ -270,7 +273,10 @@ export function nativeLighting(renderer, invalidate, issue, proxy) {
     const { camera, quality, frame, playing, monitor, shot, focus, shapesMove, lampsMove } = state
     const probes = shot.probeGI > 0 && quality !== 'draft'
     if (!monitor) bands.reset()
-    if (last && resolve.enabled(last) && !resolve.enabled(state)) resolve.park()
+    if (last && resolve.enabled(last) && !resolve.enabled(state)) {
+      stills.clear()
+      resolve.park()
+    }
     if (!probes && !monitor) {
       if (last) reset()
       return false
@@ -297,6 +303,15 @@ export function nativeLighting(renderer, invalidate, issue, proxy) {
       failed = false
     }
     last = state
+    // Check after cut handling so an in-flight response still has to
+    // match its generation, even if this frame needs no new rays.
+    if (!failed && resolve.enabled(state)) {
+      state.recalled = stills.lookup(state)
+      if (state.recalled) {
+        resolve.defer(null)
+        return true
+      }
+    }
     if (!failed && !busy) {
       if (monitor) {
         const max = quality === 'high' ? 1152 : quality === 'draft' ? 448 : 768
@@ -337,7 +352,11 @@ export function nativeLighting(renderer, invalidate, issue, proxy) {
     },
     provisional: () => resolve.provisional,
     update: (state) => update(state) && !bands.partial,
-    present: (lens) => resolve.render(plate, last, present, lens),
+    present(lens) {
+      if (last.recalled) return stills.show(last.recalled)
+      resolve.render(plate, last, present, lens)
+      if (resolve.settled && resolve.enabled(last)) stills.remember(last, this.stats())
+    },
     reset,
     stats: () =>
       gpu && !failed
@@ -349,12 +368,14 @@ export function nativeLighting(renderer, invalidate, issue, proxy) {
             probes: uniforms.fmGain.value ? 512 : 0,
             faces: (geometry.length + animated.length) / 32,
             uploadBytes,
+            ...last?.recalled?.stats,
           }
         : null,
     dispose() {
       disposed = true
       reset()
       quad?.material.dispose()
+      stills.dispose()
       resolve.dispose()
       quad?.dispose()
       uniforms.fmProbes.value?.dispose()

@@ -143,6 +143,19 @@ async function run() {
     const first = await waitFor((s) => s?.spp, 'first')
     const final = await waitFor((s) => s?.settled && s.spp >= 8 && s.spp <= 16, 'preview')
     if (Math.max(...final.mean) < 10 || final.uploadBytes !== 128) throw Error('光追画面或采样复用异常')
+    // Return to a completed still while a moving object is being traced.
+    // Neither the partial upload nor a later edit may replace that still.
+    const saved = read()
+    view.seek(12)
+    view.draw(false)
+    view.seek(0)
+    view.draw(false)
+    const restored = read()
+    if (!stats.native?.cached || stats.native.uploadBytes || !saved.every((v, i) => v === restored[i]))
+      throw Error('停帧回看与原始输出不一致')
+    view.seek(0, true)
+    view.draw(false)
+    if (stats.native?.cached) throw Error('编辑后仍在使用旧帧')
     const times = [],
       pixel = new Uint8Array(4)
     for (let f = 0; f < 16; f++) {
