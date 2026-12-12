@@ -24,7 +24,7 @@ function defaultStepFor(result, episode) {
 function studioLocation(episodeId, defaultStep = 'script') {
   const { episode: _episode, ...query } = route.query
   const step = query.segment === 'export' ? 'film' : String(query.step || defaultStep)
-  return { name: 'studio', params: { episodeId }, query: { ...query, step: ['script','assets','shots','film'].includes(step) ? step : defaultStep } }
+  return { name: 'studio', params: { episodeId }, query: { ...query, step: ['script','assets','shots','stage3d','film'].includes(step) ? step : defaultStep } }
 }
 
 async function load() {

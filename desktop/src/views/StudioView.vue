@@ -42,7 +42,7 @@ import { copyPlainText, formatStoryboardTable } from '@/utils/clipboard.js'
 import { localH3ProgressLabel } from '@/utils/videoProgress.js'
 import { localVideoThumbnailUrl } from '@/utils/videoThumbnail.js'
 import { lockedStyleVersions } from '@/utils/styleVersions.js'
-import { computed, inject, nextTick, onBeforeUnmount, onMounted, ref, shallowRef, watch, watchEffect } from 'vue'
+import { defineAsyncComponent, computed, inject, nextTick, onBeforeUnmount, onMounted, ref, shallowRef, watch, watchEffect } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 
 import { clearStorySession, isCompshareH3Enabled, saveStoryCreatorProfile, storyApi, storyCreatorProfile } from '@/api/story.js'
@@ -100,7 +100,7 @@ async function importLocalVideo(event) {
   }catch(reason){error.value=reason.message}
 }
 const wb = useWorkbench({ episode: () => episode.value, error: value => { error.value = value }, notice: value => { notice.value = value }, reload: () => load(), openEpisode: id => router.push({ name: 'studio', params: { episodeId: id } }), selectShot: id => { selectedShotId.value = id } })
-const requestedStep = ['script', 'assets', 'shots', 'film'].includes(String(route.query.step || '')) ? String(route.query.step) : ''
+const requestedStep = ['script', 'assets', 'shots', 'stage3d', 'film'].includes(String(route.query.step || '')) ? String(route.query.step) : ''
 const activeStep = ref(requestedStep || 'script')
 const scriptMode = ref('IMPORT')
 const scriptDraft = ref('')
@@ -275,7 +275,8 @@ watch(() => route.params.episodeId, (id, previous) => {
   load({ showLoading: true })
 })
 
-const studioStepKeys = new Set(['script', 'assets', 'shots', 'film'])
+const StageEditor = defineAsyncComponent(() => import('@/stage/StageEditor.vue'))
+const studioStepKeys = new Set(['script', 'assets', 'shots', 'stage3d', 'film'])
 
 watch(
   () => route.query.step,
@@ -474,10 +475,10 @@ const shotSettingsOpen = ref(false)
 watch(() => currentShot.value?.id, () => { shotSettingsOpen.value = false })
 const visibleShots = computed(() => currentShot.value ? [currentShot.value] : [])
 const sceneFilterOptions = computed(() => [{ value: '', label: '全部场次' }, ...sceneGroups.value.map(group => ({ value: String(group.segments[0]?.scene_key || group.location), label: `第 ${group.sceneOrder} 场 · ${group.location}` }))])
-const workbenchSteps = [{ key: 'script', label: '项目设置', icon: 'M6 3h8l4 4v14H6zM14 3v5h4M9 12h6M9 16h6' }, { key: 'assets', label: '资料库', icon: 'M4 6a2 2 0 0 1 2-2h4l2 2h6a2 2 0 0 1 2 2v10a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2Z' }, { key: 'shots', label: '分镜', icon: 'M3 3h7v7H3zM14 3h7v7h-7zM3 14h7v7H3zM14 14h7v7h-7z' }, { key: 'film', label: '短片', icon: 'M4 8h16v13H4zM4 3h16v5H4zM8 3l3 5M15 3l3 5M10 12l5 3-5 3z' }]
+const workbenchSteps = [{ key: 'script', label: '项目设置', icon: 'M6 3h8l4 4v14H6zM14 3v5h4M9 12h6M9 16h6' }, { key: 'assets', label: '资料库', icon: 'M4 6a2 2 0 0 1 2-2h4l2 2h6a2 2 0 0 1 2 2v10a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2Z' }, { key: 'shots', label: '分镜', icon: 'M3 3h7v7H3zM14 3h7v7h-7zM3 14h7v7H3zM14 14h7v7h-7z' }, { key: 'stage3d', label: '三维演播厅', icon: 'M12 2 2.5 7.5v10L12 23l9.5-5.5v-10zM2.5 7.5 12 13l9.5-5.5M12 13v10' }, { key: 'film', label: '短片', icon: 'M4 8h16v13H4zM4 3h16v5H4zM8 3l3 5M15 3l3 5M10 12l5 3-5 3z' }]
 function openWorkbenchStep(step) {
   activeStep.value = step
-  router.replace({ query: { ...route.query, step, segment: undefined, view: step === 'script' ? route.query.view : undefined } })
+  router.replace({ query: { ...route.query, step, segment: step === 'stage3d' || step === 'shots' ? selectedShotId.value : undefined, view: step === 'script' ? route.query.view : undefined } })
 }
 function selectWorkbenchShot(segment) {
   selectedShotId.value = segment.id
@@ -6435,11 +6436,11 @@ watchEffect(() => {
     creativeAgentContext.value = null
     return
   }
-  const shot = activeStep.value === 'shots' ? currentShot.value : null
+  const shot = ['shots','stage3d'].includes(activeStep.value) ? currentShot.value : null
   const shotLabel = shot ? `镜头 ${wb.shotLabel(shot)}` : ''
   const episodeTitle = value.title || `第${value.episode_no}集`
   creativeAgentContext.value = {
-    episodeId: value.id, projectId: project.value.id, segmentId: shot?.id || null,
+    episodeId: value.id, projectId: project.value.id, segmentId: shot?.id || null, stage3d: activeStep.value === 'stage3d',
     scriptDraft: scriptDraft.value, sourcePrompt: shot ? storyboardPromptText(shot) : '',
     shotSettings: shot && segmentSettings.value[shot.id] ? aiWriterSegmentContext(shot) : undefined,
     shotLayout: value.segments.map(item => `${item.id}:${item.scene_key || item.scene_order || item.location}`).join('|'),
@@ -7111,6 +7112,8 @@ onBeforeUnmount(() => {
           </section>
           </section>
         </template>
+        <StageEditor v-else-if="activeStep === 'stage3d'" :key="episode.id" :episode="episode" :selected="selectedShotId"
+          :film="wb.data.film" @select="selectedShotId = $event" @reload="load()" @step="openWorkbenchStep" />
         <template v-else-if="activeStep === 'film'">
           <header class="workbench-toolbar film-workbench-toolbar">
             <div class="workbench-toolbar-start">
