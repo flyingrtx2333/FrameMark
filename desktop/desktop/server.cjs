@@ -4,6 +4,7 @@ const fsp = require('node:fs/promises')
 const path = require('node:path')
 const { createHash, randomUUID } = require('node:crypto')
 const { Store } = require('./store.cjs')
+const archives = require('./workspace-archive.cjs')
 const { Domain, snake, requireText, characterReferenceUrl } = require('./domain.cjs')
 const { libraryId, readProductionRules, normalizeProductionRules, applicableRules, appendProductionRules } = require('./production-rules.cjs')
 const { aiClient } = require('./ai.cjs')
@@ -2104,7 +2105,7 @@ async function startServer({directory,staticDirectory,vault,port=0,ffmpeg,checkU
     store.put('video',{...video,job_id:task.id},quick?'quick':segmentId)
     return video
   }
-  async function route(method,url,data,{deferFrameBinding=false,searchPublic=true}={}) {
+  async function route(method,url,data,{deferFrameBinding=false,searchPublic=true,importMedia}={}) {
     const p=url.pathname,parts=p.split('/').filter(Boolean)
     if (parts[2] === 'creative-agent') {
       const [, , , chatId, action, actionId] = parts
@@ -2243,7 +2244,7 @@ async function startServer({directory,staticDirectory,vault,port=0,ffmpeg,checkU
       if(data.confirm!==true)throw failure('请确认导入备份，已有相同编号内容将被覆盖',422)
       const backup=data.backup
       if(backup?.format!=='framemark-desktop'||backup.version!==1||!Array.isArray(backup.documents)||!Array.isArray(backup.media)||backup.documents.length>100000)throw failure('不是有效的帧章备份',422)
-      const kinds=new Set(['project','episode','segment','cast','video','job','workbench','revision','character','character-version','scene','scene-version','style','style-version','media','film-asset','profile','settings','template','cover','production-rules','creative-agent-chat'])
+      const kinds=new Set(['stage','stage-prefab','stage-asset','stage-version','retired-segment','segment-archived','project','episode','segment','cast','video','job','workbench','revision','character','character-version','scene','scene-version','style','style-version','media','film-asset','profile','settings','template','cover','production-rules','creative-agent-chat'])
       for(const row of backup.documents)if(!kinds.has(row.kind)||typeof row.body?.id!=='string'||row.body.id.length>100||row.body.apiKey||row.body.videoApiKey)throw failure('备份数据无效，未导入',422)
       for (const row of backup.documents) {
         if (row.kind === 'creative-agent-chat' && (!Array.isArray(row.body.messages)
@@ -2257,9 +2258,11 @@ async function startServer({directory,staticDirectory,vault,port=0,ffmpeg,checkU
         }
         row.body.rules = normalizeProductionRules(row.body.rules)
       }
-      for(const item of backup.media){if(!/^[a-f0-9-]+\.(png|jpe?g|webp|gif|mp4|webm|mp3|wav|json|txt|md|srt)$/.test(item.name)||typeof item.content!=='string')throw failure('备份素材无效，未导入',422)}
+      for(const item of backup.media){if(!archives.mediaName(item.name)||typeof item.content!=='string')throw failure('备份素材无效，未导入',422)}
       for(const item of backup.media)await fsp.writeFile(path.join(directory,'media',item.name),Buffer.from(item.content,'base64'),{mode:0o600})
-      store.transaction(()=>{for(const row of backup.documents)store.put(row.kind,row.body,row.parent||null)})
+      const undo=await importMedia?.()
+      try { store.transaction(()=>{for(const row of backup.documents)store.put(row.kind,row.body,row.parent||null)}) }
+      catch(error){await undo?.();throw error}
       frameLibrary.backfill()
       backfillScenes(store, domain)
       return {restored:true,documents:backup.documents.length}
@@ -3224,7 +3227,12 @@ async function startServer({directory,staticDirectory,vault,port=0,ffmpeg,checkU
         return await serveFile(req, res, thumbnail)
       }
       if(url.pathname.startsWith('/api/')){
-        const result=await route(req.method,url,['GET','HEAD'].includes(req.method)?{}:await body(req))
+        if (url.pathname==='/api/local/backup'&&req.method==='GET'&&url.searchParams.get('format')==='archive') {
+          return await archives.download(directory,store,res,url.searchParams.get('project'))
+        }
+        const isArchive=url.pathname==='/api/local/restore'&&req.method==='POST'&&url.searchParams.get('confirm')==='archive'
+        const result=isArchive ? await archives.restore(directory,req,(backup,importMedia)=>route('POST',url,{backup,confirm:true},{importMedia}))
+          : await route(req.method,url,['GET','HEAD'].includes(req.method)?{}:await body(req))
         res.writeHead(200,{'Content-Type':'application/json; charset=utf-8','Cache-Control':'no-store'});return res.end(JSON.stringify(result))
       }
       const relative=decodeURIComponent(url.pathname).replace(/^\/+/,''),base=relative.startsWith('media/')?directory:staticDirectory
