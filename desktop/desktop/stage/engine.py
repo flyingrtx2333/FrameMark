@@ -791,6 +791,10 @@ for action in bpy.data.actions:
     for curve in action.fcurves:
         for key in curve.keyframe_points:
             key.interpolation = 'LINEAR'
+if sampling == 'neural':
+    # Imported shaders and finish overrides are only available after assembly.
+    from neural import configure_paths
+    configure_paths(scene, spec, bpy.data.materials)
 render.filepath = str(root/'frame-######')
 render.use_overwrite = any(n.get('finishes') and any(s.get('simulate') for s in n['finishes'])
                            for n in shot['nodes'] if n['kind']=='model')

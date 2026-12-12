@@ -1,4 +1,4 @@
-"""Bidirectional reconstruction in scene-linear light, after Cycles spatial denoising."""
+"""Shot-wide path sampling and bidirectional reconstruction in scene-linear light."""
 import sys
 import time
 from pathlib import Path
@@ -8,6 +8,49 @@ from reconstruction import box_sum, read_planes
 KEYS = (['Depth.Z'] + ['Normal.' + c for c in 'XYZ'] + ['Vector.' + c for c in 'ZWXY']
         + ['DiffCol.' + c for c in 'RGB'] + ['Combined.' + c for c in 'RGB'])
 RADIUS = 4
+
+
+def specular_depth(materials):
+    """Number of interfaces worth crossing before probabilistic termination."""
+    depth = 0
+    for material in materials:
+        if not material.users or not material.use_nodes:
+            continue
+        for node in material.node_tree.nodes:
+            if node.type not in ('BSDF_GLASS', 'BSDF_REFRACTION', 'BSDF_PRINCIPLED'):
+                continue
+            if node.mute or not node.outputs[0].is_linked:
+                continue
+            if node.type != 'BSDF_PRINCIPLED':
+                return 2
+            transmission = node.inputs['Transmission Weight']
+            if transmission.is_linked or transmission.default_value > 0:
+                return 2
+            for key in ('Metallic', 'Coat Weight'):
+                value = node.inputs[key]
+                if value.is_linked or value.default_value >= .5:
+                    depth = 1
+    return depth
+
+
+def configure_paths(scene, spec, materials):
+    """Choose one policy for the take, including resumed frames and cuts."""
+    delivery, shot = spec['delivery'], spec['shot']
+    cycles = scene.cycles
+    if (spec.get('profile') == 'draft' or spec['samples'] < 32 or not cycles.use_adaptive_sampling
+            or delivery.get('filmFilter') in ('raw', 'transport')
+            or scene.render.use_motion_blur or shot.get('volume')
+            or any(n['kind'] == 'smoke' or
+                   (n['kind'] == 'camera' and any(p.get('aperture') for p in spec['motion'][n['id']]))
+                   for n in shot['nodes'])):
+        return
+    depth = specular_depth(materials)
+    cycles.min_light_bounces = max(cycles.min_light_bounces, depth)
+    # A transmitted path needs both entry and exit. With less roulette noise,
+    # let already converged pixels in review renders release their budget early.
+    if (depth == 2 and not delivery['master'] and spec['samples'] >= 64
+            and delivery.get('filmFilter') == 'detail' and shot.get('exposure', 0) <= 0):
+        cycles.adaptive_threshold = max(cycles.adaptive_threshold, .016)
 
 
 def noise_guide(planes):
