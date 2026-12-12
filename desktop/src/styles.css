@@ -2081,9 +2081,8 @@ button.style-preview { width: 100%; padding: 0; border: 0; }
 .prompt-reference-card__preview > span { position: absolute; z-index: 1; inset: auto 8px 6px; display: grid; gap: 1px; color: #fff; }
 .prompt-reference-card__preview small { color: inherit; font: 600 var(--font-size-xs) var(--mono); }
 .prompt-reference-card__preview strong { overflow: hidden; color: inherit; font-size: var(--font-size-xs); font-weight: 700; text-overflow: ellipsis; white-space: nowrap; }
-.prompt-reference-card.is-character img { object-fit: contain; padding: 2px 3px 23px; background: #fff; }
-.prompt-reference-card.is-character .prompt-reference-card__preview::after { content: none; }
-.prompt-reference-card.is-character .prompt-reference-card__preview > span { inset: auto auto 4px 5px; display: flex; align-items: center; gap: 4px; max-width: calc(100% - 10px); padding: 1px 5px; border-radius: 5px; background: rgb(0 0 0 / .76); white-space: nowrap; }
+.prompt-reference-card.is-character img { object-position: center top; }
+.prompt-reference-card.is-character .prompt-reference-card__preview > span { inset: auto 5px 4px; display: flex; align-items: center; justify-content: center; gap: 4px; white-space: nowrap; }
 .prompt-reference-card__remove { position: absolute; z-index: 2; top: 5px; right: 5px; width: 20px; height: 20px; display: grid; place-items: center; padding: 0; border: 1px solid var(--line-soft); border-radius: 50%; background: color-mix(in srgb,var(--color-surface) 88%,transparent); color: var(--color-text-muted); font: 14px/1 var(--mono); cursor: pointer; backdrop-filter: blur(6px); transition: border-color .18s ease, color .18s ease, background-color .18s ease; }
 .prompt-reference-card__remove:hover:not(:disabled) { border-color: color-mix(in srgb,var(--danger) 42%,transparent); background: var(--color-surface); color: var(--danger); }
 .prompt-reference-card__remove:disabled { opacity: .45; cursor: wait; }

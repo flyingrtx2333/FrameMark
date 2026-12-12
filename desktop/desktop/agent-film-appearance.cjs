@@ -1,5 +1,5 @@
 const path = require('node:path')
-const { probeMedia, shotReviewFrames, shotStill } = require('./film.cjs')
+const { probeMedia, shotReviewFrames, shotCutFrames, shotStill } = require('./film.cjs')
 const { readStoryboardJson } = require('./storyboard.cjs')
 
 const imageOf = (bytes,label) => ({label,dataUrl:'data:image/jpeg;base64,'+bytes.toString('base64')})
@@ -34,12 +34,20 @@ async function selectScenePlate({filename,ffmpeg,writeDirection,shot,video,signa
   return {bytes,seconds,crop,description:description.slice(0,800)}
 }
 
-async function reviewFilmAppearance({shot,video,setView,portraits,directory,ffmpeg,writeDirection,signal}) {
+const cameraReview = [
+  '另返回 picture 对象，字段为 status、observed、lighting、physics、focus、performance、fix。逐项用一句短中文写取样秒数、画面位置和具体变化。先独立观察本次成片，再对照原稿和旧版。只把图上确实可见的内容作为依据，静帧不能证明连续移焦、流畅度或声音。',
+  'lighting：比较背景光源和人物的受光面、影子与反射，环境变化有没有落到人物身上。physics：沿同一人追踪发丝、衣褶、接触点与受力结果，检查姿态或悬挂物是否违背现场环境。依据作品画风判断。',
+  '收到切点连拍时，逐格跟踪同一主体。变身、换装前后如有两种实体同时在场，或受力时手和接触物断开、换边，写明可见的帧号和位置并判 mismatch。区分有意叠化和两个独立实体。用场内参照物核对运动方向，取样间隙不推断为连续。',
+  'focus：在起幅、关键动作和落幅分别指出最亮、最锐利、占画幅最大的部分，核对注意力是否及时转移。区分裁出画面与清晰度变化。performance：对照视线落点与目标位置、动作前后眉眼嘴角的变化，检查是否照搬定装表情。',
+  'observed 写最影响观感的可见证据，有旧版时指出变化。fix 写具体拍法或可用后期。status 取 match、mismatch、unreadable。实拍有明确穿帮、关键情绪或动作不可读、与创作者指定拍法或画风冲突才判 mismatch。可以调色或局部虚化改善的层次问题写入 fix，保留可用镜头。证据不足以判断关键内容用 unreadable。助手自行设计的机位朝向有差异但叙事成立时，记作观察。',
+].join('\n')
+
+async function reviewFilmAppearance({shot,video,setView,portraits,directory,ffmpeg,writeDirection,signal,checkPicture=false,baseline,userRequest}) {
   const scene = shot.scene?.reference_url
   const clean = {verdict:'accept',characters:[],location:null}
-  if (!portraits.length && !scene) return clean
+  if (!portraits.length && !scene && !checkPicture) return clean
   const file = path.join(directory,'media',path.basename(video.output_url))
-  const {duration} = await probeMedia(ffmpeg,file)
+  const {duration,fps} = await probeMedia(ffmpeg,file)
   if (!duration) return {verdict:'uncertain',note:'无法取样核对人物和地点'}
   const images = [{dataUrl:await shotReviewFrames({filename:file,ffmpeg,detailed:true}),label:'本次成片 · 八帧时间顺序'}]
   for (const f of [0,0.12,0.48,0.82]) {
@@ -52,19 +60,43 @@ async function reviewFilmAppearance({shot,video,setView,portraits,directory,ffmp
     images.push(imageOf(wide,'场景参考的未裁切原帧，核对裁幅外地标、道路两侧与相对方位'))
   }
   if (shot.arrival) images.push({url:shot.arrival.url,label:'本镜场景参考 · 来源视频的实际画面'})
+  if (checkPicture) {
+    // Reserve slots for a baseline, its matching still and at least one identity.
+    const reserved = (baseline?.output_url ? (video.edit?.mode==='POST' ? 2 : 1) : 0) + 1
+    const limit = Math.max(0,Math.min(2,12-images.length-reserved))
+    const detail = await shotCutFrames({filename:file,ffmpeg,fps,duration,limit,lightCut:video.edit?.lightCut}).catch(()=>[])
+    images.push(...detail)
+  }
+  if (checkPicture && baseline?.output_url) {
+    const filename=path.join(directory,'media',path.basename(baseline.output_url))
+    const old = await shotReviewFrames({filename,ffmpeg,detailed:true}).catch(()=>null)
+    if (old) images.push({dataUrl:old,label:'对照旧版 V'+baseline.version_no+' · 仅比较变化，独立于本次成片'})
+    if (video.edit?.mode==='POST') {
+      // Post and source have identical timing. Keep room for the cast in a 12-image request.
+      const available = Math.max(0,12-images.length-Math.max(1,portraits.length))
+      for (const f of [0.48,0.12,0.82].slice(0,available)) {
+        const seconds=duration*f
+        const frame=await shotStill({filename,ffmpeg,seconds}).catch(()=>null)
+        if (frame) images.push(imageOf(frame,'后期前原片 · '+seconds.toFixed(2)+' 秒大图'))
+      }
+    }
+  }
   const problems = []
   const unreadable = []
-  const source = shot.video_prompt || shot.description
+  const source = (checkPicture && video.source_prompt) || shot.video_prompt || shot.description
   const batchSize = Math.min(6,12-images.length)
+  if (batchSize<1) return {verdict:'uncertain',note:'审片参考图超出单次上限'}
   for (let first=0;first<Math.max(1,portraits.length);first+=batchSize) {
     const group = portraits.slice(first,first+batchSize)
     const refs = group.map(p=>({url:p.url,label:'定装原图 · '+p.name}))
     const inputs = [...images,...refs]
     let seen = []
     const prompt = [
-      '你是动画角色总监和场记，只核对实际成片与绑定原图。角色名、发色、衣服、角、翅膀相同只能定位人，不能据此判定同一张脸。先看定装原图的脸，再逐一在成片大图和八帧里找对应人物。',
+      '你是摄影指导和场记，核对实际成片与绑定原图。角色名、发色、衣服、角、翅膀相同只能定位人，不能据此判定同一张脸。先看定装原图的脸，再逐一在成片大图和八帧里找对应人物。对照旧版只作比较，不能把旧版的人或问题计入本次成片。',
       '逐人对照眼睛占脸比例、眼形、鼻梁与嘴唇、脸颊和下颌轮廓、年龄感、头身比，以及着色方式。动漫脸被拍成真人妆造、写实演员扮演卡通角色、群像里两个位置复用同一造型、要求出场的人消失，都判 mismatch。表情、光向和观察角度允许变化。后脑或远景按原稿需要的可辨认特征和整体画风判断，近景脸看不清时用 unreadable。原稿仅画外出声或仅拍手脚，按对应可见部分判断。',
-      '逐帧统计每位列名角色的实例。参考图多视角仍是同一个人；前景新增一人而背景保留其原身、同一个人同时坐在两把轮椅上，都属于重复角色，判 mismatch。在 observed 写出秒数、位置和数量，并检查随人物复制的道具。当前定装图决定身份，旧文字档案与实图冲突时按实图核对。',
+      '逐帧统计每位列名角色的实例。参考图多视角仍是同一个人。前景新增一人而背景保留其原身、同一个人同时坐在两把轮椅上，都属于重复角色，判 mismatch。在 observed 写出秒数、位置和数量，并检查随人物复制的道具。',
+      '定装图核对身份。逐人以本镜原稿指定的画风、表情和穿戴为先，角色档案和 imageStyle 辅助核对表演媒介与年龄。逐项检查情节指定的配饰或物件此刻是否存在，连同与定装默认状态相反的要求一起核对。画面清楚违背本镜指定状态时判 mismatch 并在 observed 写出证据。遮挡或无法分辨时写明看不清。',
+      '区分定装本身的服装结构与另加的饰物。描述简洁程度或气质的形容词，结合本镜绑定的造型和创作者原话解释。判定配饰冲突时指出哪一件物品违反了哪一条明确要求。',
       'unreadable 要区分证据不足与拍摄失败。如果原稿明确需要看清脸部表演，而实际连续取样证明摄影机一直在背后或遮挡使表演没有被拍到，填写 reshoot:true，并用 observed 指明缺失的原稿表演、时间和遮挡，fix 给出能拍清的机位。未要求露脸的背影、短暂遮挡、取样缺失或画质不足以判断身份，不据此要求重拍，reshoot:false。',
       'location.status 评价观众看到的是否是同一地点。核对主地标及其相对布局、路面、地貌、背景与光线。换了场地、主要地标或剧情依赖的道具出现明确矛盾，判 mismatch。空间一致时，背景小物的型号、纹饰或零件差异单列在 location.detail 并判 match；原稿明确要求特定道具细节或镜头以其为主体时逐项核实。特写和反打按实际可见证据判断。动作或台词正确不能抵消换脸或换地点。',
       '地点参考是一个取景范围。有未裁切原帧时核对原帧两侧的布景。以同一位置确实互相矛盾的物体、地貌或天气作为换景证据；裁幅外没有拍到的空间、换角度后才看见的道具允许存在。群像的景别和遮挡可以变化，在连续画面中追踪每个人，区分短暂遮挡与人物被替换、漏演。',
@@ -73,7 +105,11 @@ async function reviewFilmAppearance({shot,video,setView,portraits,directory,ffmp
       '本轮 location 负责地点和空间矛盾。若实拍中起、落幅位置均正确，快速动作是否完整仅在 detail 写出取样所见，交给带剪点加密帧的表演审片。末帧仍在原地点、人物走入反方向或根本没有抵达时须判 mismatch。',
       '若无对白，前段身份与主要动作均已拍对、可以剪用，且只有尾段确实拍错，可在 location 加 tailPickup:{"start":原片可用入点秒,"cut":可顺接的动作剪出秒,"prompt":"仅需补拍的尾段，写明出镜角色项目名、地点、道具、动作和落幅"}。同场补拍延续原片空间，跨场按镜稿指定地点。剪点以实拍为准。前段也有问题时省略。',
       '返回 JSON {"characters":[{"name":"原名","status":"match|mismatch|unreadable","reference":"原图脸型及画法","observed":"具体秒数的实拍差异或相符特征","reshoot":false,"fix":"需修正时给出拍法"}],"location":{"status":"match|mismatch|unreadable","observed":"两幅图的具体空间证据","fix":"需修正时填写"}}。只评价这批列名的角色。地点没有参考图时 location 填 null。',
-      JSON.stringify({角色:group.map(p=>p.name),场景:shot.location,场景实图说明:shot.scene?.description,本镜原稿:source}),
+      'characters 只判断身份、人数、画风与剧情造型。机位、朝向、光影或动作的差异归入 picture，不能据此判错人。',
+      first===0 && checkPicture ? cameraReview : '',
+      video.edit?.mode==='POST' && first===0 ? '这是原片的后期候选。对比同秒大图，说明注意力、层次和肤色实际改变了什么，有没有压黑、偏色、失去动作细节。把原有的动作和物理问题与新增的后期问题分开。只依据收到的画面，不把后期要求当作已实现的效果。' : '',
+      JSON.stringify({角色:group.map(({name,look,imageStyle,description})=>({name,look,imageStyle,description})),场景:shot.location,场景实图说明:shot.scene?.description,
+        本镜原稿:shot.video_prompt || shot.description,本次拍法:source,创作者要求:userRequest,实际秒数:duration}),
     ].join('\n')
     const result = readStoryboardJson(await writeDirection(prompt,inputs,{signal,detail:'high',maxDimension:1600,onImageInput:labels=>{seen=labels}}))
     if (!inputs.every(i=>seen.includes(i.label))) return {verdict:'uncertain',note:'人物定装或场景实图未完整送达审片模型'}
@@ -89,6 +125,16 @@ async function reviewFilmAppearance({shot,video,setView,portraits,directory,ffmp
       clean.characters.push(item)
     }
     if (scene && first===0) { record(result?.location,'场景');clean.location=result.location }
+    if (checkPicture && first===0) {
+      const fields=['observed','lighting','focus','physics','performance']
+      if (fields.every(key=>typeof result?.picture?.[key]==='string' && result.picture[key].trim())) {
+        const picture = result.picture
+        clean.picture={status:picture.status}
+        for (const key of [...fields,'fix']) clean.picture[key]=typeof picture[key]==='string' ? picture[key].trim().slice(0,400) : ''
+        record(clean.picture,'画面')
+        clean.note=clean.picture.observed
+      } else unreadable.push('缺少拍摄效果的实图判断')
+    }
   }
   if (problems.length) return {...clean,verdict:'retake',note:problems.map(p=>p.name+'：'+p.note).join('\n').slice(0,900),revision:problems.map(p=>p.name+'：'+p.fix).join('\n').slice(0,1000)}
   return unreadable.length ? {...clean,verdict:'uncertain',note:unreadable.join('\n').slice(0,900)} : clean

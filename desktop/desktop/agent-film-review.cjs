@@ -1,6 +1,7 @@
 const path = require('node:path')
 const { probeMedia, shotReviewFrames, shotStill } = require('./film.cjs')
 const { castDirectionImages, readStoryboardJson } = require('./storyboard.cjs')
+const { takePortrait } = require('./agent-shot-looks.cjs')
 const { readStoredShotDialogue, shotPromptDialogue } = require('./shot-prompt.cjs')
 
 async function reviewFilmTake({ shot, video, previous, nextPrompt, cutNote, cast, instruction, userRequest, directory, ffmpeg, writeDirection, transcribe, inspectAppearance, signal }) {
@@ -9,7 +10,7 @@ async function reviewFilmTake({ shot, video, previous, nextPrompt, cutNote, cast
   const uncertain = note => ({verdict:'uncertain',note})
   const info = await probeMedia(ffmpeg,file)
   if (!info.duration) return uncertain('无法读取本镜的实际视频')
-  const appearance = await inspectAppearance(shot,video,signal)
+  const appearance = await inspectAppearance(shot,video,signal,true,userRequest)
   if (appearance.verdict !== 'accept') return {verdict:appearance.verdict,note:appearance.note,revision:appearance.revision,appearance}
   const source = shot.video_prompt || shot.description || ''
   const speakers = readStoredShotDialogue(shot.dialogue).map(item => item.speaker)
@@ -49,10 +50,13 @@ async function reviewFilmTake({ shot, video, previous, nextPrompt, cutNote, cast
     cutNote ? '剪辑复核一条已有实拍。结合实际取样、音轨和紧邻镜头的分工，独立判断上次指出的差异会不会造成观众理解困难或违反创作者要求。写清剪出时的主动作与下镜能否接上。人物、地点、对白及明确要求的情节落点仍逐项核实。上次的意见：'+cutNote : '',
     '返回 JSON {"verdict":"accept|retake|uncertain","issue":"picture|speech|both|none","focusSeconds":[],"note":"实际取样与音轨中的具体依据","revision":"仅重拍时填写下一版如何拍摄"}。怀疑快速动作或短暂反应没拍到时，在 focusSeconds 写一至两个需要加密取样的中心秒数。仅对白有疑点时 issue 选 speech。',
     '若无对白、开场身份和主要动作已拍对，唯一的实质问题发生在尾段，retake 时可另给 tailPickup:{"start":已拍可用段入点秒,"cut":其动作剪出秒,"prompt":"单独拍摄尾段的角色名、环境、道具、动作和落幅"}，供剪辑保留正确的前段。同场延续原空间，跨场按镜稿指定地点。',
-    JSON.stringify({本镜原稿:source,下镜剧本:nextPrompt?.slice(0,800),用户原话:userRequest,助手拍摄方案:instruction,落幅地点:shot.arrival?.description,
+    JSON.stringify({本镜原稿:source,下镜剧本:nextPrompt?.slice(0,800),用户原话:userRequest,助手拍摄方案:instruction,摄影审片:appearance.picture,落幅地点:shot.arrival?.description,
       地点实图比对:shot.arrival ? appearance.location?.observed : undefined,本镜原对白:dialogue,音轨存在:info.hasAudio,实际时长:info.duration,音轨识别:transcript.cues}),
   ].join('\n')
-  const portraits = castDirectionImages(cast)
+  const portraits = castDirectionImages(cast.map(person=>{
+    const ref = takePortrait(video,person)
+    return ref ? {...person,face_url:ref.url,look_name:ref.look} : person
+  }))
   async function grade(request, extra = []) {
     let seen = []
     const result = readStoryboardJson(await writeDirection(request,[...images,...extra,...portraits],{

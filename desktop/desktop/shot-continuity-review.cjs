@@ -6,7 +6,7 @@ async function reviewShotContinuity({ video, previous, cast, directory, ffmpeg, 
   const unknown = { status:'uncertain', note:'画面取样不足，需连看两镜确认。' }
   if (!ffmpeg || !previous?.output_url || !video.output_url) return unknown
   const samples = await Promise.all([previous, video].map(take => shotReviewFrames({
-    filename:path.join(directory,'media',path.basename(take.output_url)), ffmpeg,
+    filename:path.join(directory,'media',path.basename(take.output_url)), ffmpeg, cut:take === previous ? video.continuity_source.selectedCut : undefined,
   })))
   if (samples.some(sample => !sample)) return unknown
   const labels = ['前镜采用版本：由左上至右下依次是起幅、中段、后段、收尾。','新成片：由左上至右下依次是起幅、中段、后段、收尾。']
