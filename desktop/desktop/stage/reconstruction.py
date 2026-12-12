@@ -22,17 +22,24 @@ def read_planes(path, size, keys, allocate=np.empty):
         if (spec.width, spec.height) != (w, h):
             raise ValueError('时域采样分辨率不匹配')
         names = spec.channelnames
-        indices = [names.index('Composite.' + k if k.startswith('Combined.') and 'Composite.' + k in names
-                               else 'ViewLayer.' + k) for k in keys]
+        indices = [k if callable(k) else names.index(
+            'Composite.' + k if k.startswith('Combined.') and 'Composite.' + k in names else 'ViewLayer.' + k
+        ) for k in keys]
+        # A derived guide can use the other passes in this strip. Never reopen
+        # or expand the entire multi-layer EXR to get a single extra plane.
+        derived = any(callable(i) for i in indices)
+        first, last = (0, len(names)) if derived else (min(indices), max(indices)+1)
         # Bound scratch space for EXRs containing many light and matte passes.
         data = allocate((len(indices), h, w), dtype=np.float32)
         for y in range(0, h, 64):
             end = min(y+64, h)
-            strip = source.read_scanlines(0, 0, y, end, 0, min(indices), max(indices)+1, oiio.FLOAT)
+            strip = source.read_scanlines(0, 0, y, end, 0, first, last, oiio.FLOAT)
             if strip is None:
                 raise ValueError('时域采样帧不完整')
+            if derived:
+                planes = dict(zip(names, strip.transpose(2, 0, 1)))
             for dest, index in enumerate(indices):
-                data[dest, y:end] = strip[:, :, index-min(indices)]
+                data[dest, y:end] = index(planes) if callable(index) else strip[:, :, index-first]
         return data
     finally:
         source.close()
@@ -66,8 +73,16 @@ def write_rgb(path, rgb):
 
 
 def box_sum(field, radius):
-    # Two sliding sums, independent of kernel area.
     padded = np.pad(field, radius, mode='edge')
+    if radius in (1, 4):
+        # Three adjacent triples give a nine-tap sum. Keeping the sums
+        # local avoids losing dark detail after a bright highlight in HDR.
+        rows = padded[:, :-2]+padded[:, 1:-1]+padded[:, 2:]
+        if radius == 4:
+            rows = rows[:, :-6]+rows[:, 3:-3]+rows[:, 6:]
+        sums = rows[:-2]+rows[1:-1]+rows[2:]
+        return sums if radius == 1 else sums[:-6]+sums[3:-3]+sums[6:]
+    # Two sliding sums for the larger display-referred filter.
     width = radius*2+1
     horizontal = np.cumsum(np.pad(padded, ((0, 0), (1, 0))), axis=1)
     vertical = np.cumsum(np.pad(horizontal[:, width:] - horizontal[:, :-width], ((1, 0), (0, 0))), axis=0)

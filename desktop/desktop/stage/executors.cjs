@@ -12,7 +12,7 @@ const version = digest(
     'engine.py',
     'output.py',
     'reconstruction.py',
-    'neural.py',
+    ...cycles.neuralFiles,
     'bake.mjs',
     'pose.mjs',
     'dynamics.mjs',

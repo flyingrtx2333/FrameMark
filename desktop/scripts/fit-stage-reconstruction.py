@@ -20,13 +20,14 @@ def examples(low, reference, budget, rng):
     size = a['resolution']
     if size != b['resolution'] or len(a['frames']) != len(b['frames']):
         raise ValueError('训练序列的帧数和分辨率必须一致')
+    counts = 'ViewLayer.Debug Sample Count.X' in a['channels']
     old = camera = last = None
     for item, target in zip(a['frames'], b['frames']):
         index = item['index']
         if index != target['index'] or item['camera'] != target['camera']:
             raise ValueError('训练镜头未对齐')
         name = 'frame-%06d.exr' % (index+1)
-        current = read_frame(low/name, size)
+        current = read_frame(low/name, size, counts)
         if old is not None and camera == item['camera'] and index == last+1:
             truth = read_planes(reference/name, size, ['Combined.'+c for c in 'RGB'])
             x, bases, scale = features(current, old, 0, budget)
@@ -43,8 +44,8 @@ def fit(data, rng):
     # Minimize a smooth absolute RGB error with Adam. Each predicted scalar
     # combines a whole RGB candidate, not three unrelated channel estimates.
     inputs, kernels, truth = [np.ascontiguousarray(np.concatenate(v, axis=-1)) for v in zip(*data)]
-    weights = [rng.normal(0, .21, (8, len(inputs))).astype('f'), np.full((8, 1), .1, 'f'),
-               rng.normal(0, .21, (3, 8)).astype('f'), np.array([[-.8], [.4], [-.75]], 'f')]
+    weights = [rng.normal(0, .21, (12, len(inputs))).astype('f'), np.full((12, 1), .1, 'f'),
+               rng.normal(0, .21, (3, 12)).astype('f'), np.array([[-.8], [.4], [-.75]], 'f')]
     gain = np.array([[.5], [.65], [1.]], 'f')
     bias = np.array([[0.], [0.], [-.25]], 'f')
     mean, square = [0]*4, [0]*4
