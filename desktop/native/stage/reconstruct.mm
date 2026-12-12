@@ -32,20 +32,22 @@ struct Reconstruction {
 
 // Blender calls this synchronously on its render thread. NumPy owns all mappings
 // until the command completes. Failure always leaves the CPU path available.
-extern "C" int FMReconstructV2(unsigned width, unsigned height, unsigned samples,
+extern "C" int FMReconstructV3(unsigned width, unsigned height, unsigned samples,
                                void* now, void* old, const float* weights, void* result,
-                               unsigned future, void* first, const char* source) {
+                               unsigned mode, void* first, const char* source) {
     @autoreleasepool {
         if (!width || !height || width>8192 || height>8192 || !samples || !weights || !source) return -1;
+        if (mode>2 || (mode==2 && !first)) return -1;
         static Reconstruction gpu(source);
         if (!gpu.queue) return -1;
-        const unsigned n = width*height, size[] = {width,height,n,samples,future,first ? 1u : 0u};
+        const unsigned n = width*height, size[] = {width,height,n,samples,mode,mode==1 && first ? 1u : 0u};
         auto current = gpu.shared(now,n*16ull*sizeof(float));
         auto previous = gpu.shared(old,n*15ull*sizeof(float));
         auto output = gpu.shared(result,n*4ull*sizeof(float));
         auto history = first ? gpu.shared(first,n*4ull*sizeof(float)) : current;
-        auto delta = [gpu.device newBufferWithLength:n*16ull options:MTLResourceStorageModePrivate];
-        auto detail = [gpu.device newBufferWithLength:n*16ull options:MTLResourceStorageModePrivate];
+        // The first observation needs no 9x9 filter or inference scratch.
+        auto delta = mode==0 ? output : [gpu.device newBufferWithLength:n*16ull options:MTLResourceStorageModePrivate];
+        auto detail = mode==0 ? output : [gpu.device newBufferWithLength:n*16ull options:MTLResourceStorageModePrivate];
         auto count = [gpu.device newBufferWithLength:sizeof(unsigned) options:MTLResourceStorageModeShared];
         if (!current || !previous || !output || !history || !delta || !detail || !count) return -1;
         *static_cast<unsigned*>(count.contents) = 0;
@@ -58,15 +60,17 @@ extern "C" int FMReconstructV2(unsigned width, unsigned height, unsigned samples
         [pass setBuffer:delta offset:0 atIndex:2];
         [pass setBuffer:detail offset:0 atIndex:3];
         [pass setBytes:size length:sizeof(size) atIndex:4];
-        [pass dispatchThreadgroups:MTLSizeMake((n+127)/128,1,1) threadsPerThreadgroup:MTLSizeMake(128,1,1)];
-        [pass memoryBarrierWithScope:MTLBarrierScopeBuffers];
-        [pass setComputePipelineState:gpu.resolve];
-        [pass setBytes:weights length:207*sizeof(float) atIndex:5];
+        [pass setBuffer:history offset:0 atIndex:5];
         [pass setBuffer:output offset:0 atIndex:6];
         [pass setBuffer:count offset:0 atIndex:7];
-        [pass setBuffer:history offset:0 atIndex:8];
-        [pass dispatchThreadgroups:MTLSizeMake((width+15)/16,(height+15)/16,1)
-              threadsPerThreadgroup:MTLSizeMake(16,16,1)];
+        [pass dispatchThreadgroups:MTLSizeMake((n+127)/128,1,1) threadsPerThreadgroup:MTLSizeMake(128,1,1)];
+        if (mode!=0) {
+            [pass memoryBarrierWithScope:MTLBarrierScopeBuffers];
+            [pass setComputePipelineState:gpu.resolve];
+            [pass setBytes:weights length:207*sizeof(float) atIndex:5];
+            [pass dispatchThreadgroups:MTLSizeMake((width+15)/16,(height+15)/16,1)
+                  threadsPerThreadgroup:MTLSizeMake(16,16,1)];
+        }
         [pass endEncoding];
         [cmd commit];
         [cmd waitUntilCompleted];

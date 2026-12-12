@@ -27,6 +27,7 @@ def driver():
         'clGetPlatformIDs': (UInt, Ptr, Ptr),
         'clGetDeviceIDs': (Ptr, Flags, UInt, Ptr, Ptr),
         'clGetDeviceInfo': (Ptr, UInt, Size, Ptr, Ptr),
+        'clFinish': (Ptr,),
         'clCreateContext': (Ptr, UInt, Ptr, Ptr, Ptr, Ptr),
         'clCreateCommandQueue': (Ptr, Ptr, Flags, Ptr),
         'clCreateProgramWithSource': (Ptr, UInt, Ptr, Ptr, Ptr),
@@ -91,11 +92,17 @@ class OpenCL:
             self.weights = create('Buffer', ctx, 4 | 32, weights.nbytes, weights.ctypes.data)
             self.counts = create('Buffer', ctx, 1, 256*4, None)
             weakref.finalize(self, resources.pop_all().close)
+        self.pending = []
         self.resident = self.following = self.first = None
 
-    def transfer(self, buf, data, read=False, offset=0):
+    def transfer(self, buf, data, read=False, offset=0, wait=False):
+        # The queue is in order. Retain all host storage, including temporary
+        # contiguous strips, until a blocking read drains the strip.
+        self.pending.append(data)
         fn = self.cl.clEnqueueReadBuffer if read else self.cl.clEnqueueWriteBuffer
-        checked(fn(self.queue, buf, 1, offset, data.nbytes, data.ctypes.data, 0, None, None))
+        checked(fn(self.queue, buf, int(wait), offset, data.nbytes, data.ctypes.data, 0, None, None))
+        if wait:
+            self.pending.clear()
 
     def dispatch(self, fn, shape, tile, args):
         for index, arg in enumerate(args):
@@ -106,25 +113,39 @@ class OpenCL:
             self.queue, fn, dims, None, grid, (Size*dims)(*tile), 0, None, None))
 
     def upload(self, frame, old, future, first):
-        # finish(N, N+1) immediately precedes stage(N+1, N). Both immutable
-        # EXRs are still resident. Only the sample-count plane was omitted.
+        # The successor includes its sample counts in the same upload.
+        # Stage can then exchange the two buffers without another transfer.
+        successor = (future and isinstance(old.base, np.ndarray) and old.base.shape == frame.shape
+                     and old.base.ctypes.data == old.ctypes.data and old.base.flags.c_contiguous)
         if self.following and self.following() is frame and self.resident() is old:
             self.current, self.other = self.other, self.current
-            self.transfer(self.current, frame[15], offset=frame[15].nbytes*15)
         else:
             if not self.resident or self.resident() is not frame:
                 self.transfer(self.current, frame)
-            self.transfer(self.other, old[:15])
+            if old is not frame:
+                self.transfer(self.other, old.base if successor else old[:15])
         self.resident = weakref.ref(frame)
-        self.following = None
-        if (future and isinstance(old.base, np.ndarray) and old.base.shape == frame.shape
-                and old.base.ctypes.data == old.ctypes.data):
-            self.following = weakref.ref(old.base)
+        self.following = weakref.ref(old.base) if successor else None
         if first is not None and (not self.first or self.first() is not first):
             self.transfer(self.rgba, first)
 
     def __call__(self, frame, old, samples, future=False, first=None):
+        try:
+            return self.run(frame, old, samples, future, first)
+        finally:
+            if self.pending:
+                # On dispatch failure the driver may still own host pointers.
+                self.cl.clFinish(self.queue)
+                self.pending.clear()
+                self.resident = self.following = self.first = None
+
+    def run(self, frame, old, samples, future, first):
         w, h = self.width, self.height
+        mode = 2 if old is None else int(future)
+        if old is None:
+            if first is None:
+                return None
+            old = frame
         if (frame.shape != (16, h, w) or old.shape[0] < 15 or old.shape[1:] != (h, w)
                 or (first is not None and first.shape != (h, w, 4))
                 or any(a.dtype != np.float32 or not a.flags.c_contiguous
@@ -134,8 +155,10 @@ class OpenCL:
         if self.rows < h:
             # Include both the 9x9 support and the bilinear tap reached by
             # vertical motion. Leave extreme moves to the full-frame CPU path.
-            dy = np.abs(frame[5 if future else 7])
-            halo = 5 + int(np.ceil(np.max(dy, where=dy<h, initial=0.)))
+            halo = 1 if mode == 0 else 5
+            if mode != 2:
+                dy = np.abs(frame[5 if future else 7])
+                halo += int(np.ceil(np.max(dy, where=dy<h, initial=0.)))
             if self.rows-2*halo < 32:
                 return None
         hits = np.zeros(256, dtype=np.uint32)
@@ -147,19 +170,22 @@ class OpenCL:
             lo, hi = max(0, start-halo), min(h, end+halo)
             if halo:
                 self.transfer(self.current, np.ascontiguousarray(frame[:, lo:hi]))
-                self.transfer(self.other, np.ascontiguousarray(old[:15, lo:hi]))
+                if mode != 2:
+                    self.transfer(self.other, np.ascontiguousarray(old[:15, lo:hi]))
                 if first is not None:
                     self.transfer(self.rgba, first[lo:hi])
             else:
                 self.upload(frame, old, future, first)
             rows = hi-lo
-            size = (UInt*9)(w, rows, w*rows, samples, future, first is not None, lo, start-lo, end-lo)
+            size = (UInt*9)(w, rows, w*rows, samples, mode, mode == 1 and first is not None, lo, start-lo, end-lo)
+            # The prior and output share one buffer. Gather consumes its own
+            # pixel before reusing it for the bounded spatial residual.
             self.dispatch(self.gather, (w*rows,), (128,), [
-                self.current, self.other, self.delta, self.detail, size])
-            # Each lane reads only its own previous correction before replacing it.
-            self.dispatch(self.resolve, (w, rows), (16, 16), [
-                self.current, self.delta, self.detail, size, self.weights, self.rgba, self.counts, self.rgba])
-            self.transfer(self.rgba, pixels[start:end], read=True, offset=(start-lo)*w*16)
-        self.transfer(self.counts, hits, read=True)
+                self.current, self.other, self.delta, self.detail, size, self.rgba, self.rgba, self.counts])
+            if mode != 0:
+                self.dispatch(self.resolve, (w, rows), (16, 16), [
+                    self.current, self.delta, self.detail, size, self.weights, self.rgba])
+            self.transfer(self.rgba, pixels[start:end], read=True, offset=(start-lo)*w*16, wait=end < h)
+        self.transfer(self.counts, hits, read=True, wait=True)
         self.first = weakref.ref(pixels)
         return pixels, round(int(hits.sum())/(w*h), 4)

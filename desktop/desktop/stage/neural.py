@@ -100,9 +100,13 @@ def reproject(frame, old, top, future):
     inside = (z > 0) & (z < 1.e8) & (u >= 0) & (u < w-1) & (v >= 0) & (v < old.shape[1]-1)
     u = np.where(inside, u, 0)
     v = np.where(inside, v, 0)
-    x, y = u.astype(np.int32), v.astype(np.int32)
+    x, y = u.astype(np.intp), v.astype(np.intp)
     fx, fy = u-x.astype(np.float32), v-y.astype(np.float32)
     albedo = frame[8:11]
+    # Keep the gather planar. The old H×W×channels temporary made all
+    # subsequent normal, motion and colour reads strided.
+    planes = old.reshape(len(old), -1)
+    motion = planes[6:8] if future else planes[4:6]
     energy = np.zeros_like(albedo)
     support = np.zeros_like(z)
     for oy, wy in ((0, 1-fy), (1, fy)):
@@ -110,47 +114,104 @@ def reproject(frame, old, top, future):
             weight = wx*wy
             if not weight.any():
                 continue
-            tap = old[:, y+oy, x+ox]
-            pz, px, py, pn = tap[:4]
-            vx, vy = -tap[6:8] if future else tap[4:6]
-            valid = (inside & (tap[14] >= 0) & (np.abs(pz-z) < .03*z+.002) & (nx*px+ny*py+nz*pn > .94)
-                     & ((dx-vx)**2 + (dy-vy)**2 < 1.44))
-            # Reject material boundaries. Regularization keeps nearly black
-            # surfaces and non-diffuse parts of Combined well conditioned.
+            index = (y+oy)*w+x+ox
+            pz, px, py, pn = (plane[index] for plane in planes[:4])
+            vx, vy = (plane[index] for plane in motion)
+            if future:
+                vx, vy = -vx, -vy
+            valid = (inside & (planes[14][index] >= 0) & (np.abs(pz-z) < .03*z+.002)
+                     & (nx*px+ny*py+nz*pn > .94) & ((dx-vx)**2 + (dy-vy)**2 < 1.44))
+            prior = [plane[index] for plane in planes[8:11]]
             for c in range(3):
-                valid &= np.abs(albedo[c]-tap[8+c]) < .02+.10*albedo[c]
+                valid &= np.abs(albedo[c]-prior[c]) < .02+.10*albedo[c]
             weight *= valid
             support += weight
             for c in range(3):
-                energy[c] += weight*tap[11+c]/(.10+tap[8+c])
+                energy[c] += weight*planes[11+c][index]/(.10+prior[c])
     energy *= (.10+albedo)/np.maximum(support, .5)
     return energy, support
 
 
-def features(frame, old, top, samples, future=False):
-    light, support = reproject(frame, old, top, future)
-    current = frame[11:14]
-    scale = .02 + np.maximum(current*.5 + current.mean(axis=0)*.5, 0)
+def guidance(frame):
+    color = frame[11:14]
+    scale = .02 + np.maximum((color + color.mean(axis=0))*.5, 0)
     noise = box_sum(np.maximum(frame[14], 0), 1)/9
-    count = np.clip(frame[15]*samples, 1, samples) if len(frame) == 16 else np.full_like(noise, samples)
-    delta = (light-current)/scale
-    change = np.max(np.abs(delta), axis=0)
-    # A large difference in a clean region is likely to be motion. Estimate
-    # noise independently of the motion vectors before accepting more history.
+    return scale, noise
+
+
+def project(frame, old, top, future, scale, noise):
+    light, support = reproject(frame, old, top, future)
+    valid = (frame[14] >= 0) & (support >= .5)
+    delta = (light - frame[11:14])/scale
+    delta *= valid  # Invalid taps cannot vote for a local bright or dark outlier.
     limit = .24 + np.minimum(2*noise, .85)
-    confidence = (frame[14] >= 0)*(support >= .5)*np.clip(1-(change/limit)**2, 0, 1)
+    confidence = valid*np.maximum(0, 1-(np.max(np.abs(delta), axis=0)/limit)**2)
+    return delta, confidence
+
+
+def project_history(frame, old):
+    """Cache one reprojected observation, never a displayable prediction."""
+    h, w = frame.shape[1:]
+    result = np.empty((h, w, 4), dtype=np.float32)
+    for start in range(0, h, 96):
+        end = min(start+96, h)
+        lo, hi = max(start-1, 0), min(end+1, h)
+        band = frame[:, lo:hi]
+        d, weight = project(band, old, lo, False, *guidance(band))
+        crop = slice(start-lo, end-lo)
+        result[start:end, :, :3] = d[:, crop].transpose(1, 2, 0)
+        result[start:end, :, 3] = weight[crop]
+    return result, round(np.count_nonzero(result[:, :, 3] > .1)/(w*h), 4)
+
+
+def features(frame, old, top, samples, future=False):
+    """Single-neighbour training inputs for fit-stage-reconstruction.py."""
+    inputs, terms, scale, _ = resolve_features(frame, old, top, samples, future, None)
+    return inputs, terms[:3], scale
+
+
+def resolve_features(frame, old, top, samples, future, history):
+    current = frame[11:14]
+    scale, noise = guidance(frame)
+    count = np.clip(frame[15]*samples, 1, samples) if len(frame) == 16 else np.full_like(noise, samples)
     detail = (np.stack([box_sum(c, 1) for c in current])/9-current)/scale
-    agreement = np.max(np.abs(delta-detail), axis=0)
-    delta *= confidence
+    rough = np.max(np.abs(detail), axis=0)
+    if old is None:
+        direction, confidence = history[:, :, :3].transpose(2, 0, 1), history[:, :, 3]
+    else:
+        direction, confidence = project(frame, old, top, future, scale, noise)
+    next_weight = confidence
+    common = None
+    if old is not None and history is not None:
+        prior, weight = history[:, :, :3].transpose(2, 0, 1), history[:, :, 3]
+        # Correct a transient extremum only if both reprojections AND the
+        # spatial residual point the same way. Never exceed the weakest vote.
+        neg = np.minimum(np.maximum(np.maximum(direction, prior), detail), 0)
+        pos = np.maximum(np.minimum(np.minimum(direction, prior), detail), 0)
+        # Two bilinear taps can soften the same real glint. Require noise
+        # and favour independent fluctuations over this repeatable bias.
+        variation = np.max(np.abs(direction-prior), axis=0)
+        gate = np.minimum(1, .12 + variation*1.65)*np.minimum(1, noise*5)
+        gate *= np.clip(1.7-rough, 0, 1)
+        delta = .5*(direction*confidence + prior*weight)
+        # Limit unsupported positive spill into midtones. A saturated glint
+        # or a brightening supported on both sides bypasses this limiter.
+        level = np.clip(np.max(current, axis=0), 0, 1)
+        boost = np.maximum(np.minimum(direction, prior), 0)
+        delta -= 2*level*(1-level)*np.maximum(delta-boost, 0)
+        confidence = .5*(confidence + weight)
+        common = (neg+pos)*gate*(1-confidence)
+        direction = delta/np.maximum(confidence, 1.e-8)
+    else:
+        delta = direction*confidence
+    change = np.max(np.abs(direction), axis=0)
+    agreement = np.max(np.abs(direction-detail), axis=0)
     area = box_sum(confidence, RADIUS)
     local = np.stack([box_sum(d, RADIUS) for d in delta])/np.maximum(area, 1)
-    # Estimate how much of the signal moved coherently with nearby surfaces.
-    # Hard gates hold even when the network sees an out-of-distribution shot.
     high = (delta-local*confidence)*np.clip(area/20, 0, 1)
-    rough = np.max(np.abs(detail), axis=0)
     spread = box_sum(rough.clip(0, .25), 1)/9
     detail *= np.clip(1-(rough/(.12+.18*noise))**2, 0, 1)*confidence
-    dx, dy = frame[4:6] if future else frame[6:8]
+    dx, dy = frame[4:6] if future and old is not None else frame[6:8]
     features = np.stack([
         confidence, area/81, change*6, np.max(np.abs(local), axis=0)*16,
         np.max(np.abs(high), axis=0)*8, rough*12, spread*12,
@@ -158,7 +219,7 @@ def features(frame, old, top, samples, future=False):
         frame[8:11].mean(axis=0)*3, current.mean(axis=0)*2,
         np.sqrt(16/count), noise*4, agreement*8,
     ])
-    return features.clip(0, 3), (delta, high, detail), scale
+    return features.clip(0, 3), (delta, high, detail, common), scale, next_weight
 
 
 # Learned 13 -> 12 -> 3 kernel predictor. See scripts/fit-stage-reconstruction.py.
@@ -221,14 +282,17 @@ def reconstruct(frame, old, samples, future=False, first=None):
         end = min(start+96, h)
         lo, hi = max(start-halo, 0), min(end+halo, h)
         core = slice(start-lo, end-lo)
-        inputs, candidates, scale = features(frame[:, lo:hi], old, lo, samples, future)
+        history = None if first is None else first[lo:hi]
+        inputs, candidates, scale, next_weight = resolve_features(
+            frame[:, lo:hi], old, lo, samples, future, history)
         a, b, c = infer(inputs[:, core])
         current = frame[11:14, start:end]
-        # Keep bright specular peaks local to the current camera sample.
+        # Keep saturated specular peaks local to the current camera sample.
         protect = np.clip(2-np.max(current, axis=0), 0, 1)
-        full, high, detail = candidates
-        # Combined history weight never exceeds 55%. Bound the final correction
-        # as well as the input luminance to avoid a runaway HDR contribution.
+        full, high, detail, common = candidates
+        # The neural branch gets at most .55 of the signal, scaled by 1.3
+        # with two observations. The extremum term uses the unused confidence
+        # and shares the same HDR correction bound.
         factor = .55/np.maximum(.55, a+b)
         # A light sweep can change the whole neighbourhood coherently.
         # Compare both direction and amplitude, ignoring tiny differences.
@@ -240,15 +304,12 @@ def reconstruct(frame, old, samples, future=False, first=None):
         shift = np.clip((np.max(np.abs(mean), axis=0)-.008)/.027, 0, 1)
         smooth = np.clip(1-2*inputs[6, core], 0, 1)
         coherent = shift*smooth*np.clip(2*alignment-.5, 0, 1)*np.minimum(inputs[1, core]*(81/40), 1)
-        accepted += np.count_nonzero(protect*(1-coherent)*(a+b)*inputs[0, core] > .05)
+        accepted += np.count_nonzero(next_weight[core] > .1)
         correction = ((a*signal+b*residual)*factor + c*detail[:, core])*(1-coherent)
         cap = scale[:, core]*protect
+        if common is not None:
+            correction = 1.30*correction + .65*common[:, core]*(1-coherent)
         offset = cap*np.clip(correction, -.16, .16)
-        if first is not None:
-            # Two independent predictions share the current frame. Keep at
-            # least 28.5% current weight, and retain the HDR bound after fusion.
-            past = first[start:end, :, :3].transpose(2, 0, 1)-current
-            offset = np.clip(.65*(past+offset), -.16*cap, .16*cap)
         color = current + offset
         np.maximum(color, np.minimum(current, 0), out=color)
         result[start:end, :, :3] = color.transpose(1, 2, 0)
@@ -265,12 +326,18 @@ def shared_array(shape, dtype=np.float32):
 
 def metal_kernel(library, source, params):
     import ctypes
-    run = ctypes.CDLL(library).FMReconstructV2
+    run = ctypes.CDLL(library).FMReconstructV3
     array = np.ctypeslib.ndpointer(dtype=np.float32, flags='C_CONTIGUOUS')
     run.argtypes = [ctypes.c_uint]*3 + [array]*4 + [ctypes.c_uint, ctypes.c_void_p, ctypes.c_char_p]
     run.restype = ctypes.c_int
 
     def apply(frame, old, samples, future=False, first=None):
+        # 0 projects history, 1 resolves using the successor, 2 flushes a cut.
+        mode = 2 if old is None else int(future)
+        if old is None:
+            if first is None:
+                return None
+            old = frame
         if len(frame) != 16 or len(old) < 15 or old.shape[1:] != frame.shape[1:]:
             return None
         h, w = frame.shape[1:]
@@ -278,7 +345,7 @@ def metal_kernel(library, source, params):
                                   or not first.flags.c_contiguous):
             return None
         pixels = shared_array((h, w, 4))
-        accepted = run(w, h, samples, frame, old, params, pixels, future,
+        accepted = run(w, h, samples, frame, old, params, pixels, mode,
                        first.ctypes.data if first is not None else None, source)
         if accepted < 0:
             raise OSError('Metal reconstruction failed')
@@ -326,7 +393,7 @@ class NeuralReconstruction:
         self.reset()
 
     def reset(self):
-        self.previous = self.path = self.prediction = None
+        self.previous = self.path = self.projection = None
 
     def load(self, path, count_samples=False):
         if self.gpu and self.backend == 'METAL':
@@ -337,8 +404,10 @@ class NeuralReconstruction:
         return read_frame(path, self.size, count_samples)
 
     def predict(self, frame, neighbour, info, future=False, first=None):
-        if neighbour is None or np.array_equal(frame[11:14], neighbour[11:14]):
-            return first
+        if neighbour is not None and np.array_equal(frame[11:14], neighbour[11:14]):
+            neighbour = None
+        if neighbour is None and first is None:
+            return None
         start = time.perf_counter()
         if self.opencl_pending:
             self.opencl_pending = False
@@ -353,9 +422,13 @@ class NeuralReconstruction:
         backend = self.backend
         if result is None:
             backend = 'CPU'
-            result = reconstruct(frame, neighbour, self.samples, future, first)
+            result = (reconstruct(frame, neighbour, self.samples, future, first) if future
+                      else project_history(frame, neighbour))
         pixels, fraction = result
-        info['futureFraction' if future else 'historyFraction'] = fraction
+        # Per-direction coverage at the projection gate, before the shared
+        # neural pass. A history-only flush must not claim future samples.
+        if neighbour is not None:
+            info['futureFraction' if future else 'historyFraction'] = fraction
         if info.get('reconstruction') != 'CPU':
             info['reconstruction'] = backend
         elapsed = (time.perf_counter()-start)*1000
@@ -370,13 +443,13 @@ class NeuralReconstruction:
         elif self.path != history:
             self.previous = self.load(history)
         info['meanSamples'] = round(float(data[-1].mean())*self.samples, 2)
-        self.prediction = self.predict(data, self.previous, info)
+        self.projection = self.predict(data, self.previous, info)
         self.previous, self.path = data, path
 
     def finish(self, following, scene, target, info):
-        pixels = self.predict(self.previous, following, info, True, self.prediction)
+        pixels = self.predict(self.previous, following, info, True, self.projection)
         if pixels is None:
             pixels = np.ones((*self.previous.shape[1:], 4), dtype=np.float32)
             pixels[:, :, :3] = self.previous[11:14].transpose(1, 2, 0)
-        self.prediction = None
+        self.projection = None
         save(scene, target, pixels)

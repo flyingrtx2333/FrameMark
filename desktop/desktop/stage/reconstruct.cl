@@ -20,7 +20,8 @@ using namespace metal;
 #endif
 
 typedef struct {
-    uint width, height, pixels, samples, future, blend;
+    // 0 stores history, 1 resolves the next observation, 2 flushes history alone.
+    uint width, height, pixels, samples, mode, blend;
 #ifndef __METAL_VERSION__
     uint origin, beginRow, endRow;
 #endif
@@ -46,9 +47,12 @@ kernel void gatherLight(device const float* current BUFFER(0),
                         device float4* delta BUFFER(2),
                         device float4* detail BUFFER(3),
 #ifdef __METAL_VERSION__
-                        constant Size& s BUFFER(4), uint i [[thread_position_in_grid]]) {
+                        constant Size& s BUFFER(4),
+                        device const float4* history BUFFER(5),
+                        device float4* result BUFFER(6),
+                        ATOMIC accepted BUFFER(7), uint i [[thread_position_in_grid]]) {
 #else
-                        Size s) {
+                        Size s, device const float4* history, device float4* result, ATOMIC accepted) {
     uint i = get_global_id(0);
 #endif
     if (i >= s.pixels) return;
@@ -57,7 +61,7 @@ kernel void gatherLight(device const float* current BUFFER(0),
     device const float* p = current+i;
     float z = p[0];
     float3 normal = rgb(p+n,n);
-    float2 motion = s.future ? -V2(p[4*n],p[5*n]) : V2(p[6*n],p[7*n]);
+    float2 motion = s.mode == 1 ? -V2(p[4*n],p[5*n]) : V2(p[6*n],p[7*n]);
     float3 albedo = rgb(p+8*n,n);
     float3 color = rgb(p+11*n,n);
     float2 uv = V2(pos.x+motion.x,pos.y-motion.y);
@@ -67,7 +71,7 @@ kernel void gatherLight(device const float* current BUFFER(0),
 #endif
     float3 energy = 0.f;
     float support = 0.f;
-    if (z > 0.f && z < 1.e8f && p[14*n] >= 0.f && all(uv >= 0.f) && all(uv < V2(s.width-1,s.height-1))) {
+    if (s.mode != 2 && z > 0.f && z < 1.e8f && p[14*n] >= 0.f && all(uv >= 0.f) && all(uv < V2(s.width-1,s.height-1))) {
         uint base = (uint)uv.y*s.width + (uint)uv.x;
         float2 f = uv-floor(uv);
         for (uint k=0; k<4; k++) {
@@ -75,7 +79,7 @@ kernel void gatherLight(device const float* current BUFFER(0),
             if (weight <= 0.f) continue;
             device const float* q = previous + base + (k&1) + (k>>1)*s.width;
             if (q[14*n] < 0.f || fabs(q[0]-z) >= .03f*z+.002f || dot(normal,rgb(q+n,n)) <= .94f) continue;
-            float2 error = s.future ? motion+V2(q[6*n],q[7*n]) : motion-V2(q[4*n],q[5*n]);
+            float2 error = s.mode == 1 ? motion+V2(q[6*n],q[7*n]) : motion-V2(q[4*n],q[5*n]);
             float3 prior = rgb(q+8*n,n);
             if (dot(error,error) >= 1.44f || any(fabs(albedo-prior) >= .02f+.10f*albedo)) continue;
             energy += weight*rgb(q+11*n,n)/(.10f+prior);
@@ -89,20 +93,52 @@ kernel void gatherLight(device const float* current BUFFER(0),
     for (int y=-1; y<=1; y++) {
         for (int x=-1; x<=1; x++) {
             uint j = at(pos+I2(x,y),s);
-            box += rgb(current+11*n+j,n);
+            if (s.mode != 0) box += rgb(current+11*n+j,n);
             noise += max(current[14*n+j],0.f);
         }
     }
     noise /= 9.f;
+    if (support < .5f) diff = 0.f;
     float ratio = peak(fabs(diff))/(.24f+min(2.f*noise,.85f));
     float confidence = support >= .5f ? saturate(1.f-ratio*ratio) : 0.f;
-    float4 temporal, spatial;
-    temporal.xyz = diff*confidence;
-    temporal.w = confidence;
+    uint hit = confidence > .1f ? 1u : 0u;
+#ifdef __METAL_VERSION__
+    uint hits = simd_sum(hit);
+    if (simd_is_first() && hits) atomic_fetch_add_explicit(accepted,hits,memory_order_relaxed);
+#else
+    if (hit && (uint)pos.y >= s.beginRow && (uint)pos.y < s.endRow)
+        atomic_inc(accepted+get_local_id(0));
+#endif
+    float4 observation = {diff.x,diff.y,diff.z,confidence};
+    if (s.mode == 0) {
+        result[i] = observation;
+        return;
+    }
+    float4 spatial;
     spatial.xyz = (box/9.f-color)/scale;
     spatial.w = noise;
-    delta[i] = temporal;
     detail[i] = spatial;
+    if (s.mode == 2) observation = history[i];
+    observation.xyz *= observation.w;
+    if (s.blend) {
+        // OpenCL aliases history and result. Only access our own pixel here,
+        // then leave the common residual for the second dispatch.
+        float4 prior = history[i];
+        float3 neg = min(max(max(diff,prior.xyz),spatial.xyz),0.f);
+        float3 posDelta = max(min(min(diff,prior.xyz),spatial.xyz),0.f);
+        float gate = saturate(.12f+peak(fabs(diff-prior.xyz))*1.65f)*saturate(5.f*noise);
+        gate *= saturate(1.7f-peak(fabs(spatial.xyz)));
+        float3 boost = max(min(diff,prior.xyz),0.f);
+        float level = saturate(peak(color));
+        prior.xyz *= prior.w;
+        observation = .5f*(observation+prior);
+        observation.xyz -= 2.f*level*(1.f-level)*max(observation.xyz-boost,0.f);
+        float4 common;
+        common.xyz = (neg+posDelta)*gate*(1.f-observation.w);
+        common.w = 0.f;
+        result[i] = common;
+    }
+    delta[i] = observation;
 }
 
 // A 16x16 tile shares its four-pixel halo. Only the horizontal reduction
@@ -118,15 +154,13 @@ kernel void resolveLight(device const float* current BUFFER(0),
                          Size s,
 #endif
                          constant float* weights BUFFER(5),
-                         device float4* result BUFFER(6),
-                         ATOMIC accepted BUFFER(7),
 #ifdef __METAL_VERSION__
-                         device const float4* first BUFFER(8),
+                         device float4* result BUFFER(6),
                          uint2 pos [[thread_position_in_grid]],
                          uint tid [[thread_index_in_threadgroup]]) {
     int2 xy = int2(pos);
 #else
-                         device const float4* first) {
+                         device float4* result) {
     int2 xy = I2(get_global_id(0),get_global_id(1));
     uint tid = get_local_id(1)*16+get_local_id(0);
 #endif
@@ -161,7 +195,7 @@ kernel void resolveLight(device const float* current BUFFER(0),
     float samples = clamp(p[15*n]*s.samples,1.f,(float)s.samples);
     float features[13] = {full.w, sum.w/81.f, peak(fabs(diff))*6.f, peak(fabs(low))*16.f,
                           peak(fabs(high))*8.f, rough*12.f, spread*(12.f/9.f),
-                          length(s.future ? V2(p[4*n],p[5*n]) : V2(p[6*n],p[7*n]))*.5f,
+                          length(s.mode == 1 ? V2(p[4*n],p[5*n]) : V2(p[6*n],p[7*n]))*.5f,
                           mean3(rgb(p+8*n,n))*3.f, mean3(color)*2.f, sqrt(16.f/samples),
                           noise*4.f, peak(fabs(diff-detail[i].xyz))*8.f};
     // L1[12][13], B1[12], L2[3][12], B2[3]. Both hosts pass the same weights.
@@ -182,17 +216,10 @@ kernel void resolveLight(device const float* current BUFFER(0),
     float coherent = shift*saturate(1.f-2.f*features[6])*saturate(2.f*alignment-.5f)*saturate(sum.w/40.f);
     float3 change = ((w.x*full.xyz+w.y*high)*factor + (w.z-.25f)*spatial)*(1.f-coherent);
     float3 cap = (.02f+max(.5f*(color+mean3(color)),0.f))*protect;
+    if (s.blend) change = 1.3f*change + .65f*result[i].xyz*(1.f-coherent);
     float3 correction = cap*clamp(change,-.16f,.16f);
-    if (s.blend) correction = clamp(.65f*(correction+(first[i].xyz-color)), -.16f*cap, .16f*cap);
     float4 rgba;
     rgba.xyz = max(color+correction,min(color,0.f));
     rgba.w = 1.f;
     result[i] = rgba;
-    uint hit = protect*(1.f-coherent)*(w.x+w.y)*full.w > .05f ? 1u : 0u;
-#ifdef __METAL_VERSION__
-    uint hits = simd_sum(hit);
-    if (simd_is_first()) atomic_fetch_add_explicit(accepted,hits,memory_order_relaxed);
-#else
-    if (hit && (uint)xy.y >= s.beginRow && (uint)xy.y < s.endRow) atomic_inc(accepted+tid);
-#endif
 }
