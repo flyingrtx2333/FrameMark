@@ -117,7 +117,7 @@ export function nativeLighting(renderer, invalidate, issue, proxy) {
     data = batch.data
     w = batch.w
     h = batch.h
-    resolve.observe(plate, data, w, h, count, spp, last.quality)
+    resolve.observe(plate, data, w, h, count, spp, last)
     if (resolve.settled) bands.release()
     if (!plate) {
       plate = new T.DataTexture(data, w, h, T.RGBAFormat, T.FloatType)
@@ -221,7 +221,7 @@ export function nativeLighting(renderer, invalidate, issue, proxy) {
       }
       // A mode switch may reuse the resident geometry and static lights.
       // Keep the original flux packet for probes, drafts and live frames.
-      const calibrated = resolve.supported && state.quality !== 'draft' && !job.live && !job.origin
+      const calibrated = resolve.enabled(state) && !job.origin
       if (lights.length && calibrated !== calibratedLights && !header[5]) {
         header[5] = lights.length / 12
         parts.splice(1, 0, lights)
@@ -270,8 +270,7 @@ export function nativeLighting(renderer, invalidate, issue, proxy) {
     const { camera, quality, frame, playing, monitor, shot, focus, shapesMove, lampsMove } = state
     const probes = shot.probeGI > 0 && quality !== 'draft'
     if (!monitor) bands.reset()
-    const leavingStill = !monitor || state.live || quality === 'draft'
-    if (leavingStill && last?.monitor && !last.live && last.quality !== 'draft') resolve.park()
+    if (last && resolve.enabled(last) && !resolve.enabled(state)) resolve.park()
     if (!probes && !monitor) {
       if (last) reset()
       return false
@@ -280,6 +279,7 @@ export function nativeLighting(renderer, invalidate, issue, proxy) {
       last &&
       (last.camera !== camera ||
         bands.resized() ||
+        last.continuous !== state.continuous ||
         last.quality !== quality ||
         last.monitor !== monitor ||
         last.playing !== playing ||
@@ -331,7 +331,7 @@ export function nativeLighting(renderer, invalidate, issue, proxy) {
     // A response that only moves the band cursor must not repaint the
     // previous HDR frame or trigger a second full raster preview.
     partial: () => !failed && bands.partial,
-    waiting: () => resolve.defer(busy && token && last?.monitor && !last.live && !last.playing && !failed && !plate),
+    waiting: () => resolve.defer(busy && token && last && resolve.enabled(last) && !last.playing && !failed && !plate),
     update: (state) => update(state) && !bands.partial,
     present: (lens) => resolve.render(plate, last, present, lens),
     reset,

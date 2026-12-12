@@ -204,18 +204,24 @@ export function rayResolve(renderer, invalidate) {
     }, 240)
     return true
   }
-  function observe(plate, data, w, h, count, spp, quality) {
+  // Continuous playback owns its own pause/promotion policy. Keep its
+  // sampling target intact even after its last live frame has retired.
+  function enabled(state) {
+    return supported && state.monitor && !state.continuous && !state.live && state.quality !== 'draft'
+  }
+  function observe(plate, data, w, h, count, spp, state) {
+    const { quality } = state
     if (!count) reset()
     defer(false)
     const expanded = quality === 'high' && Math.max(w, h) > 1280
     const minimum = expanded || quality === 'balanced' ? 8 : Infinity
-    if (supported && plate && count + spp >= minimum)
+    if (enabled(state) && plate && count + spp >= minimum)
       error = patchError(plate.image.data, data, w, h, count, spp, renderer.toneMappingExposure)
     done = settled(quality, count + spp, error)
   }
   function render(plate, state, draw, lens) {
     const { camera, quality, shot } = state
-    if (!plate || !supported || quality === 'draft') return draw(lens)
+    if (!plate || !enabled(state)) return draw(lens)
     const { width, height } = plate.image
     const expanded = quality === 'high' && Math.max(width, height) > 1280
     if (
@@ -273,6 +279,7 @@ export function rayResolve(renderer, invalidate) {
   }
   return {
     supported,
+    enabled,
     observe,
     render,
     reset,

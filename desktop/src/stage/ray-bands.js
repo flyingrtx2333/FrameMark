@@ -34,8 +34,8 @@ export function rayBands(canvas) {
     layout = undefined
     index = 0
   }
-  function request({ quality, camera }, normal) {
-    if (!canvas || quality !== 'high') return normal
+  function request({ quality, camera, continuous }, normal) {
+    if (!canvas || continuous || quality !== 'high') return normal
     if (layout === undefined) {
       screenWidth = canvas.width
       screenHeight = canvas.height
