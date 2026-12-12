@@ -1090,6 +1090,13 @@ export function viewport(canvas, events) {
       events.stats?.({ fps: 0, calls: 1, triangles: 1, native: native.stats(), pages: pages.stats() })
       return
     }
+    // A resident ray request is normally faster than a redundant full
+    // raster pass. Keep the last presentation until a new one is ready.
+    if (native.waiting()) {
+      lens.cancel()
+      events.stats?.({ fps: 0, calls: 0, triangles: 0, native: null, pages: pages.stats() })
+      return
+    }
     if (geometry.update(views, quality, motion.nodes.length ? frame : 0)) {
       instancesDirty = true
       renderer.shadowMap.needsUpdate = true

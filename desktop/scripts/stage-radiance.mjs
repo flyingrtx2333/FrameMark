@@ -141,7 +141,7 @@ async function run() {
     config(true)
     await view.sync(shot, [], 60, 0, 16 / 9)
     const first = await waitFor((s) => s?.spp, 'first')
-    const final = await waitFor((s) => s?.spp >= 16, 'preview')
+    const final = await waitFor((s) => s?.settled && s.spp >= 8 && s.spp <= 16, 'preview')
     if (Math.max(...final.mean) < 10 || final.uploadBytes !== 128) throw Error('光追画面或采样复用异常')
     const times = [],
       pixel = new Uint8Array(4)

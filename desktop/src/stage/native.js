@@ -1,3 +1,4 @@
+import { rayResolve, lampFlux } from './ray-resolve.js'
 import * as T from 'three'
 import { FullScreenQuad } from 'three/addons/postprocessing/Pass.js'
 import { traceGeometry, traceHeader, traceLights } from './trace-scene.js'
@@ -51,6 +52,7 @@ export function nativeLighting(renderer, invalidate, issue, proxy) {
     lightFrame,
     uploadBytes = 0
   const linear = renderer.extensions.has('OES_texture_float_linear')
+  const resolve = rayResolve(renderer, invalidate)
   function configure(scene, enabled) {
     scene.traverse((o) => {
       const m = o.material
@@ -82,6 +84,7 @@ export function nativeLighting(renderer, invalidate, issue, proxy) {
     plate = null
   }
   function reset() {
+    resolve.reset()
     epoch++
     last = token = geometry = animated = lights = shapeFrame = lightFrame = probeKey = gpu = null
     failed = false
@@ -105,6 +108,7 @@ export function nativeLighting(renderer, invalidate, issue, proxy) {
     probeKey = key
   }
   function accumulate(data, w, h, spp) {
+    resolve.observe(plate, data, w, h, count, spp, last.quality)
     if (!plate) {
       plate = new T.DataTexture(data, w, h, T.RGBAFormat, T.FloatType)
       if (linear) plate.minFilter = plate.magFilter = T.LinearFilter
@@ -183,7 +187,7 @@ export function nativeLighting(renderer, invalidate, issue, proxy) {
           shapeFrame = frame
         }
         if (relight) {
-          const next = traceLights(roots)
+          const next = lampFlux(traceLights(roots))
           if (next.length !== lights?.length) token = null
           lights = next
           lightFrame = frame
@@ -258,6 +262,7 @@ export function nativeLighting(renderer, invalidate, issue, proxy) {
         frame < last.frame ||
         frame > last.frame + (playing ? 3 : 0))
     if (cut) {
+      resolve.reset()
       epoch++
       // A superseded request may have updated the resident lights or geometry.
       if (busy) token = null
@@ -273,8 +278,7 @@ export function nativeLighting(renderer, invalidate, issue, proxy) {
         const w = Math.round(max * Math.min(1, camera.aspect)),
           h = Math.round(max / Math.max(1, camera.aspect))
         const spp = w * h <= 500000 && count >= 4 ? 4 : w * h <= 1000000 ? 2 : 1
-        if (count < (quality === 'high' ? 32 : quality === 'draft' ? 4 : 16))
-          void dispatch(state, { w, h, spp, offset: count })
+        if (!count || !resolve.settled) void dispatch(state, { w, h, spp, offset: count })
       } else if (probes) {
         const step = (shot.probeSpan ?? 12) / 7
         const origin = camera
@@ -298,12 +302,15 @@ export function nativeLighting(renderer, invalidate, issue, proxy) {
   return {
     configure,
     patch,
+    waiting: () => resolve.defer(busy && token && last?.monitor && !last.live && !last.playing && !failed && !plate),
     update,
-    present,
+    present: (lens) => resolve.render(plate, last, present, lens),
     reset,
     stats: () =>
       gpu && !failed
         ? {
+            settled: count > 0 && resolve.settled,
+            sampleError: count ? resolve.error : null,
             gpu,
             spp: count,
             probes: uniforms.fmGain.value ? 512 : 0,
@@ -315,6 +322,7 @@ export function nativeLighting(renderer, invalidate, issue, proxy) {
       disposed = true
       reset()
       quad?.material.dispose()
+      resolve.dispose()
       quad?.dispose()
       uniforms.fmProbes.value?.dispose()
     },
