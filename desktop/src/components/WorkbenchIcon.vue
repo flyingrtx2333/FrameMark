@@ -1,6 +1,10 @@
 <script setup>
 defineProps({ name: { type: String, required: true } })
 const paths = {
+  volume: 'M11 4 6 9H3v6h3l5 5ZM15 9a4 4 0 0 1 0 6M18 6a8 8 0 0 1 0 12',
+  mute: 'M11 4 6 9H3v6h3l5 5ZM16 10l5 5m0-5-5 5',
+  eye: 'M2 12Q12-4 22 12 12 28 2 12ZM15 12a3 3 0 1 1-6 0 3 3 0 1 1 6 0',
+  eyeOff: 'm3 3 18 18M9 5Q16 2 22 12l-3 4M5 8l-3 4Q8 22 16 18M9 10a3 3 0 0 0 4 5',
   link: 'M10 13a5 5 0 0 0 7 .2l3-3a5 5 0 0 0-7-7l-2 2M14 11a5 5 0 0 0-7-.2l-3 3a5 5 0 0 0 7 7l2-2',
   unlink: 'm3 3 18 18M8 4l-2 2m12 12-2 2M10 13a5 5 0 0 0 7 .2l3-3a5 5 0 0 0-7-7l-2 2M7 10.8l-3 3a5 5 0 0 0 7 7l2-2',
   library: 'm12 3 9 5-9 5-9-5 9-5ZM3 12l9 5 9-5M3 16l9 5 9-5',

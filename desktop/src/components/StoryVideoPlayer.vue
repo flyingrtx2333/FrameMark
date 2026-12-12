@@ -1,11 +1,12 @@
 <script setup>
-import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
+import { computed, nextTick, onBeforeUnmount, onMounted, ref, useId, watch } from 'vue'
 import FilmLookOverlay from './FilmLookOverlay.vue'
 import FilmDissolveOverlay from './FilmDissolveOverlay.vue'
 import { filmLookCss } from '../../desktop/film-look.mjs'
 import WorkbenchIcon from './WorkbenchIcon.vue'
-const props = defineProps({ src: String, poster: String, label: { type: String, default: '视频预览' }, film: Boolean, clipNavigation: Boolean, compact: Boolean, trackFrames: Boolean, timeline: Object, motion: Object, mirrorX: Boolean, look: Object, dissolve: Array, nextVideo: Object, placeholderAspect: { type: String, default: '16:9' } })
+const props = defineProps({ src: String, still: String, poster: String, label: { type: String, default: '视频预览' }, film: Boolean, clipNavigation: Boolean, compact: Boolean, trackFrames: Boolean, timeline: Object, motion: Object, mirrorX: Boolean, look: Object, dissolve: Array, nextVideo: Object, placeholderAspect: { type: String, default: '16:9' } })
 const emit = defineEmits(['timeupdate', 'ended', 'error', 'frame', 'seek', 'playback', 'metadata', 'previous', 'next'])
+const filterId = useId()
 const root = ref(null)
 const video = ref(null)
 const activeSlot = ref(0)
@@ -58,7 +59,7 @@ const motionStyle = computed(() => {
     ? `translateX(${(motion.shift || 0) * width}px) scale(${motion.scale || 1})` : ''
   return {
     transform: [position, props.mirrorX && 'scaleX(-1)'].filter(Boolean).join(' ') || undefined,
-    filter: `${filmLookCss(props.look)} ${width && motion?.blur ? `blur(${width * motion.blur}px)` : ''}`,
+    filter: `${filmLookCss(props.look, filterId)} ${width && motion?.blur ? `blur(${width * motion.blur}px)` : ''}`,
   }
 })
 const veilStyle = computed(() => {
@@ -186,7 +187,7 @@ function loadMetadata(slot = activeSlot.value) {
   const media = players[slot]
   if (!media) return
   duration.value = Number.isFinite(media.duration) ? media.duration : 0
-  emit('metadata', props.src, duration.value)
+  emit('metadata', props.src, duration.value, media.videoWidth, media.videoHeight)
   if (media.videoWidth && media.videoHeight) aspect.value = media.videoWidth / media.videoHeight
   media.playbackRate = clip.value?.speed || rate.value
   media.volume = Math.max(0, Math.min(1, clip.value?.volume ?? 1))
@@ -356,8 +357,10 @@ defineExpose({ seek, play, playing, pause })
         @seeked="slot === activeSlot && reportFrame()" @play="onPlay(slot)" @pause="onPause(slot)"
         @ended="slot === activeSlot && mediaEnded()" @error="onError(slot)"></video>
     </template>
-    <div v-if="blank" ref="blankSurface" class="story-video-player__blank" :style="{ aspectRatio: placeholderRatio }" aria-label="空白分镜" @click="toggle"></div>
-    <FilmLookOverlay v-if="look" :look="look" :area="videoArea" />
+    <div v-if="blank" ref="blankSurface" class="story-video-player__blank" :style="{ aspectRatio: placeholderRatio }" :aria-label="still ? '图片片段' : '空白片段'" @click="toggle">
+      <img v-if="still" :src="still" alt="" :style="{ ...motionStyle, width: videoArea?.width + 'px', height: videoArea?.height + 'px' }" />
+    </div>
+    <FilmLookOverlay v-if="look" :look="look" :area="videoArea" :filter-id="filterId" :source-time="currentTime" :mirror-x="mirrorX" />
     <FilmDissolveOverlay :layer="dissolve" :area="videoArea" />
     <i v-if="veilStyle" class="film-transition-veil" :style="veilStyle" aria-hidden="true"></i>
     <slot :video-area="videoArea" />

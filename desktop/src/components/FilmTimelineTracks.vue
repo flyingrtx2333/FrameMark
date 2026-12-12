@@ -5,7 +5,8 @@ import { planFilmTimelineMove, useFilmTimelineSelection } from '@/composables/us
 import FilmTimelineMarkers from './FilmTimelineMarkers.vue'
 import WorkbenchIcon from './WorkbenchIcon.vue'
 import { filmSnapPoints, snapFilmDelta } from '@/utils/filmSnapping.js'
-import { reorderFilmClipSlots, retainFilmTransitions } from '@/utils/filmTimeline.js'
+import { reorderFilmClipSlots, retainFilmTransitions, timelineRows } from '@/utils/filmTimeline.js'
+import { filmTracks, trackFor, mixedAudio, visibleCaptions } from '../../desktop/film-tracks.mjs'
 
 const props = defineProps({
   episodeId: String,
@@ -24,6 +25,7 @@ const props = defineProps({
   editable: Boolean,
   trimming: Boolean,
   save: { type: Function, required: true },
+  removeItems: { type: Function, required: true },
 })
 const emit = defineEmits(['seek', 'select-clip'])
 const scrollContainer = ref(null), uploadInput = ref(null), loadingAudio = ref(false)
@@ -32,8 +34,12 @@ const players = new Map()
 const audio = computed(() => props.film?.audio || [])
 const subtitles = computed(() => props.film?.subtitles ?? inheritedSubtitles.value)
 const subtitleFollowSpeed = computed(() => props.film?.subtitleFollowSpeed !== false)
-const activeCaptions = computed(() => subtitles.value.filter(cue => props.position >= cue.start && props.position < cue.end))
-const fitDuration = computed(() => Math.min(900, props.editDuration))
+const playbackAudio = computed(() => mixedAudio(props.film))
+const visibleSubtitles = computed(() => visibleCaptions(props.film, subtitles.value))
+const activeCaptions = computed(() => visibleSubtitles.value.filter(cue => props.position >= cue.start && props.position < cue.end))
+const layerEnd = computed(() => Math.max(0, ...audio.value.map(item => item.offset + item.end - item.start), ...subtitles.value.map(item => item.end)))
+const trackExtent = computed(() => Math.max(props.duration, layerEnd.value))
+const fitDuration = computed(() => Math.min(900, Math.max(props.editDuration, layerEnd.value)))
 const assetById = computed(() => new Map(audioAssets.value.map(asset => [asset.id, asset])))
 const audioName = item => assetById.value.get(item.mediaId)?.name || '音频'
 const roundTime = time => Math.round(time * 1000) / 1000
@@ -54,6 +60,7 @@ function snapTime(time, bypass = false) {
   return result.delta
 }
 function selectMarker(marker) {
+  clearSelection()
   markerEditor.value = { ...marker }
   editor.value = null
   emit('seek', marker.time)
@@ -80,6 +87,9 @@ async function addMarker() {
 }
 function timelineKey(event) {
   if (event.target.closest('input, textarea, select, [contenteditable="true"]') || event.metaKey || event.ctrlKey || event.altKey || event.repeat) return
+  if (['Backspace', 'Delete'].includes(event.key) && !event.shiftKey && canDeleteSelection.value) {
+    event.preventDefault(); event.stopPropagation(); void deleteSelection(); return
+  }
   if (event.key.toLowerCase() === 'm' && props.editable && !props.trimming) { event.preventDefault(); void addMarker() }
 }
 
@@ -104,6 +114,31 @@ const { selection, boxMode, marquee, dragPlan, isSelected, start, finish, click 
     pixelsPerSecond: pixelsPerSecond.value,
   }),
   drop: moveSelection,
+})
+
+const selectedItems = computed(() => ({
+  video: props.clips.filter(item => isSelected('video', item.id)).map(item => item.id),
+  audio: audio.value.filter(item => isSelected('audio', item.id)).map(item => item.id),
+  subtitle: subtitles.value.filter(item => isSelected('subtitle', item.id)).map(item => item.id),
+}))
+const selectionKind = computed(() => {
+  const kinds = Object.keys(selectedItems.value).filter(kind => selectedItems.value[kind].length)
+  return kinds.length > 1 ? 'mixed' : kinds[0] || ''
+})
+const deleteLabel = computed(() => ({ video: '删除片段', audio: '删除音频', subtitle: '删除字幕' })[selectionKind.value] || '删除所选')
+const canDeleteSelection = computed(() => Boolean(selectionKind.value && props.editable && !props.trimming && !dragPlan.value && !marquee.value))
+function clearSelection() {
+  trackEditor.value = null
+  selection.value = new Set()
+  editor.value = null
+  markerEditor.value = null
+}
+async function deleteSelection() {
+  if (canDeleteSelection.value && await props.removeItems(selectedItems.value)) clearSelection()
+}
+watch(selection, () => {
+  if (editor.value && !editor.value.adding && (selection.value.size !== 1 || !isSelected(editor.value.kind, editor.value.item.id))) editor.value = null
+  if (selection.value.size) markerEditor.value = null
 })
 
 const videoShifts = computed(() => {
@@ -204,26 +239,43 @@ watch([() => props.episodeId, () => audio.value.map(item => item.mediaId).join('
   }
 }, { immediate: true })
 
-// Pack overlapping clips into another row while preserving their positions on the shared ruler.
-function layout(items, start, length) {
-  const ends = []
-  const bars = items.map(item => ({ item, start: start(item), length: length(item) }))
-    .filter(bar => bar.start >= 0 && bar.start < props.duration && bar.length > 0)
-    .sort((left, right) => left.start - right.start)
-    .map(bar => {
-      const lane = ends.findIndex(end => end <= bar.start + .0001)
-      const row = lane < 0 ? ends.length : lane
-      ends[row] = bar.start + bar.length
-      return { ...bar, row, length: Math.min(bar.length, props.duration - bar.start) }
-    })
-  return { bars, rows: Math.max(1, ends.length) }
+const trackEditor = ref(null)
+const uploadTrack = ref('')
+const trackList = kind => filmTracks(props.film, kind)
+const tracks = computed(() => timelineRows(props.film, audio.value, subtitles.value))
+
+async function addTrack(kind) {
+  clearSelection()
+  const list = trackList(kind)
+  const label = kind === 'audio' ? '音轨' : '字幕轨'
+  let number = list.length + 1
+  while (list.some(track => track.name === label + ' ' + number)) number++
+  const track = { id: crypto.randomUUID(), name: label + ' ' + number }
+  if (await props.save(film => { film[kind + 'Tracks'] = [...list, track] })) {
+    await nextTick()
+    scrollContainer.value?.querySelector('[data-track-id="' + track.id + '"]')?.scrollIntoView({ block: 'nearest', inline: 'nearest' })
+  }
 }
-const audioLayout = computed(() => layout(audio.value, item => item.offset, item => item.end - item.start))
-const subtitleLayout = computed(() => layout(subtitles.value, item => item.start, item => item.end - item.start))
-const tracks = computed(() => [
-  { kind: 'audio', name: '音轨', add: '导入音频', layout: audioLayout.value },
-  { kind: 'subtitle', name: '字幕轨', add: '添加字幕片段', layout: subtitleLayout.value },
-])
+function editTrack(track) {
+  clearSelection()
+  trackEditor.value = { kind: track.kind, id: track.id, name: track.name, volume: track.volume ?? 1 }
+}
+async function updateTrack(track, patch) {
+  const { kind, id } = track
+  const list = trackList(kind)
+  if (!patch && (list.length === 1 || tracks.value.find(row => row.id === id && row.kind === kind)?.layout.bars.length)) return
+  const updated = patch ? list.map(row => row.id === id ? { ...row, ...patch } : row) : list.filter(row => row.id !== id)
+  if (await props.save(film => { film[kind + 'Tracks'] = updated })) clearSelection()
+}
+function saveTrack() {
+  const { name, kind, volume } = trackEditor.value
+  if (name.trim()) return updateTrack(trackEditor.value, { name: name.trim(), ...(kind === 'audio' ? { volume } : {}) })
+}
+function addItem(track) {
+  if (track.kind === 'subtitle') return addSubtitle(track.id)
+  uploadTrack.value = track.id
+  uploadInput.value.click()
+}
 
 async function toggleSubtitleFollowSpeed() {
   if (!props.editable || props.trimming) return
@@ -232,15 +284,18 @@ async function toggleSubtitleFollowSpeed() {
 }
 
 function selectItem(kind, item, time) {
+  selection.value = new Set([`${kind}:${item.id}`])
   markerEditor.value = null
   error.value = ''
-  if (props.editable) editor.value = { kind, item: { ...item }, adding: false }
+  trackEditor.value = null
+  if (props.editable) editor.value = { kind, item: { ...item, trackId: trackFor(trackList(kind), item).id }, adding: false }
   emit('seek', time)
 }
-function addSubtitle() {
+function addSubtitle(trackId) {
+  clearSelection()
   if (subtitles.value.length >= 240) { error.value = '字幕最多 240 条'; return }
   const start = currentEditTime()
-  editor.value = { kind: 'subtitle', adding: true, item: { id: crypto.randomUUID(), start, end: roundTime(Math.min(fitDuration.value, start + 2.5)), text: '' } }
+  editor.value = { kind: 'subtitle', adding: true, item: { trackId, id: crypto.randomUUID(), start, end: roundTime(Math.min(fitDuration.value, start + 2.5)), text: '' } }
   error.value = ''
 }
 async function uploadAudio(event) {
@@ -250,13 +305,13 @@ async function uploadAudio(event) {
   if (audio.value.length >= 30) { error.value = '音轨最多 30 段'; return }
   loadingAudio.value = true
   error.value = ''
-  const owner = props.episodeId, offset = currentEditTime()
+  const owner = props.episodeId, trackId = uploadTrack.value, offset = currentEditTime()
   try {
     const asset = await storyApi.uploadWorkbenchFilmAsset(owner, file, 'audio')
     if (props.episodeId !== owner) return
-    const duration = Math.min(Number(asset.duration || asset.duration_seconds) || 0, fitDuration.value - offset)
+    const duration = Math.min(Number(asset.duration || asset.duration_seconds) || 0, 900 - offset)
     if (duration < .01) throw new Error('音频太短，或时间线没有剩余空间')
-    const item = { id: crypto.randomUUID(), mediaId: asset.id, offset, start: 0, end: Math.floor(duration * 1000) / 1000, volume: 1, muted: false, fadeIn: 0, fadeOut: 0 }
+    const item = { trackId, id: crypto.randomUUID(), mediaId: asset.id, offset, start: 0, end: Math.floor(duration * 1000) / 1000, volume: 1, muted: false, fadeIn: 0, fadeOut: 0 }
     audioAssets.value = [...audioAssets.value, asset]
     if (await props.save(film => { film.audio = [...(film.audio || []), item] })) selectItem('audio', item, offset)
   } catch (reason) {
@@ -265,48 +320,46 @@ async function uploadAudio(event) {
     loadingAudio.value = false
   }
 }
-async function saveEditor(remove = false) {
+async function saveEditor() {
   if (!editor.value || !props.editable) return
   const { kind, item } = editor.value
   const isAudio = kind === 'audio'
   const cues = subtitles.value.map(cue => ({ ...cue }))
   const value = { ...item }
-  if (!remove) {
-    if (isAudio) {
-      const maximum = Number(assetById.value.get(value.mediaId)?.duration || audio.value.find(item => item.id === value.id)?.end)
-      if (![value.offset, value.start, value.end, value.volume].every(Number.isFinite) ||
-          value.offset < 0 || value.offset >= fitDuration.value || value.start < 0 || value.start >= value.end ||
-          value.end > maximum + .001 || value.volume < 0 || value.volume > 1) {
-        error.value = '请检查音频位置、裁剪时间和音量'
-        return
-      }
-      value.offset = roundTime(value.offset)
-      value.start = roundTime(value.start)
-      value.end = Math.min(roundTime(value.end), roundTime(value.start + fitDuration.value - value.offset))
-      if (value.end <= value.start) { error.value = '音频片段太短'; return }
-    } else {
-      value.text = value.text.trim()
-      if (!value.text || !Number.isFinite(value.start) || !Number.isFinite(value.end) ||
-          value.start < 0 || value.end > fitDuration.value + .001 || value.end - value.start < .01) {
-        error.value = '请输入字幕，并检查起止时间'
-        return
-      }
-      value.start = roundTime(value.start)
-      value.end = roundTime(value.end)
+  if (isAudio) {
+    const maximum = Number(assetById.value.get(value.mediaId)?.duration || audio.value.find(item => item.id === value.id)?.end)
+    if (![value.offset, value.start, value.end, value.volume].every(Number.isFinite) ||
+        value.offset < 0 || value.offset >= fitDuration.value || value.start < 0 || value.start >= value.end ||
+        value.end > maximum + .001 || value.volume < 0 || value.volume > 1) {
+      error.value = '请检查音频位置、裁剪时间和音量'
+      return
     }
+    value.offset = roundTime(value.offset)
+    value.start = roundTime(value.start)
+    value.end = roundTime(value.end)
+    if (value.end <= value.start) { error.value = '音频片段太短'; return }
+  } else {
+    value.text = value.text.trim()
+    if (!value.text || !Number.isFinite(value.start) || !Number.isFinite(value.end) ||
+        value.start < 0 || value.end > fitDuration.value + .001 || value.end - value.start < .01) {
+      error.value = '请输入字幕，并检查起止时间'
+      return
+    }
+    value.start = roundTime(value.start)
+    value.end = roundTime(value.end)
   }
   error.value = ''
   if (await props.save(film => {
     const key = isAudio ? 'audio' : 'subtitles'
     const list = (isAudio ? film.audio || [] : cues).filter(item => item.id !== value.id)
-    film[key] = remove ? list : [...list, value]
+    film[key] = [...list, value]
   })) {
     editor.value = null
-    if (!remove) emit('seek', isAudio ? value.offset : value.start)
+    emit('seek', isAudio ? value.offset : value.start)
   }
 }
 function syncAudio(force = false) {
-  for (const track of audio.value) {
+  for (const track of playbackAudio.value) {
     const media = players.get(track.id)
     if (!media || media.readyState < 1) continue
     const elapsed = props.position - track.offset
@@ -331,7 +384,7 @@ function syncAudio(force = false) {
     if (media.paused) media.play().catch(() => {})
   }
 }
-watch([audio, () => props.position, () => props.playing, () => props.muted, () => props.output, () => props.seekRevision],
+watch([playbackAudio, () => props.position, () => props.playing, () => props.muted, () => props.output, () => props.seekRevision],
   (values, previous) => syncAudio(values[5] !== previous[5]))
 onBeforeUnmount(() => { for (const player of players.values()) player.pause() })
 async function selectAdjacent(direction) {
@@ -340,12 +393,15 @@ async function selectAdjacent(direction) {
   const key = focused && scrollContainer.value?.contains(focused)
     ? `${focused.dataset.filmKind}:${focused.dataset.filmId}` : [...selection.value].at(-1)
   const kind = key?.split(':')[0] || 'video'
-  const items = kind === 'audio' ? audio.value.slice().sort((a, b) => a.offset - b.offset)
-    : kind === 'subtitle' ? subtitles.value.slice().sort((a, b) => a.start - b.start) : props.clips
   const id = kind === 'video' ? props.currentClipId : key?.slice(kind.length + 1)
+  const lane = tracks.value.find(row => row.kind === kind && row.layout.bars.some(bar => bar.item.id === id))
+  const items = lane ? lane.layout.bars.map(bar => bar.item) : props.clips
   const index = items.findIndex(item => item.id === id)
   const item = items[Math.max(0, Math.min(items.length - 1, index + direction))]
   if (!item) return
+  return focusItem(kind, item)
+}
+async function focusItem(kind, item) {
   selection.value = new Set([`${kind}:${item.id}`])
   if (kind === 'video') { editor.value = null; markerEditor.value = null; emit('select-clip', item) }
   else selectItem(kind, item, kind === 'audio' ? item.offset : item.start)
@@ -356,12 +412,23 @@ async function selectAdjacent(direction) {
   element?.scrollIntoView({ block: 'nearest', inline: 'nearest' })
 }
 
-defineExpose({ scrollContainer, activeCaptions, readSubtitles, selectAdjacent })
+defineExpose({ scrollContainer, activeCaptions, readSubtitles, selectAdjacent, selectVideo: item => focusItem('video', item), selectionKind, deleteLabel, canDeleteSelection, deleteSelection, clearSelection })
 </script>
 
 <template>
+  <form v-if="trackEditor" class="film-track-editor film-inline-fields" @submit.prevent="saveTrack">
+    <label>轨道名称 <input v-model="trackEditor.name" type="text" required maxlength="32" /></label>
+    <label v-if="trackEditor.kind === 'audio'">整轨音量 <input v-model.number="trackEditor.volume" type="range" min="0" max="1" step=".01" /> {{ Math.round(trackEditor.volume * 100) }}%</label>
+    <button type="submit" :disabled="!editable || !trackEditor.name.trim()">保存</button>
+    <button v-if="trackList(trackEditor.kind).length > 1 && !tracks.find(row => row.kind === trackEditor.kind && row.id === trackEditor.id)?.layout.bars.length"
+      type="button" :disabled="!editable" @click="updateTrack(trackEditor, null)">删除空轨</button>
+    <button type="button" @click="trackEditor = null">取消</button>
+  </form>
   <form v-if="editor" class="film-track-editor film-inline-fields" @submit.prevent="saveEditor()">
     <strong>{{ editor.kind === 'audio' ? audioName(editor.item) : '字幕片段' }}</strong>
+    <label v-if="trackList(editor.kind).length > 1">轨道
+      <select v-model="editor.item.trackId"><option v-for="row in trackList(editor.kind)" :key="row.id" :value="row.id">{{ row.name }}</option></select>
+    </label>
     <template v-if="editor.kind === 'audio'">
       <label>位置（秒）<input v-model.number="editor.item.offset" type="number" min="0" :max="fitDuration" step=".001" required /></label>
       <label>音频起点（秒）<input v-model.number="editor.item.start" type="number" min="0" step=".001" required /></label>
@@ -375,7 +442,7 @@ defineExpose({ scrollContainer, activeCaptions, readSubtitles, selectAdjacent })
       <label>结束（秒）<input v-model.number="editor.item.end" type="number" min=".01" :max="fitDuration" step=".001" required /></label>
     </template>
     <button type="submit" :disabled="!editable">保存</button>
-    <button v-if="!editor.adding" type="button" :disabled="!editable" @click="saveEditor(true)">移除</button>
+    <button v-if="!editor.adding" type="button" :disabled="!editable" @click="deleteSelection">移除</button>
     <button type="button" @click="editor = null; error = ''">取消</button>
   </form>
   <p v-if="error" class="wb-error film-track-error" role="alert">{{ error }}</p>
@@ -389,6 +456,8 @@ defineExpose({ scrollContainer, activeCaptions, readSubtitles, selectAdjacent })
   <div class="film-timeline-tools" @keydown="timelineKey">
     <button type="button" :aria-pressed="boxMode" @click="boxMode = !boxMode">框选</button>
     <button type="button" :disabled="!editable || trimming" aria-label="添加标记" title="添加标记 (M)" @click="addMarker"><WorkbenchIcon name="plus" />标记</button>
+    <button type="button" :disabled="!editable || trimming" aria-label="添加音轨" @click="addTrack('audio')"><WorkbenchIcon name="plus" />音轨</button>
+    <button type="button" :disabled="!editable || trimming" aria-label="添加字幕轨" @click="addTrack('subtitle')"><WorkbenchIcon name="plus" />字幕轨</button>
     <button type="button" :aria-pressed="snapping" title="吸附，按住 Alt 临时关闭" @click="snapping = !snapping; snapGuide = null">吸附</button>
     <button class="film-subtitle-follow" type="button" role="switch" :aria-checked="subtitleFollowSpeed"
       :disabled="!editable || trimming" @click="toggleSubtitleFollowSpeed">
@@ -408,23 +477,28 @@ defineExpose({ scrollContainer, activeCaptions, readSubtitles, selectAdjacent })
       :track="scrollContainer" :snap-points="snapPoints" :snapping="snapping" :disabled="!editable || trimming" :selected="markerEditor?.id"
       @select="selectMarker" @change="saveMarker" @snap="snapGuide = $event" />
     <slot :is-selected="isSelected" :pixels-per-second="pixelsPerSecond" :video-shifts="videoShifts"
-      :snapping="snapping" :snap-points="snapPoints" :snap-time="snapTime" :set-snap-guide="value => snapGuide = value" />
+      :snapping="snapping" :snap-points="snapPoints" :snap-time="snapTime" :track-extent="trackExtent" :set-snap-guide="value => snapGuide = value" />
     <i v-if="(dragPlan?.snapTarget ?? snapGuide) != null" class="film-snap-guide"
       :style="{ '--timeline-offset': dragPlan?.snapTarget ?? snapGuide }" aria-hidden="true"></i>
-    <div class="film-detail-tracks" :style="{ '--timeline-length': Math.max(120, Math.ceil(duration / 10) * 10) }">
-      <div v-for="track in tracks" :key="track.kind" class="film-detail-track" :class="`film-detail-track--${track.kind}`"
+    <div class="film-detail-tracks" :style="{ '--timeline-length': Math.max(120, Math.ceil(trackExtent / 10) * 10) }">
+      <div v-for="track in tracks" :key="track.kind + track.id" :data-track-id="track.id" class="film-detail-track" :class="`film-detail-track--${track.kind}`"
         :style="{ '--track-rows': track.layout.rows }" :aria-label="track.name" role="group">
         <div class="film-track-label">
-          <span>{{ track.name }}</span>
-          <button type="button" :aria-label="track.add" :title="track.add" :disabled="!editable || loadingAudio"
-            @click="track.kind === 'audio' ? uploadInput.click() : addSubtitle()"><WorkbenchIcon name="plus" /></button>
+          <button class="film-track-title" type="button" :title="track.name + ' · 轨道设置'" :disabled="!editable || trimming" @click="editTrack(track)">{{ track.name }}</button>
+          <button type="button" :disabled="!editable || trimming" :aria-pressed="!!track.disabled"
+            :title="track.kind === 'audio' ? (track.disabled ? '取消静音' : '静音') : (track.disabled ? '显示字幕' : '隐藏字幕')"
+            :aria-label="track.name + (track.kind === 'audio' ? '静音' : '隐藏')" @click="updateTrack(track, track.kind === 'audio' ? { muted: !track.muted } : { hidden: !track.hidden })">
+            <WorkbenchIcon :name="track.kind === 'audio' ? (track.disabled ? 'mute' : 'volume') : (track.disabled ? 'eyeOff' : 'eye')" />
+          </button>
+          <button type="button" :aria-label="track.name + ' ' + track.add" :title="track.add" :disabled="!editable || trimming || loadingAudio"
+            @click="addItem(track)"><WorkbenchIcon name="plus" /></button>
         </div>
         <button v-for="bar in track.layout.bars" :key="bar.item.id" type="button" class="film-layer-bar"
           :data-film-kind="track.kind" :data-film-id="bar.item.id" :data-film-selected="isSelected(track.kind, bar.item.id)"
           :style="{ '--layer-start': bar.start, '--layer-length': bar.length, '--layer-row': bar.row }"
-          :class="{ 'is-muted': bar.item.muted, 'is-subtitle-linked': track.kind === 'subtitle' && subtitleFollowSpeed }" :aria-pressed="isSelected(track.kind, bar.item.id)"
+          :class="{ 'is-muted': track.disabled || bar.item.muted, 'is-short': bar.length * pixelsPerSecond < 60, 'is-subtitle-linked': track.kind === 'subtitle' && subtitleFollowSpeed }" :aria-pressed="isSelected(track.kind, bar.item.id)"
           :title="track.kind === 'audio' ? audioName(bar.item) : `${bar.item.text} · ${subtitleFollowSpeed ? '跟随片段变速' : '独立计时'}`"
-          @click="selectItem(track.kind, bar.item, bar.start)"><WorkbenchIcon v-if="track.kind === 'subtitle'"
+          @click="selectItem(track.kind, bar.item, bar.start)"><WorkbenchIcon v-if="track.kind === 'subtitle' && bar.length * pixelsPerSecond > 76"
             :name="subtitleFollowSpeed ? 'link' : 'unlink'" />{{ track.kind === 'audio' ? audioName(bar.item) : bar.item.text }}</button>
       </div>
     </div>

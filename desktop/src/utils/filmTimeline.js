@@ -1,3 +1,5 @@
+import { filmTracks, trackFor } from '../../desktop/film-tracks.mjs'
+
 export const filmSpeedPresets = [.25, .5, .75, 1, 1.25, 1.5, 2, 3, 4]
 
 export function filmSourceDuration(segment) {
@@ -80,6 +82,7 @@ export const filmTransitions = [
   { type: 'whip', label: '甩镜', icon: 'whip' },
   { type: 'dip-black', label: '淡黑', icon: 'dipBlack' },
   { type: 'flash', label: '柔和闪白', icon: 'sparkles', duration: .4 },
+  { type: 'glow-flash', label: '柔光闪白', icon: 'sun', duration: .4 },
   { type: 'zoom', label: '推近', icon: 'zoomIn' },
   { type: 'blur', label: '泪眼虚化', icon: 'defocus', duration: .6 },
   { type: 'dissolve', label: '叠化', icon: 'dissolve', duration: .8 },
@@ -98,6 +101,7 @@ export function filmTransitionFrame(cut, time) {
     case 'dissolve': return { dissolve: (time - cut.time + cut.half) / (2 * cut.half) }
     case 'dip-black': return { veil: '#000', opacity: weight }
     case 'flash': return { veil: '#fff', opacity: weight }
+    case 'glow-flash': return { veil: '#fff', opacity: weight, blur: .012 * strength }
     case 'zoom': return { scale: 1 + (entering ? .38 : .65) * strength }
     case 'blur': return { blur: .025 * strength }
     default: {
@@ -125,8 +129,38 @@ export function filmDissolveLayer(cut, time, source) {
   if (cut?.effect?.type !== 'dissolve' || !cut.half) return null
   const progress = (time - cut.time + cut.half) / (2 * cut.half)
   return [cut.left, cut.right].map((clip, index) => ({
-    url: source(clip)?.url, look: clip.look, mirrorX: clip.mirrorX === true,
+    kind: clip.kind || 'video', url: source(clip)?.url, look: clip.look, mirrorX: clip.mirrorX === true,
     time: index ? (clip.trimStart ?? clip.start ?? 0) : Math.max(clip.trimStart ?? clip.start ?? 0, clip.end - (clip.speed || 1) / 30),
     opacity: progress <= 0 || progress >= 1 ? 0 : index ? (progress < .5 ? progress : 0) : (progress >= .5 ? 1 - progress : 0),
   }))
+}
+
+// Pack overlapping clips into another row while preserving their positions on the shared ruler.
+function layout(items, start, length) {
+  const ends = []
+  const bars = items.map(item => ({ item, start: start(item), length: length(item) }))
+    .filter(bar => bar.start >= 0 && bar.length > 0)
+    .sort((left, right) => left.start - right.start)
+    .map(bar => {
+      const lane = ends.findIndex(end => end <= bar.start + .0001)
+      const row = lane < 0 ? ends.length : lane
+      ends[row] = bar.start + bar.length
+      return { ...bar, row }
+    })
+  return { bars, rows: Math.max(1, ends.length) }
+}
+export function timelineRows(film, audio, subtitles) {
+  return ['audio', 'subtitle'].flatMap(kind => {
+    const isAudio = kind === 'audio'
+    const definitions = filmTracks(film, kind)
+    const items = isAudio ? audio : subtitles
+    return definitions.map(track => {
+      const members = items.filter(item => trackFor(definitions, item) === track)
+      return {
+        ...track, kind, disabled: isAudio ? track.muted : track.hidden,
+        add: isAudio ? '导入音频' : '添加字幕片段',
+        layout: layout(members, item => isAudio ? item.offset : item.start, item => item.end - item.start),
+      }
+    })
+  })
 }

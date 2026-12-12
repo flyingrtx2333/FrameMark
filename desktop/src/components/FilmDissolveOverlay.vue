@@ -1,8 +1,9 @@
 <script setup>
-import { computed, ref, watch } from 'vue'
+import { computed, ref, useId, watch } from 'vue'
 import FilmLookOverlay from './FilmLookOverlay.vue'
 import { filmLookCss } from '../../desktop/film-look.mjs'
 const props = defineProps({ layer: Array, area: Object })
+const filterId = useId()
 const players = []
 const ready = ref([false, false])
 const style = computed(() => props.area ? { left: `${props.area.left || 0}px`, top: `${props.area.top || 0}px`, width: `${props.area.width}px`, height: `${props.area.height}px` } : { inset: 0 })
@@ -20,8 +21,9 @@ watch(() => JSON.stringify(props.layer?.map(item => [item.url, item.time])), () 
 </script>
 
 <template>
-  <div v-for="(edge, index) in layer || []" :key="index" class="film-dissolve-overlay" :style="{ ...style, opacity: ready[index] ? edge.opacity : 0 }" aria-hidden="true">
-    <video :ref="element => players[index] = element" :src="edge.url" muted playsinline preload="auto" :style="{ filter: filmLookCss(edge.look), transform: edge.mirrorX ? 'scaleX(-1)' : undefined }" @loadstart="ready[index] = false" @loadeddata="seek(index)" @seeked="ready[index] = true"></video>
-    <FilmLookOverlay :look="edge.look" :area="area ? { width: area.width, height: area.height } : undefined" />
+  <div v-for="(edge, index) in layer || []" :key="index" class="film-dissolve-overlay" :style="{ ...style, opacity: ready[index] || !edge.url || edge.kind === 'image' ? edge.opacity : 0 }" aria-hidden="true">
+    <img v-if="edge.kind === 'image' && edge.url" :src="edge.url" :style="{ filter: filmLookCss(edge.look, filterId + '-' + index) }" alt="" />
+    <video v-else-if="edge.url" :ref="element => players[index] = element" :src="edge.url" muted playsinline preload="auto" :style="{ filter: filmLookCss(edge.look, filterId + '-' + index), transform: edge.mirrorX ? 'scaleX(-1)' : undefined }" @loadstart="ready[index] = false" @loadeddata="seek(index)" @seeked="ready[index] = true"></video>
+    <FilmLookOverlay :look="edge.look" :filter-id="filterId + '-' + index" :source-time="edge.time" :mirror-x="edge.mirrorX" :area="area ? { width: area.width, height: area.height } : undefined" />
   </div>
 </template>
