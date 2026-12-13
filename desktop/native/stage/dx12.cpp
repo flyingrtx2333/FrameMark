@@ -8,6 +8,7 @@
 #include <io.h>
 #include "scene.hpp"
 #include "trace.hpp"
+#include "shadow-paths.hpp"
 
 using Microsoft::WRL::ComPtr;
 static void check(HRESULT hr) {
@@ -23,6 +24,8 @@ struct Backend {
     ComPtr<ID3D12GraphicsCommandList> list;
     ComPtr<ID3D12Resource> upload, input, output, readback;
     ComPtr<ID3D12Fence> fence;
+    ShadowPaths shadows;
+    ComPtr<ID3D12Resource> shadowBits;
     HANDLE ready=nullptr;
     UINT64 serial=0;
     Backend() {
@@ -46,10 +49,14 @@ struct Backend {
         }
         if (!device) throw std::runtime_error("no D3D12 hardware");
         std::fwprintf(stderr,L"D3D12 %ls\n",best.Description);
-        D3D12_ROOT_PARAMETER params[2]{};
+        D3D12_ROOT_PARAMETER params[4]{};
         params[0].ParameterType=D3D12_ROOT_PARAMETER_TYPE_SRV;
         params[1].ParameterType=D3D12_ROOT_PARAMETER_TYPE_UAV;
-        D3D12_ROOT_SIGNATURE_DESC root{2,params};
+        params[2].ParameterType=D3D12_ROOT_PARAMETER_TYPE_UAV;
+        params[2].Descriptor.ShaderRegister=1;
+        params[3].ParameterType=D3D12_ROOT_PARAMETER_TYPE_32BIT_CONSTANTS;
+        params[3].Constants.Num32BitValues=4;
+        D3D12_ROOT_SIGNATURE_DESC root{4,params};
         ComPtr<ID3DBlob> blob, messages;
         check(D3D12SerializeRootSignature(&root,D3D_ROOT_SIGNATURE_VERSION_1,&blob,&messages));
         check(device->CreateRootSignature(0,blob->GetBufferPointer(),blob->GetBufferSize(),IID_PPV_ARGS(&signature)));
@@ -92,6 +99,11 @@ struct Backend {
         reserve(upload,sourceBytes,D3D12_HEAP_TYPE_UPLOAD,D3D12_RESOURCE_STATE_GENERIC_READ);
         reserve(input,sourceBytes,D3D12_HEAP_TYPE_DEFAULT,D3D12_RESOURCE_STATE_COPY_DEST);
         reserve(output,bytes,D3D12_HEAP_TYPE_DEFAULT,D3D12_RESOURCE_STATE_UNORDERED_ACCESS);
+        const size_t historyBytes=ShadowPaths::requiredBytes(scene);
+        // Even disabled probe/live dispatches require a valid root UAV.
+        reserve(shadowBits,std::max<size_t>(historyBytes,16),D3D12_HEAP_TYPE_DEFAULT,
+                D3D12_RESOURCE_STATE_UNORDERED_ACCESS);
+        const auto flags=shadows.prepare(scene,historyBytes!=0);
         reserve(readback,bytes,D3D12_HEAP_TYPE_READBACK,D3D12_RESOURCE_STATE_COPY_DEST);
         void* data=nullptr;
         D3D12_RANGE empty{0,0}, range{0,bytes}, written{0,scene.dynamicOffset?sourceBytes:scene.uploadBytes};
@@ -110,6 +122,8 @@ struct Backend {
         list->SetComputeRootSignature(signature.Get());
         list->SetComputeRootShaderResourceView(0,input->GetGPUVirtualAddress());
         list->SetComputeRootUnorderedAccessView(1,output->GetGPUVirtualAddress());
+        list->SetComputeRootUnorderedAccessView(2,shadowBits->GetGPUVirtualAddress());
+        list->SetComputeRoot32BitConstants(3,UINT(flags.size()),flags.data(),0);
         list->Dispatch(UINT((scene.pixels+63)/64),1,1);
         std::swap(source.Transition.StateBefore,source.Transition.StateAfter);
         list->ResourceBarrier(1,&source);

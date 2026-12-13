@@ -11,6 +11,8 @@ using namespace metal;
 #else
 StructuredBuffer<float4> d : register(t0);
 RWStructuredBuffer<float4> image : register(u0);
+RWStructuredBuffer<uint> shadowBits : register(u1);
+cbuffer ShadowFlags : register(b0) { uint4 pathFlags; };
 #define PARAM
 #define PASS
 #define LOOP [loop]
@@ -155,14 +157,11 @@ void render(uint tid:SV_DispatchThreadID) {
         if(side%2!=0) axis=-axis;
     }
     float4 total=float4(0,0,0,0);
-#ifdef __METAL_VERSION__
     bool record=(pathFlags.x>>31u)!=0u;
     float noise=.5f;
-#endif
     LOOP for(uint i=0;i<samples;i++) {
         uint seed=scramble(tid), phase=i+uint(d[1].z);
         ShadowSample primary={0u,0u,.5f,0u};
-#ifdef __METAL_VERSION__
         if(record && phase<4u) {
             primary.reusable=pathFlags[phase]&0xffffffu;
             if((pathFlags[phase]&0x20ffffffu)!=0u) {
@@ -183,7 +182,6 @@ void render(uint tid:SV_DispatchThreadID) {
             }
             primary.noise=noise;
         }
-#endif
         float2 xi=sequence2(phase,seed);
         float2 uv=2.f*(float2(x,y)+xi)/float2(w,h)-1.f;
         float3 ray=monitor?unit(d[5].xyz+uv.x*d[3].xyz+uv.y*d[4].xyz):hemisphere(axis,xi);
@@ -213,11 +211,9 @@ void render(uint tid:SV_DispatchThreadID) {
             }
         }
         float depth=hit.id==0u?0.f:hit.t*dot(ray,d[5].xyz);
-#ifdef __METAL_VERSION__
         if(record && phase<4u) {
             shadowBits[tid+phase*w*h]=packPilot(primary,light,manyLamps(d[1].y));
         }
-#endif
         total+=float4(clamp(light,0.f,64.f),monitor?depth:hit.t);
     }
     image[tid]=total/float(samples);

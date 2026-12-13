@@ -128,7 +128,6 @@ LampGroup offerLight(LampGroup pool,LampRay lamp,float3 value,uint key) {
     return pool;
 }
 
-#ifdef __METAL_VERSION__
 // In many-light scenes the upper bit stores the indirect refinement decision.
 // History only steers the proposal after all four pilot samples are current.
 float pilotNoise(uint4 words,bool many) {
@@ -144,5 +143,4 @@ uint packPilot(ShadowSample path,float3 light,bool many) {
     uint refined=(many && shadowGroup(path)==2u)?0x80000000u:0u;
     return path.visible | (uint(quantized+.5f)<<24u) | refined;
 }
-#endif
 )FM"
