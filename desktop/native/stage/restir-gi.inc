@@ -9,7 +9,7 @@ uint giBase(uint surface) {
     return surface+6u*diArea();
 #endif
 }
-// Share the variance word with SVGF. The upper half contains four
+// The upper half of the SVGF history state contains four
 // bits of history length, four of glossy confidence and eight of
 // reflected distance / total length. A sky miss is at infinity.
 void giMirror(uint tid,float strength,float nearT,float farT,bool sky) {

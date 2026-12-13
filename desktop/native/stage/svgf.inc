@@ -21,6 +21,28 @@ float surfaceWeight(uint key,float z,uint k,float otherZ,float stride) {
     float dz=(otherZ-z)/(.0001f+.018f*stride*z);
     return rcp(1.f+dot(dn,dn)+dz*dz);
 }
+uint temporary(uint i) { return base+area()+i; }
+uint packPair(float2 v) {
+    uint2 bits=f32tof16(v);
+    return bits.x|(bits.y<<16u);
+}
+float2 unpackPair(uint v) { return f16tof32(uint2(v&65535u,v>>16u)); }
+float4 readPacked(uint addr) {
+    uint n=area();
+    return float4(unpackPair(scratch[addr]),unpackPair(scratch[addr+n]));
+}
+float4 readSpec(uint addr) { return readPacked(addr+5u*area()); }
+// Bits 4..11 are free after moving diffuse variance into packed B/A.
+// A point sample has zero spread. Two equally weighted taps reach one.
+float historySpread(uint state) { return float((state>>4u)&255u)/255.f; }
+struct History { float3 rgb; float2 prior; uint state; };
+History loadLobe(uint addr,uint state,bool spec) {
+    History h;
+    h.rgb=readPacked(addr+(spec?5u:0u)*area()).rgb;
+    h.prior=unpackPair(scratch[addr+(spec?2u:3u)*area()]);
+    h.state=state;
+    return h;
+}
 // Intersect the old view with the tangent plane first, then solve
 // the linearised reflection condition in its two principal directions.
 // S = dN/dP is signed. A cylindrical surface has one flat direction.
@@ -51,7 +73,7 @@ bool curveShift(float3 surface,float3 delta,float3 n,float3 S,float r,
 
 // A plane keeps the original virtual point. Its scaled direction is
 // finite even for an environment hit (r = 1).
-uint reflectedPixel(uint i,uint key,float z,uint guide,float gloss) {
+History reflectedHistory(uint i,uint key,float z,uint guide,float gloss) {
     float r=float((guide>>16u)&255u)/255.f;
     uint w=width(), h=uint(d[0].z), at=banks.x+i;
     float2 uv=(float2(i%w,i/w)+.5f)*2.f/float2(w,h)-1.f;
@@ -66,41 +88,67 @@ uint reflectedPixel(uint i,uint key,float z,uint guide,float gloss) {
     bool curved=any(S!=0.f);
     float3 predicted=normal;
     if(curved) {
-        if(!curveShift(surface,delta,normal,S,r,ray,predicted)) return 0u;
-    } else if(dot(normal,ray)>=-.0001f) return 0u;
+        if(!curveShift(surface,delta,normal,S,r,ray,predicted)) return (History)0;
+    } else if(dot(normal,ray)>=-.0001f) return (History)0;
     float3 x=oldCamera[1].xyz, y=oldCamera[2].xyz, f=oldCamera[3].xyz;
     float focal=length(f);
     float vz=dot(ray,f)/max(focal,1.e-6f);
-    if(vz<=.0001f) return 0u;
+    if(vz<=.0001f) return (History)0;
     float2 q=float2(dot(ray,x),dot(ray,y))/max(float2(dot(x,x),dot(y,y)),1.e-12f);
     q=.5f+.5f*q*focal/vz;
-    if(!all(q>=0.f) || !all(q<1.f)) return 0u;
-    uint2 p=min(uint2(q*float2(w,h)),uint2(w-1u,h-1u));
-    uint pixel=p.y*w+p.x;
-    uint old=banks.y+pixel, other=scratch[old];
-    if(!other || ((key^other)&0xfffffu)) return 0u;
-    uint3 shift=uint3(20,24,28);
-    float3 dn=floor(saturate(predicted*.5f+.5f)*15.f+.5f)-float3((other>>shift)&15u);
-    if(dot(dn,dn)>2.f) return 0u;
+    if(!all(q>=0.f) || !all(q<1.f)) return (History)0;
     float expected=curved?vz:vz*dot(surface+delta,normal)/dot(normal,ray);
-    float prevZ=asfloat(scratch[old+area()]);
-    if(expected<=0.f || abs(expected-prevZ)>.02f*expected) return 0u;
-    uint prev=scratch[bounceAddress(old)+4u*area()];
-    if(((prev>>24u)&15u)==0u) return 0u;
-    float oldR=float((prev>>16u)&255u)/255.f;
-    float error=abs(1.f-oldR-prevZ*(1.f-r)/vz);
-    if(error>.04f+.22f*(1.f-gloss)) return 0u;
-    return pixel+1u;
-}
-uint temporary(uint i) { return base+area()+4u*i; }
-uint packPair(float2 v) {
-    uint2 bits=f32tof16(v);
-    return bits.x|(bits.y<<16u);
-}
-float2 unpackPair(uint v) { return f16tof32(uint2(v&65535u,v>>16u)); }
-float4 readSpec(uint addr) {
-    uint n=area();
-    return float4(unpackPair(scratch[addr+5u*n]),unpackPair(scratch[addr+6u*n]));
+    if(expected<=0.f) return (History)0;
+    float3 target=floor(saturate(predicted*.5f+.5f)*15.f+.5f);
+    // Image boundaries are at integer coordinates, sample centres at i+.5.
+    // Validate each tap before weighting either colour or raw moments.
+    float2 uvOld=q*float2(w,h);
+    int2 centre=int2(uvOld);
+    float2 deltaPx=uvOld-.5f-float2(centre);
+    // Broad lobes have no single sharp virtual point. Use their
+    // nearest reliable hit instead of spreading the motion estimate.
+    float2 fxy=gloss>.85f?abs(deltaPx):0.f;
+    // Temper small weights to limit repeated diffusion of bright edges.
+    fxy=lerp(fxy,smoothstep(0.f,1.f,fxy),.25f);
+    int2 dir=int2(sign(deltaPx));
+    History h0=(History)0;
+    float mass=0.f, best=0.f, square=0.f, meanSquare=0.f;
+    // Start at the nearest centre. Horizontal motion needs only two taps.
+    uint end=(fxy.x>.001f?1u:0u)|(fxy.y>.001f?2u:0u);
+    [loop] for(uint j=0u;j<=end;j++) {
+        int2 off=int2(j&1u,j>>1u);
+        int2 p=centre+off*dir;
+        float2 t=lerp(1.f-fxy,fxy,float2(off));
+        float weight=t.x*t.y;
+        if(weight<.001f || any(uint2(p)>=uint2(w,h))) continue;
+        uint old=banks.y+uint(p.y)*w+uint(p.x), other=scratch[old];
+        if(!other || ((key^other)&0xfffffu)) continue;
+        float3 dn=target-float3((other>>uint3(20,24,28))&15u);
+        if(dot(dn,dn)>2.f) continue;
+        float prevZ=asfloat(scratch[old+area()]);
+        if(abs(expected-prevZ)>.02f*expected) continue;
+        uint addr=bounceAddress(old), state=scratch[addr+4u*area()];
+        if(!(state&15u) || !(state&0x0f000000u)) continue;
+        float oldR=float((state>>16u)&255u)/255.f;
+        if(abs(1.f-oldR-prevZ*(1.f-r)/vz)>.04f+.22f*(1.f-gloss)) continue;
+        History tap=loadLobe(addr,state,true);
+        h0.rgb+=weight*tap.rgb;
+        h0.prior+=weight*tap.prior;
+        mass+=weight;
+        square+=weight*weight;
+        meanSquare+=weight*tap.prior.x*tap.prior.x;
+        if(weight>best) { best=weight; h0.state=state; }
+    }
+    // Do not magnify a sliver across an occlusion boundary.
+    if(mass<.45f) return (History)0;
+    h0.rgb/=mass;
+    h0.prior/=mass;
+    // Separate within-tap temporal variance from the local gradient.
+    float gradient=max(0.f,meanSquare/mass-h0.prior.x*h0.prior.x);
+    h0.prior.y-=.85f*gloss*gloss*gradient;
+    float footprint=saturate(2.f*(1.f-square/(mass*mass)));
+    h0.state=(h0.state&~0xff0u)|(uint(255.f*footprint+.5f)<<4u);
+    return h0;
 }
 float2 moments(float3 rgb) {
     float y=luminance(rgb);
@@ -110,45 +158,49 @@ float variance(float2 m) { return max(0.f,m.y-m.x*m.x); }
 
 // The signals have independent motion, rejection, history length and
 // moments. Do not let a moving reflection invalidate the diffuse history.
-float4 accumulateLobe(float3 rgb,float2 local,uint pixel,bool valid,bool spec,
+float4 accumulateLobe(float3 rgb,float2 local,History h,bool valid,bool spec,
                       out uint age,out uint result) {
-    uint n=area();
     age=valid?1u:0u;
     float2 m=moments(rgb);
     float spatial=variance(local);
-    if(valid && banks.z && banks.y && pixel && pixel<=n) {
-        uint old=bounceAddress(banks.y+pixel-1u);
-        uint state=scratch[old+4u*n];
-        uint previous=spec?(state&15u):(state>>28u);
-        if(previous) {
-            float3 history=spec?readSpec(old).rgb:readRGB(old);
-            float2 prior=unpackPair(scratch[old+(spec?7u:3u)*n]);
-            float sigma=sqrt(max(spatial,.25f*variance(prior)));
-            float oldY=luminance(history);
-            float shift=abs(oldY-local.x);
-            // The first moment precedes spatial feedback. Recover part
-            // of its lost peak only when both time and signal agree.
-            if(spec && previous>=2u && (state&0x0f000000u)>=0x0d000000u) {
-                float gloss=float((state>>24u)&15u)/15.f;
-                float coherent=saturate(prior.x*prior.x/(1.e-6f+prior.y));
-                float restore=clamp((prior.x-oldY)/max(oldY,.0001f),0.f,.25f);
-                // The curved-footprint filter already favours resolved
-                // peaks. Limit feedback there and on weak glossy lobes.
-                float blend=(state&32768u)?.25f:.5f;
-                history*=1.f+blend*gloss*gloss*coherent*restore;
-            }
-            float trust=saturate(2.f-shift/(.003f+.12f*local.x+1.5f*sigma));
-            age=1u+uint(trust*min(previous,7u));
-            float keep=1.f-rcp(float(age));
-            rgb=lerp(rgb,history,keep);
-            m=lerp(m,prior,keep);
+    uint state=h.state;
+    uint previous=spec?(state&15u):(state>>28u);
+    if(previous) {
+        float3 history=h.rgb;
+        float2 prior=h.prior;
+        float sigma=sqrt(max(spatial,.25f*variance(prior)));
+        float oldY=luminance(history);
+        float shift=abs(oldY-local.x);
+        // The first moment precedes spatial feedback. Recover part
+        // of its lost peak only when both time and signal agree.
+        if(spec && previous>=2u && (state&0x0f000000u)>=0x0d000000u) {
+            float gloss=float((state>>24u)&15u)/15.f;
+            float coherent=saturate(prior.x*prior.x/(1.e-6f+prior.y));
+            float footprint=historySpread(state);
+            float restore=clamp((prior.x-oldY)/max(oldY,.0001f),0.f,.25f+.125f*footprint);
+            // The curved-footprint filter already favours resolved
+            // peaks. Limit feedback there and on weak glossy lobes.
+            float blend=(state&32768u)?.25f:.5f;
+            blend+=footprint*((state&32768u)?.15f:.40f);
+            history*=1.f+blend*gloss*gloss*coherent*restore;
+            // The history footprint straddles a bright edge even after
+            // the current observation goes dark. Attenuate that residual.
+            float dark=saturate(1.f-2.f*m.x/(oldY+.0001f));
+            history*=1.f-.45f*footprint*dark*saturate(1.f-2.f*coherent);
         }
+        float trust=saturate(2.f-shift/(.003f+.12f*local.x+1.5f*sigma));
+        age=1u+uint(trust*min(previous,7u));
+        float keep=1.f-rcp(float(age));
+        rgb=lerp(rgb,history,keep);
+        m=lerp(m,prior,keep);
     }
     result=packPair(m);
     float v=lerp(spatial,variance(m),saturate((float(age)-1.f)/5.f));
     return float4(rgb,v/max(1.f,float(age)));
 }
 
+)HLSL"
+R"HLSL(
 // One 8x8 block and its one-pixel border. Cache only the data used
 // by the two variance estimates, not the full RGB path state.
 groupshared uint tileKey[100], tileGuide[100];
@@ -216,15 +268,31 @@ void reproject(uint3 id:SV_DispatchThreadID,uint3 lane:SV_GroupThreadID,uint ind
     local/=mass;
     if(fillMiss && support.y>.01f)
         guide=(guide&0x0f00ffffu)|(uint(support.x/support.y+.5f)<<16u);
-    uint pixel=scratch[at+2u*n], reflected=pixel;
     bool valid=key!=0u && z>0.f && abs(z-sum.w)<=.012f*z;
-    if(valid && banks.z && banks.y && gloss>0.f && any(d[2].xyz!=oldCamera[0].xyz)) {
-        uint linked=reflectedPixel(i,key,z,guide,gloss);
-        if(linked || gloss>.85f) reflected=linked;
+    History hd=(History)0, hs=(History)0;
+    uint footprint=0u;
+    if(valid && banks.z && banks.y) {
+        uint pixel=scratch[at+2u*n];
+        bool moving=any(d[2].xyz!=oldCamera[0].xyz) || any(d[3].xyz!=oldCamera[1].xyz) ||
+                    any(d[4].xyz!=oldCamera[2].xyz) || any(d[5].xyz!=oldCamera[3].xyz);
+        bool project=gloss>0.f && moving;
+        // A dark 3x3 mirror neighbourhood has no signal to carry.
+        // Keep the diffuse link independent, including at mirror edges.
+        if(project && (gloss<=.85f || local.z>0.f)) {
+            hs=reflectedHistory(i,key,z,guide,gloss);
+            footprint=hs.state&0xff0u;
+        }
+        if(pixel && pixel<=n) {
+            uint old=bounceAddress(banks.y+pixel-1u), state=scratch[old+4u*n];
+            if(state>>28u) hd=loadLobe(old,state,false);
+            if((state&15u) && (!project || (!hs.state && gloss<=.85f))) {
+                hs=loadLobe(old,state,true);
+                hs.state&=~0xff0u;
+            }
+        }
     }
     // A changing mirror normal compresses reflected detail. Preserve
     // resolved highlights only when this angular footprint is significant.
-    // The variance is nonnegative, leaving its sign bit available.
     uint curved=0u;
     if(gloss>0.f) {
         uint pair=scratch[at+4u*n];
@@ -233,30 +301,26 @@ void reproject(uint3 id:SV_DispatchThreadID,uint3 lane:SV_GroupThreadID,uint ind
         if(dot(S,S)*reach*reach>.04f) curved=32768u;
     }
     uint ageD,ageS,mD,mS;
-    float4 a=accumulateLobe(diffuse,local.xy,pixel,valid,false,ageD,mD);
-    float4 b=accumulateLobe(spec,local.zw,reflected,valid,true,ageS,mS);
+    float4 a=accumulateLobe(diffuse,local.xy,hd,valid,false,ageD,mD);
+    float4 b=accumulateLobe(spec,local.zw,hs,valid,true,ageS,mS);
     scratch[addr+3u*n]=mD;
-    scratch[addr+7u*n]=mS;
-    scratch[addr+4u*n]=(ageD<<28u)|(guide&0x0fff0000u)|ageS|curved;
+    // Only the owning lane reads its precise normal. Reuse that slot
+    // until filterFine can safely retire the raw blue plane (halo reads).
+    scratch[at+5u*n]=mS;
+    scratch[addr+4u*n]=(ageD<<28u)|(guide&0x0fff0000u)|ageS|curved|footprint;
     uint t=temporary(i);
     scratch[t]=packPair(a.xy);
-    scratch[t+1u]=packPair(a.zw);
-    scratch[t+2u]=packPair(b.xy);
-    scratch[t+3u]=packPair(b.zw);
+    scratch[t+n]=packPair(a.zw);
+    scratch[t+2u*n]=packPair(b.xy);
+    scratch[t+3u*n]=packPair(b.zw);
 }
 
 struct Lobes { float4 diffuse,spec; };
 Lobes waveInput(uint i,bool fine) {
     Lobes r;
-    if(fine) {
-        uint t=temporary(i);
-        r.diffuse=float4(unpackPair(scratch[t]),unpackPair(scratch[t+1u]));
-        r.spec=float4(unpackPair(scratch[t+2u]),unpackPair(scratch[t+3u]));
-    } else {
-        uint addr=bounceAddress(banks.x+i);
-        r.diffuse=float4(readRGB(addr),f16tof32(scratch[addr+4u*area()]&32752u));
-        r.spec=readSpec(addr);
-    }
+    uint addr=fine?temporary(i):bounceAddress(banks.x+i);
+    r.diffuse=readPacked(addr);
+    r.spec=readPacked(addr+(fine?2u:5u)*area());
     return r;
 }
 // Both scales share addresses and surface tests but never mix lobe
@@ -281,10 +345,15 @@ Lobes wavelet(uint i,bool fine) {
     float detail=(state&32768u)?gloss*signal/(signal+.8f*center.spec.w+1.e-6f):0.f;
     float2 scale=float2(10.f,10.f-3.f*gloss-4.f*detail);
     float2 gain=float2(1.f,1.f-(fine?.1f:.32f)*gloss-(fine?.4f:.55f)*detail);
+    // Interpolated history already filters the mirror. Back off the
+    // spatial pass only where a resolved signal survived reprojection.
+    float footprint=historySpread(state);
+    float resolved=signal/(signal+.5f*center.spec.w+1.e-6f);
+    gain.y*=1.f-(fine?.82f:.45f)*gloss*footprint*resolved;
     Lobes total=center;
     float2 mass=1.f;
-    [loop] for(int dy=-1;dy<=1;dy++) {
-        [loop] for(int dx=-1;dx<=1;dx++) {
+    [unroll] for(int dy=-1;dy<=1;dy++) {
+        [unroll] for(int dx=-1;dx<=1;dx++) {
             int2 q=p+step*int2(dx,dy);
             if((!dx && !dy) || any(q<0) || any(q>=int2(width(),d[0].z))) continue;
             uint j=q.x+q.y*width();
@@ -309,9 +378,9 @@ void filterFine(uint i:SV_DispatchThreadID) {
     if(i>=n) return;
     Lobes value=wavelet(i,true);
     uint at=bounceAddress(banks.x+i);
-    [unroll] for(uint c=0;c<3;c++) scratch[at+c*n]=asuint(value.diffuse[c]);
-    // Eleven variance bits, one footprint flag and four specular age bits.
-    scratch[at+4u*n]|=f32tof16(value.diffuse.w)&32752u;
+    scratch[at]=packPair(value.diffuse.xy);
+    scratch[at+n]=packPair(value.diffuse.zw);
+    scratch[at+2u*n]=scratch[banks.x+i+5u*n];
     scratch[at+5u*n]=packPair(value.spec.xy);
     scratch[at+6u*n]=packPair(value.spec.zw);
 }

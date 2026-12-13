@@ -142,7 +142,7 @@ void compact(uint i:SV_DispatchThreadID) {
                 threshold=rank>limits.z && age>=2u?.75f:.2f;
             }
             float3 prior=readRGB(old+3u*n);
-            float3 indirect=readRGB(bounce)+readSpec(bounce).rgb;
+            float3 indirect=readPacked(bounce).rgb+readSpec(bounce).rgb;
             if(age && luminance(prior)<threshold*luminance(indirect)) return;
             // Skip refinement only when both the pilots and
             // the prior direct colour agree. Preserve isolated highlights.
