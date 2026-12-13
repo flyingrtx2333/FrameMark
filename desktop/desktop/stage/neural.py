@@ -87,54 +87,90 @@ def read_frame(path, size, count_samples=False, allocate=np.empty):
     return data
 
 
+def surface_match(frame, prior, albedo, reverse, dx, dy, future):
+    z, nx, ny, nz = frame[:4]
+    pz, px, py, pn = prior[:4]
+    vx, vy = reverse
+    if future:
+        vx, vy = -vx, -vy
+    valid = ((np.abs(pz-z) < .03*z+.002)
+             & (nx*px+ny*py+nz*pn > .94) & ((dx-vx)**2 + (dy-vy)**2 < 1.44))
+    for current, old in zip(frame[8:11], albedo):
+        valid &= np.abs(current-old) < .02+.10*current
+    return valid
+
+
 def reproject(frame, old, top, future):
     """Gather irradiance, testing each tap separately at silhouettes."""
     # Cycles XY links this sample to the previous frame, Y up. At the
     # old location ZW should match XY, with the same sign.
     # Reverse both vectors when the neighbour is the next raw frame.
-    z, nx, ny, nz = frame[:4]
+    z = frame[0]
     dx, dy = -frame[4:6] if future else frame[6:8]
     h, w = z.shape
-    u = np.arange(w, dtype=np.float32) + dx
-    v = np.arange(top, top+h, dtype=np.float32)[:, None] - dy
-    inside = (z > 0) & (z < 1.e8) & (u >= 0) & (u < w-1) & (v >= 0) & (v < old.shape[1]-1)
-    u = np.where(inside, u, 0)
-    v = np.where(inside, v, 0)
+    # Subpixel roundoff on a locked camera otherwise spreads an HDR tap
+    # into adjacent pixels. Snap only when BOTH axes are within 1/4096 px.
+    still = (np.abs(dx) < 1/4096) & (np.abs(dy) < 1/4096)
+    x = np.arange(w, dtype=np.float32)
+    y = np.arange(top, top+h, dtype=np.float32)[:, None]
+    u, v = x+dx, y-dy
+    static = np.count_nonzero(still)
+    if static:
+        np.copyto(u, x, where=still)
+        np.copyto(v, y, where=still)
+    inside = ((frame[14] >= 0) & (z > 0) & (z < 1.e8)
+              & (u >= 0) & (u < w-1) & (v >= 0) & (v < old.shape[1]-1))
+    if static > z.size*.65:
+        # Validate stationary receivers too. A moving occluder can reveal
+        # a static wall, and the reflected lighting can still move on it.
+        same = old[:, top:top+h]
+        reverse = same[6:8] if future else same[4:6]
+        valid = still & inside & (same[14] >= 0) & surface_match(frame, same, same[8:11], reverse, dx, dy, future)
+        light = same[11:14]/(.10+same[8:11])*(.10+frame[8:11])
+        light *= valid
+        support = valid.astype(np.float32)
+        pixels = np.nonzero(inside & ~still)
+        if pixels[0].size:
+            moving = (slice(None), *pixels)
+            light[moving], support[pixels] = gather(
+                frame[moving], old, dx[pixels], dy[pixels], u[pixels], v[pixels], True, future)
+        return light, support
+    return gather(frame, old, dx, dy, np.where(inside, u, 0), np.where(inside, v, 0), inside, future)
+
+
+def gather(frame, old, dx, dy, u, v, inside, future):
     x, y = u.astype(np.intp), v.astype(np.intp)
     fx, fy = u-x.astype(np.float32), v-y.astype(np.float32)
-    albedo = frame[8:11]
-    # Keep the gather planar. The old H×W×channels temporary made all
-    # subsequent normal, motion and colour reads strided.
     planes = old.reshape(len(old), -1)
     motion = planes[6:8] if future else planes[4:6]
-    energy = np.zeros_like(albedo)
-    support = np.zeros_like(z)
+    energy = np.zeros_like(frame[8:11])
+    support = np.zeros_like(dx)
+    base = y*old.shape[2]+x
     for oy, wy in ((0, 1-fy), (1, fy)):
         for ox, wx in ((0, 1-fx), (1, fx)):
             weight = wx*wy
             if not weight.any():
                 continue
-            index = (y+oy)*w+x+ox
-            pz, px, py, pn = (plane[index] for plane in planes[:4])
-            vx, vy = (plane[index] for plane in motion)
-            if future:
-                vx, vy = -vx, -vy
-            valid = (inside & (planes[14][index] >= 0) & (np.abs(pz-z) < .03*z+.002)
-                     & (nx*px+ny*py+nz*pn > .94) & ((dx-vx)**2 + (dy-vy)**2 < 1.44))
-            prior = [plane[index] for plane in planes[8:11]]
-            for c in range(3):
-                valid &= np.abs(albedo[c]-prior[c]) < .02+.10*albedo[c]
-            weight *= valid
+            offset = oy*old.shape[2]+ox
+            index = base+offset if offset else base
+            # Read only the planes used by the surface test and the light.
+            prior = [plane[index] for plane in planes[:4]]
+            albedo = [plane[index] for plane in planes[8:11]]
+            reverse = [plane[index] for plane in motion]
+            valid = surface_match(frame, prior, albedo, reverse, dx, dy, future)
+            weight *= inside & (planes[14][index] >= 0) & valid
             support += weight
             for c in range(3):
-                energy[c] += weight*planes[11+c][index]/(.10+prior[c])
-    energy *= (.10+albedo)/np.maximum(support, .5)
+                energy[c] += weight*planes[11+c][index]/(.10+albedo[c])
+    energy *= (.10+frame[8:11])/np.maximum(support, .5)
     return energy, support
 
 
-def guidance(frame):
+def guidance(frame, luma=None):
     color = frame[11:14]
-    scale = .02 + np.maximum((color + color.mean(axis=0))*.5, 0)
+    if luma is None:
+        luma = color.mean(axis=0)
+    scale = .02 + np.maximum((color + luma)*.5, 0)
     noise = box_sum(np.maximum(frame[14], 0), 1)/9
     return scale, noise
 
@@ -170,9 +206,23 @@ def features(frame, old, top, samples, future=False):
     return inputs, terms[:3], scale
 
 
+def reflection_motion(luma, slope, noise):
+    """Squared residual displacement along the brightness gradient, capped at one pixel."""
+    field = np.pad(luma, 1, mode='edge')
+    gx = .5*(field[1:-1, 2:]-field[1:-1, :-2])
+    gy = .5*(field[2:, 1:-1]-field[:-2, 1:-1])
+    # Normal flow after geometric reprojection. Regularize the aperture
+    # problem in flat regions and avoid treating path noise as motion.
+    norm = gx*gx + gy*gy
+    floor = .02 + (.08+.3*noise)*np.maximum(luma, 0)
+    velocity = np.clip(slope, -1, 1)/(norm+floor*floor)
+    return np.minimum(1, norm*velocity*velocity)
+
+
 def resolve_features(frame, old, top, samples, future, history):
     current = frame[11:14]
-    scale, noise = guidance(frame)
+    luma = current.mean(axis=0)
+    scale, noise = guidance(frame, luma)
     count = np.clip(frame[15]*samples, 1, samples) if len(frame) == 16 else np.full_like(noise, samples)
     detail = (np.stack([box_sum(c, 1) for c in current])/9-current)/scale
     rough = np.max(np.abs(detail), axis=0)
@@ -184,23 +234,35 @@ def resolve_features(frame, old, top, samples, future, history):
     common = None
     if old is not None and history is not None:
         prior, weight = history[:, :, :3].transpose(2, 0, 1), history[:, :, 3]
-        # Correct a transient extremum only if both reprojections AND the
-        # spatial residual point the same way. Never exceed the weakest vote.
-        neg = np.minimum(np.maximum(np.maximum(direction, prior), detail), 0)
-        pos = np.maximum(np.minimum(np.minimum(direction, prior), detail), 0)
+        # Median of [previous, current, next] relative to current. A missing
+        # projection or a monotonic lighting change gives zero correction.
+        lower = np.minimum(np.maximum(direction, prior), 0)
+        boost = np.maximum(np.minimum(direction, prior), 0)
+        neg = np.minimum(np.maximum(lower, detail), 0)
+        pos = np.maximum(np.minimum(boost, detail), 0)
         # Two bilinear taps can soften the same real glint. Require noise
         # and favour independent fluctuations over this repeatable bias.
-        variation = np.max(np.abs(direction-prior), axis=0)
-        gate = np.minimum(1, .12 + variation*1.65)*np.minimum(1, noise*5)
+        difference = direction-prior
+        variation = np.max(np.abs(difference), axis=0)
+        noisy = np.minimum(1, noise*5)
+        gate = np.minimum(1, .12 + variation*1.65)*noisy
         gate *= np.clip(1.7-rough, 0, 1)
         delta = .5*(direction*confidence + prior*weight)
         # Limit unsupported positive spill into midtones. A saturated glint
         # or a brightening supported on both sides bypasses this limiter.
         level = np.clip(np.max(current, axis=0), 0, 1)
-        boost = np.maximum(np.minimum(direction, prior), 0)
         delta -= 2*level*(1-level)*np.maximum(delta-boost, 0)
         confidence = .5*(confidence + weight)
         common = (neg+pos)*gate*(1-confidence)
+        slope = .5*np.mean(difference*scale, axis=0)
+        motion = reflection_motion(luma, slope, noise)
+        # Reserve the extra median for distinct subpixel samples within
+        # the spatial support. Fast crossings can hide a true one-frame
+        # reflection from both neighbours even when the surface matches.
+        travel = np.max(np.abs(frame[4:8]), axis=0)
+        overlap = np.minimum(1, 4*travel)*np.clip(2-travel/RADIUS, 0, 1)
+        stable = (1-motion)*np.maximum(1-rough, 0)*np.minimum(1, 2*confidence)
+        common += .42*(lower+boost)*noisy*stable*overlap*np.minimum(1, 4*variation)
         direction = delta/np.maximum(confidence, 1.e-8)
     else:
         delta = direction*confidence
@@ -216,7 +278,7 @@ def resolve_features(frame, old, top, samples, future, history):
         confidence, area/81, change*6, np.max(np.abs(local), axis=0)*16,
         np.max(np.abs(high), axis=0)*8, rough*12, spread*12,
         np.sqrt(dx**2+dy**2)*.5,
-        frame[8:11].mean(axis=0)*3, current.mean(axis=0)*2,
+        frame[8:11].mean(axis=0)*3, luma*2,
         np.sqrt(16/count), noise*4, agreement*8,
     ])
     return features.clip(0, 3), (delta, high, detail, common), scale, next_weight

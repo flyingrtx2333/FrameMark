@@ -69,6 +69,7 @@ kernel void gatherLight(device const float* current BUFFER(0),
     // Round in full-frame coordinates even when the input is a strip.
     uv.y = (pos.y+s.origin-motion.y)-s.origin;
 #endif
+    if (all(fabs(motion) < 1.f/4096.f)) uv = V2(pos.x,pos.y);
     float3 energy = 0.f;
     float support = 0.f;
     if (s.mode != 2 && z > 0.f && z < 1.e8f && p[14*n] >= 0.f && all(uv >= 0.f) && all(uv < V2(s.width-1,s.height-1))) {
@@ -90,10 +91,15 @@ kernel void gatherLight(device const float* current BUFFER(0),
     float3 diff = (energy*(.10f+albedo)/max(support,.5f)-color)/scale;
     float3 box = 0.f;
     float noise = 0.f;
+    float2 gradient = 0.f;
     for (int y=-1; y<=1; y++) {
         for (int x=-1; x<=1; x++) {
             uint j = at(pos+I2(x,y),s);
-            if (s.mode != 0) box += rgb(current+11*n+j,n);
+            if (s.mode != 0) {
+                float3 tap = rgb(current+11*n+j,n);
+                box += tap;
+                if (s.blend && (x == 0 || y == 0)) gradient += V2(x,y)*(.5f*mean3(tap));
+            }
             noise += max(current[14*n+j],0.f);
         }
     }
@@ -124,17 +130,29 @@ kernel void gatherLight(device const float* current BUFFER(0),
         // OpenCL aliases history and result. Only access our own pixel here,
         // then leave the common residual for the second dispatch.
         float4 prior = history[i];
-        float3 neg = min(max(max(diff,prior.xyz),spatial.xyz),0.f);
-        float3 posDelta = max(min(min(diff,prior.xyz),spatial.xyz),0.f);
-        float gate = saturate(.12f+peak(fabs(diff-prior.xyz))*1.65f)*saturate(5.f*noise);
-        gate *= saturate(1.7f-peak(fabs(spatial.xyz)));
-        float3 boost = max(min(diff,prior.xyz),0.f);
+        float3 lower = min(max(diff,prior.xyz),0.f), boost = max(min(diff,prior.xyz),0.f);
+        float3 neg = min(max(lower,spatial.xyz),0.f);
+        float3 posDelta = max(min(boost,spatial.xyz),0.f);
+        float rough = peak(fabs(spatial.xyz)), noisy = saturate(5.f*noise);
+        float variation = peak(fabs(diff-prior.xyz));
+        float gate = saturate(.12f+variation*1.65f)*noisy*saturate(1.7f-rough);
         float level = saturate(peak(color));
+        // The specular pattern can slide independently of the receiver.
+        // Estimate normal flow from the two warped neighbours and the
+        // current cross gradient, without fetching more history samples.
+        float slope = clamp(.5f*mean3((diff-prior.xyz)*scale),-1.f,1.f);
+        float norm = dot(gradient,gradient);
+        float floorValue = .02f+(.08f+.3f*noise)*max(mean3(color),0.f);
+        float velocity = slope/(norm+floorValue*floorValue);
+        float travel = max(max(fabs(p[4*n]),fabs(p[5*n])),max(fabs(p[6*n]),fabs(p[7*n])));
+        float overlap = saturate(4.f*travel)*saturate(2.f-travel/4.f);
+        float stable = (1.f-saturate(norm*velocity*velocity))*saturate(1.f-rough);
         prior.xyz *= prior.w;
         observation = .5f*(observation+prior);
         observation.xyz -= 2.f*level*(1.f-level)*max(observation.xyz-boost,0.f);
         float4 common;
-        common.xyz = (neg+posDelta)*gate*(1.f-observation.w);
+        common.xyz = (neg+posDelta)*gate*(1.f-observation.w)
+                   + .42f*(lower+boost)*noisy*stable*overlap*saturate(2.f*observation.w)*saturate(4.f*variation);
         common.w = 0.f;
         result[i] = common;
     }
