@@ -80,8 +80,12 @@ export function traceGeometry(roots, proxy, include, limit = 120000) {
   return data
 }
 
+function lightLimit(budget) {
+  return budget === 'light-tree' ? 1024 : budget === 'restir' ? 128 : 24
+}
+
 export function traceLights(roots, { budget } = {}) {
-  const limit = budget === 'restir' ? 128 : 24
+  const limit = lightLimit(budget)
   const lights = []
   for (const root of roots)
     root.traverseVisible((o) => {

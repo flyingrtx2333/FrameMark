@@ -73,7 +73,9 @@ function nativeRenderer() {
     if (count !== size) throw failure(400)
     const scene = Buffer.concat(chunks, size)
     const budget = req.headers['x-stage-budget']
-    const restir = budget === 'restir'
+    const tree = budget === 'light-tree'
+    const restir = tree || budget === 'restir'
+    const limit = tree ? 1024 : restir ? 128 : 24
     const [mode, w, h, spp, triangles, lights] = Array.from({ length: 6 }, (_, i) => scene.readFloatLE(i * 4))
     if (
       ![mode, w, h, spp, triangles, lights].every(Number.isInteger) ||
@@ -88,7 +90,7 @@ function nativeRenderer() {
       w * h * spp > 2000000 ||
       (size > 128 &&
         (lights < 0 ||
-          lights > (restir ? 128 : 24) ||
+          lights > limit ||
           triangles < 0 ||
           triangles > 120000 ||
           size !== 128 + 48 * lights + 128 * triangles))
@@ -98,7 +100,7 @@ function nativeRenderer() {
     if (pending) throw failure(429)
     // Opt in per request. Fixed-budget clients and the live/probe wire
     // formats stay unchanged, including their resident geometry tokens.
-    if (size === 128 && residentLights > 24 && !restir) throw failure(400)
+    if (size === 128 && residentLights > limit) throw failure(400)
     if (budget !== undefined) {
       const phase = scene.readFloatLE(24)
       if (
@@ -111,7 +113,7 @@ function nativeRenderer() {
         !(phase >= 0 && phase < 2 ** 22 && phase % 4 === 0)
       )
         throw failure(400)
-      scene.writeFloatLE(restir ? 4 : 3, 0)
+      scene.writeFloatLE(tree ? 5 : restir ? 4 : 3, 0)
     }
     const update = scene.readFloatLE(116)
     if ((size === 128 || !triangles || update) && (!token || token !== req.headers['x-stage-scene'])) throw failure(409)
