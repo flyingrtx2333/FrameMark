@@ -10,7 +10,12 @@ if (platform && (platform === 'mac' || process.arch === 'x64')) {
   const cwd = path.join(root, '.vendor', platform, process.arch)
   const mac = platform === 'mac'
   const binary = path.join(cwd, mac ? 'stage-trace' : 'stage-trace.exe')
-  const files = ['scene.hpp', 'trace.hpp', ...(mac ? ['metal.mm'] : ['dx12.cpp', 'build.cmd'])]
+  const files = [
+    'scene.hpp',
+    'trace.hpp',
+    'light-sampling.inc',
+    ...(mac ? ['metal.mm'] : ['dx12.cpp', 'build.cmd']),
+  ]
   const modified = statSync(binary, { throwIfNoEntry: false })?.mtimeMs || 0
   if (files.some((name) => statSync(path.join(source, name)).mtimeMs > modified)) {
     mkdirSync(cwd, { recursive: true })

@@ -31,6 +31,9 @@ float2 sequence2(uint phase,uint seed) {
                  float(phase)*float2(.754877666f,.569840291f));
 }
 
+)FM"
+#include "light-sampling.inc"
+R"FM(
 Hit trace(PARAM float3 origin, float3 dir, float stop, bool shadow) {
     Hit hit;
     hit.t=stop; hit.id=0; hit.uv=float2(0,0);
@@ -86,6 +89,8 @@ float3 shade(PARAM Hit hit,float3 p,float3 n,float3 ray,uint seed,uint phase) {
     float3 f0=mix(float3(.04f,.04f,.04f),base.rgb,base.a);
     float a=max(.045f,emission.w*emission.w);
     float nv=max(.001f,dot(n,-ray));
+    float3 mirror=reflect(ray,n);
+    float width=a, specular=mix(.2f,1.f,base.a);
     LOOP for(uint i=0;i<uint(d[1].y);i++){
         uint at=8u+3u*i;
         float4 lamp=d[at], energy=d[at+1], aim=d[at+2];
@@ -93,12 +98,14 @@ float3 shade(PARAM Hit hit,float3 p,float3 n,float3 ray,uint seed,uint phase) {
         float reach=1.e6f, gain=1.f;
         if(lamp.w>.5f){
             if(lamp.w>2.5f) {
-                float3 disk=hemisphere(aim.xyz,sequence2(phase,seed+i*733u));
-                l+=energy.w*(disk-aim.xyz*dot(aim.xyz,disk));
+                float4 disk=lampDisk(aim.xyz,l-p,energy.w,mirror,width,specular,
+                                     sequence2(phase,seed+i*733u));
+                l+=energy.w*disk.xyz;
+                gain=disk.w;
             }
             l-=p;
             reach=max(.001f,length(l)); l/=reach;
-            gain=1.f/max(.01f,reach*reach);
+            gain/=max(.01f,reach*reach);
             if(lamp.w>2.5f) gain*=max(0.f,-dot(l,aim.xyz));
             else if(lamp.w>1.5f) gain*=smoothstep(aim.w,min(1.f,aim.w+.05f),-dot(l,aim.xyz));
         }
