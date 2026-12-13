@@ -1,8 +1,28 @@
 // FrameMark's optional Metal implementation of neural.py. The job supplies
-// contiguous, page-aligned float32 planes. No paths or shaders come from a shot.
+// contiguous float32 planes. No paths or shaders come from a shot.
 #import <Foundation/Foundation.h>
 #import <Metal/Metal.h>
-#include <unistd.h>
+
+// Host views and command buffers share one Metal allocation. NumPy keeps
+// the allocation alive through its backing ctypes object, including slices.
+static id<MTLDevice> unifiedDevice() {
+    static id<MTLDevice> gpu = MTLCreateSystemDefaultDevice();
+    return gpu.hasUnifiedMemory ? gpu : nil;
+}
+
+extern "C" void* FMAllocateShared(size_t bytes, void** address) {
+    @autoreleasepool {
+        id<MTLDevice> device = unifiedDevice();
+        if (!address || !bytes || bytes > device.maxBufferLength) return nullptr;
+        id<MTLBuffer> buffer = [device newBufferWithLength:bytes options:MTLResourceStorageModeShared];
+        *address = buffer.contents;
+        return (__bridge_retained void*)buffer;
+    }
+}
+
+extern "C" void FMReleaseShared(void* buffer) {
+    if (buffer) CFRelease(buffer);
+}
 
 struct Reconstruction {
     id<MTLDevice> device;
@@ -10,8 +30,8 @@ struct Reconstruction {
     id<MTLComputePipelineState> gather, resolve;
 
     explicit Reconstruction(const char* source) {
-        device = MTLCreateSystemDefaultDevice();
-        if (!device || !device.hasUnifiedMemory) return;
+        device = unifiedDevice();
+        if (!device) return;
         NSError* error = nil;
         auto library = [device newLibraryWithSource:[NSString stringWithUTF8String:source] options:nil error:&error];
         if (library) gather = [device newComputePipelineStateWithFunction:[library newFunctionWithName:@"gatherLight"]
@@ -23,16 +43,14 @@ struct Reconstruction {
     }
 
     id<MTLBuffer> shared(void* data, size_t bytes) {
-        size_t page = getpagesize();
-        if (!data || uintptr_t(data)%page) return nil;
-        return [device newBufferWithBytesNoCopy:data length:((bytes+page-1)/page)*page
-                                         options:MTLResourceStorageModeShared deallocator:nil];
+        id<MTLBuffer> buffer = (__bridge id<MTLBuffer>)data;
+        return buffer.length >= bytes && buffer.device == device ? buffer : nil;
     }
 };
 
-// Blender calls this synchronously on its render thread. NumPy owns all mappings
-// until the command completes. Failure always leaves the CPU path available.
-extern "C" int FMReconstructV3(unsigned width, unsigned height, unsigned samples,
+// Blender calls synchronously. Each guide can serve as a successor, a
+// current frame and a predecessor without remapping its pages.
+extern "C" int FMReconstructV4(unsigned width, unsigned height, unsigned samples,
                                void* now, void* old, const float* weights, void* result,
                                unsigned mode, void* first, const char* source) {
     @autoreleasepool {

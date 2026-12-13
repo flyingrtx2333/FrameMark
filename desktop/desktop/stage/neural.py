@@ -316,20 +316,43 @@ def reconstruct(frame, old, samples, future=False, first=None):
     return result, round(accepted/(w*h), 4)
 
 
-def shared_array(shape, dtype=np.float32):
-    # Metal's no-copy buffers require page-aligned, page-sized mappings.
-    import mmap
-    size = int(np.prod(shape))*np.dtype(dtype).itemsize
-    pages = (size+mmap.PAGESIZE-1)//mmap.PAGESIZE
-    return np.ndarray(shape, dtype=dtype, buffer=mmap.mmap(-1, pages*mmap.PAGESIZE))
-
-
 def metal_kernel(library, source, params):
-    import ctypes
-    run = ctypes.CDLL(library).FMReconstructV3
-    array = np.ctypeslib.ndpointer(dtype=np.float32, flags='C_CONTIGUOUS')
-    run.argtypes = [ctypes.c_uint]*3 + [array]*4 + [ctypes.c_uint, ctypes.c_void_p, ctypes.c_char_p]
-    run.restype = ctypes.c_int
+    import ctypes as ct
+    import weakref
+    lib = ct.CDLL(library)
+    run = lib.FMReconstructV4
+    run.argtypes = [ct.c_uint]*3 + [ct.c_void_p]*4 + [ct.c_uint, ct.c_void_p, ct.c_char_p]
+    run.restype = ct.c_int
+    create, release = lib.FMAllocateShared, lib.FMReleaseShared
+    create.argtypes = [ct.c_size_t, ct.POINTER(ct.c_void_p)]
+    create.restype = ct.c_void_p
+    release.argtypes, release.restype = [ct.c_void_p], None
+
+    def allocate(shape, dtype=np.float32):
+        size = int(np.prod(shape))*np.dtype(dtype).itemsize
+        addr = ct.c_void_p()
+        handle = create(size, ct.byref(addr))
+        if not handle:
+            raise MemoryError('Metal shared allocation failed')
+        try:
+            storage = (ct.c_ubyte*size).from_address(addr.value)
+            storage.metal = handle
+            weakref.finalize(storage, release, handle)
+        except BaseException:
+            release(handle)
+            raise
+        return np.ndarray(shape, dtype=dtype, buffer=storage)
+
+    def buffer(array):
+        # Successors arrive as a prefix view without the sample count.
+        if array.dtype != np.float32 or not array.flags.c_contiguous:
+            return None
+        owner = array
+        while isinstance(owner, np.ndarray):
+            owner = owner.base
+        if not isinstance(owner, ct.Array) or array.ctypes.data != ct.addressof(owner):
+            return None
+        return getattr(owner, 'metal', None)
 
     def apply(frame, old, samples, future=False, first=None):
         # 0 projects history, 1 resolves using the successor, 2 flushes a cut.
@@ -341,15 +364,16 @@ def metal_kernel(library, source, params):
         if len(frame) != 16 or len(old) < 15 or old.shape[1:] != frame.shape[1:]:
             return None
         h, w = frame.shape[1:]
-        if first is not None and (first.shape != (h, w, 4) or first.dtype != np.float32
-                                  or not first.flags.c_contiguous):
+        now, other = buffer(frame), buffer(old)
+        prior = buffer(first) if first is not None else None
+        if not now or not other or (first is not None and (not prior or first.shape != (h, w, 4))):
             return None
-        pixels = shared_array((h, w, 4))
-        accepted = run(w, h, samples, frame, old, params, pixels, mode,
-                       first.ctypes.data if first is not None else None, source)
+        pixels = allocate((h, w, 4))
+        accepted = run(w, h, samples, now, other, params.ctypes.data, buffer(pixels), mode, prior, source)
         if accepted < 0:
             raise OSError('Metal reconstruction failed')
         return pixels, round(accepted/(w*h), 4)
+    apply.allocate = allocate
     return apply
 
 
@@ -387,7 +411,7 @@ class NeuralReconstruction:
         self.size = size
         self.samples = samples
         # Wait for a real pair before compiling OpenCL or reserving VRAM.
-        # Metal needs page-aligned storage from the first EXR read.
+        # Metal uses its own shared storage from the first EXR read.
         self.opencl_pending = not library and sys.platform == 'win32'
         self.gpu, self.backend = accelerator(library, size) if library else (None, None)
         self.reset()
@@ -398,13 +422,15 @@ class NeuralReconstruction:
     def load(self, path, count_samples=False):
         if self.gpu and self.backend == 'METAL':
             try:
-                return read_frame(path, self.size, count_samples, shared_array)
+                return read_frame(path, self.size, count_samples, self.gpu.allocate)
             except (MemoryError, OSError):
                 self.gpu = None
         return read_frame(path, self.size, count_samples)
 
     def predict(self, frame, neighbour, info, future=False, first=None):
-        if neighbour is not None and np.array_equal(frame[11:14], neighbour[11:14]):
+        # Reject unequal images cheaply before comparing every RGB value.
+        if (neighbour is not None and np.array_equal(frame[11, ::32, ::32], neighbour[11, ::32, ::32])
+                and np.array_equal(frame[11:14], neighbour[11:14])):
             neighbour = None
         if neighbour is None and first is None:
             return None
