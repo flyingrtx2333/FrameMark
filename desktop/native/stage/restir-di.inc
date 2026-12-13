@@ -65,10 +65,16 @@ struct DirectSample {
     float target;
 };
 DirectSample diEvaluate(Surface s,float3 p,float3 v,float width,float specular,uint code) {
-    uint i=code&127u;
+#ifdef STAGE_TREE
+    const uint lampBits=10u;
+#else
+    const uint lampBits=7u;
+#endif
+    uint i=code&((1u<<lampBits)-1u);
     // The random variate, not the old direction, is the sample domain.
     // Rebuild the glossy disk proposal and its PDF at the receiving hit.
-    LampSamples draw=sampleLamp(i,p,reflect(-v,s.n),width,specular,.5f,dot(s.n,v),3u*((code>>7u)&7u),code>>10u,false);
+    LampSamples draw=sampleLamp(i,p,reflect(-v,s.n),width,specular,.5f,dot(s.n,v),
+                               3u*((code>>lampBits)&7u),code>>(lampBits+3u),false);
     LampRay ray=draw.first;
     DirectSample r;
     r.segment=float4(ray.direction,ray.stop);
@@ -85,25 +91,50 @@ float3 resampleDirect(Surface s,float3 p,float3 v,float width,float specular,
                       uint seed,uint phase,uint tid,uint instance,bool primary) {
     uint count=uint(d[1].y), slot=phase&7u, area=diArea();
     uint key=scramble(seed+phase*0x9e3779b9u+banks.w*0x27d4eb2du);
-    // Seven lamp bits, three phase bits and 22 seed bits.
-    uint sampleBits=((seed+scramble((phase>>3u)+banks.w*0x85ebca6bu))<<10u)|(slot<<7u);
+    uint diskSeed=seed+scramble((phase>>3u)+banks.w*0x85ebca6bu);
+#ifdef STAGE_TREE
+    uint sampleBits=(diskSeed<<13u)|(slot<<10u);
+#else
+    uint sampleBits=(diskSeed<<10u)|(slot<<7u);
+#endif
     uint source=0;
     if(primary) source=diSource(tid,p,s.n,instance,slot,key);
     float3 result=0;
     uint bands=primary?16u:8u;
-    // Partition all lights, including the tail, without padding or
-    // duplicates. A random cyclic offset gives every lamp k/size inclusion.
+#ifdef STAGE_TREE
+    // Exclude these lights from every sampled stratum and history bank.
+    [loop] for(uint j=0u;j<batch.z;j++) {
+        DirectSample hard=diEvaluate(s,p,v,width,specular,sampleBits|treeLamp(j));
+        if(hard.target>0.f) {
+            if(trace(p,hard.segment.xyz,hard.segment.w,true).id==0u) result+=hard.rgb;
+        }
+    }
+#endif
     [loop] for(uint band=0;band<bands;band++) {
+        uint salt=scramble(key+band*0x85ebca6bu);
+#ifdef STAGE_TREE
+        // Antithetic subpixel pairs share the same stratum but traverse
+        // complementary halves of its proposal distribution.
+        float u=frac(random01(diskSeed+band*7331u+0x8da6b343u)+float(slot)*.5f+float(slot>>1u)*.381966f);
+        Leaf leaf=sampleLeaf(bands+band,p,s.n,u);
+        uint k=leaf.size;
+        float inverseInclusion=leaf.inverse;
+#else
         uint first=band*count/bands, size=(band+1u)*count/bands-first;
         uint k=min(size,primary?8u:6u);
-        uint salt=scramble(key+band*0x85ebca6bu);
         uint start=k==size?0u:uint(random01(salt)*float(size));
+        float inverseInclusion=float(size)/float(k);
+#endif
         float total=0, uniformWeight=0;
         uint selected=0, uniformCode=0;
         DirectSample chosen=(DirectSample)0;
         [loop] for(uint j=0;j<k;j++) {
+#ifdef STAGE_TREE
+            uint lamp=treeLamp(leaf.first+j);
+#else
             uint lamp=first+start+j;
             if(lamp>=first+size) lamp-=size;
+#endif
             uint code=sampleBits|lamp;
             DirectSample candidate=diEvaluate(s,p,v,width,specular,code);
             if(j==uint(random01(salt+28u)*float(k))) { uniformCode=code; uniformWeight=candidate.target; }
@@ -116,17 +147,17 @@ float3 resampleDirect(Surface s,float3 p,float3 v,float width,float specular,
         uint plane=(6u+2u*band)*area;
         if(primary && slot==0u) {
             // A 1/8 uniform mixture preserves support across moving
-            // lights, backfaces and glossy lobes. W <= 8 * stratum size.
+            // lights, backfaces and glossy lobes. Include both proposal stages.
             bool fallback=total<=0.f || random01(salt+29u)<.125f;
             float t=fallback?uniformWeight:chosen.target;
             float q=total>0.f?.125f+.875f*float(k)*t/total:1.f;
             shadowBits[banks.x+tid+plane]=fallback?uniformCode:selected;
-            shadowBits[banks.x+tid+plane+area]=asuint(float(size)/q);
+            shadowBits[banks.x+tid+plane+area]=asuint(inverseInclusion*float(k)/q);
         }
         // Both parents represent the entire stratum. Combine two
         // independently normalized estimates by weighted reservoir
         // sampling. The selected segment always pays current visibility.
-        float mass=total*float(size)/float(k);
+        float mass=total*inverseInclusion;
         if(source!=0u) {
             uint code=shadowBits[source+plane];
             float W=asfloat(shadowBits[source+plane+area]);

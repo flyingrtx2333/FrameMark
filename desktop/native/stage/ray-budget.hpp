@@ -166,7 +166,7 @@ void resolve(uint i:SV_DispatchThreadID) {
     ComPtr<ID3D12PipelineState> clearBins, classify, scan, compact, resolve, trace;
 
     bool history=false;
-    void create(ID3D12Device* device, ID3D12RootSignature* signature, D3D12_SHADER_BYTECODE hardware, bool di) {
+    void create(ID3D12Device* device, ID3D12RootSignature* signature, D3D12_SHADER_BYTECODE hardware, bool di, bool tree) {
         history=di;
         hardwareRays=hardware.pShaderBytecode!=nullptr;
         auto compile=[&](ComPtr<ID3D12PipelineState>& state, const char* entry, bool rays=false) {
@@ -177,7 +177,8 @@ void resolve(uint i:SV_DispatchThreadID) {
                 desc.CS=hardware;
             } else {
                 const D3D_SHADER_MACRO macros[]={{"STAGE_BUDGET","1"},
-                    {di?"STAGE_DI":nullptr,di?"1":nullptr},{nullptr,nullptr}};
+                    {di?"STAGE_DI":nullptr,di?"1":nullptr},
+                    {tree?"STAGE_TREE":nullptr,tree?"1":nullptr},{nullptr,nullptr}};
                 const char* text=rays?traceSource:source;
                 HRESULT hr=D3DCompile(text,std::strlen(text),nullptr,macros,nullptr,entry,"cs_5_0",
                                       D3DCOMPILE_OPTIMIZATION_LEVEL3,0,&code,&messages);
@@ -203,7 +204,7 @@ void resolve(uint i:SV_DispatchThreadID) {
                uint32_t(g[1][2])%4==0;
     }
 
-    void dispatch(ID3D12GraphicsCommandList* list, UINT pixels, bool raw, bool uniform) {
+    void dispatch(ID3D12GraphicsCommandList* list, UINT pixels, bool raw, bool uniform, UINT treeLights) {
         auto run=[&](ID3D12PipelineState* state, UINT groups, std::array<UINT,4> args) {
             list->SetPipelineState(state);
             list->SetComputeRoot32BitConstants(3,4,args.data(),0);
@@ -214,7 +215,11 @@ void resolve(uint i:SV_DispatchThreadID) {
             list->ResourceBarrier(1,&barrier);
         };
         const UINT groups=(pixels+63)/64;
-        const std::array<UINT,4> args=history && hardwareRays
+        // Spend part of the savings on noisy pixels. Even the densest
+        // cut stays under the nominal four paths per pixel on average.
+        const std::array<UINT,4> args=treeLights>=256 && hardwareRays
+            ?std::array<UINT,4>{header,pixels*65/100,pixels*23/100,pixels*10/100}
+            :history && hardwareRays
             ?std::array<UINT,4>{header,pixels*30/100,pixels*15/100,pixels*8/100}
             :hardwareRays
             ?std::array<UINT,4>{header,pixels*22/100,pixels*9/100,pixels*4/100}

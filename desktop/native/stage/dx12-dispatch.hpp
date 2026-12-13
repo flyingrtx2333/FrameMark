@@ -78,8 +78,8 @@ static void enableDiagnostics() {
 static void reportFailure(ID3D12Device* device,const Scene& scene,UINT64 serial) {
     HRESULT reason=device->GetDeviceRemovedReason();
     const auto& g=scene.gpu;
-    std::fprintf(stderr,"stage request=%llu size=%.0fx%.0f lights=%.0f restir=%d upload=%zu reason=0x%08lX\n",
-                 serial,g[0][1],g[0][2],g[1][1],int(scene.restir),scene.uploadBytes,
+    std::fprintf(stderr,"stage request=%llu size=%.0fx%.0f lights=%.0f restir=%d tree=%d upload=%zu reason=0x%08lX\n",
+                 serial,g[0][1],g[0][2],g[1][1],int(scene.restir),int(scene.lightTree),scene.uploadBytes,
                  static_cast<unsigned long>(reason));
     ComPtr<ID3D12DeviceRemovedExtendedData> data;
     if(SUCCEEDED(reason) || FAILED(device->QueryInterface(IID_PPV_ARGS(&data)))) return;

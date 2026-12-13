@@ -17,7 +17,7 @@ using Data = std::vector<Vec>;
 struct Scene {
     Data gpu;
 #ifdef _WIN32
-    bool adaptive = false, restir = false;
+    bool adaptive = false, restir = false, lightTree = false;
 #endif
     size_t uploadBytes = 0;
     size_t staticEnd = 0;
@@ -55,6 +55,7 @@ struct Scene {
     }
     int lightLimit() const {
 #ifdef _WIN32
+        if (lightTree) return 1024;
         if (restir) return 128;
 #endif
         return 24;
@@ -68,9 +69,10 @@ struct Scene {
         for (const auto& v: input) for (float n:v)
             if (!std::isfinite(n) || std::abs(n)>1e8f) throw std::runtime_error("invalid scene value");
 #ifdef _WIN32
-        // Private wire modes 3 and 4 use the same scene layout as a camera still.
+        // Private wire modes 3 through 5 use the same scene layout as a camera still.
         // Normalize before scene caching so switching budgets can reuse geometry.
-        restir = input[0][0]==4;
+        lightTree = input[0][0]==5;
+        restir = lightTree || input[0][0]==4;
         adaptive = restir || input[0][0]==3;
         if (adaptive) input[0][0]=1;
 #endif

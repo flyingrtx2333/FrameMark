@@ -18,10 +18,12 @@ static void check(HRESULT hr) {
 #include "dx12-dispatch.hpp"
 #include "ray-budget.hpp"
 #include "restir.hpp"
+#include "light-tree.hpp"
 
 struct Backend {
     FrameBindings views;
-    RayBudget adaptiveBudget, directBudget;
+    RayBudget adaptiveBudget, directBudget, treeBudget;
+    LightTree tree;
     DirectHistory history;
     bool adaptive=false, raw=false, stats=false, uniform=false;
     ComPtr<ID3D12Device> device;
@@ -99,16 +101,23 @@ struct Backend {
     }
     void render(const Scene& scene) {
         const size_t bytes=scene.pixels*16, sourceBytes=scene.gpu.size()*16;
-        reserve(upload,sourceBytes,D3D12_HEAP_TYPE_UPLOAD,D3D12_RESOURCE_STATE_GENERIC_READ);
-        reserve(input,sourceBytes,D3D12_HEAP_TYPE_DEFAULT,D3D12_RESOURCE_STATE_COPY_DEST);
+        // Reserve the tail on full uploads too. Enabling a tree on
+        // a resident scene must not discard its geometry via reallocation.
+        const size_t capacity=sourceBytes+LightTree::maxBytes;
+        reserve(upload,capacity,D3D12_HEAP_TYPE_UPLOAD,D3D12_RESOURCE_STATE_GENERIC_READ);
+        reserve(input,capacity,D3D12_HEAP_TYPE_DEFAULT,D3D12_RESOURCE_STATE_COPY_DEST);
         reserve(output,bytes,D3D12_HEAP_TYPE_DEFAULT,D3D12_RESOURCE_STATE_UNORDERED_ACCESS);
         const bool eligible=RayBudget::accepts(scene);
         if (scene.adaptive && !eligible) throw std::runtime_error("invalid adaptive batch");
         const bool adapt=(scene.adaptive || adaptive || uniform) && eligible;
-        const bool di=!uniform && DirectHistory::supports(scene);
-        RayBudget& budget=di?directBudget:adaptiveBudget;
+        const bool useTree=LightTree::enabled(scene);
+        if(useTree && uniform) throw std::runtime_error("uniform tree batch");
+        if(tree.prepare(scene,useTree)) history.previous.clear();
+        const size_t treeBytes=tree.packed.size()*sizeof(Vec);
+        const bool di=useTree || (!uniform && DirectHistory::supports(scene));
+        RayBudget& budget=useTree?treeBudget:(di?directBudget:adaptiveBudget);
         if (adapt && !budget.trace)
-            budget.create(device.Get(),signature.Get(),{},di);
+            budget.create(device.Get(),signature.Get(),{},di,useTree);
         const bool resolved=adapt && (!raw || uniform);
         const bool report=adapt && stats && !uniform;
         const size_t offset=(RayBudget::header+scene.pixels)*sizeof(UINT);
@@ -125,10 +134,16 @@ struct Backend {
         D3D12_RANGE empty{0,0}, range{0,bytes}, written{0,scene.dynamicOffset?sourceBytes:scene.uploadBytes};
         check(upload->Map(0,&empty,&data));
         scene.upload(data);
+        if(tree.upload) {
+            std::memcpy(static_cast<char*>(data)+sourceBytes,tree.packed.data(),treeBytes);
+            written.End=sourceBytes+treeBytes;
+        }
         upload->Unmap(0,&written);
         check(allocator->Reset());
         check(list->Reset(allocator.Get(),pipeline.Get()));
         list->CopyBufferRegion(input.Get(),0,upload.Get(),0,scene.uploadBytes);
+        if(tree.upload)
+            list->CopyBufferRegion(input.Get(),sourceBytes,upload.Get(),sourceBytes,treeBytes);
         if(scene.dynamicOffset)
             list->CopyBufferRegion(input.Get(),scene.dynamicOffset,upload.Get(),scene.dynamicOffset,sourceBytes-scene.dynamicOffset);
         D3D12_RESOURCE_BARRIER source{};
@@ -136,10 +151,14 @@ struct Backend {
         source.Transition={input.Get(),0,D3D12_RESOURCE_STATE_COPY_DEST,D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE};
         list->ResourceBarrier(1,&source);
         list->SetComputeRootSignature(signature.Get());
-        views.bind(device.Get(),list.Get(),input.Get(),sourceBytes,
+        views.bind(device.Get(),list.Get(),input.Get(),sourceBytes+treeBytes,
                    output.Get(),scene.pixels,shadowBits.Get(),std::max<size_t>(4,historyBytes/4));
+        if(useTree) {
+            const auto fields=tree.constants();
+            list->SetComputeRoot32BitConstants(3,3,fields.data(),FrameBindings::controls+1);
+        }
         if (di) list->SetComputeRoot32BitConstants(3,20,&history.args,4);
-        if (adapt) budget.dispatch(list.Get(),UINT(scene.pixels),raw,uniform);
+        if (adapt) budget.dispatch(list.Get(),UINT(scene.pixels),raw,uniform,useTree?UINT(scene.gpu[1][1]):0);
         else {
             list->SetComputeRoot32BitConstants(3,UINT(flags.size()),flags.data(),0);
             FrameBindings::trace(list.Get(),UINT((scene.pixels+63)/64));

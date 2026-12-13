@@ -94,6 +94,7 @@ float3 lampResponse(LampRay lamp,float3 n,float3 ray,float3 f0,float3 diffuse,fl
     return (lamp.gain*nl*.318309886f)*(diffuse*(1.f-F)+F*distribution*visibility);
 }
 )FM"
+#include "light-tree.inc"
 #include "restir-di.inc"
 R"FM(
 // Shadowed direct lighting, including emissive surfaces. Area lamps use
