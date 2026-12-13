@@ -80,9 +80,19 @@ float3 hemisphere(float3 n,float2 xi) {
     float3 tangent=unit(cross(abs(n.y)<.9f?float3(0,1,0):float3(1,0,0),n));
     return n*sqrt(1.f-r)+sqrt(r)*(cos(phi)*tangent+sin(phi)*cross(n,tangent));
 }
+float3 lampResponse(LampRay lamp,float3 n,float3 ray,float3 f0,float3 diffuse,float a,float nv) {
+    float3 l=lamp.direction, h=unit(l-ray);
+    float nl=dot(n,l);
+    float nh=max(0.f,dot(n,h));
+    float k=nh*nh*(a*a-1.f)+1.f;
+    float distribution=a*a/(k*k);
+    float visibility=.5f/max(.0001f,nl*sqrt(nv*nv*(1.f-a*a)+a*a)+nv*sqrt(nl*nl*(1.f-a*a)+a*a));
+    float3 F=f0+(1.f-f0)*pow(max(0.f,1.f-dot(h,l)),5.f);
+    return lamp.energy*(lamp.gain*nl*.318309886f)*(diffuse*(1.f-F)+F*distribution*visibility);
+}
 // Shadowed direct lighting, including emissive surfaces. Area lamps use
 // a sampled disk. GGX highlights and diffuse transport share one albedo.
-float3 shade(PARAM Hit hit,float3 p,float3 n,float3 ray,uint seed,uint phase,SHADOW_REF path) {
+float3 shade(PARAM Hit hit,float3 p,float3 n,float3 ray,uint seed,uint phase,uint groupSize,SHADOW_REF path) {
     float4 base=d[hit.id+6], emission=d[hit.id+7];
     float3 diffuse=base.rgb*(1.f-base.a);
     float3 radiance=emission.rgb+diffuse*d[6].rgb*d[1].w;
@@ -91,39 +101,36 @@ float3 shade(PARAM Hit hit,float3 p,float3 n,float3 ray,uint seed,uint phase,SHA
     float nv=max(.001f,dot(n,-ray));
     float3 mirror=reflect(ray,n);
     float width=a, specular=mix(.2f,1.f,base.a);
-    LOOP for(uint i=0;i<uint(d[1].y);i++){
-        uint bit=1u<<i;
-        if((path.reusable&bit)!=0u && (path.visible&bit)==0u) continue;
-        uint at=8u+3u*i;
-        float4 lamp=d[at], energy=d[at+1], aim=d[at+2];
-        float3 l=lamp.xyz;
-        float reach=1.e6f, gain=1.f;
-        if(lamp.w>.5f){
-            if(lamp.w>2.5f) {
-                float4 disk=lampDisk(aim.xyz,l-p,energy.w,mirror,width,specular,path.noise,
-                                     sequence2(phase,seed+i*733u));
-                l+=energy.w*disk.xyz;
-                gain=disk.w;
+    uint count=uint(d[1].y);
+    float projection=manyLamps(d[1].y)?nv:0.f;
+    if(groupSize==1u) {
+        LOOP for(uint i=0u;i<count;i++) {
+            uint bit=1u<<i;
+            if((path.reusable&bit)!=0u && (path.visible&bit)==0u) continue;
+            LampRay lamp=sampleLamp(PASS i,p,mirror,width,specular,path.noise,projection,phase,seed);
+            if(lamp.gain<=0.f || dot(n,lamp.direction)<=0.f) continue;
+            if((path.reusable&bit)==0u) {
+                if(trace(PASS p+n*.001f,lamp.direction,lamp.stop,true).id!=0u) continue;
+                path.visible|=bit;
             }
-            l-=p;
-            reach=max(.001f,length(l)); l/=reach;
-            gain/=max(.01f,reach*reach);
-            if(lamp.w>2.5f) gain*=max(0.f,-dot(l,aim.xyz));
-            else if(lamp.w>1.5f) gain*=smoothstep(aim.w,min(1.f,aim.w+.05f),-dot(l,aim.xyz));
+            radiance+=lampResponse(lamp,n,ray,f0,diffuse,a,nv);
         }
-        float nl=dot(n,l);
-        if(nl<=0.f||gain<=0.f) continue;
-        if((path.reusable&bit)==0u) {
-            if(trace(PASS p+n*.001f,l,reach-.002f,true).id!=0u) continue;
-            path.visible|=bit;
+        return radiance;
+    }
+    // Keep the first hit exact. At later bounces, evaluate the BSDF
+    // for each candidate but trace one shadow per nonempty group.
+    LOOP for(uint start=0u;start<count;start+=groupSize) {
+        LampGroup pool={0.f,float3(0,0,0),float4(0,0,0,0)};
+        LOOP for(uint i=start;i<min(start+groupSize,count);i++) {
+            LampRay lamp=sampleLamp(PASS i,p,mirror,width,specular,path.noise,projection,phase,seed);
+            if(lamp.gain<=0.f || dot(n,lamp.direction)<=0.f) continue;
+            uint key=seed+phase*0x9e3779b9u+i*997u+0xb5297a4du;
+            pool=offerLight(pool,lamp,lampResponse(lamp,n,ray,f0,diffuse,a,nv),key);
         }
-        float3 h=unit(l-ray);
-        float nh=max(0.f,dot(n,h));
-        float k=nh*nh*(a*a-1.f)+1.f;
-        float distribution=a*a/(k*k);
-        float visibility=.5f/max(.0001f,nl*sqrt(nv*nv*(1.f-a*a)+a*a)+nv*sqrt(nl*nl*(1.f-a*a)+a*a));
-        float3 F=f0+(1.f-f0)*pow(max(0.f,1.f-dot(h,l)),5.f);
-        radiance+=energy.rgb*(gain*nl*.318309886f)*(diffuse*(1.f-F)+F*distribution*visibility);
+        if(pool.total>0.f) {
+            if(trace(PASS p+n*.001f,pool.segment.xyz,pool.segment.w,true).id==0u)
+                radiance+=pool.normalized*pool.total;
+        }
     }
     return radiance;
 }
@@ -154,19 +161,25 @@ void render(uint tid:SV_DispatchThreadID) {
 #endif
     LOOP for(uint i=0;i<samples;i++) {
         uint seed=scramble(tid), phase=i+uint(d[1].z);
-        ShadowSample primary={0u,0u,.5f};
+        ShadowSample primary={0u,0u,.5f,0u};
 #ifdef __METAL_VERSION__
         if(record && phase<4u) {
             primary.reusable=pathFlags[phase]&0xffffffu;
-            if(primary.reusable!=0u)
-                primary.visible=shadowBits[tid+phase*w*h]&primary.reusable;
+            if((pathFlags[phase]&0x20ffffffu)!=0u) {
+                uint word=shadowBits[tid+phase*w*h];
+                primary.visible=word&primary.reusable;
+                if((pathFlags[phase]&0x20000000u)!=0u)
+                    primary.history=(word&0xffffffu)|0x80000000u;
+                else if(manyLamps(d[1].y))
+                    primary.history=(word&0x80000000u)>>1u;
+            }
         } else if((pathFlags.x&0x40000000u)!=0u) {
             // Only this thread ever touches these four words. Load once,
             // after any pilot written earlier in this same dispatch.
             if(i==0u || phase==4u) {
                 uint stride=w*h;
                 noise=pilotNoise(uint4(shadowBits[tid],shadowBits[tid+stride],
-                                      shadowBits[tid+2u*stride],shadowBits[tid+3u*stride]));
+                                      shadowBits[tid+2u*stride],shadowBits[tid+3u*stride]),manyLamps(d[1].y));
             }
             primary.noise=noise;
         }
@@ -179,7 +192,7 @@ void render(uint tid:SV_DispatchThreadID) {
         float3 light=monitor?d[6].rgb:float3(0,0,0);
         if(hit.id!=0u) {
             float3 p=origin+ray*hit.t, n=surfaceNormal(PASS hit,ray);
-            light=shade(PASS hit,p,n,ray,lampSeed(seed+2u,phase),phase*3u,primary);
+            light=shade(PASS hit,p,n,ray,lampSeed(seed+2u,phase),phase*3u,1u,primary);
             if(monitor){
                 float4 material=d[hit.id+6];
                 float3 scatter=hemisphere(n,sequence2(phase*5u,seed+5u));
@@ -191,8 +204,10 @@ void render(uint tid:SV_DispatchThreadID) {
                 float3 bounced=float3(0,0,0);
                 if(other.id!=0u) {
                     float3 q=start+scatter*other.t;
-                    ShadowSample secondary={0u,0u,.5f};
-                    bounced=shade(PASS other,q,surfaceNormal(PASS other,scatter),scatter,seed+10u,phase*7u,secondary);
+                    ShadowSample secondary={0u,0u,.5f,0u};
+                    uint groupSize=manyLamps(d[1].y)?shadowGroup(primary):1u;
+                    bounced=shade(PASS other,q,surfaceNormal(PASS other,scatter),scatter,
+                                  seed+10u,phase*7u,groupSize,secondary);
                 } else if(metal) bounced=d[6].rgb;
                 light+=material.rgb*bounced;
             }
@@ -200,7 +215,7 @@ void render(uint tid:SV_DispatchThreadID) {
         float depth=hit.id==0u?0.f:hit.t*dot(ray,d[5].xyz);
 #ifdef __METAL_VERSION__
         if(record && phase<4u) {
-            shadowBits[tid+phase*w*h]=packPilot(primary.visible,light);
+            shadowBits[tid+phase*w*h]=packPilot(primary,light,manyLamps(d[1].y));
         }
 #endif
         total+=float4(clamp(light,0.f,64.f),monitor?depth:hit.t);
