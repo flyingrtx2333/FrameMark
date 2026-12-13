@@ -166,6 +166,20 @@ kernel void render(device const float4* d [[buffer(0)]],device float4* image [[b
 void render(uint tid:SV_DispatchThreadID) {
 #endif
     uint w=uint(d[0].y), h=uint(d[0].z), samples=uint(d[0].w);
+#ifdef STAGE_BUDGET
+    // Each aligned four-sample request owns eight disjoint phases. First
+    // trace two pilots. A compact queue then assigns 2, 4 or 6 extra paths.
+    uint tier=pathFlags.x;
+    if(tier!=0u) {
+        tier=tid<pathFlags.z?1u:(tid<pathFlags.w?2u:3u);
+        uint start=tier==1u?0u:(tier==2u?pathFlags.z:pathFlags.w);
+        if(tid-start>=shadowBits[tier-1u]) return;
+        tid=shadowBits[pathFlags.y+2u*w*h+tid];
+    }
+    bool fixedBatch=tier==0u && pathFlags.w!=0u;
+    samples=tier==0u?(fixedBatch?4u:2u):2u*tier;
+    float3 firstLight=float3(0,0,0);
+#endif
     if(tid>=w*h) return;
     uint x=tid%w, y=tid/w;
     bool monitor=d[0].x>.5f;
@@ -182,6 +196,9 @@ void render(uint tid:SV_DispatchThreadID) {
     LOOP for(uint i=0;i<samples;i++) {
         uint seed=scramble(tid), phase=i+uint(d[1].z);
         ShadowSample primary={0u,0u,.5f,0u};
+#ifdef STAGE_BUDGET
+        if(!fixedBatch) phase=i+2u*uint(d[1].z)+(tier==0u?0u:2u);
+#else
         if(record && phase<4u) {
             primary.reusable=pathFlags[phase]&0xffffffu;
             if((pathFlags[phase]&0x20ffffffu)!=0u) {
@@ -202,6 +219,7 @@ void render(uint tid:SV_DispatchThreadID) {
             }
             primary.noise=noise;
         }
+#endif
         float2 xi=sequence2(phase,seed);
         float2 uv=2.f*(float2(x,y)+xi)/float2(w,h)-1.f;
         float3 ray=monitor?unit(d[5].xyz+uv.x*d[3].xyz+uv.y*d[4].xyz):hemisphere(axis,xi);
@@ -231,11 +249,27 @@ void render(uint tid:SV_DispatchThreadID) {
             }
         }
         float depth=hit.id==0u?0.f:hit.t*dot(ray,d[5].xyz);
+#ifdef STAGE_BUDGET
+        if(tier==0u) {
+            if(i==0u) firstLight=clamp(light,0.f,64.f);
+            else if(i==1u) {
+                float3 delta=abs(firstLight-clamp(light,0.f,64.f));
+                shadowBits[pathFlags.y+tid]=asuint((delta.x+delta.y+delta.z)/3.f);
+            }
+        }
+#else
         if(record && phase<4u) {
             shadowBits[tid+phase*w*h]=packPilot(primary,light,manyLamps(d[1].y));
         }
+#endif
         total+=float4(clamp(light,0.f,64.f),monitor?depth:hit.t);
     }
+#ifdef STAGE_BUDGET
+    if(tier!=0u) {
+        total+=2.f*image[tid];
+        samples+=2u;
+    }
+#endif
     image[tid]=total/float(samples);
 }
 )FM";

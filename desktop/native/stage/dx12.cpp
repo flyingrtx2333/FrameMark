@@ -15,7 +15,11 @@ static void check(HRESULT hr) {
     if (FAILED(hr)) throw std::runtime_error("D3D12 operation failed");
 }
 
+#include "ray-budget.hpp"
+
 struct Backend {
+    RayBudget budget;
+    bool adaptive=false, raw=false, stats=false, uniform=false;
     ComPtr<ID3D12Device> device;
     ComPtr<ID3D12RootSignature> signature;
     ComPtr<ID3D12PipelineState> pipeline;
@@ -99,12 +103,20 @@ struct Backend {
         reserve(upload,sourceBytes,D3D12_HEAP_TYPE_UPLOAD,D3D12_RESOURCE_STATE_GENERIC_READ);
         reserve(input,sourceBytes,D3D12_HEAP_TYPE_DEFAULT,D3D12_RESOURCE_STATE_COPY_DEST);
         reserve(output,bytes,D3D12_HEAP_TYPE_DEFAULT,D3D12_RESOURCE_STATE_UNORDERED_ACCESS);
-        const size_t historyBytes=ShadowPaths::requiredBytes(scene);
+        const bool eligible=RayBudget::accepts(scene);
+        if (scene.adaptive && !eligible) throw std::runtime_error("invalid adaptive batch");
+        const bool adapt=(scene.adaptive || adaptive || uniform) && eligible;
+        if (adapt && !budget.trace)
+            budget.create(device.Get(),signature.Get(),{});
+        const bool resolved=adapt && (!raw || uniform);
+        const bool report=adapt && stats && !uniform;
+        const size_t offset=(RayBudget::header+scene.pixels)*sizeof(UINT);
+        const size_t historyBytes=adapt?bytes+offset:ShadowPaths::requiredBytes(scene);
         // Even disabled probe/live dispatches require a valid root UAV.
         reserve(shadowBits,std::max<size_t>(historyBytes,16),D3D12_HEAP_TYPE_DEFAULT,
                 D3D12_RESOURCE_STATE_UNORDERED_ACCESS);
-        const auto flags=shadows.prepare(scene,historyBytes!=0);
-        reserve(readback,bytes,D3D12_HEAP_TYPE_READBACK,D3D12_RESOURCE_STATE_COPY_DEST);
+        const auto flags=shadows.prepare(scene,!adapt && historyBytes!=0);
+        reserve(readback,bytes+(report?12:0),D3D12_HEAP_TYPE_READBACK,D3D12_RESOURCE_STATE_COPY_DEST);
         void* data=nullptr;
         D3D12_RANGE empty{0,0}, range{0,bytes}, written{0,scene.dynamicOffset?sourceBytes:scene.uploadBytes};
         check(upload->Map(0,&empty,&data));
@@ -123,17 +135,25 @@ struct Backend {
         list->SetComputeRootShaderResourceView(0,input->GetGPUVirtualAddress());
         list->SetComputeRootUnorderedAccessView(1,output->GetGPUVirtualAddress());
         list->SetComputeRootUnorderedAccessView(2,shadowBits->GetGPUVirtualAddress());
-        list->SetComputeRoot32BitConstants(3,UINT(flags.size()),flags.data(),0);
-        list->Dispatch(UINT((scene.pixels+63)/64),1,1);
+        if (adapt) budget.dispatch(list.Get(),UINT(scene.pixels),raw,uniform);
+        else {
+            list->SetComputeRoot32BitConstants(3,UINT(flags.size()),flags.data(),0);
+            list->Dispatch(UINT((scene.pixels+63)/64),1,1);
+        }
         std::swap(source.Transition.StateBefore,source.Transition.StateAfter);
         list->ResourceBarrier(1,&source);
-        D3D12_RESOURCE_BARRIER barrier{};
-        barrier.Type=D3D12_RESOURCE_BARRIER_TYPE_TRANSITION;
-        barrier.Transition={output.Get(),0,D3D12_RESOURCE_STATE_UNORDERED_ACCESS,D3D12_RESOURCE_STATE_COPY_SOURCE};
-        list->ResourceBarrier(1,&barrier);
-        list->CopyBufferRegion(readback.Get(),0,output.Get(),0,bytes);
-        std::swap(barrier.Transition.StateBefore,barrier.Transition.StateAfter);
-        list->ResourceBarrier(1,&barrier);
+        auto transfer=[&](ID3D12Resource* resource, size_t dest, size_t src, size_t size) {
+            D3D12_RESOURCE_BARRIER barrier{};
+            barrier.Type=D3D12_RESOURCE_BARRIER_TYPE_TRANSITION;
+            barrier.Transition={resource,0,D3D12_RESOURCE_STATE_UNORDERED_ACCESS,D3D12_RESOURCE_STATE_COPY_SOURCE};
+            list->ResourceBarrier(1,&barrier);
+            list->CopyBufferRegion(readback.Get(),dest,resource,src,size);
+            std::swap(barrier.Transition.StateBefore,barrier.Transition.StateAfter);
+            list->ResourceBarrier(1,&barrier);
+        };
+        if (resolved) transfer(shadowBits.Get(),0,offset,bytes);
+        else transfer(output.Get(),0,0,bytes);
+        if (report) transfer(shadowBits.Get(),bytes,0,12);
         check(list->Close());
         ID3D12CommandList* lists[]={list.Get()};
         queue->ExecuteCommandLists(1,lists);
@@ -141,16 +161,28 @@ struct Backend {
         check(fence->SetEventOnCompletion(serial,ready));
         if(WaitForSingleObject(ready,8000)!=WAIT_OBJECT_0) throw std::runtime_error("D3D12 timeout");
         check(device->GetDeviceRemovedReason());
+        if (report) range.End+=12;
         check(readback->Map(0,&range,&data));
+        if (report) {
+            auto counts=static_cast<const UINT*>(data)+scene.pixels*4;
+            std::fprintf(stderr,"budget %u %u %u\n",counts[0],counts[1],counts[2]);
+            std::fflush(stderr);
+        }
         scene.send(data);
         readback->Unmap(0,&empty);
     }
 };
-int main(){
+int main(int argc,char** argv){
     _setmode(_fileno(stdin),_O_BINARY);
     _setmode(_fileno(stdout),_O_BINARY);
     try {
         Backend backend;
+        for (int i=1;i<argc;i++) {
+            if (!std::strcmp(argv[i],"--adaptive")) backend.adaptive=true;
+            if (!std::strcmp(argv[i],"--uniform-resolve")) backend.uniform=true;
+            if (!std::strcmp(argv[i],"--raw")) backend.raw=true;
+            if (!std::strcmp(argv[i],"--stats")) backend.stats=true;
+        }
         Scene scene;
         while(scene.receive()) backend.render(scene);
         return 0;

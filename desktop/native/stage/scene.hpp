@@ -16,6 +16,9 @@ using Data = std::vector<Vec>;
 
 struct Scene {
     Data gpu;
+#ifdef _WIN32
+    bool adaptive = false;
+#endif
     size_t uploadBytes = 0;
     size_t staticEnd = 0;
     size_t dynamicOffset = 0;
@@ -58,6 +61,12 @@ struct Scene {
         if (std::fread(input.data(), 1, bytes, stdin) != bytes) return false;
         for (const auto& v: input) for (float n:v)
             if (!std::isfinite(n) || std::abs(n)>1e8f) throw std::runtime_error("invalid scene value");
+#ifdef _WIN32
+        // Private wire mode 3 uses the same scene layout as a camera still.
+        // Normalize before scene caching so switching budgets can reuse geometry.
+        adaptive = input[0][0]==3;
+        if (adaptive) input[0][0]=1;
+#endif
         int mode = integer(input[0][0],0,1);
         int w = integer(input[0][1],1,1280), h = integer(input[0][2],1,1280);
         int spp = integer(input[0][3],1,mode ? 4 : 64);

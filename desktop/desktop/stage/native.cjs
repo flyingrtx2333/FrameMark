@@ -90,6 +90,23 @@ function nativeRenderer() {
       throw failure(400)
     if (closed || (!mac && process.platform !== 'win32')) throw failure()
     if (pending) throw failure(429)
+    // Opt in per request. Fixed-budget clients and the live/probe wire
+    // formats stay unchanged, including their resident geometry tokens.
+    const budget = req.headers['x-stage-budget']
+    if (budget !== undefined) {
+      const phase = scene.readFloatLE(24)
+      if (
+        budget !== 'adaptive' ||
+        process.platform !== 'win32' ||
+        mode !== 1 ||
+        spp !== 4 ||
+        w < 2 ||
+        h < 2 ||
+        !(phase >= 0 && phase < 2 ** 22 && phase % 4 === 0)
+      )
+        throw failure(400)
+      scene.writeFloatLE(3, 0)
+    }
     const update = scene.readFloatLE(116)
     if ((size === 128 || !triangles || update) && (!token || token !== req.headers['x-stage-scene'])) throw failure(409)
     if (!child) launch()
@@ -108,6 +125,7 @@ function nativeRenderer() {
       'Content-Length': bytes.length,
       'Cache-Control': 'no-store',
       'X-Stage-Scene': token,
+      ...(budget ? { 'X-Stage-Budget': budget } : {}),
       'X-Stage-GPU': mac ? 'Metal' : 'D3D12',
     })
     res.end(bytes)
