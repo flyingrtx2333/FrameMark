@@ -16,7 +16,7 @@ if (platform && (platform === 'mac' || process.arch === 'x64')) {
     'light-sampling.inc',
     'restir-di.inc',
     'shadow-paths.hpp',
-    ...(mac ? ['metal.mm'] : ['dx12.cpp', 'ray-budget.hpp', 'restir.hpp', 'build.cmd']),
+    ...(mac ? ['metal.mm'] : ['dx12.cpp', 'dx12-dispatch.hpp', 'ray-budget.hpp', 'restir.hpp', 'build.cmd']),
   ]
   const modified = statSync(binary, { throwIfNoEntry: false })?.mtimeMs || 0
   if (files.some((name) => statSync(path.join(source, name)).mtimeMs > modified)) {

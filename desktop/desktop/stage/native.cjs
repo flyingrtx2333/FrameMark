@@ -31,7 +31,10 @@ function nativeRenderer() {
     worker.kill()
   }
   function launch() {
-    const worker = spawn(helper, [], { windowsHide: true, stdio: ['pipe', 'pipe', 'ignore'] })
+    const diagnostic = !mac && process.env?.FRAMEMARK_STAGE_GPU_DIAGNOSTICS === '1'
+    const args = []
+    if (diagnostic) args.push('--dred')
+    const worker = spawn(helper, args, { windowsHide: true, stdio: ['pipe', 'pipe', diagnostic ? 'inherit' : 'ignore'] })
     child = worker
     const failed = () => stop(worker)
     worker.on('error', failed).on('exit', failed)

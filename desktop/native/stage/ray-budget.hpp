@@ -81,13 +81,13 @@ void scan(uint i:SV_GroupIndex) {
 void compact(uint i:SV_DispatchThreadID) {
     uint n=area();
     if(i>=n) return;
-    uint rank=scratch[16u+scratch[base+n+i]];
+    uint rank=scratch[16u+min(255u,scratch[base+n+i])];
     if(rank>limits.x) return;
     uint tier=rank<=limits.z?2u:(rank<=limits.y?1u:0u);
     uint start=tier==2u?limits.x+limits.y:(tier==1u?limits.x:0u);
     uint slot;
     InterlockedAdd(scratch[tier],1u,slot);
-    scratch[base+2u*n+start+slot]=i;
+    if(slot<limits[tier]) scratch[base+2u*n+start+slot]=i;
 }
 
 // Exchange light symmetrically across each edge. Equal and opposite flux
@@ -207,7 +207,8 @@ void resolve(uint i:SV_DispatchThreadID) {
         auto run=[&](ID3D12PipelineState* state, UINT groups, std::array<UINT,4> args) {
             list->SetPipelineState(state);
             list->SetComputeRoot32BitConstants(3,4,args.data(),0);
-            list->Dispatch(groups,1,1);
+            if (state==trace.Get()) FrameBindings::trace(list,groups);
+            else list->Dispatch(groups,1,1);
             D3D12_RESOURCE_BARRIER barrier{};
             barrier.Type=D3D12_RESOURCE_BARRIER_TYPE_UAV;
             list->ResourceBarrier(1,&barrier);

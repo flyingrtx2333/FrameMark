@@ -15,10 +15,12 @@ static void check(HRESULT hr) {
     if (FAILED(hr)) throw std::runtime_error("D3D12 operation failed");
 }
 
+#include "dx12-dispatch.hpp"
 #include "ray-budget.hpp"
 #include "restir.hpp"
 
 struct Backend {
+    FrameBindings views;
     RayBudget adaptiveBudget, directBudget;
     DirectHistory history;
     bool adaptive=false, raw=false, stats=false, uniform=false;
@@ -54,14 +56,9 @@ struct Backend {
             }
         }
         if (!device) throw std::runtime_error("no D3D12 hardware");
-        std::fwprintf(stderr,L"D3D12 %ls\n",best.Description);
+        std::fprintf(stderr,"D3D12 %ls\n",best.Description);
         D3D12_ROOT_PARAMETER params[4]{};
-        params[0].ParameterType=D3D12_ROOT_PARAMETER_TYPE_SRV;
-        params[1].ParameterType=D3D12_ROOT_PARAMETER_TYPE_UAV;
-        params[2].ParameterType=D3D12_ROOT_PARAMETER_TYPE_UAV;
-        params[2].Descriptor.ShaderRegister=1;
-        params[3].ParameterType=D3D12_ROOT_PARAMETER_TYPE_32BIT_CONSTANTS;
-        params[3].Constants.Num32BitValues=24;
+        views.create(device.Get(),params);
         D3D12_ROOT_SIGNATURE_DESC root{4,params};
         ComPtr<ID3DBlob> blob, messages;
         check(D3D12SerializeRootSignature(&root,D3D_ROOT_SIGNATURE_VERSION_1,&blob,&messages));
@@ -120,6 +117,9 @@ struct Backend {
         reserve(shadowBits,std::max<size_t>(historyBytes,16),D3D12_HEAP_TYPE_DEFAULT,
                 D3D12_RESOURCE_STATE_UNORDERED_ACCESS);
         const auto flags=shadows.prepare(scene,!adapt && historyBytes!=0);
+        input->SetName(L"Stage input");
+        output->SetName(L"Stage radiance");
+        shadowBits->SetName(L"Stage visibility and history");
         reserve(readback,bytes+(report?12:0),D3D12_HEAP_TYPE_READBACK,D3D12_RESOURCE_STATE_COPY_DEST);
         void* data=nullptr;
         D3D12_RANGE empty{0,0}, range{0,bytes}, written{0,scene.dynamicOffset?sourceBytes:scene.uploadBytes};
@@ -136,14 +136,13 @@ struct Backend {
         source.Transition={input.Get(),0,D3D12_RESOURCE_STATE_COPY_DEST,D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE};
         list->ResourceBarrier(1,&source);
         list->SetComputeRootSignature(signature.Get());
-        list->SetComputeRootShaderResourceView(0,input->GetGPUVirtualAddress());
-        list->SetComputeRootUnorderedAccessView(1,output->GetGPUVirtualAddress());
-        list->SetComputeRootUnorderedAccessView(2,shadowBits->GetGPUVirtualAddress());
+        views.bind(device.Get(),list.Get(),input.Get(),sourceBytes,
+                   output.Get(),scene.pixels,shadowBits.Get(),std::max<size_t>(4,historyBytes/4));
         if (di) list->SetComputeRoot32BitConstants(3,20,&history.args,4);
         if (adapt) budget.dispatch(list.Get(),UINT(scene.pixels),raw,uniform);
         else {
             list->SetComputeRoot32BitConstants(3,UINT(flags.size()),flags.data(),0);
-            list->Dispatch(UINT((scene.pixels+63)/64),1,1);
+            FrameBindings::trace(list.Get(),UINT((scene.pixels+63)/64));
         }
         std::swap(source.Transition.StateBefore,source.Transition.StateAfter);
         list->ResourceBarrier(1,&source);
@@ -181,6 +180,7 @@ int main(int argc,char** argv){
     _setmode(_fileno(stdin),_O_BINARY);
     _setmode(_fileno(stdout),_O_BINARY);
     try {
+        for(int i=1;i<argc;i++) if (!std::strcmp(argv[i],"--dred")) enableDiagnostics();
         Backend backend;
         for (int i=1;i<argc;i++) {
             if (!std::strcmp(argv[i],"--adaptive")) backend.adaptive=true;
@@ -189,7 +189,13 @@ int main(int argc,char** argv){
             if (!std::strcmp(argv[i],"--stats")) backend.stats=true;
         }
         Scene scene;
-        while(scene.receive()) backend.render(scene);
+        while(scene.receive()) {
+            try { backend.render(scene); }
+            catch (...) {
+                reportFailure(backend.device.Get(),scene,backend.serial);
+                throw;
+            }
+        }
         return 0;
     } catch (const std::exception& e) {
         std::fprintf(stderr,"%s\n",e.what());

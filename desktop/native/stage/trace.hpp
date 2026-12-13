@@ -12,7 +12,7 @@ using namespace metal;
 StructuredBuffer<float4> d : register(t0);
 RWStructuredBuffer<float4> image : register(u0);
 RWStructuredBuffer<uint> shadowBits : register(u1);
-cbuffer ShadowFlags : register(b0) { uint4 pathFlags; uint4 banks; float4 oldCamera[4]; };
+cbuffer ShadowFlags : register(b0) { uint4 pathFlags; uint4 banks; float4 oldCamera[4]; uint4 batch; };
 #define PARAM
 #define PASS
 #define LOOP [loop]
@@ -172,6 +172,7 @@ kernel void render(device const float4* d [[buffer(0)]],device float4* image [[b
 #else
 [numthreads(64,1,1)]
 void render(uint tid:SV_DispatchThreadID) {
+    tid+=batch.x;
 #endif
     uint w=uint(d[0].y), h=uint(d[0].z), samples=uint(d[0].w);
 #ifdef STAGE_BUDGET
