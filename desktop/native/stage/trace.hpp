@@ -85,12 +85,13 @@ float3 hemisphere(float3 n,float2 xi) {
 float3 lampResponse(LampRay lamp,float3 n,float3 ray,float3 f0,float3 diffuse,float a,float nv) {
     float3 l=lamp.direction, h=unit(l-ray);
     float nl=dot(n,l);
+    if(nl<=0.f) return float3(0,0,0);
     float nh=max(0.f,dot(n,h));
     float k=nh*nh*(a*a-1.f)+1.f;
     float distribution=a*a/(k*k);
     float visibility=.5f/max(.0001f,nl*sqrt(nv*nv*(1.f-a*a)+a*a)+nv*sqrt(nl*nl*(1.f-a*a)+a*a));
     float3 F=f0+(1.f-f0)*pow(max(0.f,1.f-dot(h,l)),5.f);
-    return lamp.energy*(lamp.gain*nl*.318309886f)*(diffuse*(1.f-F)+F*distribution*visibility);
+    return (lamp.gain*nl*.318309886f)*(diffuse*(1.f-F)+F*distribution*visibility);
 }
 // Shadowed direct lighting, including emissive surfaces. Area lamps use
 // a sampled disk. GGX highlights and diffuse transport share one albedo.
@@ -109,13 +110,31 @@ float3 shade(PARAM Hit hit,float3 p,float3 n,float3 ray,uint seed,uint phase,uin
         LOOP for(uint i=0u;i<count;i++) {
             uint bit=1u<<i;
             if((path.reusable&bit)!=0u && (path.visible&bit)==0u) continue;
-            LampRay lamp=sampleLamp(PASS i,p,mirror,width,specular,path.noise,projection,phase,seed);
-            if(lamp.gain<=0.f || dot(n,lamp.direction)<=0.f) continue;
+            LampSamples draws=sampleLamp(PASS i,p,mirror,width,specular,path.noise,projection,phase,seed,true);
+            LampRay lamp=draws.first;
+            float3 value;
+            float4 segment;
+            if(draws.paired) {
+                // Opposite samples share one visibility query. Select
+                // using the response before the lamp colour is applied.
+                LampRay other=draws.other;
+                LampGroup pool={0.f,float3(0,0,0),float4(0,0,0,0)};
+                uint key=seed+phase*0x9e3779b9u+i*997u+0x3c6ef372u;
+                pool=offerLight(pool,lamp,lampResponse(lamp,n,ray,f0,diffuse,a,nv),key);
+                pool=offerLight(pool,other,lampResponse(other,n,ray,f0,diffuse,a,nv),key+1u);
+                if(pool.total<=0.f) continue;
+                value=pool.normalized*(.5f*pool.total);
+                segment=pool.segment;
+            } else {
+                if(lamp.gain<=0.f || dot(n,lamp.direction)<=0.f) continue;
+                value=lampResponse(lamp,n,ray,f0,diffuse,a,nv);
+                segment=float4(lamp.direction,lamp.stop);
+            }
             if((path.reusable&bit)==0u) {
-                if(trace(PASS p+n*.001f,lamp.direction,lamp.stop,true).id!=0u) continue;
+                if(trace(PASS p+n*.001f,segment.xyz,segment.w,true).id!=0u) continue;
                 path.visible|=bit;
             }
-            radiance+=lampResponse(lamp,n,ray,f0,diffuse,a,nv);
+            radiance+=draws.energy*value;
         }
         return radiance;
     }
@@ -124,10 +143,11 @@ float3 shade(PARAM Hit hit,float3 p,float3 n,float3 ray,uint seed,uint phase,uin
     LOOP for(uint start=0u;start<count;start+=groupSize) {
         LampGroup pool={0.f,float3(0,0,0),float4(0,0,0,0)};
         LOOP for(uint i=start;i<min(start+groupSize,count);i++) {
-            LampRay lamp=sampleLamp(PASS i,p,mirror,width,specular,path.noise,projection,phase,seed);
+            LampSamples draws=sampleLamp(PASS i,p,mirror,width,specular,path.noise,projection,phase,seed,false);
+            LampRay lamp=draws.first;
             if(lamp.gain<=0.f || dot(n,lamp.direction)<=0.f) continue;
             uint key=seed+phase*0x9e3779b9u+i*997u+0xb5297a4du;
-            pool=offerLight(pool,lamp,lampResponse(lamp,n,ray,f0,diffuse,a,nv),key);
+            pool=offerLight(pool,lamp,draws.energy*lampResponse(lamp,n,ray,f0,diffuse,a,nv),key);
         }
         if(pool.total>0.f) {
             if(trace(PASS p+n*.001f,pool.segment.xyz,pool.segment.w,true).id==0u)
