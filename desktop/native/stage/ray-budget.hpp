@@ -90,6 +90,50 @@ void compact(uint i:SV_DispatchThreadID) {
     if(slot<limits[tier]) scratch[base+2u*n+start+slot]=i;
 }
 
+#ifdef STAGE_GI
+float3 bounceAt(uint i) {
+#ifdef STAGE_TREE
+    uint first=48u;
+#else
+    uint first=16u;
+#endif
+    uint n=area(), at=banks.x+i+first*n;
+    return asfloat(uint3(scratch[at],scratch[at+n],scratch[at+2u*n]));
+}
+// Reconstruct indirect light only on the same visible receiver. Preserve
+// direct illumination and silhouettes, even across a sharp light boundary.
+float3 filterBounce(uint i,float depth,float3 center) {
+    uint at=banks.x+i, key=scratch[at];
+    if(!key || depth<=0.f) return center;
+    int2 p=int2(i%width(),i/width());
+    float3 total=0.f;
+    float mass=0.f;
+    [loop] for(int y=-2;y<=2;y++) {
+        [loop] for(int x=-2;x<=2;x++) {
+            if(!x && !y) continue;
+            int2 q=p+int2(x,y);
+            if(any(q<0) || any(q>=int2(width(),d[0].z))) continue;
+            uint j=q.x+q.y*width(), other=scratch[banks.x+j];
+            if(((key^other)&0xfffffu)!=0u) continue;
+            int3 shift=int3(20,24,28);
+            float3 dn=float3(int3((key>>shift)&15u)-int3((other>>shift)&15u));
+            float dz=(image[j].w-depth)/(.025f*depth+.0001f);
+            float w=1.f/(1.f+dot(dn,dn)+dz*dz+.25f*float(x*x+y*y));
+            // Downweight isolated bright paths before they can spread
+            // to several neighbours. Keep the correction bounded for HDR.
+            float3 sampleRGB=bounceAt(j);
+            w/=1.f+min(1.f,meanRGB(sampleRGB));
+            total+=w*sampleRGB;
+            mass+=w;
+        }
+    }
+    float3 mean=total/max(mass,.001f);
+    float support=saturate(.24f*mass);
+    float excess=saturate(1.f-(.06f+3.f*meanRGB(mean))/max(meanRGB(center),.0001f));
+    return lerp(center,mean,support*(.88f+.11f*excess));
+}
+#endif
+
 // Exchange light symmetrically across each edge. Equal and opposite flux
 // conserves each channel over the image. Do not modify the depth estimate.
 [numthreads(64,1,1)]
@@ -119,6 +163,10 @@ void resolve(uint i:SV_DispatchThreadID) {
     uint at=banks.x+i, n=area();
     // Symmetric eight-neighbour flux. The full stencil exchanges at
     // most 96% of a pixel, preserving constant fields and global energy.
+#ifdef STAGE_GI
+    float3 bounce=bounceAt(i);
+    a.rgb=max(0.f,a.rgb-bounce);
+#endif
     float3 current=a.rgb;
     float peak=0.f;
     int2 xy=int2(i%width(),i/width());
@@ -128,6 +176,9 @@ void resolve(uint i:SV_DispatchThreadID) {
             if((!x && !y) || any(q<0) || any(q>=int2(width(),d[0].z))) continue;
             uint j=q.x+q.y*width();
             float4 b=image[j];
+#ifdef STAGE_GI
+            b.rgb=max(0.f,b.rgb-bounceAt(j));
+#endif
             peak=max(peak,meanRGB(b.rgb));
             float dz=(a.w-b.w)/(.0001f+.055f*max(a.w,b.w));
             float diff=meanRGB(abs(a.rgb-b.rgb));
@@ -148,6 +199,9 @@ void resolve(uint i:SV_DispatchThreadID) {
     // leave fine, repeatable high-contrast features untouched.
     float excess=saturate(1.f-(1.65f*peak+.045f)/max(meanRGB(current),1.e-6f));
     current*=1.f-.68f*excess*saturate(1.5f*observed/(.01f+meanRGB(a.rgb)));
+#ifdef STAGE_GI
+    current+=filterBounce(i,a.w,bounce);
+#endif
     // Store only a one-based pixel index. A link cannot address
     // arbitrary scratch data, even after a resolution or mode change.
     uint pixel=scratch[at+2u*n];
@@ -173,9 +227,10 @@ void resolve(uint i:SV_DispatchThreadID) {
 
     ComPtr<ID3D12PipelineState> clearBins, classify, scan, compact, resolve, trace;
 
-    bool history=false;
-    void create(ID3D12Device* device, ID3D12RootSignature* signature, D3D12_SHADER_BYTECODE hardware, bool di, bool tree) {
+    bool history=false, indirect=false;
+    void create(ID3D12Device* device, ID3D12RootSignature* signature, D3D12_SHADER_BYTECODE hardware, bool di, bool tree, bool gi) {
         history=di;
+        indirect=gi;
         hardwareRays=hardware.pShaderBytecode!=nullptr;
         auto compile=[&](ComPtr<ID3D12PipelineState>& state, const char* entry, bool rays=false) {
             D3D12_COMPUTE_PIPELINE_STATE_DESC desc{};
@@ -184,9 +239,11 @@ void resolve(uint i:SV_DispatchThreadID) {
             if (rays && hardware.pShaderBytecode) {
                 desc.CS=hardware;
             } else {
-                const D3D_SHADER_MACRO macros[]={{"STAGE_BUDGET","1"},
-                    {di?"STAGE_DI":nullptr,di?"1":nullptr},
-                    {tree?"STAGE_TREE":nullptr,tree?"1":nullptr},{nullptr,nullptr}};
+                D3D_SHADER_MACRO macros[5]={{"STAGE_BUDGET","1"}};
+                int next=1;
+                if(di) macros[next++]={"STAGE_DI","1"};
+                if(tree) macros[next++]={"STAGE_TREE","1"};
+                if(gi) macros[next++]={"STAGE_GI","1"};
                 const char* text=rays?traceSource:source;
                 HRESULT hr=D3DCompile(text,std::strlen(text),nullptr,macros,nullptr,entry,"cs_5_0",
                                       D3DCOMPILE_OPTIMIZATION_LEVEL3,0,&code,&messages);
@@ -230,10 +287,17 @@ void resolve(uint i:SV_DispatchThreadID) {
             ?std::array<UINT,4>{header,pixels*22/100,pixels*9/100,pixels*4/100}
             :std::array<UINT,4>{header,pixels*42/100,0,0};
         if (hardwareRays && history) {
-            const std::array<UINT,3> percent=treeLights>=512
-                ?std::array<UINT,3>{100,90,65}:treeLights>=256
-                ?std::array<UINT,3>{85,50,32}:treeLights
-                ?std::array<UINT,3>{80,35,18}:std::array<UINT,3>{30,15,8};
+            std::array<UINT,3> percent;
+            if(indirect) {
+                if(treeLights>=256) percent={65,36,22};
+                else if(treeLights) percent={40,28,18};
+                else percent={12,5,2};
+            } else {
+                if(treeLights>=512) percent={100,90,65};
+                else if(treeLights>=256) percent={85,50,32};
+                else if(treeLights) percent={80,35,18};
+                else percent={30,15,8};
+            }
             UINT remaining=1000000u-pixels;
             for(UINT i=0;i<3;i++) {
                 args[i+1]=std::min(remaining,pixels*percent[i]/100);

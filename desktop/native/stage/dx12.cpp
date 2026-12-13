@@ -22,7 +22,7 @@ static void check(HRESULT hr) {
 
 struct Backend {
     FrameBindings views;
-    RayBudget adaptiveBudget, directBudget, treeBudget;
+    RayBudget adaptiveBudget, directBudget, treeBudget, giBudget, giTreeBudget;
     LightTree tree;
     DirectHistory history;
     bool adaptive=false, raw=false, stats=false, uniform=false;
@@ -111,17 +111,19 @@ struct Backend {
         if (scene.adaptive && !eligible) throw std::runtime_error("invalid adaptive batch");
         const bool adapt=(scene.adaptive || adaptive || uniform) && eligible;
         const bool useTree=LightTree::enabled(scene);
-        if(useTree && uniform) throw std::runtime_error("uniform tree batch");
+        const bool gi=DirectHistory::supportsIndirect(scene,useTree);
+        if((gi || useTree) && uniform) throw std::runtime_error("uniform reservoir batch");
         if(tree.prepare(scene,useTree)) history.previous.clear();
         const size_t treeBytes=tree.packed.size()*sizeof(Vec);
-        const bool di=useTree || (!uniform && DirectHistory::supports(scene));
-        RayBudget& budget=useTree?treeBudget:(di?directBudget:adaptiveBudget);
+        const bool di=gi || useTree || (!uniform && DirectHistory::supports(scene));
+        RayBudget& budget=gi?(useTree?giTreeBudget:giBudget):
+                          useTree?treeBudget:(di?directBudget:adaptiveBudget);
         if (adapt && !budget.trace)
-            budget.create(device.Get(),signature.Get(),{},di,useTree);
+            budget.create(device.Get(),signature.Get(),{},di,useTree,gi);
         const bool resolved=adapt && (!raw || uniform);
         const bool report=adapt && stats && !uniform;
         const size_t offset=(RayBudget::header+scene.pixels)*sizeof(UINT);
-        const size_t historyBytes=history.prepare(scene,adapt?bytes+offset:ShadowPaths::requiredBytes(scene),di);
+        const size_t historyBytes=history.prepare(scene,adapt?bytes+offset:ShadowPaths::requiredBytes(scene),di,gi,useTree);
         // Even disabled probe/live dispatches require a valid root UAV.
         reserve(shadowBits,std::max<size_t>(historyBytes,16),D3D12_HEAP_TYPE_DEFAULT,
                 D3D12_RESOURCE_STATE_UNORDERED_ACCESS);

@@ -71,6 +71,17 @@ DirectSample diEvaluate(Surface s,float3 p,float3 v,float width,float specular,u
     const uint lampBits=7u;
 #endif
     uint i=code&((1u<<lampBits)-1u);
+#ifdef STAGE_GI
+    // A disk entirely behind the receiver, or viewed from behind,
+    // cannot illuminate it. No random disk warp or BSDF is necessary.
+    float4 lamp=d[8u+3u*i];
+    if(lamp.w>.5f) {
+        float3 delta=lamp.xyz-p;
+        float r=lamp.w>2.5f?abs(d[9u+3u*i].w):0.f;
+        if(dot(s.n,delta)<=-r || (lamp.w>2.5f && dot(delta,d[10u+3u*i].xyz)>=0.f))
+            return (DirectSample)0;
+    }
+#endif
     // The random variate, not the old direction, is the sample domain.
     // Rebuild the glossy disk proposal and its PDF at the receiving hit.
     LampSamples draw=sampleLamp(i,p,reflect(-v,s.n),width,specular,.5f,dot(s.n,v),

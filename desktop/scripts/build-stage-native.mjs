@@ -15,6 +15,7 @@ if (platform && (platform === 'mac' || process.arch === 'x64')) {
     'trace.hpp',
     'light-sampling.inc',
     'restir-di.inc',
+    'restir-gi.inc',
     'light-tree.inc',
     'shadow-paths.hpp',
     ...(mac ? ['metal.mm'] : ['dx12.cpp', 'dx12-dispatch.hpp', 'ray-budget.hpp', 'restir.hpp', 'light-tree.hpp', 'build.cmd']),

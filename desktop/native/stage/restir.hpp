@@ -11,7 +11,19 @@ struct DirectHistory {
         std::array<Vec,4> camera{};
     } args;
     static_assert(sizeof(Constants)==20*sizeof(UINT));
+    // The indirect path record follows the guides and any DI pairs.
+    // Changing layouts must not reinterpret another bank as a path.
+    static constexpr UINT pathPlanes=13;
+    UINT bankPlanes=0;
     Data previous;
+
+    static bool supportsIndirect(const Scene& scene,bool tree) {
+        // Reprojection is pinhole-only. Preserve direct-only requests,
+        // sharp-light overflow and the widest, high-variance tree cut.
+        const auto& g=scene.gpu;
+        return scene.indirect && g[2][3]==0.f && g[6][3]!=1.f &&
+               (g[1][1]<96 || (tree && g[1][1]<512));
+    }
 
     static bool supports(const Scene& scene) {
         if (!scene.restir || scene.gpu[1][1]<112) return false;
@@ -24,7 +36,7 @@ struct DirectHistory {
         return true;
     }
 
-    size_t prepare(const Scene& scene, size_t scratch, bool enabled) {
+    size_t prepare(const Scene& scene, size_t scratch, bool enabled, bool gi, bool tree) {
         const auto& g=scene.gpu;
         if (!enabled) {
             previous.clear();
@@ -32,7 +44,8 @@ struct DirectHistory {
             return scratch;
         }
         const size_t prefix=8+3*size_t(g[1][1]);
-        const bool resident=previous.size()==prefix && !scene.dynamicOffset &&
+        const UINT layout=gi?((tree?planes:6)+pathPlanes):planes;
+        const bool resident=layout==bankPlanes && previous.size()==prefix && !scene.dynamicOffset &&
             scene.uploadBytes<=prefix*sizeof(Vec) && previous[0][1]==g[0][1] &&
             previous[0][2]==g[0][2] && previous[2][3]==g[2][3];
         // A large cut must not keep colour or selection history. Smaller
@@ -47,7 +60,8 @@ struct DirectHistory {
             }
             reuse=c>.94f*std::sqrt(a*b);
         }
-        const UINT base=UINT(scratch/sizeof(UINT)), bank=planes*UINT(scene.pixels);
+        bankPlanes=layout;
+        const UINT base=UINT(scratch/sizeof(UINT)), bank=layout*UINT(scene.pixels);
         if (!reuse) args={};
         args.read=args.write;
         args.write=args.read==base?base+bank:base;
@@ -55,7 +69,7 @@ struct DirectHistory {
             std::copy_n(previous.begin()+2,4,args.camera.begin());
             // An animated lamp may still be proposed, but its old RGB
             // and shadow must never survive the edit.
-            args.stable=g[1][3]==previous[1][3] && g[6]==previous[6] &&
+            args.stable=(!gi || g[5][3]==previous[5][3]) && g[1][3]==previous[1][3] && g[6]==previous[6] &&
                 g[3][3]==previous[3][3] && g[4][3]==previous[4][3] &&
                 std::equal(g.begin()+8,g.begin()+prefix,previous.begin()+8);
         }

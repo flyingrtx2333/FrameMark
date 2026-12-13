@@ -96,6 +96,7 @@ float3 lampResponse(LampRay lamp,float3 n,float3 ray,float3 f0,float3 diffuse,fl
 )FM"
 #include "light-tree.inc"
 #include "restir-di.inc"
+#include "restir-gi.inc"
 R"FM(
 // Shadowed direct lighting, including emissive surfaces. Area lamps use
 // a sampled disk. GGX highlights and diffuse transport share one albedo.
@@ -110,7 +111,7 @@ float3 shade(PARAM Hit hit,float3 p,float3 n,float3 ray,uint seed,uint phase,uin
     float width=a, specular=mix(.2f,1.f,base.a);
     uint count=uint(d[1].y);
     float projection=manyLamps(d[1].y)?nv:0.f;
-#ifdef STAGE_DI
+#if defined(STAGE_DI) && (!defined(STAGE_GI) || defined(STAGE_TREE))
     Surface s={n,f0,diffuse,a,nv};
     return radiance+resampleDirect(s,p,-ray,width,specular,seed,phase/(groupSize==1u?3u:7u),tid,hit.id,groupSize==1u);
 #else
@@ -120,8 +121,8 @@ float3 shade(PARAM Hit hit,float3 p,float3 n,float3 ray,uint seed,uint phase,uin
             if((path.reusable&bit)!=0u && (path.visible&bit)==0u) continue;
             LampSamples draws=sampleLamp(PASS i,p,mirror,width,specular,path.noise,projection,phase,seed,true);
             LampRay lamp=draws.first;
-            float3 value;
-            float4 segment;
+            float3 value=float3(0,0,0);
+            float4 segment=float4(0,0,0,0);
             if(draws.paired) {
                 // Opposite samples share one visibility query. Select
                 // using the response before the lamp colour is applied.
@@ -144,22 +145,22 @@ float3 shade(PARAM Hit hit,float3 p,float3 n,float3 ray,uint seed,uint phase,uin
             }
             radiance+=draws.energy*value;
         }
-        return radiance;
-    }
-    // Keep the first hit exact. At later bounces, evaluate the BSDF
-    // for each candidate but trace one shadow per nonempty group.
-    LOOP for(uint start=0u;start<count;start+=groupSize) {
-        LampGroup pool={0.f,float3(0,0,0),float4(0,0,0,0)};
-        LOOP for(uint i=start;i<min(start+groupSize,count);i++) {
-            LampSamples draws=sampleLamp(PASS i,p,mirror,width,specular,path.noise,projection,phase,seed,false);
-            LampRay lamp=draws.first;
-            if(lamp.gain<=0.f || dot(n,lamp.direction)<=0.f) continue;
-            uint key=seed+phase*0x9e3779b9u+i*997u+0xb5297a4du;
-            pool=offerLight(pool,lamp,draws.energy*lampResponse(lamp,n,ray,f0,diffuse,a,nv),key);
-        }
-        if(pool.total>0.f) {
-            if(trace(PASS p+n*.001f,pool.segment.xyz,pool.segment.w,true).id==0u)
-                radiance+=pool.normalized*pool.total;
+    } else {
+        // Keep the first hit exact. At later bounces, evaluate the BSDF
+        // for each candidate but trace one shadow per nonempty group.
+        LOOP for(uint start=0u;start<count;start+=groupSize) {
+            LampGroup pool={0.f,float3(0,0,0),float4(0,0,0,0)};
+            LOOP for(uint i=start;i<min(start+groupSize,count);i++) {
+                LampSamples draws=sampleLamp(PASS i,p,mirror,width,specular,path.noise,projection,phase,seed,false);
+                LampRay lamp=draws.first;
+                if(lamp.gain<=0.f || dot(n,lamp.direction)<=0.f) continue;
+                uint key=seed+phase*0x9e3779b9u+i*997u+0xb5297a4du;
+                pool=offerLight(pool,lamp,draws.energy*lampResponse(lamp,n,ray,f0,diffuse,a,nv),key);
+            }
+            if(pool.total>0.f) {
+                if(trace(PASS p+n*.001f,pool.segment.xyz,pool.segment.w,true).id==0u)
+                    radiance+=pool.normalized*pool.total;
+            }
         }
     }
     return radiance;
@@ -204,6 +205,9 @@ void render(uint tid:SV_DispatchThreadID) {
         if(side%2!=0) axis=-axis;
     }
     float4 total=float4(0,0,0,0);
+#ifdef STAGE_GI
+    float3 indirectSum=0.f;
+#endif
     bool record=(pathFlags.x>>31u)!=0u;
     float noise=.5f;
     LOOP for(uint i=0;i<samples;i++) {
@@ -233,6 +237,9 @@ void render(uint tid:SV_DispatchThreadID) {
             primary.noise=noise;
         }
 #endif
+#ifdef STAGE_GI
+        if((phase&7u)==0u) shadowBits[giBase(banks.x+tid)]=0u;
+#endif
         float2 xi=sequence2(phase,seed);
 #ifdef STAGE_DI
         // Each prefix of two covers opposite quadrants. Each prefix
@@ -256,15 +263,34 @@ void render(uint tid:SV_DispatchThreadID) {
                 float roughness=d[hit.id+7].w;
                 if(metal) scatter=unit(mix(reflect(ray,n),scatter,roughness*roughness));
                 float3 start=p+n*.001f;
-                Hit other=trace(PASS start,scatter,1.e6f,false);
                 float3 bounced=float3(0,0,0);
-                if(other.id!=0u) {
-                    float3 q=start+scatter*other.t;
-                    ShadowSample secondary={0u,0u,.5f,0u};
-                    uint groupSize=manyLamps(d[1].y)?shadowGroup(primary):1u;
-                    bounced=shade(PASS other,q,surfaceNormal(PASS other,scatter),scatter,
-                                  seed+10u,phase*7u,groupSize,tid,secondary);
-                } else if(metal) bounced=d[6].rgb;
+#ifdef STAGE_GI
+                bool publish=(phase&7u)==0u;
+#ifndef STAGE_TREE
+                if(publish) diSource(tid,p,n,hit.id,0u,seed);
+#endif
+                Surface receiver={n,float3(0,0,0),material.rgb,roughness,1.f};
+                bool fresh=true;
+                if(!metal) fresh=!giReuse(tid,hit.id,receiver,start,-ray,phase,seed,bounced);
+                if(fresh) {
+#endif
+                    Hit other=trace(PASS start,scatter,1.e6f,false);
+                    if(other.id!=0u) {
+                        float3 q=start+scatter*other.t;
+                        ShadowSample secondary={0u,0u,.5f,0u};
+                        uint groupSize=manyLamps(d[1].y)?shadowGroup(primary):1u;
+                        bounced=shade(PASS other,q,surfaceNormal(PASS other,scatter),scatter,
+                                      seed+10u,phase*7u,groupSize,tid,secondary);
+                    } else if(metal) bounced=d[6].rgb;
+#ifdef STAGE_GI
+                    if(publish && !metal) {
+                        Bounce path=giPath(scatter,dot(n,scatter)*.318309886f);
+                        if(other.id!=0u) giHit(path,start+scatter*other.t,surfaceNormal(PASS other,scatter),scatter,other.t);
+                        giPublish(tid,path,bounced);
+                    }
+                }
+                if(!metal) indirectSum+=max(0.f,min(material.rgb*bounced,64.f-light));
+#endif
                 light+=material.rgb*bounced;
             }
         }
@@ -305,6 +331,9 @@ void render(uint tid:SV_DispatchThreadID) {
         shadowBits[addr]=asuint(peak<.65f*energy?-residual:residual);
 #endif
     }
+#endif
+#ifdef STAGE_GI
+    giAccumulate(tid,indirectSum,tier!=0u,samples);
 #endif
     image[tid]=total/float(samples);
 }
