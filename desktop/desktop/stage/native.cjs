@@ -18,6 +18,7 @@ function nativeRenderer() {
       : path.join(root, '.vendor', mac ? 'mac' : 'win', process.arch, binary)
   let child,
     token,
+    residentLights = 0,
     pending,
     idle,
     closed = false
@@ -68,6 +69,8 @@ function nativeRenderer() {
     }
     if (count !== size) throw failure(400)
     const scene = Buffer.concat(chunks, size)
+    const budget = req.headers['x-stage-budget']
+    const restir = budget === 'restir'
     const [mode, w, h, spp, triangles, lights] = Array.from({ length: 6 }, (_, i) => scene.readFloatLE(i * 4))
     if (
       ![mode, w, h, spp, triangles, lights].every(Number.isInteger) ||
@@ -82,7 +85,7 @@ function nativeRenderer() {
       w * h * spp > 2000000 ||
       (size > 128 &&
         (lights < 0 ||
-          lights > 24 ||
+          lights > (restir ? 128 : 24) ||
           triangles < 0 ||
           triangles > 120000 ||
           size !== 128 + 48 * lights + 128 * triangles))
@@ -92,11 +95,11 @@ function nativeRenderer() {
     if (pending) throw failure(429)
     // Opt in per request. Fixed-budget clients and the live/probe wire
     // formats stay unchanged, including their resident geometry tokens.
-    const budget = req.headers['x-stage-budget']
+    if (size === 128 && residentLights > 24 && !restir) throw failure(400)
     if (budget !== undefined) {
       const phase = scene.readFloatLE(24)
       if (
-        budget !== 'adaptive' ||
+        (!restir && budget !== 'adaptive') ||
         process.platform !== 'win32' ||
         mode !== 1 ||
         spp !== 4 ||
@@ -105,16 +108,20 @@ function nativeRenderer() {
         !(phase >= 0 && phase < 2 ** 22 && phase % 4 === 0)
       )
         throw failure(400)
-      scene.writeFloatLE(3, 0)
+      scene.writeFloatLE(restir ? 4 : 3, 0)
     }
     const update = scene.readFloatLE(116)
     if ((size === 128 || !triangles || update) && (!token || token !== req.headers['x-stage-scene'])) throw failure(409)
     if (!child) launch()
-    if (size > 128) token = randomUUID()
+    if (size > 128) {
+      token = randomUUID()
+      residentLights = lights
+    }
     const prefix = Buffer.alloc(4)
     prefix.writeUInt32LE(size)
     clearTimeout(idle)
-    idle = setTimeout(stop, 12000, child)
+    // The first ReSTIR request also compiles a separate GPU pipeline.
+    idle = setTimeout(stop, restir ? 45000 : 12000, child)
     const bytes = await new Promise((resolve, reject) => {
       pending = { resolve, reject, bytes: Buffer.allocUnsafe(w * h * 16), offset: 0 }
       child.stdin.write(prefix)

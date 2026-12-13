@@ -80,7 +80,8 @@ export function traceGeometry(roots, proxy, include, limit = 120000) {
   return data
 }
 
-export function traceLights(roots) {
+export function traceLights(roots, { budget } = {}) {
+  const limit = budget === 'restir' ? 128 : 24
   const lights = []
   for (const root of roots)
     root.traverseVisible((o) => {
@@ -102,7 +103,7 @@ export function traceLights(roots) {
         Math.cos(o.angle || 0),
       )
     })
-  if (lights.length > 24 * 12) throw Error('原生光照超出 24 盏灯上限')
+  if (lights.length > limit * 12) throw Error(`原生光照超出 ${limit} 盏灯上限`)
   return new Float32Array(lights)
 }
 
