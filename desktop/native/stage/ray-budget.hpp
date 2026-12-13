@@ -7,7 +7,9 @@
 // After refinement, retain the residual while resolving RGBA after it.
 struct RayBudget {
     static constexpr UINT header=320;
-    static constexpr UINT percent[3]={42,0,0};
+    // Serial software BVH walks underutilize the GPU in sparse long
+    // queues. Use one wide refinement tier there, three tiers on DXR.
+    bool hardwareRays=false;
     static constexpr const char* source=R"HLSL(
 StructuredBuffer<float4> d : register(t0);
 RWStructuredBuffer<float4> image : register(u0);
@@ -166,6 +168,7 @@ void resolve(uint i:SV_DispatchThreadID) {
     bool history=false;
     void create(ID3D12Device* device, ID3D12RootSignature* signature, D3D12_SHADER_BYTECODE hardware, bool di) {
         history=di;
+        hardwareRays=hardware.pShaderBytecode!=nullptr;
         auto compile=[&](ComPtr<ID3D12PipelineState>& state, const char* entry, bool rays=false) {
             D3D12_COMPUTE_PIPELINE_STATE_DESC desc{};
             desc.pRootSignature=signature;
@@ -210,7 +213,11 @@ void resolve(uint i:SV_DispatchThreadID) {
             list->ResourceBarrier(1,&barrier);
         };
         const UINT groups=(pixels+63)/64;
-        const std::array<UINT,4> args={header,pixels*percent[0]/100,pixels*percent[1]/100,pixels*percent[2]/100};
+        const std::array<UINT,4> args=history && hardwareRays
+            ?std::array<UINT,4>{header,pixels*30/100,pixels*15/100,pixels*8/100}
+            :hardwareRays
+            ?std::array<UINT,4>{header,pixels*22/100,pixels*9/100,pixels*4/100}
+            :std::array<UINT,4>{header,pixels*42/100,0,0};
         if (uniform) {
             run(trace.Get(),groups,{0,header,0,1});
             run(resolve.Get(),groups,args);
