@@ -42,7 +42,6 @@ bool giNeedsGuide(uint tid,uint phase,uint id,float3 n,float3 p) {
 // cylinder changes parallax across its axis but not along the axis.
 // Direct RGB is still unused here. Its three planes are retired at resolve.
 void giShape(uint tid,Hit h,float3 n) {
-    if(!banks.z || !banks.y || all(d[2].xyz==oldCamera[0].xyz)) return;
     uint size=diArea(), at=banks.x+tid;
     uint packed=giPack(n);
     shadowBits[at+5u*size]=packed;

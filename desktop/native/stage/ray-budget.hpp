@@ -25,6 +25,12 @@ R"HLSL(
 [numthreads(64,1,1)]
 void clearBins(uint i:SV_DispatchThreadID) {
     if(i<base) scratch[i]=0;
+#ifdef STAGE_GI
+    // Before compaction the three queue planes are unused. Stripe the
+    // 256 risk counters across lanes so dark regions cannot serialize
+    // hundreds of thousands of adds on a single global address.
+    if(area()>=8192u && i<8192u) scratch[base+2u*area()+i]=0u;
+#endif
 #ifdef STAGE_DI
     // Invalidate both the surface and its previous-pixel link, even on
     // misses. No path can consume a stale link after reallocating the UAV.
@@ -74,6 +80,15 @@ void classify(uint i:SV_DispatchThreadID) {
 #endif
     uint bin=uint(clamp(192.f+16.f*log2(max(risk,1.e-5f)),0.f,255.f));
     scratch[base+area()+i]=bin;
+#ifdef STAGE_GI
+    // Bin zero always has inclusive rank N and cannot enter a partial
+    // budget. Its count does not contribute to any higher suffix.
+    if(!bin && limits.x<area()) return;
+    if(area()>=8192u) {
+        InterlockedAdd(scratch[base+2u*area()+(i&31u)*256u+bin],1u);
+        return;
+    }
+#endif
     InterlockedAdd(scratch[16u+bin],1u);
 }
 
@@ -82,7 +97,14 @@ void classify(uint i:SV_DispatchThreadID) {
 groupshared uint prefix[256];
 [numthreads(256,1,1)]
 void scan(uint i:SV_GroupIndex) {
-    prefix[i]=scratch[16u+i];
+    uint votes=scratch[16u+i];
+#ifdef STAGE_GI
+    if(area()>=8192u) {
+        [unroll] for(uint stripe=0u;stripe<32u;stripe++)
+            votes+=scratch[base+2u*area()+stripe*256u+i];
+    }
+#endif
+    prefix[i]=votes;
     GroupMemoryBarrierWithGroupSync();
     [unroll] for(uint stride=1u;stride<256u;stride*=2u) {
         uint count=prefix[min(i+stride,255u)];
@@ -97,7 +119,11 @@ void scan(uint i:SV_GroupIndex) {
 void compact(uint i:SV_DispatchThreadID) {
     uint n=area();
     if(i>=n) return;
-    uint rank=scratch[16u+min(255u,scratch[base+n+i])];
+    uint bin=min(255u,scratch[base+n+i]);
+#ifdef STAGE_GI
+    if(!bin && limits.x<n) return;
+#endif
+    uint rank=scratch[16u+bin];
     if(rank>limits.x) return;
 #ifdef STAGE_GI
     // Glossy DXR refinement evaluates direct light but repeats the
@@ -118,13 +144,21 @@ void compact(uint i:SV_DispatchThreadID) {
             float3 prior=readRGB(old+3u*n);
             float3 indirect=readRGB(bounce)+readSpec(bounce).rgb;
             if(age && luminance(prior)<threshold*luminance(indirect)) return;
-            // Skip low-priority refinement only when both the pilots and
+            // Skip refinement only when both the pilots and
             // the prior direct colour agree. Preserve isolated highlights.
-            if(rank>limits.z && age>=2u && (state&15u)>=2u) {
+            if(age>=2u && (state&15u)>=2u) {
                 float3 direct=max(0.f,image[i].rgb-readRGB(bounceAddress(banks.x+i)));
                 float y=luminance(direct);
                 float residual=asfloat(scratch[base+i]);
-                if(residual<.004f+.08f*y && meanRGB(abs(direct-prior))<.004f+.08f*y) return;
+                float z=asfloat(scratch[banks.x+i+n]);
+                float range=rank>limits.z?1.f:.28f;
+                if(abs(image[i].w-z)<.006f*z && residual<range*(.005f+.15f*y)
+                   && meanRGB(abs(direct-prior))<range*(.004f+.10f*y)) return;
+                // If both filtered signals have converged, no change in
+                // direct illumination warrants six more primary paths.
+                float variation=meanRGB(abs(direct-prior));
+                if(min(age,state&15u)>=4u && abs(image[i].w-z)<.003f*z &&
+                   variation<.006f+.15f*y && residual<.014f+.32f*y) return;
             }
         }
     }

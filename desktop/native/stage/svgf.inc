@@ -185,12 +185,22 @@ void reproject(uint i:SV_DispatchThreadID) {
         uint linked=reflectedPixel(i,key,z,guide,gloss);
         if(linked || gloss>.85f) reflected=linked;
     }
+    // A changing mirror normal compresses reflected detail. Preserve
+    // resolved highlights only when this angular footprint is significant.
+    // The variance is nonnegative, leaving its sign bit available.
+    uint curved=0u;
+    if(gloss>0.f) {
+        uint pair=scratch[at+4u*n];
+        float3 S=f16tof32(uint3(pair&65535u,pair>>16u,guide&65535u));
+        float reach=z*float((guide>>16u)&255u)/255.f;
+        if(dot(S,S)*reach*reach>.04f) curved=32768u;
+    }
     uint ageD,ageS,mD,mS;
     float4 a=accumulateLobe(diffuse,local.xy,pixel,valid,false,ageD,mD);
     float4 b=accumulateLobe(spec,local.zw,reflected,valid,true,ageS,mS);
     scratch[addr+3u*n]=mD;
     scratch[addr+7u*n]=mS;
-    scratch[addr+4u*n]=(ageD<<28u)|(guide&0x0fff0000u)|ageS;
+    scratch[addr+4u*n]=(ageD<<28u)|(guide&0x0fff0000u)|ageS|curved;
     uint t=temporary(i);
     scratch[t]=packPair(a.xy);
     scratch[t+1u]=packPair(a.zw);
@@ -207,7 +217,7 @@ Lobes waveInput(uint i,bool fine) {
         r.spec=float4(unpackPair(scratch[t+2u]),unpackPair(scratch[t+3u]));
     } else {
         uint addr=bounceAddress(banks.x+i);
-        r.diffuse=float4(readRGB(addr),f16tof32(scratch[addr+4u*area()]&65520u));
+        r.diffuse=float4(readRGB(addr),f16tof32(scratch[addr+4u*area()]&32752u));
         r.spec=readSpec(addr);
     }
     return r;
@@ -225,8 +235,12 @@ Lobes wavelet(uint i,bool fine) {
     int2 p=int2(i%width(),i/width());
     float z=asfloat(scratch[at+area()]);
     float2 y=float2(luminance(center.diffuse.rgb),luminance(center.spec.rgb));
-    float2 scale=float2(10.f,lerp(10.f,7.f,gloss));
-    float2 gain=float2(1.f,1.f-(fine?.1f:.32f)*gloss);
+    // Protect thin, resolved highlights. Keep the stronger gather for
+    // a noisy dark tail, where weak spatial filtering amplifies flicker.
+    float signal=y.y*y.y;
+    float detail=(state&32768u)?gloss*signal/(signal+.8f*center.spec.w+1.e-6f):0.f;
+    float2 scale=float2(10.f,10.f-3.f*gloss-4.f*detail);
+    float2 gain=float2(1.f,1.f-(fine?.1f:.32f)*gloss-(fine?.4f:.55f)*detail);
     Lobes total=center;
     float2 mass=1.f;
     [loop] for(int dy=-1;dy<=1;dy++) {
@@ -256,9 +270,8 @@ void filterFine(uint i:SV_DispatchThreadID) {
     Lobes value=wavelet(i,true);
     uint at=bounceAddress(banks.x+i);
     [unroll] for(uint c=0;c<3;c++) scratch[at+c*n]=asuint(value.diffuse[c]);
-    // Keep the high twelve bits of the half variance. The remaining
-    // four bits hold specular age, independently of diffuse age.
-    scratch[at+4u*n]|=f32tof16(value.diffuse.w)&65520u;
+    // Eleven variance bits, one footprint flag and four specular age bits.
+    scratch[at+4u*n]|=f32tof16(value.diffuse.w)&32752u;
     scratch[at+5u*n]=packPair(value.spec.xy);
     scratch[at+6u*n]=packPair(value.spec.zw);
 }
