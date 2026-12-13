@@ -97,7 +97,8 @@ void resolve(uint i:SV_DispatchThreadID) {
     if(i>=area()) return;
     float4 a=image[i];
     uint4 ids=neighbours(i);
-    float noise=asfloat(scratch[base+i]);
+    float observed=asfloat(scratch[base+i]);
+    float noise=abs(observed);
 #ifndef STAGE_DI
     float3 delta=0;
     [unroll] for(uint j=0;j<4;j++) {
@@ -131,7 +132,14 @@ void resolve(uint i:SV_DispatchThreadID) {
             float dz=(a.w-b.w)/(.0001f+.055f*max(a.w,b.w));
             float diff=meanRGB(abs(a.rgb-b.rgb));
             float contrast=diff/(.035f+.49f*meanRGB(a.rgb+b.rgb));
-            float gate=saturate(3.f*(noise+asfloat(scratch[base+j]))/(.001f+diff));
+            float other=asfloat(scratch[base+j]);
+            float gate=saturate(3.f*(noise+abs(other))/(.001f+diff));
+#ifdef STAGE_TREE
+            // Both endpoints choose the same brighter side. A confirmed
+            // highlight should not bleed into much darker neighbours.
+            float bright=meanRGB(a.rgb)>meanRGB(b.rgb)?observed:other;
+            if(bright<0.f) gate*=1.f-.85f*smoothstep(.8f,1.6f,contrast);
+#endif
             float weight=(x*y==0?.155f:.085f)*gate/(1.f+dz*dz+contrast*contrast);
             current+=weight*(b.rgb-a.rgb);
         }
@@ -139,7 +147,7 @@ void resolve(uint i:SV_DispatchThreadID) {
     // A noisy isolated impulse is unreliable. Preserve its hue and
     // leave fine, repeatable high-contrast features untouched.
     float excess=saturate(1.f-(1.65f*peak+.045f)/max(meanRGB(current),1.e-6f));
-    current*=1.f-.68f*excess*saturate(1.5f*noise/(.01f+meanRGB(a.rgb)));
+    current*=1.f-.68f*excess*saturate(1.5f*observed/(.01f+meanRGB(a.rgb)));
     // Store only a one-based pixel index. A link cannot address
     // arbitrary scratch data, even after a resolution or mode change.
     uint pixel=scratch[at+2u*n];
@@ -215,15 +223,23 @@ void resolve(uint i:SV_DispatchThreadID) {
             list->ResourceBarrier(1,&barrier);
         };
         const UINT groups=(pixels+63)/64;
-        // Spend part of the savings on noisy pixels. Even the densest
-        // cut stays under the nominal four paths per pixel on average.
-        const std::array<UINT,4> args=treeLights>=256 && hardwareRays
-            ?std::array<UINT,4>{header,pixels*65/100,pixels*23/100,pixels*10/100}
-            :history && hardwareRays
-            ?std::array<UINT,4>{header,pixels*30/100,pixels*15/100,pixels*8/100}
-            :hardwareRays
+        // Refinement costs two paths per slot. Dense cuts bound the
+        // per-hit work, so spend part of that saving on coverage and
+        // highlights. Preserve the original two-million-path ceiling.
+        std::array<UINT,4> args=hardwareRays
             ?std::array<UINT,4>{header,pixels*22/100,pixels*9/100,pixels*4/100}
             :std::array<UINT,4>{header,pixels*42/100,0,0};
+        if (hardwareRays && history) {
+            const std::array<UINT,3> percent=treeLights>=512
+                ?std::array<UINT,3>{100,90,65}:treeLights>=256
+                ?std::array<UINT,3>{85,50,32}:treeLights
+                ?std::array<UINT,3>{80,35,18}:std::array<UINT,3>{30,15,8};
+            UINT remaining=1000000u-pixels;
+            for(UINT i=0;i<3;i++) {
+                args[i+1]=std::min(remaining,pixels*percent[i]/100);
+                remaining-=args[i+1];
+            }
+        }
         if (uniform) {
             run(trace.Get(),groups,{0,header,0,1});
             run(resolve.Get(),groups,args);

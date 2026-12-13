@@ -25,7 +25,13 @@ Leaf sampleLeaf(uint root,float3 p,float3 n,float xi) {
     uint node=root;
     float4 info=d[batch.y+2u*node+1u];
     float lights=abs(info.w), pdf=1.f;
-    // Roots 8..31, maximum node ID 511. No recursion or stack.
+    // When a primary stratum fits in eight draws, integrate its two
+    // sibling leaves together. Avoid sampling a leaf for a tiny saving.
+    if(root>=16u && lights<=8.f) {
+        Leaf pair={uint(info.z),uint(lights),1.f};
+        return pair;
+    }
+    // Roots 8..127, maximum node ID 511. No recursion or stack.
     [loop] for(uint depth=0u;depth<5u;depth++) {
         if(info.w>0.f) break;
         uint left=batch.y+4u*node;

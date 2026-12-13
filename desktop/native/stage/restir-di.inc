@@ -100,7 +100,13 @@ float3 resampleDirect(Surface s,float3 p,float3 v,float width,float specular,
     uint source=0;
     if(primary) source=diSource(tid,p,s.n,instance,slot,key);
     float3 result=0;
-    uint bands=primary?16u:8u;
+    uint stride=1u;
+#ifdef STAGE_TREE
+    // Increase stratification as the population grows. Keep the same
+    // sixteen history pairs, distributed evenly across the primary cut.
+    stride=count>=512u?4u:(count>=256u?2u:1u);
+#endif
+    uint bands=(primary?16u:8u)*stride;
 #ifdef STAGE_TREE
     // Exclude these lights from every sampled stratum and history bank.
     [loop] for(uint j=0u;j<batch.z;j++) {
@@ -144,8 +150,9 @@ float3 resampleDirect(Surface s,float3 p,float3 v,float width,float specular,
                 selected=code;
             }
         }
-        uint plane=(6u+2u*band)*area;
-        if(primary && slot==0u) {
+        bool stored=primary && band%stride==0u;
+        uint plane=(6u+2u*(band/stride))*area;
+        if(stored && slot==0u) {
             // A 1/8 uniform mixture preserves support across moving
             // lights, backfaces and glossy lobes. Include both proposal stages.
             bool fallback=total<=0.f || random01(salt+29u)<.125f;
@@ -158,7 +165,7 @@ float3 resampleDirect(Surface s,float3 p,float3 v,float width,float specular,
         // independently normalized estimates by weighted reservoir
         // sampling. The selected segment always pays current visibility.
         float mass=total*inverseInclusion;
-        if(source!=0u) {
+        if(stored && source!=0u) {
             uint code=shadowBits[source+plane];
             float W=asfloat(shadowBits[source+plane+area]);
             DirectSample reused=diEvaluate(s,p,v,width,specular,code);

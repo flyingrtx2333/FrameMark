@@ -189,6 +189,9 @@ void render(uint tid:SV_DispatchThreadID) {
     bool fixedBatch=tier==0u && pathFlags.w!=0u;
     samples=tier==0u?(fixedBatch?4u:2u):2u*tier;
     float3 firstLight=float3(0,0,0);
+#ifdef STAGE_TREE
+    float brightest=0.f;
+#endif
 #endif
     if(tid>=w*h) return;
     uint x=tid%w, y=tid/w;
@@ -280,11 +283,27 @@ void render(uint tid:SV_DispatchThreadID) {
         }
 #endif
         total+=float4(clamp(light,0.f,64.f),monitor?depth:hit.t);
+#ifdef STAGE_TREE
+        brightest=max(brightest,dot(clamp(light,0.f,64.f),float3(1,1,1)));
+#endif
     }
 #ifdef STAGE_BUDGET
     if(tier!=0u) {
-        total+=2.f*image[tid];
+        float4 pilots=2.f*image[tid];
+        total+=pilots;
         samples+=2u;
+#ifdef STAGE_TREE
+        // Bound the brighter pilot by half the sum plus half the L1
+        // difference. Refinement can also produce a new isolated spike.
+        uint addr=pathFlags.y+tid;
+        float residual=asfloat(shadowBits[addr]);
+        float peak=max(brightest,.5f*(dot(pilots.rgb,float3(1,1,1))+3.f*residual));
+        float energy=dot(total.rgb,float3(1,1,1));
+        if(brightest>.75f*energy) residual=max(residual,brightest/(3.f*float(samples)));
+        // After classification, use the sign to distinguish a repeated
+        // highlight from an impulse. Keep the magnitude for spatial weights.
+        shadowBits[addr]=asuint(peak<.65f*energy?-residual:residual);
+#endif
     }
 #endif
     image[tid]=total/float(samples);

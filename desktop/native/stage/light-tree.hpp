@@ -2,8 +2,8 @@
 
 // Trees are appended to the GPU scene only. The scene packet and all of
 // its geometry, atlas and motion offsets remain unchanged. Node 1 is the
-// root. Nodes [16,32) partition the finite lights at primary hits, [8,16)
-// at later hits. Each leaf contains at most four consecutive permutation IDs.
+// root. Bands start at a complete tree level (16, 32 or 64 primary,
+// half that on indirect hits). Each leaf contains up to four permutation IDs.
 struct LightTree {
     static constexpr unsigned limit=1024, leafSize=4, exactLimit=8;
     static constexpr unsigned idsAt=2*(2*limit/leafSize);
@@ -15,7 +15,17 @@ struct LightTree {
     size_t sceneSize=0;
 
     static bool enabled(const Scene& scene) {
-        return scene.lightTree && scene.gpu[1][1]>=96;
+        if(!scene.lightTree || scene.gpu[1][1]<96) return false;
+        // Small mixed rigs can afford exact primary visibility. Avoid
+        // stochastic cone shadows when the dedicated list would overflow.
+        if(scene.gpu[1][1]<=128) {
+            unsigned sharp=0;
+            for(unsigned i=0;i<unsigned(scene.gpu[1][1]);i++) {
+                float type=scene.gpu[8+3*i][3];
+                if((type<=.5f || (type>1.5f && type<=2.5f)) && ++sharp>exactLimit) return false;
+            }
+        }
+        return true;
     }
 
     const Vec& position(unsigned id) const { return lights[3*id]; }
