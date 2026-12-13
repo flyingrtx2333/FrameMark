@@ -14,7 +14,7 @@ struct RayBudget {
 StructuredBuffer<float4> d : register(t0);
 RWStructuredBuffer<float4> image : register(u0);
 RWStructuredBuffer<uint> scratch : register(u1);
-cbuffer Budget : register(b0) { uint base; uint3 limits; uint4 banks; };
+cbuffer Budget : register(b0) { uint base; uint3 limits; uint4 banks; float4 oldCamera[4]; };
 uint width() { return uint(d[0].y); }
 uint area() { return width()*uint(d[0].z); }
 float meanRGB(float3 c) { return (c.x+c.y+c.z)/3.f; }
@@ -32,6 +32,8 @@ void clearBins(uint i:SV_DispatchThreadID) {
         scratch[banks.x+i]=0u;
         scratch[banks.x+2u*area()+i]=0u;
 #ifdef STAGE_GI
+        // Stage the reflection guide in the yet unused direct red plane.
+        scratch[banks.x+i+3u*area()]=0u;
         // Raw diagnostics bypass both moment and colour history writes.
         scratch[bounceAddress(banks.x+i)+4u*area()]=0u;
 #endif
@@ -98,16 +100,21 @@ void compact(uint i:SV_DispatchThreadID) {
     uint rank=scratch[16u+min(255u,scratch[base+n+i])];
     if(rank>limits.x) return;
 #ifdef STAGE_GI
-    // Keep the highest-risk tier. Use only the validated previous frame
-    // to avoid selecting paths by the brightness of their own pilots.
-    if(limits.z && rank>limits.z && banks.y && banks.z) {
+    // Glossy DXR refinement evaluates direct light but repeats the
+    // indirect pilots. Drop weak direct-light work on stable mirrors.
+    // Use radiance from the validated previous frame for this decision.
+    if(limits.z && banks.y && banks.z) {
         uint link=scratch[banks.x+2u*n+i];
         if(link && link<=n) {
             uint old=banks.y+link-1u;
             uint bounce=bounceAddress(old);
-            uint age=scratch[bounce+4u*n]>>16u;
-            if(age && luminance(readRGB(old+3u*n))<.05f*luminance(readRGB(bounce)))
-                return;
+            uint age=scratch[bounce+4u*n]>>28u;
+            uint gloss=scratch[banks.x+i+3u*n]>>24u;
+            float threshold=rank>limits.z?.05f:0.f;
+            if(gloss>=8u) {
+                threshold=rank>limits.z && age>=2u?.75f:.2f;
+            }
+            if(age && luminance(readRGB(old+3u*n))<threshold*luminance(readRGB(bounce))) return;
         }
     }
 #endif

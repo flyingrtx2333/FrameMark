@@ -9,6 +9,16 @@ uint giBase(uint surface) {
     return surface+6u*diArea();
 #endif
 }
+// Share the variance word with SVGF. The upper half contains four
+// bits of history length, four of glossy confidence and eight of
+// reflected distance / total length. A sky miss is at infinity.
+void giMirror(uint tid,float strength,float nearT,float farT,bool sky) {
+    uint gloss=uint(15.f*saturate(strength)+.5f);
+    if(!gloss) return;
+    float r=sky?1.f:farT/max(.0001f,nearT+farT);
+    uint ratio=uint(255.f*saturate(r)+.5f);
+    shadowBits[banks.x+tid+3u*diArea()]=(gloss<<24u)|(ratio<<16u);
+}
 uint giPack(float3 d0) {
     uint3 v=uint3(saturate(d0*.5f+.5f)*1023.f+.5f);
     return v.x|(v.y<<10u)|(v.z<<20u);

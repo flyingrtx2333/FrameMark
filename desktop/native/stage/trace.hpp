@@ -289,13 +289,17 @@ void render(uint tid:SV_DispatchThreadID) {
                                       seed+10u,phase*7u,groupSize,tid,secondary);
                     } else if(metal) bounced=d[6].rgb;
 #ifdef STAGE_GI
+                    if(publish && metal) {
+                        float gloss=smoothstep(.3f,.8f,material.w)*(1.f-smoothstep(.0064f,.095f,roughness*roughness));
+                        giMirror(tid,gloss,hit.t,other.t,other.id==0u);
+                    }
                     if(publish && !metal) {
                         Bounce path=giPath(scatter,dot(n,scatter)*.318309886f);
                         if(other.id!=0u) giHit(path,start+scatter*other.t,surfaceNormal(PASS other,scatter),scatter,other.t);
                         giPublish(tid,path,bounced);
                     }
                 }
-                if(!metal) indirectSum+=max(0.f,min(material.rgb*bounced,64.f-light));
+                if(!metal || roughness*roughness<.095f) indirectSum+=max(0.f,min(material.rgb*bounced,64.f-light));
 #endif
                 light+=material.rgb*bounced;
             }
