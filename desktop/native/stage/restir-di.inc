@@ -59,6 +59,21 @@ uint diSource(uint tid,float3 p,float3 n,uint id,uint slot,uint randomKey) {
     return addr;
 }
 
+#ifdef STAGE_GI
+bool skipLamp(uint i,float3 p,float3 n) {
+    // A disk entirely behind the receiver, or viewed from behind,
+    // cannot illuminate it. No random disk warp or BSDF is necessary.
+    float4 lamp=d[8u+3u*i];
+    if(lamp.w>.5f) {
+        float3 delta=lamp.xyz-p;
+        float r=lamp.w>2.5f?abs(d[9u+3u*i].w):0.f;
+        if(dot(n,delta)<=-r || (lamp.w>2.5f && dot(delta,d[10u+3u*i].xyz)>=0.f))
+            return true;
+    }
+    return false;
+}
+#endif
+
 struct DirectSample {
     float3 rgb;
     float4 segment;
@@ -72,15 +87,7 @@ DirectSample diEvaluate(Surface s,float3 p,float3 v,float width,float specular,u
 #endif
     uint i=code&((1u<<lampBits)-1u);
 #ifdef STAGE_GI
-    // A disk entirely behind the receiver, or viewed from behind,
-    // cannot illuminate it. No random disk warp or BSDF is necessary.
-    float4 lamp=d[8u+3u*i];
-    if(lamp.w>.5f) {
-        float3 delta=lamp.xyz-p;
-        float r=lamp.w>2.5f?abs(d[9u+3u*i].w):0.f;
-        if(dot(s.n,delta)<=-r || (lamp.w>2.5f && dot(delta,d[10u+3u*i].xyz)>=0.f))
-            return (DirectSample)0;
-    }
+    if(skipLamp(i,p,s.n)) return (DirectSample)0;
 #endif
     // The random variate, not the old direction, is the sample domain.
     // Rebuild the glossy disk proposal and its PDF at the receiving hit.

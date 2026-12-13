@@ -119,6 +119,9 @@ float3 shade(PARAM Hit hit,float3 p,float3 n,float3 ray,uint seed,uint phase,uin
         LOOP for(uint i=0u;i<count;i++) {
             uint bit=i<24u?(1u<<(i&31u)):0u;
             if((path.reusable&bit)!=0u && (path.visible&bit)==0u) continue;
+#ifdef STAGE_GI
+            if(skipLamp(i,p,n)) continue;
+#endif
             LampSamples draws=sampleLamp(PASS i,p,mirror,width,specular,path.noise,projection,phase,seed,true);
             LampRay lamp=draws.first;
             float3 value=float3(0,0,0);
@@ -151,6 +154,9 @@ float3 shade(PARAM Hit hit,float3 p,float3 n,float3 ray,uint seed,uint phase,uin
         LOOP for(uint start=0u;start<count;start+=groupSize) {
             LampGroup pool={0.f,float3(0,0,0),float4(0,0,0,0)};
             LOOP for(uint i=start;i<min(start+groupSize,count);i++) {
+#ifdef STAGE_GI
+                if(skipLamp(i,p,n)) continue;
+#endif
                 LampSamples draws=sampleLamp(PASS i,p,mirror,width,specular,path.noise,projection,phase,seed,false);
                 LampRay lamp=draws.first;
                 if(lamp.gain<=0.f || dot(n,lamp.direction)<=0.f) continue;
