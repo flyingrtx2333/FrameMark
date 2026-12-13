@@ -18,7 +18,7 @@ if (platform && (platform === 'mac' || process.arch === 'x64')) {
     'restir-gi.inc',
     'light-tree.inc',
     'shadow-paths.hpp',
-    ...(mac ? ['metal.mm'] : ['dx12.cpp', 'dx12-dispatch.hpp', 'ray-budget.hpp', 'restir.hpp', 'light-tree.hpp', 'build.cmd']),
+    ...(mac ? ['metal.mm'] : ['dx12.cpp', 'dx12-dispatch.hpp', 'ray-budget.hpp', 'svgf.inc', 'restir.hpp', 'light-tree.hpp', 'build.cmd']),
   ]
   const modified = statSync(binary, { throwIfNoEntry: false })?.mtimeMs || 0
   if (files.some((name) => statSync(path.join(source, name)).mtimeMs > modified)) {

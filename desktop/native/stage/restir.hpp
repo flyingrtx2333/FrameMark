@@ -13,7 +13,9 @@ struct DirectHistory {
     static_assert(sizeof(Constants)==20*sizeof(UINT));
     // The indirect path record follows the guides and any DI pairs.
     // Changing layouts must not reinterpret another bank as a path.
-    static constexpr UINT pathPlanes=13;
+    // Ten proposal planes, three RGB planes, packed luminance moments
+    // and per-pixel age + first-scale variance.
+    static constexpr UINT pathPlanes=15;
     UINT bankPlanes=0;
     Data previous;
 
