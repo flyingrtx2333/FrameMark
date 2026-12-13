@@ -12,14 +12,23 @@ int main() {
         auto library = [device newLibraryWithSource:[NSString stringWithUTF8String:traceSource]
                                              options:nil error:&error];
         if (!library) { NSLog(@"%@",error); return 3; }
-        auto pipeline = [device newComputePipelineStateWithFunction:[library newFunctionWithName:@"render"] error:&error];
-        if (!pipeline) { NSLog(@"%@",error); return 4; }
+        id<MTLComputePipelineState> pipelines[2] = {nil,nil};
         auto queue = [device newCommandQueue];
         id<MTLBuffer> input = nil, result = nil;
         Scene scene;
         ShadowPaths shadows;
         try {
             while (scene.receive()) @autoreleasepool {
+                // The resident scene supplies the count even for camera-only packets.
+                bool many = scene.gpu[1][1] >= ShadowPaths::groupThreshold;
+                if (!pipelines[many]) {
+                    auto constants = [MTLFunctionConstantValues new];
+                    [constants setConstantValue:&many type:MTLDataTypeBool atIndex:0];
+                    auto function = [library newFunctionWithName:@"render" constantValues:constants error:&error];
+                    if (!function) { NSLog(@"%@",error); return 4; }
+                    pipelines[many] = [device newComputePipelineStateWithFunction:function error:&error];
+                    if (!pipelines[many]) { NSLog(@"%@",error); return 4; }
+                }
                 const size_t inBytes = scene.gpu.size()*16, outBytes = scene.pixels*16;
                 if (input.length < inBytes) input = [device newBufferWithLength:inBytes options:MTLResourceStorageModeShared];
                 if (result.length < outBytes) result = [device newBufferWithLength:outBytes options:MTLResourceStorageModeShared];
@@ -27,7 +36,7 @@ int main() {
                 scene.upload(input.contents);
                 auto cmd = [queue commandBuffer];
                 auto pass = [cmd computeCommandEncoder];
-                [pass setComputePipelineState:pipeline];
+                [pass setComputePipelineState:pipelines[many]];
                 [pass setBuffer:input offset:0 atIndex:0];
                 [pass setBuffer:result offset:0 atIndex:1];
                 shadows.bind(device,pass,scene);

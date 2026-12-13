@@ -12,7 +12,13 @@ struct ShadowSample {
 #define SHADOW_REF inout ShadowSample
 #endif
 
+#ifdef __METAL_VERSION__
+// Compile away the reservoir and history branches for small rigs.
+constant bool useLightGroups [[function_constant(0)]];
+bool manyLamps(float count) { return useLightGroups; }
+#else
 bool manyLamps(float count) { return count>=8.f; }
+#endif
 
 // History never answers a moved camera's visibility query. Bit 31
 // marks the previous view, bit 30 replays a previously refined sample.

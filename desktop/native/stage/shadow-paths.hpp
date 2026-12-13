@@ -4,6 +4,7 @@
 // Only the visibility segment is cached. The new lamp RGB and material
 // response are evaluated on every request, even for a cache hit.
 struct ShadowPaths {
+    static constexpr size_t groupThreshold = 8;
     id<MTLBuffer> bits = nil;
     Data previous;
     uint32_t masks[4]{};
@@ -47,7 +48,7 @@ struct ShadowPaths {
                 for (unsigned i=0; i<4; ++i) {
                     // A moved camera invalidates all exact answers. Keep
                     // the old same-phase mask only as an allocation hint.
-                    if (!same && resident && lights>=8 && masks[i]) guides |= 1u<<i;
+                    if (!same && resident && lights>=groupThreshold && masks[i]) guides |= 1u<<i;
                     masks[i] &= stable;
                     flags[i] = (guides&(1u<<i)) ? (1u<<29) : masks[i];
                     if (first<=i && i-first<count) {
