@@ -1,7 +1,8 @@
 #pragma once
 
 // D3D12 scratch shares the shadow UAV. The adaptive batch has no persistent
-// state. [0..2] are queue counts, [16..271] a histogram, followed by one
+// state unless DirectHistory appends its banks.
+// [0..2] are queue counts, [16..271] a histogram, followed by one
 // word per pixel for each of the pilot residual, risk bin and compact queues.
 // After refinement, retain the residual while resolving RGBA after it.
 struct RayBudget {
@@ -11,7 +12,7 @@ struct RayBudget {
 StructuredBuffer<float4> d : register(t0);
 RWStructuredBuffer<float4> image : register(u0);
 RWStructuredBuffer<uint> scratch : register(u1);
-cbuffer Budget : register(b0) { uint base; uint3 limits; };
+cbuffer Budget : register(b0) { uint base; uint3 limits; uint4 banks; };
 uint width() { return uint(d[0].y); }
 uint area() { return width()*uint(d[0].z); }
 float meanRGB(float3 c) { return (c.x+c.y+c.z)/3.f; }
@@ -19,6 +20,14 @@ float meanRGB(float3 c) { return (c.x+c.y+c.z)/3.f; }
 [numthreads(64,1,1)]
 void clearBins(uint i:SV_DispatchThreadID) {
     if(i<base) scratch[i]=0;
+#ifdef STAGE_DI
+    // Invalidate both the surface and its previous-pixel link, even on
+    // misses. No path can consume a stale link after reallocating the UAV.
+    if(i<area()) {
+        scratch[banks.x+i]=0u;
+        scratch[banks.x+2u*area()+i]=0u;
+    }
+#endif
 }
 
 uint4 neighbours(uint i) {
@@ -87,6 +96,7 @@ void resolve(uint i:SV_DispatchThreadID) {
     float4 a=image[i];
     uint4 ids=neighbours(i);
     float noise=asfloat(scratch[base+i]);
+#ifndef STAGE_DI
     float3 delta=0;
     [unroll] for(uint j=0;j<4;j++) {
         if((j==0u && i%width()==0u) || (j==1u && i%width()+1u==width()) ||
@@ -101,14 +111,61 @@ void resolve(uint i:SV_DispatchThreadID) {
         float w=.16f*gate/(1.f+contrast*contrast/.36f+depth*depth/.004225f);
         delta+=(b.rgb-a.rgb)*w;
     }
+#endif
+#ifdef STAGE_DI
+    uint at=banks.x+i, n=area();
+    // Symmetric eight-neighbour flux. The full stencil exchanges at
+    // most 96% of a pixel, preserving constant fields and global energy.
+    float3 current=a.rgb;
+    float peak=0.f;
+    int2 xy=int2(i%width(),i/width());
+    [unroll] for(int y=-1;y<=1;y++) {
+        [unroll] for(int x=-1;x<=1;x++) {
+            int2 q=xy+int2(x,y);
+            if((!x && !y) || any(q<0) || any(q>=int2(width(),d[0].z))) continue;
+            uint j=q.x+q.y*width();
+            float4 b=image[j];
+            peak=max(peak,meanRGB(b.rgb));
+            float dz=(a.w-b.w)/(.0001f+.055f*max(a.w,b.w));
+            float diff=meanRGB(abs(a.rgb-b.rgb));
+            float contrast=diff/(.035f+.49f*meanRGB(a.rgb+b.rgb));
+            float gate=saturate(3.f*(noise+asfloat(scratch[base+j]))/(.001f+diff));
+            float weight=(x*y==0?.155f:.085f)*gate/(1.f+dz*dz+contrast*contrast);
+            current+=weight*(b.rgb-a.rgb);
+        }
+    }
+    // A noisy isolated impulse is unreliable. Preserve its hue and
+    // leave fine, repeatable high-contrast features untouched.
+    float excess=saturate(1.f-(1.65f*peak+.045f)/max(meanRGB(current),1.e-6f));
+    current*=1.f-.68f*excess*saturate(1.5f*noise/(.01f+meanRGB(a.rgb)));
+    // Store only a one-based pixel index. A link cannot address
+    // arbitrary scratch data, even after a resolution or mode change.
+    uint pixel=scratch[at+2u*n];
+    if(banks.y!=0u && banks.z!=0u && pixel>0u && pixel<=n) {
+        uint addr=banks.y+min(pixel-1u,n-1u);
+        float3 old=asfloat(uint3(scratch[addr+3u*n],scratch[addr+4u*n],scratch[addr+5u*n]));
+        // A single guide hit cannot represent mixed foreground/background
+        // coverage. Compare its depth with the final path average too.
+        float z=asfloat(scratch[at+n]);
+        float mismatch=abs(z-a.w)/max(z,.0001f);
+        float difference=meanRGB(abs(current-old))/(.03f+meanRGB(current+old));
+        float confidence=saturate(1.f-80.f*mismatch)*saturate(1.3f-2.25f*difference);
+        current=lerp(current,old,.52f*confidence);
+    }
+    [unroll] for(uint j=0;j<3;j++) scratch[at+(3u+j)*n]=asuint(current[j]);
+    uint4 bits=asuint(float4(current,a.w));
+#else
     uint4 bits=asuint(float4(a.rgb+delta,a.w));
+#endif
     [unroll] for(uint k=0;k<4;k++) scratch[base+area()+4u*i+k]=bits[k];
 }
 )HLSL";
 
     ComPtr<ID3D12PipelineState> clearBins, classify, scan, compact, resolve, trace;
 
-    void create(ID3D12Device* device, ID3D12RootSignature* signature, D3D12_SHADER_BYTECODE hardware) {
+    bool history=false;
+    void create(ID3D12Device* device, ID3D12RootSignature* signature, D3D12_SHADER_BYTECODE hardware, bool di) {
+        history=di;
         auto compile=[&](ComPtr<ID3D12PipelineState>& state, const char* entry, bool rays=false) {
             D3D12_COMPUTE_PIPELINE_STATE_DESC desc{};
             desc.pRootSignature=signature;
@@ -116,7 +173,8 @@ void resolve(uint i:SV_DispatchThreadID) {
             if (rays && hardware.pShaderBytecode) {
                 desc.CS=hardware;
             } else {
-                const D3D_SHADER_MACRO macros[]={{"STAGE_BUDGET","1"},{nullptr,nullptr}};
+                const D3D_SHADER_MACRO macros[]={{"STAGE_BUDGET","1"},
+                    {di?"STAGE_DI":nullptr,di?"1":nullptr},{nullptr,nullptr}};
                 const char* text=rays?traceSource:source;
                 HRESULT hr=D3DCompile(text,std::strlen(text),nullptr,macros,nullptr,entry,"cs_5_0",
                                       D3DCOMPILE_OPTIMIZATION_LEVEL3,0,&code,&messages);
@@ -158,7 +216,7 @@ void resolve(uint i:SV_DispatchThreadID) {
             run(resolve.Get(),groups,args);
             return;
         }
-        run(clearBins.Get(),header/64,args);
+        run(clearBins.Get(),history?std::max(groups,header/64):header/64,args);
         run(trace.Get(),groups,{0,header,0,0});
         run(classify.Get(),groups,args);
         run(scan.Get(),1,args);

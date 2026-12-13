@@ -16,9 +16,11 @@ static void check(HRESULT hr) {
 }
 
 #include "ray-budget.hpp"
+#include "restir.hpp"
 
 struct Backend {
-    RayBudget budget;
+    RayBudget adaptiveBudget, directBudget;
+    DirectHistory history;
     bool adaptive=false, raw=false, stats=false, uniform=false;
     ComPtr<ID3D12Device> device;
     ComPtr<ID3D12RootSignature> signature;
@@ -59,7 +61,7 @@ struct Backend {
         params[2].ParameterType=D3D12_ROOT_PARAMETER_TYPE_UAV;
         params[2].Descriptor.ShaderRegister=1;
         params[3].ParameterType=D3D12_ROOT_PARAMETER_TYPE_32BIT_CONSTANTS;
-        params[3].Constants.Num32BitValues=4;
+        params[3].Constants.Num32BitValues=24;
         D3D12_ROOT_SIGNATURE_DESC root{4,params};
         ComPtr<ID3DBlob> blob, messages;
         check(D3D12SerializeRootSignature(&root,D3D_ROOT_SIGNATURE_VERSION_1,&blob,&messages));
@@ -106,12 +108,14 @@ struct Backend {
         const bool eligible=RayBudget::accepts(scene);
         if (scene.adaptive && !eligible) throw std::runtime_error("invalid adaptive batch");
         const bool adapt=(scene.adaptive || adaptive || uniform) && eligible;
+        const bool di=!uniform && DirectHistory::supports(scene);
+        RayBudget& budget=di?directBudget:adaptiveBudget;
         if (adapt && !budget.trace)
-            budget.create(device.Get(),signature.Get(),{});
+            budget.create(device.Get(),signature.Get(),{},di);
         const bool resolved=adapt && (!raw || uniform);
         const bool report=adapt && stats && !uniform;
         const size_t offset=(RayBudget::header+scene.pixels)*sizeof(UINT);
-        const size_t historyBytes=adapt?bytes+offset:ShadowPaths::requiredBytes(scene);
+        const size_t historyBytes=history.prepare(scene,adapt?bytes+offset:ShadowPaths::requiredBytes(scene),di);
         // Even disabled probe/live dispatches require a valid root UAV.
         reserve(shadowBits,std::max<size_t>(historyBytes,16),D3D12_HEAP_TYPE_DEFAULT,
                 D3D12_RESOURCE_STATE_UNORDERED_ACCESS);
@@ -135,6 +139,7 @@ struct Backend {
         list->SetComputeRootShaderResourceView(0,input->GetGPUVirtualAddress());
         list->SetComputeRootUnorderedAccessView(1,output->GetGPUVirtualAddress());
         list->SetComputeRootUnorderedAccessView(2,shadowBits->GetGPUVirtualAddress());
+        if (di) list->SetComputeRoot32BitConstants(3,20,&history.args,4);
         if (adapt) budget.dispatch(list.Get(),UINT(scene.pixels),raw,uniform);
         else {
             list->SetComputeRoot32BitConstants(3,UINT(flags.size()),flags.data(),0);

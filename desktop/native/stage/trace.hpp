@@ -12,7 +12,7 @@ using namespace metal;
 StructuredBuffer<float4> d : register(t0);
 RWStructuredBuffer<float4> image : register(u0);
 RWStructuredBuffer<uint> shadowBits : register(u1);
-cbuffer ShadowFlags : register(b0) { uint4 pathFlags; };
+cbuffer ShadowFlags : register(b0) { uint4 pathFlags; uint4 banks; float4 oldCamera[4]; };
 #define PARAM
 #define PASS
 #define LOOP [loop]
@@ -93,9 +93,12 @@ float3 lampResponse(LampRay lamp,float3 n,float3 ray,float3 f0,float3 diffuse,fl
     float3 F=f0+(1.f-f0)*pow(max(0.f,1.f-dot(h,l)),5.f);
     return (lamp.gain*nl*.318309886f)*(diffuse*(1.f-F)+F*distribution*visibility);
 }
+)FM"
+#include "restir-di.inc"
+R"FM(
 // Shadowed direct lighting, including emissive surfaces. Area lamps use
 // a sampled disk. GGX highlights and diffuse transport share one albedo.
-float3 shade(PARAM Hit hit,float3 p,float3 n,float3 ray,uint seed,uint phase,uint groupSize,SHADOW_REF path) {
+float3 shade(PARAM Hit hit,float3 p,float3 n,float3 ray,uint seed,uint phase,uint groupSize,uint tid,SHADOW_REF path) {
     float4 base=d[hit.id+6], emission=d[hit.id+7];
     float3 diffuse=base.rgb*(1.f-base.a);
     float3 radiance=emission.rgb+diffuse*d[6].rgb*d[1].w;
@@ -106,9 +109,13 @@ float3 shade(PARAM Hit hit,float3 p,float3 n,float3 ray,uint seed,uint phase,uin
     float width=a, specular=mix(.2f,1.f,base.a);
     uint count=uint(d[1].y);
     float projection=manyLamps(d[1].y)?nv:0.f;
+#ifdef STAGE_DI
+    Surface s={n,f0,diffuse,a,nv};
+    return radiance+resampleDirect(s,p,-ray,width,specular,seed,phase/(groupSize==1u?3u:7u),tid,hit.id,groupSize==1u);
+#else
     if(groupSize==1u) {
         LOOP for(uint i=0u;i<count;i++) {
-            uint bit=1u<<i;
+            uint bit=i<24u?(1u<<(i&31u)):0u;
             if((path.reusable&bit)!=0u && (path.visible&bit)==0u) continue;
             LampSamples draws=sampleLamp(PASS i,p,mirror,width,specular,path.noise,projection,phase,seed,true);
             LampRay lamp=draws.first;
@@ -155,6 +162,7 @@ float3 shade(PARAM Hit hit,float3 p,float3 n,float3 ray,uint seed,uint phase,uin
         }
     }
     return radiance;
+#endif
 }
 
 #ifdef __METAL_VERSION__
@@ -221,6 +229,13 @@ void render(uint tid:SV_DispatchThreadID) {
         }
 #endif
         float2 xi=sequence2(phase,seed);
+#ifdef STAGE_DI
+        // Each prefix of two covers opposite quadrants. Each prefix
+        // of four covers all quadrants, even after adaptive compaction.
+        uint pairIndex=phase>>1u;
+        xi=sequence2(pairIndex>>1u,seed);
+        xi=frac(xi+.5f*float2((phase^pairIndex)&1u,phase&1u));
+#endif
         float2 uv=2.f*(float2(x,y)+xi)/float2(w,h)-1.f;
         float3 ray=monitor?unit(d[5].xyz+uv.x*d[3].xyz+uv.y*d[4].xyz):hemisphere(axis,xi);
         float rangeT=monitor?1.e6f:6.f*d[2].w;
@@ -228,7 +243,7 @@ void render(uint tid:SV_DispatchThreadID) {
         float3 light=monitor?d[6].rgb:float3(0,0,0);
         if(hit.id!=0u) {
             float3 p=origin+ray*hit.t, n=surfaceNormal(PASS hit,ray);
-            light=shade(PASS hit,p,n,ray,lampSeed(seed+2u,phase),phase*3u,1u,primary);
+            light=shade(PASS hit,p,n,ray,lampSeed(seed+2u,phase),phase*3u,1u,tid,primary);
             if(monitor){
                 float4 material=d[hit.id+6];
                 float3 scatter=hemisphere(n,sequence2(phase*5u,seed+5u));
@@ -243,7 +258,7 @@ void render(uint tid:SV_DispatchThreadID) {
                     ShadowSample secondary={0u,0u,.5f,0u};
                     uint groupSize=manyLamps(d[1].y)?shadowGroup(primary):1u;
                     bounced=shade(PASS other,q,surfaceNormal(PASS other,scatter),scatter,
-                                  seed+10u,phase*7u,groupSize,secondary);
+                                  seed+10u,phase*7u,groupSize,tid,secondary);
                 } else if(metal) bounced=d[6].rgb;
                 light+=material.rgb*bounced;
             }

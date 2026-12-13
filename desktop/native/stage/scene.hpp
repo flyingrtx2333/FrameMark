@@ -17,7 +17,7 @@ using Data = std::vector<Vec>;
 struct Scene {
     Data gpu;
 #ifdef _WIN32
-    bool adaptive = false;
+    bool adaptive = false, restir = false;
 #endif
     size_t uploadBytes = 0;
     size_t staticEnd = 0;
@@ -53,6 +53,12 @@ struct Scene {
         }
         gpu[index][3] = float(gpu.size());
     }
+    int lightLimit() const {
+#ifdef _WIN32
+        if (restir) return 128;
+#endif
+        return 24;
+    }
     bool receive() {
         uint32_t bytes;
         if (!std::fread(&bytes, sizeof(bytes), 1, stdin)) return false;
@@ -62,9 +68,10 @@ struct Scene {
         for (const auto& v: input) for (float n:v)
             if (!std::isfinite(n) || std::abs(n)>1e8f) throw std::runtime_error("invalid scene value");
 #ifdef _WIN32
-        // Private wire mode 3 uses the same scene layout as a camera still.
+        // Private wire modes 3 and 4 use the same scene layout as a camera still.
         // Normalize before scene caching so switching budgets can reuse geometry.
-        adaptive = input[0][0]==3;
+        restir = input[0][0]==4;
+        adaptive = restir || input[0][0]==3;
         if (adaptive) input[0][0]=1;
 #endif
         int mode = integer(input[0][0],0,1);
@@ -78,6 +85,7 @@ struct Scene {
             if (gpu.empty()) throw std::runtime_error("missing scene");
             auto state = gpu[7];
             auto counts = gpu[1];
+            if (counts[1]>lightLimit()) throw std::runtime_error("light budget");
             if (input.size()!=8 && (input[1][1]!=counts[1] || input.size()!=size_t(state[0])))
                 throw std::runtime_error("light layout");
             std::copy(input.begin(),input.end(),gpu.begin());
@@ -85,7 +93,7 @@ struct Scene {
             uploadBytes=bytes;
             return true;
         }
-        const int triangles=integer(input[1][0],1,120000), lights=integer(input[1][1],0,24);
+        const int triangles=integer(input[1][0],1,120000), lights=integer(input[1][1],0,lightLimit());
         const size_t base = 8 + 3*lights;
         if (input.size()!=base+8*triangles) throw std::runtime_error("scene layout");
         // Two concatenated, independently threaded trees. Falling off the end
