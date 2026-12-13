@@ -304,11 +304,14 @@ void resolve(uint i:SV_DispatchThreadID) {
                uint32_t(g[1][2])%4==0;
     }
 
-    void dispatch(ID3D12GraphicsCommandList* list, UINT pixels, bool raw, bool uniform, UINT treeLights) {
+    void dispatch(ID3D12GraphicsCommandList* list, const Scene& scene, bool raw, bool uniform, UINT treeLights) {
+        const UINT pixels=UINT(scene.pixels);
         auto run=[&](ID3D12PipelineState* state, UINT groups, std::array<UINT,4> args) {
             list->SetPipelineState(state);
             list->SetComputeRoot32BitConstants(3,4,args.data(),0);
             if (state==trace.Get()) FrameBindings::trace(list,groups);
+            else if (state==reproject.Get())
+                list->Dispatch((UINT(scene.gpu[0][1])+7)/8,(UINT(scene.gpu[0][2])+7)/8,1);
             else list->Dispatch(groups,1,1);
             D3D12_RESOURCE_BARRIER barrier{};
             barrier.Type=D3D12_RESOURCE_BARRIER_TYPE_UAV;

@@ -160,7 +160,7 @@ struct Backend {
             list->SetComputeRoot32BitConstants(3,3,fields.data(),FrameBindings::controls+1);
         }
         if (di) list->SetComputeRoot32BitConstants(3,20,&history.args,4);
-        if (adapt) budget.dispatch(list.Get(),UINT(scene.pixels),raw,uniform,useTree?UINT(scene.gpu[1][1]):0);
+        if (adapt) budget.dispatch(list.Get(),scene,raw,uniform,useTree?UINT(scene.gpu[1][1]):0);
         else {
             list->SetComputeRoot32BitConstants(3,UINT(flags.size()),flags.data(),0);
             FrameBindings::trace(list.Get(),UINT((scene.pixels+63)/64));

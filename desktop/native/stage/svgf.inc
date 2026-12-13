@@ -14,12 +14,11 @@ float3 readRGB(uint addr) {
     return asfloat(uint3(scratch[addr],scratch[addr+n],scratch[addr+2u*n]));
 }
 float luminance(float3 c) { return dot(c,float3(.2126f,.7152f,.0722f)); }
-float surfaceWeight(uint key,float z,uint other,float stride) {
-    uint k=scratch[other];
+float surfaceWeight(uint key,float z,uint k,float otherZ,float stride) {
     if(!k || ((key^k)&0xfffffu)!=0u) return 0.f;
     int3 shift=int3(20,24,28);
     float3 dn=float3(int3((key>>shift)&15u)-int3((k>>shift)&15u));
-    float dz=(asfloat(scratch[other+area()])-z)/(.0001f+.018f*stride*z);
+    float dz=(otherZ-z)/(.0001f+.018f*stride*z);
     return rcp(1.f+dot(dn,dn)+dz*dz);
 }
 // Intersect the old view with the tangent plane first, then solve
@@ -125,7 +124,19 @@ float4 accumulateLobe(float3 rgb,float2 local,uint pixel,bool valid,bool spec,
             float3 history=spec?readSpec(old).rgb:readRGB(old);
             float2 prior=unpackPair(scratch[old+(spec?7u:3u)*n]);
             float sigma=sqrt(max(spatial,.25f*variance(prior)));
-            float shift=abs(luminance(history)-local.x);
+            float oldY=luminance(history);
+            float shift=abs(oldY-local.x);
+            // The first moment precedes spatial feedback. Recover part
+            // of its lost peak only when both time and signal agree.
+            if(spec && previous>=2u && (state&0x0f000000u)>=0x0d000000u) {
+                float gloss=float((state>>24u)&15u)/15.f;
+                float coherent=saturate(prior.x*prior.x/(1.e-6f+prior.y));
+                float restore=clamp((prior.x-oldY)/max(oldY,.0001f),0.f,.25f);
+                // The curved-footprint filter already favours resolved
+                // peaks. Limit feedback there and on weak glossy lobes.
+                float blend=(state&32768u)?.25f:.5f;
+                history*=1.f+blend*gloss*gloss*coherent*restore;
+            }
             float trust=saturate(2.f-shift/(.003f+.12f*local.x+1.5f*sigma));
             age=1u+uint(trust*min(previous,7u));
             float keep=1.f-rcp(float(age));
@@ -138,42 +149,68 @@ float4 accumulateLobe(float3 rgb,float2 local,uint pixel,bool valid,bool spec,
     return float4(rgb,v/max(1.f,float(age)));
 }
 
-[numthreads(64,1,1)]
-void reproject(uint i:SV_DispatchThreadID) {
-    uint n=area();
-    if(i>=n) return;
-    uint at=banks.x+i, key=scratch[at], addr=bounceAddress(at);
-    float4 sum=image[i];
+// One 8x8 block and its one-pixel border. Cache only the data used
+// by the two variance estimates, not the full RGB path state.
+groupshared uint tileKey[100], tileGuide[100];
+groupshared float tileZ[100];
+groupshared float4 tileMoments[100];
+
+void stageMoments(uint k,uint key,float z,uint guide,float3 diffuse,float3 spec) {
+    tileKey[k]=key;
+    tileZ[k]=z;
+    tileGuide[k]=guide;
+    tileMoments[k]=float4(moments(diffuse),moments(spec));
+}
+
+[numthreads(8,8,1)]
+void reproject(uint3 id:SV_DispatchThreadID,uint3 lane:SV_GroupThreadID,uint index:SV_GroupIndex) {
+    uint w=width(), h=uint(d[0].z), n=area();
+    bool inside=id.x<w && id.y<h;
+    // Padded threads still populate their shared slots and reach the
+    // barrier. Keep every global read in range, even on a 2x2 image.
+    uint i=min(id.y*w+id.x,n-1u);
+    uint at=banks.x+i, key=inside?scratch[at]:0u, addr=bounceAddress(at);
     float3 total=readRGB(addr);
-    image[i]=float4(max(0.f,sum.rgb-total),sum.w);
     float3 spec=min(total,readSpec(addr).rgb);
     float3 diffuse=total-spec;
     float z=key?asfloat(scratch[at+n]):0.f;
     uint guide=scratch[at+3u*n];
+    uint center=11u+10u*lane.y+lane.x;
+    stageMoments(center,key,z,guide,diffuse,spec);
+    if(index<36u) {
+        // Two complete rows and two side columns excluding their corners.
+        uint2 edge=index<20u?uint2(index%10u,index<10u?0u:9u):
+                             uint2(index<28u?0u:9u,1u+((index-20u)&7u));
+        uint2 q=id.xy-lane.xy+edge-1u;
+        uint j=banks.x+min(q.y*w+q.x,n-1u);
+        uint k=q.x<w && q.y<h?scratch[j]:0u;
+        float3 c=readRGB(bounceAddress(j));
+        float3 s=min(c,readSpec(bounceAddress(j)).rgb);
+        stageMoments(edge.y*10u+edge.x,k,k?asfloat(scratch[j+n]):0.f,scratch[j+3u*n],c-s,s);
+    }
+    GroupMemoryBarrierWithGroupSync();
+    if(!inside) return;
+    float4 sum=image[i];
+    image[i]=float4(max(0.f,sum.rgb-total),sum.w);
     float gloss=float((guide>>24u)&15u)/15.f;
     bool fillMiss=gloss>0.f && ((guide>>16u)&255u)==255u;
     float2 support=0.f;
-    float4 local=float4(moments(diffuse),moments(spec));
+    float4 local=tileMoments[center];
     float mass=1.f;
-    int2 p=int2(i%width(),i/width());
-    // Both variance estimates share a single depth/normal stencil.
-    [loop] for(int dy=-1;dy<=1;dy++) {
-        [loop] for(int dx=-1;dx<=1;dx++) {
-            int2 q=p+int2(dx,dy);
-            if(!key || (!dx && !dy) || any(q<0) || any(q>=int2(width(),d[0].z))) continue;
-            uint j=banks.x+q.x+q.y*width();
-            float w=surfaceWeight(key,z,j,1.f);
-            if(w==0.f) continue;
-            uint other=bounceAddress(j);
-            float3 c=readRGB(other);
-            float3 s=min(c,readSpec(other).rgb);
-            if(fillMiss) {
-                uint g=scratch[j+3u*n];
-                uint r=(g>>16u)&255u;
-                if((g&0x0f000000u) && r<255u) support+=float2(r,1.f)*w*(.001f+luminance(s));
+    if(key) {
+        [unroll] for(int dy=-1;dy<=1;dy++) {
+            [unroll] for(int dx=-1;dx<=1;dx++) {
+                if(!dx && !dy) continue;
+                uint j=center+10*dy+dx;
+                float weight=surfaceWeight(key,z,tileKey[j],tileZ[j],1.f);
+                float4 m=tileMoments[j];
+                if(fillMiss) {
+                    uint g=tileGuide[j], r=(g>>16u)&255u;
+                    if((g&0x0f000000u) && r<255u) support+=float2(r,1.f)*weight*(.001f+m.z);
+                }
+                local+=weight*m;
+                mass+=weight;
             }
-            local+=w*float4(moments(c-s),moments(s));
-            mass+=w;
         }
     }
     local/=mass;
@@ -230,6 +267,9 @@ Lobes wavelet(uint i,bool fine) {
     if(!key) return center;
     uint state=scratch[bounceAddress(at)+4u*area()];
     float gloss=float((state>>24u)&15u)/15.f;
+    // A fully dark, confident mirror with zero variance has no
+    // local support. Keep gathering for rough or mixed surfaces.
+    if(gloss>.85f && !any(center.diffuse) && !any(center.spec)) return center;
     gloss*=gloss;
     int step=fine?1:2;
     int2 p=int2(i%width(),i/width());
@@ -248,7 +288,7 @@ Lobes wavelet(uint i,bool fine) {
             int2 q=p+step*int2(dx,dy);
             if((!dx && !dy) || any(q<0) || any(q>=int2(width(),d[0].z))) continue;
             uint j=q.x+q.y*width();
-            float surface=surfaceWeight(key,z,banks.x+j,float(step));
+            float surface=surfaceWeight(key,z,scratch[banks.x+j],asfloat(scratch[banks.x+j+area()]),float(step));
             if(surface==0.f) continue;
             Lobes b=waveInput(j,fine);
             float2 diff=y-float2(luminance(b.diffuse.rgb),luminance(b.spec.rgb));
