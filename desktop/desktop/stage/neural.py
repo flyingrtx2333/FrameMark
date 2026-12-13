@@ -185,12 +185,20 @@ def project(frame, old, top, future, scale, noise):
     return delta, confidence
 
 
+def band_rows(width):
+    # On narrow frames the extra halo passes and matrix setup can cost
+    # more than the filter. Pack up to 128K pixels in 32-row multiples,
+    # retaining the original 96 rows for wider frames.
+    return max(96, (128*1024//width//32)*32)
+
+
 def project_history(frame, old):
     """Cache one reprojected observation, never a displayable prediction."""
     h, w = frame.shape[1:]
     result = np.empty((h, w, 4), dtype=np.float32)
-    for start in range(0, h, 96):
-        end = min(start+96, h)
+    rows = band_rows(w)
+    for start in range(0, h, rows):
+        end = min(start+rows, h)
         lo, hi = max(start-1, 0), min(end+1, h)
         band = frame[:, lo:hi]
         d, weight = project(band, old, lo, False, *guidance(band))
@@ -340,8 +348,9 @@ def reconstruct(frame, old, samples, future=False, first=None):
     accepted = 0
     # The 9x9 confidence sum depends on a further 3x3 noise neighbourhood.
     halo = RADIUS+1
-    for start in range(0, h, 96):
-        end = min(start+96, h)
+    rows = band_rows(w)
+    for start in range(0, h, rows):
+        end = min(start+rows, h)
         lo, hi = max(start-halo, 0), min(end+halo, h)
         core = slice(start-lo, end-lo)
         history = None if first is None else first[lo:hi]
