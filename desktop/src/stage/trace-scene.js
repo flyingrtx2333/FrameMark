@@ -81,7 +81,7 @@ export function traceGeometry(roots, proxy, include, limit = 120000) {
 }
 
 function lightLimit(budget) {
-  return budget === 'light-tree' ? 1024 : budget === 'restir' ? 128 : 24
+  return budget === 'light-tree' || budget === 'restir-gi' ? 1024 : budget === 'restir' ? 128 : 24
 }
 
 export function traceLights(roots, { budget } = {}) {

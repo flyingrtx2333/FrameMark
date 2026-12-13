@@ -73,7 +73,8 @@ function nativeRenderer() {
     if (count !== size) throw failure(400)
     const scene = Buffer.concat(chunks, size)
     const budget = req.headers['x-stage-budget']
-    const tree = budget === 'light-tree'
+    const gi = budget === 'restir-gi'
+    const tree = gi || budget === 'light-tree'
     const restir = tree || budget === 'restir'
     const limit = tree ? 1024 : restir ? 128 : 24
     const [mode, w, h, spp, triangles, lights] = Array.from({ length: 6 }, (_, i) => scene.readFloatLE(i * 4))
@@ -113,7 +114,7 @@ function nativeRenderer() {
         !(phase >= 0 && phase < 2 ** 22 && phase % 4 === 0)
       )
         throw failure(400)
-      scene.writeFloatLE(tree ? 5 : restir ? 4 : 3, 0)
+      scene.writeFloatLE(gi ? 6 : tree ? 5 : restir ? 4 : 3, 0)
     }
     const update = scene.readFloatLE(116)
     if ((size === 128 || !triangles || update) && (!token || token !== req.headers['x-stage-scene'])) throw failure(409)
