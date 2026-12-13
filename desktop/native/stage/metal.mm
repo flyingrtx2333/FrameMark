@@ -2,6 +2,7 @@
 #import <Metal/Metal.h>
 #include "scene.hpp"
 #include "trace.hpp"
+#include "shadow-paths.hpp"
 
 int main() {
     @autoreleasepool {
@@ -16,6 +17,7 @@ int main() {
         auto queue = [device newCommandQueue];
         id<MTLBuffer> input = nil, result = nil;
         Scene scene;
+        ShadowPaths shadows;
         try {
             while (scene.receive()) @autoreleasepool {
                 const size_t inBytes = scene.gpu.size()*16, outBytes = scene.pixels*16;
@@ -28,6 +30,7 @@ int main() {
                 [pass setComputePipelineState:pipeline];
                 [pass setBuffer:input offset:0 atIndex:0];
                 [pass setBuffer:result offset:0 atIndex:1];
+                shadows.bind(device,pass,scene);
                 [pass dispatchThreadgroups:MTLSizeMake((scene.pixels+63)/64,1,1) threadsPerThreadgroup:MTLSizeMake(64,1,1)];
                 [pass endEncoding];
                 [cmd commit];

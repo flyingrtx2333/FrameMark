@@ -82,7 +82,7 @@ float3 hemisphere(float3 n,float2 xi) {
 }
 // Shadowed direct lighting, including emissive surfaces. Area lamps use
 // a sampled disk. GGX highlights and diffuse transport share one albedo.
-float3 shade(PARAM Hit hit,float3 p,float3 n,float3 ray,uint seed,uint phase) {
+float3 shade(PARAM Hit hit,float3 p,float3 n,float3 ray,uint seed,uint phase,SHADOW_REF path) {
     float4 base=d[hit.id+6], emission=d[hit.id+7];
     float3 diffuse=base.rgb*(1.f-base.a);
     float3 radiance=emission.rgb+diffuse*d[6].rgb*d[1].w;
@@ -92,13 +92,15 @@ float3 shade(PARAM Hit hit,float3 p,float3 n,float3 ray,uint seed,uint phase) {
     float3 mirror=reflect(ray,n);
     float width=a, specular=mix(.2f,1.f,base.a);
     LOOP for(uint i=0;i<uint(d[1].y);i++){
+        uint bit=1u<<i;
+        if((path.reusable&bit)!=0u && (path.visible&bit)==0u) continue;
         uint at=8u+3u*i;
         float4 lamp=d[at], energy=d[at+1], aim=d[at+2];
         float3 l=lamp.xyz;
         float reach=1.e6f, gain=1.f;
         if(lamp.w>.5f){
             if(lamp.w>2.5f) {
-                float4 disk=lampDisk(aim.xyz,l-p,energy.w,mirror,width,specular,
+                float4 disk=lampDisk(aim.xyz,l-p,energy.w,mirror,width,specular,path.noise,
                                      sequence2(phase,seed+i*733u));
                 l+=energy.w*disk.xyz;
                 gain=disk.w;
@@ -111,7 +113,10 @@ float3 shade(PARAM Hit hit,float3 p,float3 n,float3 ray,uint seed,uint phase) {
         }
         float nl=dot(n,l);
         if(nl<=0.f||gain<=0.f) continue;
-        if(trace(PASS p+n*.001f,l,reach-.002f,true).id!=0u) continue;
+        if((path.reusable&bit)==0u) {
+            if(trace(PASS p+n*.001f,l,reach-.002f,true).id!=0u) continue;
+            path.visible|=bit;
+        }
         float3 h=unit(l-ray);
         float nh=max(0.f,dot(n,h));
         float k=nh*nh*(a*a-1.f)+1.f;
@@ -125,6 +130,7 @@ float3 shade(PARAM Hit hit,float3 p,float3 n,float3 ray,uint seed,uint phase) {
 
 #ifdef __METAL_VERSION__
 kernel void render(device const float4* d [[buffer(0)]],device float4* image [[buffer(1)]],
+                   device uint* shadowBits [[buffer(3)]],constant uint4& pathFlags [[buffer(4)]],
                    uint tid [[thread_position_in_grid]]) {
 #else
 [numthreads(64,1,1)]
@@ -142,8 +148,29 @@ void render(uint tid:SV_DispatchThreadID) {
         if(side%2!=0) axis=-axis;
     }
     float4 total=float4(0,0,0,0);
+#ifdef __METAL_VERSION__
+    bool record=(pathFlags.x>>31u)!=0u;
+    float noise=.5f;
+#endif
     LOOP for(uint i=0;i<samples;i++) {
         uint seed=scramble(tid), phase=i+uint(d[1].z);
+        ShadowSample primary={0u,0u,.5f};
+#ifdef __METAL_VERSION__
+        if(record && phase<4u) {
+            primary.reusable=pathFlags[phase]&0xffffffu;
+            if(primary.reusable!=0u)
+                primary.visible=shadowBits[tid+phase*w*h]&primary.reusable;
+        } else if((pathFlags.x&0x40000000u)!=0u) {
+            // Only this thread ever touches these four words. Load once,
+            // after any pilot written earlier in this same dispatch.
+            if(i==0u || phase==4u) {
+                uint stride=w*h;
+                noise=pilotNoise(uint4(shadowBits[tid],shadowBits[tid+stride],
+                                      shadowBits[tid+2u*stride],shadowBits[tid+3u*stride]));
+            }
+            primary.noise=noise;
+        }
+#endif
         float2 xi=sequence2(phase,seed);
         float2 uv=2.f*(float2(x,y)+xi)/float2(w,h)-1.f;
         float3 ray=monitor?unit(d[5].xyz+uv.x*d[3].xyz+uv.y*d[4].xyz):hemisphere(axis,xi);
@@ -152,7 +179,7 @@ void render(uint tid:SV_DispatchThreadID) {
         float3 light=monitor?d[6].rgb:float3(0,0,0);
         if(hit.id!=0u) {
             float3 p=origin+ray*hit.t, n=surfaceNormal(PASS hit,ray);
-            light=shade(PASS hit,p,n,ray,seed+2u,phase*3u);
+            light=shade(PASS hit,p,n,ray,lampSeed(seed+2u,phase),phase*3u,primary);
             if(monitor){
                 float4 material=d[hit.id+6];
                 float3 scatter=hemisphere(n,sequence2(phase*5u,seed+5u));
@@ -164,12 +191,18 @@ void render(uint tid:SV_DispatchThreadID) {
                 float3 bounced=float3(0,0,0);
                 if(other.id!=0u) {
                     float3 q=start+scatter*other.t;
-                    bounced=shade(PASS other,q,surfaceNormal(PASS other,scatter),scatter,seed+10u,phase*7u);
+                    ShadowSample secondary={0u,0u,.5f};
+                    bounced=shade(PASS other,q,surfaceNormal(PASS other,scatter),scatter,seed+10u,phase*7u,secondary);
                 } else if(metal) bounced=d[6].rgb;
                 light+=material.rgb*bounced;
             }
         }
         float depth=hit.id==0u?0.f:hit.t*dot(ray,d[5].xyz);
+#ifdef __METAL_VERSION__
+        if(record && phase<4u) {
+            shadowBits[tid+phase*w*h]=packPilot(primary.visible,light);
+        }
+#endif
         total+=float4(clamp(light,0.f,64.f),monitor?depth:hit.t);
     }
     image[tid]=total/float(samples);

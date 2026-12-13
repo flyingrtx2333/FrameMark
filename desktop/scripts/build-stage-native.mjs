@@ -14,7 +14,7 @@ if (platform && (platform === 'mac' || process.arch === 'x64')) {
     'scene.hpp',
     'trace.hpp',
     'light-sampling.inc',
-    ...(mac ? ['metal.mm'] : ['dx12.cpp', 'build.cmd']),
+    ...(mac ? ['metal.mm', 'shadow-paths.hpp'] : ['dx12.cpp', 'build.cmd']),
   ]
   const modified = statSync(binary, { throwIfNoEntry: false })?.mtimeMs || 0
   if (files.some((name) => statSync(path.join(source, name)).mtimeMs > modified)) {
