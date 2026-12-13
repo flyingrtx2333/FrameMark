@@ -32,7 +32,7 @@ void clearBins(uint i:SV_DispatchThreadID) {
         scratch[banks.x+i]=0u;
         scratch[banks.x+2u*area()+i]=0u;
 #ifdef STAGE_GI
-        // Stage the reflection guide in the yet unused direct red plane.
+        // Reserve the direct planes for reflection geometry until resolve.
         scratch[banks.x+i+3u*area()]=0u;
         // Raw diagnostics bypass both moment and colour history writes.
         scratch[bounceAddress(banks.x+i)+4u*area()]=0u;
@@ -108,13 +108,24 @@ void compact(uint i:SV_DispatchThreadID) {
         if(link && link<=n) {
             uint old=banks.y+link-1u;
             uint bounce=bounceAddress(old);
-            uint age=scratch[bounce+4u*n]>>28u;
+            uint state=scratch[bounce+4u*n];
+            uint age=state>>28u;
             uint gloss=scratch[banks.x+i+3u*n]>>24u;
             float threshold=rank>limits.z?.05f:0.f;
             if(gloss>=8u) {
                 threshold=rank>limits.z && age>=2u?.75f:.2f;
             }
-            if(age && luminance(readRGB(old+3u*n))<threshold*luminance(readRGB(bounce))) return;
+            float3 prior=readRGB(old+3u*n);
+            float3 indirect=readRGB(bounce)+readSpec(bounce).rgb;
+            if(age && luminance(prior)<threshold*luminance(indirect)) return;
+            // Skip low-priority refinement only when both the pilots and
+            // the prior direct colour agree. Preserve isolated highlights.
+            if(rank>limits.z && age>=2u && (state&15u)>=2u) {
+                float3 direct=max(0.f,image[i].rgb-readRGB(bounceAddress(banks.x+i)));
+                float y=luminance(direct);
+                float residual=asfloat(scratch[base+i]);
+                if(residual<.004f+.08f*y && meanRGB(abs(direct-prior))<.004f+.08f*y) return;
+            }
         }
     }
 #endif
@@ -199,7 +210,8 @@ void resolve(uint i:SV_DispatchThreadID) {
     }
     [unroll] for(uint j=0;j<3;j++) scratch[at+(3u+j)*n]=asuint(current[j]);
 #ifdef STAGE_GI
-    current+=wavelet(i,false).rgb;
+    Lobes filtered=wavelet(i,false);
+    current+=filtered.diffuse.rgb+filtered.spec.rgb;
 #endif
     uint4 bits=asuint(float4(current,a.w));
 #else

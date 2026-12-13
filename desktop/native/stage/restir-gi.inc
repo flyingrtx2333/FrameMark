@@ -17,7 +17,7 @@ void giMirror(uint tid,float strength,float nearT,float farT,bool sky) {
     if(!gloss) return;
     float r=sky?1.f:farT/max(.0001f,nearT+farT);
     uint ratio=uint(255.f*saturate(r)+.5f);
-    shadowBits[banks.x+tid+3u*diArea()]=(gloss<<24u)|(ratio<<16u);
+    shadowBits[banks.x+tid+3u*diArea()]|=(gloss<<24u)|(ratio<<16u);
 }
 uint giPack(float3 d0) {
     uint3 v=uint3(saturate(d0*.5f+.5f)*1023.f+.5f);
@@ -26,6 +26,58 @@ uint giPack(float3 d0) {
 float3 giUnpack(uint bits) {
     uint3 v=(bits>>uint3(0,10,20))&1023u;
     return unit(float3(v)*(2.f/1023.f)-1.f);
+}
+// A diffuse first draw on mixed materials need not discard motion from
+// a glossy second pilot. Both pilots run serially in the same invocation.
+// Never borrow a guide across a silhouette or from the refinement queue.
+bool giNeedsGuide(uint tid,uint phase,uint id,float3 n,float3 p) {
+    uint slot=phase&7u;
+    if(slot==0u) return true;
+    if(slot!=1u) return false;
+    uint at=banks.x+tid;
+    if(shadowBits[at+3u*diArea()]&0x0f000000u) return false;
+    return compatible(at,surfaceKey(id,n),dot(p-d[2].xyz,unit(d[5].xyz)));
+}
+// Signed normal derivative in a tangent frame. Retain both axes: a
+// cylinder changes parallax across its axis but not along the axis.
+// Direct RGB is still unused here. Its three planes are retired at resolve.
+void giShape(uint tid,Hit h,float3 n) {
+    if(!banks.z || !banks.y || all(d[2].xyz==oldCamera[0].xyz)) return;
+    uint size=diArea(), at=banks.x+tid;
+    uint packed=giPack(n);
+    shadowBits[at+5u*size]=packed;
+    shadowBits[at+4u*size]=0u;
+#ifdef STAGE_RT
+    if(d[h.id+8].y>.5f) return;
+    uint3 v=faceAt(h).v;
+    float3 e=worldEdge(h.id,d[v.y].xyz-d[v.x].xyz);
+    float3 g=worldEdge(h.id,d[v.z].xyz-d[v.x].xyz);
+    float3 a=worldEdge(h.id+3u,d[v.x+1].xyz);
+    float3 u=worldEdge(h.id+3u,d[v.y+1].xyz-d[v.x+1].xyz);
+    float3 w=worldEdge(h.id+3u,d[v.z+1].xyz-d[v.x+1].xyz);
+#else
+    float3 e=d[h.id+1].xyz-d[h.id].xyz, g=d[h.id+2].xyz-d[h.id].xyz;
+    float3 a=d[h.id+3].xyz;
+    float3 u=d[h.id+4].xyz-a, w=d[h.id+5].xyz-a;
+#endif
+    if(dot(u,u)+dot(w,w)==0.f) return;
+    // Project the derivative of the normalized, interpolated normal.
+    // Reject slivers and large normal-map perturbations.
+    float3 raw=a+h.uv.x*u+h.uv.y*w;
+    float scale=dot(raw,n);
+    if(scale*scale<.99f*dot(raw,raw) || abs(scale)<1.e-8f) return;
+    n=giUnpack(packed);
+    float3 t=unit(cross(abs(n.y)<.9f?float3(0,1,0):float3(1,0,0),n));
+    float3 b=cross(n,t);
+    float det=dot(cross(e,g),n);
+    if(det*det<1.e-8f*dot(e,e)*dot(g,g) || abs(det)<1.e-12f) return;
+    float3 du=(u*dot(g,b)-w*dot(e,b))/(det*scale);
+    float3 dv=(w*dot(e,t)-u*dot(g,t))/(det*scale);
+    float3 S=float3(dot(du,t),.5f*(dot(du,b)+dot(dv,t)),dot(dv,b));
+    if(!all(abs(S)<65504.f)) return;
+    uint3 bits=f32tof16(S);
+    shadowBits[at+4u*size]=bits.x|(bits.y<<16u);
+    shadowBits[at+3u*size]=bits.z;
 }
 // A single fresh proposal has inverse weight 1/pdf. Store the second
 // vertex, outgoing radiance and reciprocal geometry term in ten planes.
@@ -61,26 +113,34 @@ void giPublish(uint tid,Bounce b,float3 radiance) {
         shadowBits[at+(7u+k)*size]=asuint(radiance[k]);
     }
 }
-// Three extra planes hold current indirect RGB for the resolve pass.
-// No neighbour reads these planes until the final UAV barrier.
-void giAccumulate(uint tid,float3 sum,bool refine,uint samples) {
-    uint n=diArea(), addr=giBase(banks.x+tid)+10u*n;
-    [unroll] for(uint k=0;k<3;k++) {
-        uint at=addr+k*n;
-        float value=sum[k];
-        if(refine) value+=2.f*asfloat(shadowBits[at]);
-        shadowBits[at]=asuint(value/float(samples));
-    }
-}
-// Both pilots include indirect contributions. At a disocclusion use their
-// same-pixel mean, without launching another divergent secondary walk.
-float3 giPilots(uint tid) {
+// Planes 10..12 keep total indirect light at full precision until the
+// direct subtraction. 15..16 carry a bounded half-precision subset.
+// Refinement reads only its own pilot colours, never a neighbour's.
+float3 giPilots(uint tid,out float3 reflected) {
     uint n=diArea(), at=giBase(banks.x+tid)+10u*n;
+    uint rg=shadowBits[at+5u*n];
+    reflected=f16tof32(uint3(rg&65535u,rg>>16u,shadowBits[at+6u*n]&65535u));
     return asfloat(uint3(shadowBits[at],shadowBits[at+n],shadowBits[at+2u*n]));
+}
+void giAccumulate(uint tid,float3 sum,float3 reflected,bool refine,uint samples) {
+    uint n=diArea(), addr=giBase(banks.x+tid)+10u*n;
+    if(refine) {
+        float3 pilot;
+        sum+=2.f*giPilots(tid,pilot);
+        reflected+=2.f*pilot;
+    }
+    float inv=rcp(float(samples));
+    [unroll] for(uint k=0;k<3;k++) shadowBits[addr+k*n]=asuint(sum[k]*inv);
+    uint3 bits=f32tof16(min(sum,reflected)*inv);
+    shadowBits[addr+5u*n]=bits.x|(bits.y<<16u);
+    shadowBits[addr+6u*n]=bits.z;
 }
 struct IndirectReservoir {
     float total, count;
     float3 chroma;
+#ifdef STAGE_PBR
+    float3 specShare;
+#endif
     float4 segment;
 };
 void giOffer(inout IndirectReservoir r,uint source,Surface s,float3 p,float3 v,uint seed) {
@@ -115,7 +175,8 @@ void giOffer(inout IndirectReservoir r,uint source,Surface s,float3 p,float3 v,u
         distance=d2*inv-.0008f;
     }
 #ifdef STAGE_PBR
-    float4 b=bsdf(s,v,l);
+    float3 diffuse;
+    float4 b=bsdfLobes(s,v,l,diffuse);
     float ratio=b.w*invPdf*jacobian;
     if(ratio<=0.f) { r.count+=1.f; return; }
     if(ratio<.25f || ratio>4.f) return;
@@ -136,6 +197,9 @@ void giOffer(inout IndirectReservoir r,uint source,Surface s,float3 p,float3 v,u
     r.total+=mass;
     if(random01(seed)*r.total<mass) {
         r.chroma=rgb/mass;
+#ifdef STAGE_PBR
+        r.specShare=saturate(1.f-diffuse/max(b.rgb,1.e-12f));
+#endif
         r.segment=float4(l,distance);
     }
 }
@@ -152,7 +216,9 @@ bool giPreviousPixel(float3 p,out int2 pixel,out float z) {
     pixel=min(int2(w,h)-1,int2(uv*float2(w,h)));
     return true;
 }
-bool giReuse(uint tid,uint instance,Surface s,float3 p,float3 v,uint phase,uint seed,out float3 value) {
+bool giReuse(uint tid,uint instance,Surface s,float3 p,float3 v,uint phase,uint seed,out float3 value,
+             out float3 specShare) {
+    specShare=0.f;
     value=0.f;
     uint slot=phase&7u;
     if(slot==0u) return false;
@@ -194,6 +260,9 @@ bool giReuse(uint tid,uint instance,Surface s,float3 p,float3 v,uint phase,uint 
         if(compatible(addr,key,depth)) giOffer(r,addr,s,p,v,rng+j+1u);
     }
     if(r.count==0.f) return false;
+#ifdef STAGE_PBR
+    specShare=r.specShare;
+#endif
     // Pay visibility at the receiver for the selected path only.
     if(r.total>0.f && trace(p,r.segment.xyz,r.segment.w,true).id==0u)
         value=r.chroma*(r.total/r.count);

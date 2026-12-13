@@ -212,7 +212,7 @@ void render(uint tid:SV_DispatchThreadID) {
     }
     float4 total=float4(0,0,0,0);
 #ifdef STAGE_GI
-    float3 indirectSum=0.f;
+    float3 indirectSum=0.f, specSum=0.f;
 #endif
     bool record=(pathFlags.x>>31u)!=0u;
     float noise=.5f;
@@ -277,7 +277,8 @@ void render(uint tid:SV_DispatchThreadID) {
 #endif
                 Surface receiver={n,float3(0,0,0),material.rgb,roughness,1.f};
                 bool fresh=true;
-                if(!metal) fresh=!giReuse(tid,hit.id,receiver,start,-ray,phase,seed,bounced);
+                float3 unused;
+                if(!metal) fresh=!giReuse(tid,hit.id,receiver,start,-ray,phase,seed,bounced,unused);
                 if(fresh) {
 #endif
                     Hit other=trace(PASS start,scatter,1.e6f,false);
@@ -289,8 +290,9 @@ void render(uint tid:SV_DispatchThreadID) {
                                       seed+10u,phase*7u,groupSize,tid,secondary);
                     } else if(metal) bounced=d[6].rgb;
 #ifdef STAGE_GI
-                    if(publish && metal) {
+                    if(metal && giNeedsGuide(tid,phase,hit.id,n,p)) {
                         float gloss=smoothstep(.3f,.8f,material.w)*(1.f-smoothstep(.0064f,.095f,roughness*roughness));
+                        if(gloss>=.5f/15.f) giShape(tid,hit,n);
                         giMirror(tid,gloss,hit.t,other.t,other.id==0u);
                     }
                     if(publish && !metal) {
@@ -299,7 +301,9 @@ void render(uint tid:SV_DispatchThreadID) {
                         giPublish(tid,path,bounced);
                     }
                 }
-                if(!metal || roughness*roughness<.095f) indirectSum+=max(0.f,min(material.rgb*bounced,64.f-light));
+                float3 contribution=max(0.f,min(material.rgb*bounced,64.f-light));
+                indirectSum+=contribution;
+                if(metal) specSum+=contribution;
 #endif
                 light+=material.rgb*bounced;
             }
@@ -343,7 +347,7 @@ void render(uint tid:SV_DispatchThreadID) {
     }
 #endif
 #ifdef STAGE_GI
-    giAccumulate(tid,indirectSum,tier!=0u,samples);
+    giAccumulate(tid,indirectSum,specSum,tier!=0u,samples);
 #endif
     image[tid]=total/float(samples);
 }
