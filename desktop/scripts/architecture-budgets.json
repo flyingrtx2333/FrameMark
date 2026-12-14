@@ -5,9 +5,8 @@
     "AGENTS.md": 4500
   },
   "lineBudgets": {
-    "src/views/StudioView.vue": 7764,
-    "desktop/server.cjs": 2452,
-    "desktop/creative-agent.cjs": 1848,
+    "src/views/StudioView.vue": 5659,
+    "desktop/server.cjs": 608,
     "src/views/QuickHomeView.vue": 1799,
     "src/stage/StageEditor.vue": 1741,
     "desktop/stage/engine.py": 1581,
@@ -19,7 +18,6 @@
     "src/views/CharacterLibraryView.vue": 783,
     "desktop/film.cjs": 745,
     "desktop/stage/portrait.py": 698,
-    "src/api/story.js": 696,
     "src/components/StoryPromptEditor.vue": 669,
     "desktop/domain.cjs": 648,
     "src/components/FilmTimelineTracks.vue": 593,
@@ -29,7 +27,8 @@
     "scripts/stage-amber.mjs": 529
   },
   "agentRegexBudgets": {
-    "desktop/creative-agent.cjs": 3,
-    "desktop/creative-agent/tools.cjs": 2
+    "desktop/creative-agent/tools.cjs": 2,
+    "desktop/creative-agent/source-resolver.cjs": 1,
+    "desktop/creative-agent/turn-planner.cjs": 2
   }
 }

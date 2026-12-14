@@ -115,7 +115,7 @@ const h3ActionGuidance = [
   h3FewShotExamples,
 ].join('\n')
 
-function h3RewriteRequest({source, cast, dialogue, silent, references, scene, style, durationSeconds, aspectRatio, rules, lockedCamera, hasVisualInputs}) {
+function h3RewriteRequest({source, cast, dialogue, silent, references, scene, style, durationSeconds, aspectRatio, rules, lockedCamera = false, hasVisualInputs}) {
   const fields = references.length ? referenceFields : textFields
   const example = Object.fromEntries(fields.map(field => [field, 'English content']))
   const exactDuration = Number.isFinite(Number(durationSeconds)) ? `${Number(durationSeconds).toFixed(2)}-second` : '4.00-second'

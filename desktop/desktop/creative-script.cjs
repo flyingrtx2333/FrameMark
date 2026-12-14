@@ -35,7 +35,7 @@ function castExtractionRequest({idea, script, adjustment, cast, shots = []}) {
   ].join('\n')
 }
 
-function parseCreativeScript(content, withScript = false, { nameProject, referenceVersions = [] } = {}) {
+function parseCreativeScript(content, withScript = false, { nameProject = false, referenceVersions = [] } = {}) {
   const invalid = () => Object.assign(new Error('文本模型未返回完整的剧本或角色清单，请重试'),{status:422})
   let value
   try { value = JSON.parse(content) } catch { throw invalid() }

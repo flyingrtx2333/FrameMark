@@ -1,0 +1,132 @@
+import test from 'node:test'
+import assert from 'node:assert/strict'
+import { mkdtempSync, rmSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { createRequire } from 'node:module'
+
+const require = createRequire(import.meta.url)
+const { Store } = require('../desktop/store.cjs')
+const { Domain } = require('../desktop/domain.cjs')
+const { createSourceResolver } = require('../desktop/creative-agent/source-resolver.cjs')
+const { createActionBuilder } = require('../desktop/creative-agent/action-builder.cjs')
+const { createExecutor } = require('../desktop/creative-agent/executor.cjs')
+
+const failure = (message, status = 400) => Object.assign(new Error(message), { status })
+
+function createTestEnv() {
+  const dir = mkdtempSync(join(tmpdir(), 'framemark-agent-contract-'))
+  const store = new Store(dir)
+  const domain = new Domain(store)
+  const episode = domain.createProject({ title: '契约测试短剧', aspectRatio: '16:9' })
+  domain.saveScript(episode.id, { content: '第一场 室内 日\n小明推门而入。' })
+  const job = domain.analyze(episode.id, { content: '第一场 室内 日\n小明推门而入。' })
+  assert.equal(job.status, 'DONE')
+  const fullEpisode = domain.episode(episode.id)
+  const labels = new Map(fullEpisode.segments.map((seg, idx) => [seg.id, String(idx + 1)]))
+  const byNumber = new Map(fullEpisode.segments.map((seg, idx) => [String(idx + 1), seg]))
+  return { dir, store, domain, episode: fullEpisode, labels, byNumber }
+}
+
+test('createSourceResolver resolves shots, validates prompts/durations, and extracts message scripts', () => {
+  const env = createTestEnv()
+  try {
+    const resolver = createSourceResolver({
+      store: env.store,
+      imageAsset: id => env.store.get(id),
+      readableImage: item => Boolean(item?.url),
+      failure,
+    })
+    const context = {
+      episode: env.episode,
+      shot: env.episode.segments[0],
+      labels: env.labels,
+      byNumber: env.byNumber,
+    }
+    assert.equal(resolver.resolveShot('', context)?.id, env.episode.segments[0].id)
+    assert.equal(resolver.resolveShot('1', context)?.id, env.episode.segments[0].id)
+    assert.equal(resolver.validateStoryboardPrompt('  特写：推门动作  ', '镜头 1'), '特写：推门动作')
+    assert.throws(() => resolver.validateStoryboardPrompt('   ', '镜头 1'), err => err.storyboardDraft === true && err.status === 422)
+    assert.equal(resolver.promptDuration(8, env.episode.segments[0], '1'), 8)
+    assert.throws(() => resolver.promptDuration(45, env.episode.segments[0], '1'), err => err.storyboardDraft === true)
+
+    const extracted = resolver.submittedScript(
+      { scriptSource: 'message', scriptStart: '【剧本开始】', scriptEnd: '【剧本结束】' },
+      '请保存下面剧本：【剧本开始】夜雨落街头【剧本结束】谢谢',
+    )
+    assert.equal(extracted, '【剧本开始】夜雨落街头【剧本结束】')
+  } finally {
+    env.store.close()
+    rmSync(env.dir, { recursive: true, force: true })
+  }
+})
+
+test('createActionBuilder + createExecutor plan, execute, and rollback set_project_aspect_ratio & apply_script', async () => {
+  const env = createTestEnv()
+  try {
+    const resolver = createSourceResolver({
+      store: env.store,
+      imageAsset: id => env.store.get(id),
+      readableImage: item => Boolean(item?.url),
+      failure,
+    })
+    const { actionFor } = createActionBuilder({
+      store: env.store,
+      domain: env.domain,
+      videoModels: () => ({ models: [], default_model: '', default_resolution: '720p' }),
+      failure,
+      shotReferenceLabel: () => '参考图',
+      ...resolver,
+    })
+    const { execute, revertAction } = createExecutor({
+      store: env.store,
+      domain: env.domain,
+      ai: {},
+      invoke: async () => ({}),
+      job: () => ({ id: 'noop' }),
+      failure,
+      imageAsset: id => env.store.get(id),
+      imageInput: async x => x,
+      saveCover: async () => ({}),
+      projectStyle: () => '',
+      videoModels: () => ({ models: [], default_model: '', default_resolution: '720p' }),
+      generateVideo: async () => ({ id: 'v1' }),
+      filmProduction: { start: () => ({ id: 'p1' }) },
+      inspectShotAppearance: async () => ({}),
+      editFilmSubtitles: async () => ({ id: 's1' }),
+    })
+
+    const context = {
+      episode: env.episode,
+      shot: env.episode.segments[0],
+      labels: env.labels,
+      byNumber: env.byNumber,
+      continuations: new Map(),
+      castByName: new Map(),
+      draft: '',
+    }
+
+    const ratioAction = await actionFor({ tool: 'set_project_aspect_ratio', ratio: '9:16' }, context, [], null, [5, 8], [], '改成竖屏')
+    assert.equal(ratioAction.status, 'PROPOSED')
+    assert.equal(ratioAction.ratio, '9:16')
+    assert.equal(ratioAction.previousRatio, '16:9')
+
+    const ratioRes = await execute(ratioAction, () => {})
+    assert.equal(ratioRes.result.aspectRatio, '9:16')
+    assert.equal(env.domain.project(env.episode.project_id).aspect_ratio, '9:16')
+
+    const scriptAction = await actionFor(
+      { tool: 'apply_script', text: '新版剧本正文：霓虹闪烁。', splitStoryboard: false },
+      context, [], null, [5, 8], [], '保存剧本',
+    )
+    assert.equal(scriptAction.tool, 'apply_script')
+    const scriptRes = await execute(scriptAction, () => {})
+    assert.equal(env.domain.episode(env.episode.id).script, '新版剧本正文：霓虹闪烁。')
+
+    revertAction({ ...scriptAction, rollback: scriptRes.rollback }, {})
+    assert.equal(env.domain.episode(env.episode.id).script, env.episode.script)
+  } finally {
+    env.store.close()
+    rmSync(env.dir, { recursive: true, force: true })
+  }
+})

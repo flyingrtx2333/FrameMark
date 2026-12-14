@@ -4,7 +4,7 @@ const { readStoryboardJson } = require('./storyboard.cjs')
 
 const imageOf = (bytes,label) => ({label,dataUrl:'data:image/jpeg;base64,'+bytes.toString('base64')})
 
-async function selectScenePlate({filename,ffmpeg,writeDirection,shot,video,signal,arrivalBrief,sampleRange}) {
+async function selectScenePlate({filename,ffmpeg,writeDirection,shot,video,signal,arrivalBrief = undefined,sampleRange = undefined}) {
   const {duration} = await probeMedia(ffmpeg,filename)
   if (!duration) throw new Error('无法读取已选场景来源镜头')
   const start = sampleRange?.start ?? 0

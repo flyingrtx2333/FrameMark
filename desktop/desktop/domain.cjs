@@ -1,8 +1,8 @@
+// @ts-check
 const { randomUUID } = require('node:crypto')
 const { removeShotReferenceIds, shotPromptDialogue, readStoredShotDialogue, shotPromptMentionedCharacterIds, shotPromptCharacterIds, characterNameIndex } = require('./shot-prompt.cjs')
 const { characterReferenceUrl } = require('./character-reference.mjs')
 const { sceneLayout } = require('./scene-layout.cjs')
-
 const projectAspectRatios = ['16:9', '9:16', '1:1']
 const shotReferenceKinds = new Set(['media','cast','character','character-version','scene','scene-version','segment','video'])
 
@@ -184,7 +184,7 @@ class Domain {
       cover_posters:this.store.list('cover', id).reverse(), generation_gate:{ready:true, reasons:[]},
       latest_export:jobs.findLast(item=>item.job_type==='VIDEO_EXPORT' && (!item.payload_json?.export_range || ['PENDING','RUNNING'].includes(item.status))) || null}
   }
-  bindEpisodeCover(episodeId, mediaId, { title, frameTime } = {}) {
+  bindEpisodeCover(episodeId, mediaId, { title = undefined, frameTime = undefined } = {}) {
     const episode = this.require(episodeId, 'episode')
     const media = this.require(mediaId, 'media')
     if (!['image/png', 'image/jpeg', 'image/webp'].includes(media.mime_type) || !media.url) {

@@ -1,3 +1,4 @@
+// @ts-check
 const { DatabaseSync } = require('node:sqlite')
 const { mkdirSync, chmodSync } = require('node:fs')
 const path = require('node:path')
@@ -20,6 +21,11 @@ class Store {
         json_extract(body,'$.label'),json_extract(body,'$.version_no'),json_extract(body,'$.created_at')) WHERE kind='revision';
     `)
     this.readSets = new Map()
+    /** @type {any} */
+    this.search = null
+    /** @type {any} */
+    this.reading = null
+    this.version = 0
     this.externalVersion = this.db.prepare('PRAGMA data_version')
     this.mediaByUrl = this.db.prepare(`SELECT body FROM documents WHERE kind='media' AND json_extract(body,'$.url')=? ORDER BY updated DESC LIMIT 1`)
     this.history = this.db.prepare(`SELECT id,json_extract(body,'$.scope') AS scope,json_extract(body,'$.label') AS label,
@@ -34,9 +40,10 @@ class Store {
       WHERE kind='video' AND json_extract(body, '$.project_id')=? ORDER BY updated DESC`)
   }
   checkExternalWrites() {
-    const {data_version} = this.externalVersion.get()
-    if (this.version !== data_version) {
-      this.version = data_version
+    const { data_version } = this.externalVersion.get()
+    const nextVersion = Number(data_version)
+    if (this.version !== nextVersion) {
+      this.version = nextVersion
       this.changed()
     }
   }
@@ -60,15 +67,24 @@ class Store {
     }
     this.search?.changed(kind,id)
   }
+  /**
+   * @param {string | null | undefined} id
+   * @param {import('../shared/types/domain.d.ts').DocumentKind} [kind]
+   * @returns {any}
+   */
   get(id, kind) {
     this.reading?.ids.add(id)
     if (typeof id !== 'string' || !id) return null
     const row = this.byId.get(id)
-    return row && (!kind || row.kind === kind) ? JSON.parse(row.body) : null
+    return row && (!kind || row.kind === kind) ? JSON.parse(String(row.body)) : null
   }
+  /**
+   * @param {string | null | undefined} url
+   * @returns {import('../shared/types/domain.d.ts').MediaAssetRecord | null}
+   */
   mediaForUrl(url) {
     const row = url && this.mediaByUrl.get(url)
-    return row ? JSON.parse(row.body) : null
+    return row ? JSON.parse(String(row.body)) : null
   }
   revisionList(id, scope) {
     return this.history.all(id).filter(item => !scope || item.scope === scope)
@@ -100,7 +116,7 @@ class Store {
     }
     const items = []
     for (const row of this.db.prepare(query).iterate(...args)) {
-      const video = JSON.parse(row.body)
+      const video = JSON.parse(String(row.body))
       const segment = lookup(segments, video.segment_id)
       const title = lookup(projects, video.project_id || segment?.project_id)?.title
       const prompt = video.prompt_snapshot || video.prompt || segment?.video_prompt || ''
@@ -110,11 +126,16 @@ class Store {
     return {items, total}
   }
   kindOf(id) { return this.kindById.get(id)?.kind }
+  /**
+   * @param {import('../shared/types/domain.d.ts').DocumentKind} kind
+   * @param {string | null} [parent]
+   * @returns {any[]}
+   */
   list(kind, parent) {
     if (this.reading) this.reading.lists.add(parent === undefined ? kind : kind+':'+parent)
     const rows = parent === undefined ? this.byKind.all(kind) : this.byParent.all(kind, parent)
     return rows.map(row => {
-      const item = JSON.parse(row.body)
+      const item = JSON.parse(String(row.body))
       this.reading?.ids.add(item.id)
       return item
     })
@@ -123,7 +144,7 @@ class Store {
     return parent === undefined ? this.db.prepare('SELECT count(*) AS total FROM documents WHERE kind=?').get(kind).total
       : this.parentCount.get(kind, parent).total
   }
-  projectVideos(projectId) { return this.videos.all(projectId).map(row => JSON.parse(row.body)) }
+  projectVideos(projectId) { return this.videos.all(projectId).map(row => JSON.parse(String(row.body))) }
   put(kind, body, parent = null) {
     const now = new Date().toISOString()
     const value = { ...body, id: body.id || randomUUID(), created_at: body.created_at || now, updated_at: now }

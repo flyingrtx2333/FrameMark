@@ -515,7 +515,7 @@ async function saveSubtitles(text, directory, store) {
   return { subtitle_url: url }
 }
 
-async function burnFilmSubtitles({ source, subtitle, duration, directory, store, ffmpeg, onProgress, script, offset = 0, encoder }) {
+async function burnFilmSubtitles({ source, subtitle, duration, directory, store, ffmpeg, onProgress, script = undefined, offset = 0, encoder }) {
   if (!ffmpeg) throw new Error('本地视频引擎未安装')
   const temporary = await fs.mkdtemp(path.join(directory, 'subtitles-'))
   try {
@@ -586,7 +586,7 @@ async function videoThumbnail({ filename, output, ffmpeg }) {
     '-vf', 'scale=720:720:force_original_aspect_ratio=decrease:force_divisible_by=2,setsar=1,thumbnail=12',
     '-frames:v', '1', '-threads', '1', '-q:v', '2', '-update', '1', output])
 }
-async function shotReviewFrames({ filename, ffmpeg, detailed = false, centerSeconds, cut }) {
+async function shotReviewFrames({ filename, ffmpeg, detailed = false, centerSeconds = undefined, cut = undefined }) {
   const { duration } = await probeMedia(ffmpeg, filename)
   if (!duration) return null
   const windowed = Number.isFinite(centerSeconds)
@@ -629,7 +629,7 @@ async function shotCutFrames({filename,ffmpeg,fps,duration,limit=2,lightCut}) {
   }
   return images
 }
-async function shotStill({ filename, seconds, ffmpeg, crop }) {
+async function shotStill({ filename, seconds, ffmpeg, crop = undefined }) {
   const filters = []
   if (crop) {
     const [x,y,w,h] = crop

@@ -1,0 +1,39 @@
+{
+  "compilerOptions": {
+    "target": "ES2023",
+    "lib": ["ES2023", "DOM", "DOM.Iterable"],
+    "module": "ESNext",
+    "moduleResolution": "bundler",
+    "allowJs": true,
+    "checkJs": false,
+    "noEmit": true,
+    "skipLibCheck": true,
+    "allowImportingTsExtensions": false,
+    "resolveJsonModule": true,
+    "isolatedModules": false,
+    "strict": false,
+    "noImplicitAny": false,
+    "strictNullChecks": false,
+    "paths": {
+      "@/*": ["./src/*"]
+    },
+    "types": ["node", "vite/client"]
+  },
+  "include": [
+    "shared/types/**/*.d.ts",
+    "shared/schemas/**/*.mjs",
+    "desktop/store.cjs",
+    "desktop/domain.cjs",
+    "desktop/creative-agent.cjs",
+    "desktop/creative-agent/**/*.cjs",
+    "desktop/routes/**/*.cjs",
+    "desktop/services/**/*.cjs",
+    "src/api/**/*.js",
+    "src/composables/studio/**/*.js"
+  ],
+  "exclude": [
+    "node_modules",
+    "dist",
+    "release"
+  ]
+}

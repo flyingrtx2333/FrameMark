@@ -12,8 +12,9 @@
     "desktop": "node scripts/start-desktop.mjs",
     "check:styles": "node scripts/check-styles.mjs",
     "check:arch": "node scripts/check-architecture.mjs",
+    "check:types": "tsc --noEmit",
     "test": "node --test tests/*.test.mjs",
-    "check": "npm run check:styles && npm run check:arch && npm test",
+    "check": "npm run check:styles && npm run check:arch && npm run check:types && npm test",
     "pack:mac": "npm run build && node scripts/prepare-media-engine.mjs mac arm64 && electron-builder --mac zip --arm64",
     "pack:win": "npm run build && node scripts/prepare-media-engine.mjs win x64 && electron-builder --win nsis --x64",
     "pack:dir": "npm run build && node scripts/prepare-media-engine.mjs mac && electron-builder --mac --dir"
@@ -28,12 +29,14 @@
   },
   "devDependencies": {
     "@mediapipe/tasks-vision": "0.10.32",
+    "@types/node": "^26.6.12",
     "@vitejs/plugin-vue": "^6.0.1",
     "electron": "45.3.3",
     "electron-builder": "26.18.0",
     "ffmpeg-static": "^5.3.0",
     "markdown-it": "^15.0.3",
     "postcss": "^8.5.33",
+    "typescript": "^7.0.2",
     "vite": "^7.1.7"
   },
   "engines": {

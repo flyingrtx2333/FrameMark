@@ -1,3 +1,4 @@
+// @ts-check
 /**
  * Lightweight zero-dependency validator for Stage3D baked shot.json (sceneVersion 2).
  * Keeps Node (bake.mjs / service.cjs) and Python (engine.py) aligned on one contract.
@@ -16,6 +17,11 @@ const EXPECTED_SPACE = {
 const isObj = (v) => v !== null && typeof v === 'object' && !Array.isArray(v)
 const isVec = (v, n) => Array.isArray(v) && v.length === n && v.every((x) => typeof x === 'number' && Number.isFinite(x))
 
+/**
+ * Validate a Stage3D baked shot specification against the shot.v2 contract.
+ * @param {any} spec
+ * @returns {import('../types/domain.d.ts').ValidationResult}
+ */
 export function validateShotSpec(spec) {
   const errors = []
   if (!isObj(spec)) return { ok: false, errors: ['spec must be a JSON object'] }
