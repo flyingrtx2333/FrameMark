@@ -1,10 +1,12 @@
 // @ts-check
+/** @import * as T from '../../../shared/types/studio.d.ts' */
 import { storyApi } from '@/api/story.js'
 import { draggedFilmstripPreview, filmstripReferenceMime as filmstripMime } from '@/composables/creativeAgent.js'
 
 const filmstripShotMime = 'application/x-framemark-filmstrip-shot'
 const shotImageMime = 'application/x-framemark-shot-image'
 
+/** @param {HTMLCanvasElement} canvas @param {HTMLVideoElement} media */
 export function drawVideoFrame(canvas, media) {
   const scale = Math.min(1, 960 / Math.max(media.videoWidth, media.videoHeight))
   const width = Math.round(media.videoWidth * scale)
@@ -16,6 +18,7 @@ export function drawVideoFrame(canvas, media) {
   canvas.getContext('2d').drawImage(media, 0, 0, width, height)
 }
 
+/** @param {number} value */
 export function formatVideoTime(value) {
   if (!value) return ''
   const date = new Date(value)
@@ -25,6 +28,7 @@ export function formatVideoTime(value) {
   })
 }
 
+/** @param {T.FilmstripDragDropDeps} deps */
 export function useFilmstripDragDrop({
   route,
   episode,
@@ -67,15 +71,18 @@ export function useFilmstripDragDrop({
   let filmstripDragX = 0
   let filmstripScrollFrame = 0
 
+  /** @param {Event & {currentTarget: HTMLImageElement}} event */
   function onShotPosterError(event) {
     failedShotPosters.value.add(event.currentTarget.getAttribute('src'))
   }
 
+  /** @param {string} segmentId @param {HTMLCanvasElement} canvas */
   function setFilmstripCanvas(segmentId, canvas) {
     if (canvas) filmstripCanvases.set(segmentId, canvas)
     else filmstripCanvases.delete(segmentId)
   }
 
+  /** @param {T.Shot} segment @param {HTMLVideoElement} media @param {number} time */
   function drawFilmstripFrame(segment, media, time) {
     const canvas = filmstripCanvases.get(segment.id)
     if (!canvas || !media.videoWidth || !media.videoHeight) return
@@ -84,16 +91,19 @@ export function useFilmstripDragDrop({
     canvas.hidden = false
   }
 
+  /** @param {T.Shot} segment */
   function filmstripImageUrl(segment) {
     if (shotVideoProcessing(segment)) return ''
     const url = timelinePreview(segment)
     return /^\/(media\/|api\/story\/videos\/)/.test(url) ? url : ''
   }
 
+  /** @param {T.Shot} segment */
   function filmstripVideo(segment) {
     return !shotVideoProcessing(segment) && videoHasPlayableOutput(segment.video) ? segment.video : null
   }
 
+  /** @param {T.Shot} segment @param {T.FilmDragEvent} event */
   function startFilmstripDrag(segment, event) {
     const video = filmstripVideo(segment)
     const url = filmstripImageUrl(segment)
@@ -130,6 +140,7 @@ export function useFilmstripDragDrop({
     clearFilmstripDrop()
   }
 
+  /** @param {WheelEvent & {target: Node}} event */
   function scrollFilmstrip(event) {
     const track = shotStrip.value
     if (!track || event.ctrlKey || event.metaKey || (event.deltaX && track.contains(event.target))) return
@@ -140,6 +151,7 @@ export function useFilmstripDragDrop({
     if (track.scrollLeft !== before) event.preventDefault()
   }
 
+  /** @param {HTMLElement} track @param {number} x */
   function filmstripInsertionIndex(track, x) {
     const cards = Array.from(track.querySelectorAll('.wb-filmstrip-card'))
     const firstAfter = cards.findIndex(card => {
@@ -165,6 +177,7 @@ export function useFilmstripDragDrop({
     filmstripScrollFrame = requestAnimationFrame(scrollFilmstripDrag)
   }
 
+  /** @param {T.FilmDragEvent} event */
   function allowFilmstripDrop(event) {
     if (!filmstripDrag.value?.order || !event.dataTransfer?.types.includes(filmstripShotMime)) return
     event.preventDefault()
@@ -180,10 +193,12 @@ export function useFilmstripDragDrop({
     filmstripScrollFrame = 0
   }
 
+  /** @param {T.FilmDragEvent} event */
   function leaveFilmstrip(event) {
     if (!event.currentTarget.contains(event.relatedTarget)) clearFilmstripDrop()
   }
 
+  /** @param {T.FilmDragEvent} event */
   async function dropFilmstripShot(event) {
     const drag = filmstripDrag.value
     if (!drag?.order || !event.dataTransfer?.types.includes(filmstripShotMime)) return
@@ -212,7 +227,7 @@ export function useFilmstripDragDrop({
       if (!sameEpisode()) return
       error.value = reason.message || '分镜顺序保存失败'
       if (reason.status === 409) {
-        const latest = await storyApi.episode(episodeId).catch(() => null)
+        const latest = await storyApi.episode(episodeId).catch(/** @returns {null} */ () => null)
         if (sameEpisode()) applyEpisodePayloadInPlace(latest)
       }
     } finally {
@@ -220,6 +235,7 @@ export function useFilmstripDragDrop({
     }
   }
 
+  /** @param {T.FilmDragEvent} event */
   function startShotImageDrag(event) {
     if (shotImageTab.value !== 'frame' || !selectedShotImage.value?.url || shotImageBusy.value || !event.dataTransfer) {
       event.preventDefault()
@@ -230,12 +246,14 @@ export function useFilmstripDragDrop({
     draggingShotImage.value = true
   }
 
+  /** @param {T.Shot} segment */
   function acceptsFilmstripReference(segment) {
     const reference = filmstripDrag.value?.reference
     if (!reference || !segmentSettings.value[segment.id]) return false
     return reference.video ? !shotImageBusy.value : modelForSegment(segment.id)?.provider_key === 'local-h3'
   }
 
+  /** @param {T.Shot} segment @param {T.FilmDragEvent} event */
   function allowPromptReferenceDrop(segment, event) {
     if (event.dataTransfer?.types.includes(filmstripMime)) {
       event.preventDefault()
@@ -249,6 +267,7 @@ export function useFilmstripDragDrop({
     }
   }
 
+  /** @param {T.Shot} segment @param {T.FilmDragEvent} event */
   async function dropPromptReference(segment, event) {
     if (event.dataTransfer?.types.includes(filmstripMime)) {
       event.preventDefault()
@@ -303,6 +322,7 @@ export function useFilmstripDragDrop({
     }
   }
 
+  /** @param {T.Shot} segment @param {string} mediaUrl */
   async function addDroppedMediaShotImage(segment, mediaUrl) {
     if (savingShotImageReference.value) return
     error.value = ''
@@ -324,6 +344,7 @@ export function useFilmstripDragDrop({
     }
   }
 
+  /** @param {T.Shot} segment @param {string} url @param {T.Payload} source */
   async function addFilmstripImageReference(segment, url, source) {
     const settings = segmentSettings.value[segment.id]
     if (addingFilmstripFrame.value) return

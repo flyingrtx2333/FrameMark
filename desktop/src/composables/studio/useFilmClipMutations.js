@@ -1,4 +1,5 @@
 // @ts-check
+/** @import * as T from '../../../shared/types/studio.d.ts' */
 import { nextTick } from 'vue'
 import { isFilmClipIncluded } from '../../../desktop/film-shot-participation.mjs'
 import { filmTargetEdge, defaultFilmFps } from '../../../desktop/film-target.mjs'
@@ -10,6 +11,7 @@ import {
   retimeFilmSubtitles,
 } from '@/utils/filmTimeline.js'
 
+/** @param {T.FilmClipMutationsDeps} deps */
 export function useFilmClipMutations({
   project,
   episode,
@@ -60,6 +62,7 @@ export function useFilmClipMutations({
     return draft
   }
 
+  /** @param {(draft: T.FilmDraft) => void} change */
   async function saveQuickFilm(change, { metadataOnly = false, backupLabel = '' } = {}) {
     if (quickFilmSaving.value || !wb.ready) return false
     const id = episode.value.id
@@ -93,6 +96,7 @@ export function useFilmClipMutations({
     filmInsert.value = { id: clip?.id, anchor: clip ? filmClipTitle(clip) : '' }
   }
 
+  /** @param {T.Clip} clip @param {string} placement */
   async function insertFilmClip(clip, placement) {
     const anchorId = filmInsert.value?.id
     if (!filmSources.value.has(filmMediaKey(clip))) throw new Error('请重新选择素材')
@@ -118,6 +122,7 @@ export function useFilmClipMutations({
     if (inserted) await filmTrack.value?.selectVideo(inserted)
   }
 
+  /** @param {{video?: string[], audio?: string[], subtitle?: string[]}} input */
   async function removeFilmItems({ video = [], audio = [], subtitle = [] }, missingOnly = false) {
     if (filmTrim.value || quickFilmSaving.value || !wb.ready || (video.length && !missingOnly && !inlineFilmEnabled.value)) return false
     const requested = new Set(video)
@@ -128,6 +133,7 @@ export function useFilmClipMutations({
     const index = visible.findIndex(clip => clip.id === current?.id)
     const neighbors = [...visible.slice(index + 1), ...visible.slice(0, Math.max(0, index)).reverse()]
     filmPlayer.value?.pause()
+    /** @type {Set<string>} */
     let removed
     const saved = await saveQuickFilm(async draft => {
       removed = new Set(draft.clips.filter(clip => requested.has(clip.id)
@@ -150,11 +156,12 @@ export function useFilmClipMutations({
     return true
   }
 
+  /** @param {number} value @param {HTMLInputElement} input */
   async function setInlineFilmDuration(value, input) {
     const clip = currentFilmClip.value
     if (!clip) return
     const seconds = Math.max(0.04, Math.min(900, Number(value) || clip.duration))
-    input.value = seconds
+    input.value = String(seconds)
     const playing = filmPlayer.value?.playing
     if (await saveQuickFilm(draft => {
       const target = draft.clips.find(item => item.id === clip.id)
@@ -174,12 +181,13 @@ export function useFilmClipMutations({
     scrollToRequestedShot(shot.id)
   }
 
+  /** @param {number} value @param {HTMLInputElement} [input] */
   async function setInlineFilmSpeed(value, input) {
     const clip = currentFilmClip.value
     if (!clip) return
     const previous = clip.speed || 1
     const speed = filmSpeed(value, previous)
-    if (input) input.value = speed
+    if (input) input.value = String(speed)
     if (speed === previous) return
     const playing = filmPlayer.value?.playing
     const rawTime = previewExport.value
@@ -204,6 +212,7 @@ export function useFilmClipMutations({
     }
   }
 
+  /** @param {T.Cut} cut */
   function selectInlineFilmCut(cut) {
     filmTrack.value?.clearSelection()
     quickFilmSpeed.value = false
@@ -211,6 +220,7 @@ export function useFilmClipMutations({
     quickFilmCutId.value = cut.left.id
   }
 
+  /** @param {T.Payload} changes */
   async function editInlineFilmCut(changes) {
     const cut = quickFilmCut.value
     if (!cut) return

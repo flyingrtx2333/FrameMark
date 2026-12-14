@@ -1,9 +1,12 @@
 // @ts-check
+/** @import * as T from '../../shared/types/services.d.ts' */
 const { characterReferenceUrl } = require('../domain.cjs')
 const { describeCue } = require('../subtitle-cues.cjs')
 const { normalizeShotNumber, scriptLimit, limit } = require('./tools.cjs')
 
+/** @param {T.SourceResolverDeps} deps */
 function createSourceResolver({ store, imageAsset, readableImage, failure }) {
+  /** @param {unknown} value @param {T.ProjectContext} context */
   function resolveShot(value, context) {
     if (value == null || value === '') return context.shot
     const number = normalizeShotNumber(value)
@@ -11,6 +14,7 @@ function createSourceResolver({ store, imageAsset, readableImage, failure }) {
       ? context.episode?.segments.find(item => item.segment_index === Number(number)) : null)
   }
 
+  /** @param {T.Shot} shot @param {number} imageNumber @param {boolean} allowScene */
   function referenceForShot(shot, imageNumber, allowScene) {
     const media = store.list('media')
     const frames = [{ number: 1, url: shot.frame_url }, ...(shot.shot_images || [])]
@@ -23,6 +27,7 @@ function createSourceResolver({ store, imageAsset, readableImage, failure }) {
     return null
   }
 
+  /** @param {T.AgentSource} source @param {string} mode @param {T.ProjectContext} context @param {T.Turn['attachments']} attachments @param {string} previousImageId @param {T.Turn['visualImages']} visualImages */
   function resolveSource(source, mode, context, attachments, previousImageId, visualImages) {
     if (source == null) {
       if (mode === 'edit') throw failure('微调需要指定一张底图', 422)
@@ -83,6 +88,7 @@ function createSourceResolver({ store, imageAsset, readableImage, failure }) {
     }
   }
 
+  /** @param {T.AgentSource} source @param {string} mode @param {T.ProjectContext} context @param {T.Turn['attachments']} attachments @param {string} previousImageId @param {T.Turn['visualImages']} visualImages */
   function resolveShotImageSource(source, mode, context, attachments, previousImageId, visualImages) {
     try {
       const resolved = resolveSource(source, mode, context, attachments, previousImageId, visualImages)
@@ -94,14 +100,16 @@ function createSourceResolver({ store, imageAsset, readableImage, failure }) {
     }
   }
 
+  /** @param {T.Input[]} items @param {T.ProjectContext} context @param {T.Turn['attachments']} attachments @param {string} previousImageId @param {T.Turn['visualImages']} visualImages */
   function resolveMessageImages(items, context, attachments, previousImageId, visualImages) {
     if (!Array.isArray(items) || !items.length) return []
     const attachmentList = Array.isArray(attachments) ? attachments : (attachments ? [attachments] : [])
     const mediaList = store.list('media')
-    const mediaForUrl = url => (url ? mediaList.find(item => item.url === url) : null)
+    const mediaForUrl = /** @param {string} url */ url => (url ? mediaList.find(item => item.url === url) : null)
     const seen = new Set()
+    /** @type {Array<{ id?: string, url: string, label?: string }>} */
     const resolved = []
-    const push = (url, label, id) => {
+    const push = /** @param {string} url @param {string} label @param {string} [id] */ (url, label, id) => {
       if (!url || seen.has(url) || resolved.length >= 4 || !readableImage({ url })) return
       seen.add(url)
       const mediaId = id || mediaForUrl(url)?.id
@@ -148,12 +156,14 @@ function createSourceResolver({ store, imageAsset, readableImage, failure }) {
     return resolved
   }
 
+  /** @param {T.ProjectContext['subtitleTrack']} track */
   function requireSubtitleTrack(track) {
     if (!track) throw failure('请先合并导出当前剧集的成片', 422)
     if (track.error) throw failure(track.error, 422)
     return track
   }
 
+  /** @param {T.Input} raw @param {T.ProjectContext} context */
   function listSubtitles(raw, context) {
     const track = requireSubtitleTrack(context.subtitleTrack)
     if (!track.cues.length) return '当前成片还没有字幕。'
@@ -171,6 +181,7 @@ function createSourceResolver({ store, imageAsset, readableImage, failure }) {
     return lines.join('\n')
   }
 
+  /** @param {T.Input} raw @param {string} message */
   function submittedScript(raw, message) {
     if (raw.scriptSource !== 'message') {
       if (typeof raw.text === 'string' && raw.text.length > scriptLimit) throw failure('剧本超过 100000 字，请分集保存。', 422)
@@ -184,16 +195,19 @@ function createSourceResolver({ store, imageAsset, readableImage, failure }) {
     return message.slice(first, last + end.length).trim()
   }
 
+  /** @param {string} message */
   function storyboardDraftError(message) {
     return Object.assign(failure(message, 422), { storyboardDraft: true })
   }
 
+  /** @param {string} prompt @param {string} label */
   function validateStoryboardPrompt(prompt, label) {
     if (typeof prompt !== 'string' || !prompt.trim()) throw storyboardDraftError(`${label}缺少提示词`)
     if (prompt.trim().length > 4000) throw storyboardDraftError(`${label}的提示词超过 4000 字`)
     return prompt.trim()
   }
 
+  /** @param {number} value @param {T.Shot} shot @param {string} number */
   function promptDuration(value, shot, number) {
     if (value == null) return shot.duration_seconds
     if (!Number.isInteger(value) || value < 1 || value > 30) {

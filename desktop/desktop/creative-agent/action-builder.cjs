@@ -1,4 +1,5 @@
 // @ts-check
+/** @import * as T from '../../shared/types/services.d.ts' */
 const { randomUUID } = require('node:crypto')
 const { readLightCut } = require('../film-light-cut.cjs')
 const { requireText, shotLayout, projectAspectRatios } = require('../domain.cjs')
@@ -12,6 +13,7 @@ const { planSubtitleEdits } = require('../subtitle-cues.cjs')
 const stageAssistant = require('../stage/assistant.cjs')
 const { tools, shotTools, limit, normalizeShotNumber } = require('./tools.cjs')
 
+/** @param {T.ActionBuilderDeps} deps */
 function createActionBuilder({
   store,
   domain,
@@ -26,6 +28,7 @@ function createActionBuilder({
   validateStoryboardPrompt,
   promptDuration,
 }) {
+  /** @param {T.AgentPlan} raw @param {T.ProjectContext} context @param {T.Turn['attachments']} attachments @param {string} previousImageId @param {number[]} durations @param {T.Turn['visualImages']} visualImages @param {string} message */
   async function actionFor(raw, context, attachments, previousImageId, durations, visualImages, message) {
     const attachmentList = Array.isArray(attachments) ? attachments : (attachments ? [attachments] : [])
     const attachmentId = attachmentList[0]?.id || null
@@ -69,13 +72,14 @@ function createActionBuilder({
     }
     if (raw.tool === 'produce_film') {
       if (!episode?.segments.length) throw failure('请先打开已有分镜的剧集', 422)
+      /** @type {T.ProductionShot[]} */
       const rows = productionRange(raw, episode, context.labels)
       const anchor = raw.sceneSourceShot && resolveShot(raw.sceneSourceShot, context)
       if (raw.sceneSourceShot && !anchor?.video?.output_url) throw failure('请指定已采用成片的场景来源镜头', 422)
       for (const row of rows.filter(row => row.revisedPrompt && !raw.changeDialogue)) {
         const original = episode.segments.find(s => s.id === row.id)
         const names = readStoredShotDialogue(original.dialogue).map(d => d.speaker)
-        const read = prompt => shotPromptDialogue(prompt, episode.cast, names)
+        const read = /** @param {string} prompt */ prompt => shotPromptDialogue(prompt, episode.cast, names)
         if (JSON.stringify(read(row.source)) !== JSON.stringify(read(row.revisedPrompt))) throw failure('镜头 ' + row.number + ' 的改稿需要保留原对白与说话人', 422)
       }
       const options = videoModels()
@@ -102,6 +106,7 @@ function createActionBuilder({
         row.pickup.videoId = head.id
         row.arrivalSource ||= { shotId: row.id, videoId: head.id, start: row.pickup.start, end: row.pickup.cut }
         if (row.pickup.tailVersion) {
+          /** @type {T.Video} */
           const tail = store.list('video', row.id).find(v => v.version_no === row.pickup.tailVersion)
           if (!tail?.output_url || !['SUCCEEDED', 'STALE'].includes(tail.status) || tail.resolution !== resolution
             || tail.aspect_ratio !== episode.project.aspect_ratio || tail.duration_seconds < row.targetSeconds - (row.pickup.cut - row.pickup.start)) throw failure('已有尾段版本与本镜规格不符', 422)
@@ -115,6 +120,7 @@ function createActionBuilder({
       }
       const maxRetakes = raw.maxRetakes ?? 1
       if (!Number.isInteger(maxRetakes) || maxRetakes < 0 || maxRetakes > 2) throw failure('每镜追加重拍次数须为 0 至 2', 422)
+      /** @type {T.Fields} */
       const production = { scope: raw.scope, scene: raw.scene, modelName, resolution, maxRetakes, captureDurations: [...model.duration_seconds].sort((a, b) => a - b), instruction: limit(raw.text || message, 12000), userRequest: limit(message, 12000), ratio: episode.project.aspect_ratio }
       if (anchor) production.sceneSource = { shotId: anchor.id, videoId: anchor.video.id }
       return {
@@ -222,8 +228,8 @@ function createActionBuilder({
         const prompt = action || !legacyText ? formatStoryboardPrompt({ ...item, framing, action }) : legacyText
         const text = validateStoryboardPrompt(domain.cleanShotPrompt(prompt), `草案第 ${i + 1} 条`)
         const cast_names = (Array.isArray(item.cast) ? item.cast : [])
-          .map(name => context.castByName.get(name)?.extracted_name).filter(Boolean)
-        const dialogue = !action && Array.isArray(item.dialogue) ? item.dialogue.map(line => limit(line, 1000)).filter(Boolean).join('\n')
+          .map(/** @param {string} name */ name => context.castByName.get(name)?.extracted_name).filter(Boolean)
+        const dialogue = !action && Array.isArray(item.dialogue) ? item.dialogue.map(/** @param {unknown} line */ line => limit(line, 1000)).filter(Boolean).join('\n')
           : shotPromptDialogue(text, episode.cast).map(({ speaker, line }) => `${speaker}：${line}`).join('\n')
         return {
           id: randomUUID(), segment_index: i + 1, scene_key: `scene-${scene}`, scene_order: scene,
@@ -254,7 +260,7 @@ function createActionBuilder({
       if (!anchor || !Array.isArray(raw.shots) || !raw.shots.length || episode.segments.length + raw.shots.length > 200) return null
       const drafts = raw.shots.map(item => ({
         text: domain.cleanShotPrompt(limit(item?.text, 4000)), duration: Number(item?.duration),
-        speakers: Array.isArray(item?.speakers) ? item.speakers.map(name => limit(name, 100)).filter(Boolean) : [],
+        speakers: Array.isArray(item?.speakers) ? item.speakers.map(/** @param {unknown} name */ name => limit(name, 100)).filter(Boolean) : [],
       }))
       if (drafts.some(item => !item.text || !durations.includes(item.duration))) return null
       const number = context.labels.get(anchor.id)

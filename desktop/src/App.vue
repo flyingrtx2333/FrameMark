@@ -1,10 +1,10 @@
 <script setup>
-import { computed, onBeforeUnmount, onMounted, provide, shallowRef } from 'vue'
+import { computed, defineAsyncComponent, onBeforeUnmount, onMounted, provide, shallowRef } from 'vue'
 import { RouterView, useRoute, useRouter } from 'vue-router'
-import AiSettingsDialog from '@/components/AiSettingsDialog.vue'
 import CreativeAgent from '@/components/CreativeAgent.vue'
 import { aiSettingsOpen } from '@/composables/aiSettings.js'
 
+const AiSettingsDialog = defineAsyncComponent(() => import('@/components/AiSettingsDialog.vue'))
 const route = useRoute()
 const agentPanel = shallowRef(null)
 provide('creativeAgentPanel', agentPanel)

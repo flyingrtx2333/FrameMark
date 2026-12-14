@@ -1,4 +1,5 @@
 // @ts-check
+/** @import * as T from '../../shared/types/services.d.ts' */
 const fsp = require('node:fs/promises')
 const path = require('node:path')
 const { createHash, randomUUID } = require('node:crypto')
@@ -9,6 +10,7 @@ const { validateH3Input, comicH3Prompt } = require('../h3-prompt.cjs')
 const { formatShotImageMention, shotImageMentionNameFor } = require('../shot-image-mention.mjs')
 const { shotNumbers } = require('../shot-numbers.mjs')
 
+/** @param {T.VideoLocalServiceDeps} deps */
 function createVideoLocalService({
   store,
   domain,
@@ -43,6 +45,7 @@ function createVideoLocalService({
     return vgenvTiers.find((tier) => tier.value === config.vgenvTier)?.value || defaultVgenvTier
   }
 
+  /** @param {Record<string, string>} [keys] */
   function videoModels(keys = {}) {
     const config = localConfig(settings())
     const models = []
@@ -71,10 +74,12 @@ function createVideoLocalService({
     }
   }
 
+  /** @param {string} url @param {string} mediaType */
   function h3Asset(url, mediaType) {
     const filename = String(url || '').match(/^\/media\/([a-f0-9-]+\.[a-z0-9]+)$/i)?.[1]
     if (!filename) throw failure('请选择已导入帧章的本地素材', 422)
     const extension = path.extname(filename).toLowerCase()
+    /** @type {Record<string, string[]>} */
     const extensions = { video: ['.mp4', '.webm'], audio: ['.mp3', '.wav'], image: ['.png', '.jpg', '.jpeg', '.webp'] }
     if (!extensions[mediaType]?.includes(extension)) {
       throw failure('H3 参考素材格式不受支持', 422)
@@ -83,6 +88,7 @@ function createVideoLocalService({
     return { extension, file, read: () => fsp.readFile(file) }
   }
 
+  /** @param {string} id */
   async function generationThumbnail(id) {
     const source = domain.require(id, 'video').output_url
     if (!ffmpeg || !/^\/media\/[a-f0-9-]+\.(mp4|webm)$/i.test(source || '')) throw failure('暂无视频缩略图', 404)
@@ -110,9 +116,10 @@ function createVideoLocalService({
     try { return await operation } finally { pendingThumbnails.delete(thumbnail) }
   }
 
-  const videoPending = (video) => ['PENDING', 'SUBMITTING', 'QUEUED', 'RUNNING'].includes(video?.status)
+  const videoPending = /** @param {Pick<T.Video, 'status'>} video */ (video) => ['PENDING', 'SUBMITTING', 'QUEUED', 'RUNNING'].includes(video?.status)
   const reviewingCuts = new Set()
 
+  /** @param {T.Video} video */
   async function reviewCandidate(video) {
     let review
     try {
@@ -127,6 +134,7 @@ function createVideoLocalService({
     }
   }
 
+  /** @param {T.Video} video */
   async function reviewCompletedCut(video) {
     if (reviewingCuts.has(video.id)) return
     reviewingCuts.add(video.id)
@@ -143,11 +151,13 @@ function createVideoLocalService({
     } finally { reviewingCuts.delete(video.id) }
   }
 
+  /** @param {string} segmentId */
   function nextVideoVersion(segmentId) {
     const versions = store.list('video', segmentId)
     return Math.max(versions.length, ...versions.map((video) => Number(video.version_no) || 0)) + 1
   }
 
+  /** @param {string} id @param {Partial<T.Video>} fields */
   function completeGeneratedVideo(id, fields) {
     const video = !isClosing() && store.get(id)
     if (!videoPending(video)) return
@@ -175,15 +185,17 @@ function createVideoLocalService({
     return completed
   }
 
+  /** @param {T.Video} video */
   function runLocalVideo(video) {
     const parent = video.segment_id || 'quick'
-    const put = (patch) => {
+    const put = /** @param {Partial<T.Video>} patch */ (patch) => {
       const current = !isClosing() && store.get(video.id)
       if (!current) return
       return store.put('video', { ...current, ...patch }, parent)
     }
     h3.schedule(async () => {
       if (isClosing() || !store.get(video.id)) return
+      /** @type {T.LocalVideoRequest} */
       const input = video.request_json
       const source = input.referenceVideoUrl ? h3Asset(input.referenceVideoUrl, 'video') : null
       const bytes = await h3.generate(video.local_h3_config, {
@@ -196,7 +208,7 @@ function createVideoLocalService({
             filename: source.file, start: 0, duration: input.durationSeconds, directory, ffmpeg,
           }),
         },
-      }, video.local_h3_checkpoints || {}, put, (patch) => {
+      }, video.local_h3_checkpoints || {}, put, /** @param {T.Fields} patch */ (patch) => {
         put({ local_h3_checkpoints: { ...store.get(video.id)?.local_h3_checkpoints, ...patch } })
       })
       if (isClosing()) return
@@ -208,6 +220,7 @@ function createVideoLocalService({
     })
   }
 
+  /** @param {T.Shot} segment @param {T.VideoInput} data @param {ReturnType<typeof localConfig>} config */
   function localVideoInput(segment, data, config) {
     try { validateConfig(config) } catch (error) { throw failure(error.message, 422) }
     const durationSeconds = Number(data.durationSeconds || segment?.duration_seconds || 5)
@@ -222,6 +235,7 @@ function createVideoLocalService({
     const shotImages = shotImageReferences(segment, data.shotImageReferenceIds)
     const images = new Map()
     const characterRefs = []
+    /** @param {string} url @param {string} name @param {string} purpose */
     function addImage(url, name, purpose, role = 'reference') {
       if (url && !images.has(url)) images.set(url, { url, name, purpose, role })
     }
@@ -285,6 +299,7 @@ function createVideoLocalService({
     return { durationSeconds, aspectRatio, referenceImageUrls, videoUrls, references, signature, frameLabel, extraLabels, shotImages, characterRefs }
   }
 
+  /** @param {boolean | Record<string, unknown>} [agentRequest] @param {T.Shot} segment @param {T.VideoInput} data @param {boolean} quick @param {string} prompt @param {ReturnType<typeof localConfig>} config @param {string} comicAction */
   function generateLocalVideo(segment, data, quick, prompt, config, comicAction, agentRequest = false) {
     const { durationSeconds, aspectRatio, referenceImageUrls, videoUrls, signature, frameLabel, extraLabels, shotImages, characterRefs } = localVideoInput(segment, data, config)
     if (data.referenceSignature && data.referenceSignature !== signature) throw failure('视频参考素材已变更，请重新确认提示词', 409)

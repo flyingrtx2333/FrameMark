@@ -1,42 +1,42 @@
 // @ts-check
+/** @import * as T from '../shared/types/domain.d.ts' */
 const { randomUUID } = require('node:crypto')
 const { removeShotReferenceIds, shotPromptDialogue, readStoredShotDialogue, shotPromptMentionedCharacterIds, shotPromptCharacterIds, characterNameIndex } = require('./shot-prompt.cjs')
 const { characterReferenceUrl } = require('./character-reference.mjs')
 const { sceneLayout } = require('./scene-layout.cjs')
 const projectAspectRatios = ['16:9', '9:16', '1:1']
 const shotReferenceKinds = new Set(['media','cast','character','character-version','scene','scene-version','segment','video'])
-
-function castNames(cast) {
+/** @param {Partial<T.CastMemberRecord>} cast */ function castNames(cast) {
   return [cast.extracted_name, ...(Array.isArray(cast.aliases) ? cast.aliases : [])].filter(Boolean)
 }
 
-const snake = object => Object.fromEntries(Object.entries(object || {}).map(([key,value]) => [key.replace(/[A-Z]/g, char => '_'+char.toLowerCase()),value]))
-const shotLayout = shots => JSON.stringify(shots.map(shot=>[shot.id,shot.updated_at]))
-function requireText(value, name, maximum = 100000) {
+const snake = /** @param {T.DocumentInput} object */ object => Object.fromEntries(Object.entries(object || {}).map(([key,value]) => [key.replace(/[A-Z]/g, char => '_'+char.toLowerCase()),value]))
+const shotLayout = /** @param {T.SegmentRecord[]} shots */ shots => JSON.stringify(shots.map(shot=>[shot.id,shot.updated_at]))
+/** @param {unknown} value @param {string} name */ function requireText(value, name, maximum = 100000) {
   if (typeof value !== 'string' || !value.trim() || value.length > maximum) throw Object.assign(new Error(`${name}不能为空，且不能超过 ${maximum} 字`),{status:422})
   return value.trim()
 }
-function splitScript(content, duration = 8) {
+/** @param {string} content */ function splitScript(content, duration = 8) {
   const paragraphs = requireText(content,'剧本').split(/\n\s*\n/).map(text=>text.trim()).filter(Boolean)
   let location = '场次 1', scene = 1
   return paragraphs.map((text,index)=>{
     const heading = text.split('\n')[0].match(/^(?:场次\s*\d+\s*[:：]\s*|(?:内|外)[.·\s]+)(.+)/)
     if (heading) { location = heading[1].slice(0,100); if (index) scene++ }
     const dialogue=text.split('\n').filter(line=>/^[\p{L}\p{N}_·]{1,16}[：:]\s*\S/u.test(line)&&!/^(场次|画面|镜头|环境|光线|动作|音效|音乐|转场|描述|时间|地点)/.test(line)).join('\n')
-    return {id:randomUUID(),segment_index:index+1,scene_key:`scene-${scene}`,scene_order:scene,location,time_of_day:'',duration_seconds:Math.max(4,Math.min(15,Number(duration)||8)),description:text,video_prompt:text,dialogue,characters:[],character_ids:[],status:'DRAFT'}
+    return {id:randomUUID(),segment_index:index+1,scene_key:`scene-${scene}`,scene_order:scene,location,time_of_day:'',duration_seconds:Math.max(4,Math.min(15,Number(duration)||8)),description:text,video_prompt:text,dialogue,characters:/** @type {T.CastMemberRecord[]} */ ([]),character_ids:/** @type {string[]} */ ([]),status:'DRAFT'}
   })
 }
 class Domain {
-  constructor(store) { this.store = store }
-  cleanShotPrompt(text) {
-    return removeShotReferenceIds(text, id => shotReferenceKinds.has(this.store.kindOf(id)))
+  /** @param {InstanceType<typeof import('./store.cjs').Store>} store */ constructor(store) { this.store = store }
+  /** @param {string} text */ cleanShotPrompt(text) {
+    return removeShotReferenceIds(text, /** @param {string} id */ id => shotReferenceKinds.has(this.store.kindOf(id)))
   }
-  require(id, kind) {
+  /** @param {string} id @param {string} kind */ require(id, kind) {
     const value = this.store.get(id, kind)
     if (!value) throw Object.assign(new Error('内容不存在或已删除'),{status:404})
     return value
   }
-  projects(keyword, view) {
+  /** @param {string} [keyword] @param {string} [view] */ projects(keyword, view) {
     const projects = this.store.list('project').filter(item => !keyword || item.title.includes(keyword))
     if (view === 'navigation') return projects.map(({id, title}) => ({id, title}))
     if (view === 'cards') return projects.map(project => {
@@ -52,7 +52,7 @@ class Domain {
     })
     return projects.map(project => this.projectDetails(project))
   }
-  resolveProjectCover(project, episodes) {
+  /** @param {Partial<T.ProjectRecord>} project @param {{item: T.StoreDocument, shots?: T.SegmentRecord[]}[]} episodes */ resolveProjectCover(project, episodes) {
     if (!project.cover_url && !project.cover_video_url) {
       const latestPoster = episodes
         .map(({ item }) => this.store.list('cover', item.id).findLast(cover => cover.url))
@@ -78,10 +78,10 @@ class Domain {
       }
     }
   }
-  project(id) {
+  /** @param {string} id @returns {T.ProjectRecord & { cast: T.CastMemberRecord[] }} */ project(id) {
     return this.projectDetails(this.require(id,'project'))
   }
-  projectDetails(project) {
+  /** @param {T.ProjectRecord} project @returns {T.ProjectRecord & { cast: T.CastMemberRecord[] }} */ projectDetails(project) {
     const id = project.id
     const episodes = this.store.list('episode',id).map(item => ({item, shots:this.store.list('segment',item.id)}))
     project.episodes = episodes.map(({item, shots}) => {
@@ -112,12 +112,12 @@ class Domain {
       count: generatedVideos.length,
       duration_seconds: Math.round(generatedVideos.reduce((sum, video) => sum + (Number(video.duration_seconds) || 0), 0) * 10) / 10,
     }
-    return project
+    return /** @type {T.ProjectRecord & { cast: T.CastMemberRecord[] }} */ (project)
   }
-  projectCast(id) {
+  /** @param {string} id @returns {T.CastMemberRecord[]} */ projectCast(id) {
     return this.store.list('cast', id).map(item => this.cast(item))
   }
-  cast(value) {
+  /** @param {T.CastMemberRecord} value */ cast(value) {
     const version = value.character_version_id && this.store.get(value.character_version_id)
     const character = version && this.store.get(version.character_id)
     const looks = (value.looks || []).map(look => {
@@ -131,24 +131,24 @@ class Domain {
     })
     return {...value,...(version?{...version,id:value.id,character_version_id:version.id,extracted_name:value.extracted_name,description:value.description || version.description,library_name:character?.name,resolution_status:'MATCHED'}:{resolution_status:'UNRESOLVED'}),looks}
   }
-  excludedShotCharacters(value, context) {
+  /** @param {T.SegmentRecord} value @param {T.ShotContext} [context] */ excludedShotCharacters(value, context) {
     if (value.excluded_character_ids != null) return value.excluded_character_ids
     const assets = context ? context.shotAssets : this.store.get('workbench-'+value.episode_id)?.data?.shotAssets
     return assets?.[value.id]?.excludedCharacters ?? []
   }
-  shotCharacterIds(value, source, cast, context) {
+  /** @param {T.SegmentRecord} value @param {string} source @param {T.CastMemberRecord[]} cast @param {T.ShotContext} [context] */ shotCharacterIds(value, source, cast, context) {
     const excluded = this.excludedShotCharacters(value, context)
     return typeof source === 'string'
       ? shotPromptCharacterIds(source,value,cast,excluded)
       : (value.character_ids || []).filter(id=>value.manual_character_ids?.includes(id) || !excluded.includes(id))
   }
-  shotCast(cast, value) {
+  /** @param {T.CastMemberRecord} cast @param {T.SegmentRecord} value @returns {T.CastMemberRecord} */ shotCast(cast, value) {
     const look = cast.looks.find(item=>item.id===value.character_look_ids?.[cast.id])
     if (!look) return cast
     return {...cast,character_version_id:look.character_version_id || null,face_media_id:look.face_media_id || null,
       description:look.description,look_name:look.name,face_url:look.face_url,full_body_url:look.full_body_url,half_body_url:look.half_body_url,contact_sheet_url:look.contact_sheet_url,ark_asset_id:null,ark_asset_ids:[]}
   }
-  segment(value, source, context) {
+  /** @param {T.SegmentRecord} value @param {string} [source] @param {T.ShotContext} [context] */ segment(value, source, context) {
     const allCast = context?.cast ?? this.projectCast(value.project_id)
     const characters = this.shotCharacterIds(value, source, allCast, context).flatMap(id => {
       const base = context ? context.castById.get(id) : allCast.find(item => item.id === id)
@@ -170,7 +170,7 @@ class Domain {
       characters,scene:scene?{...scene,name:this.store.get(scene.scene_id)?.name}:null,video:videos.find(item=>item.id===value.current_video_id)||null,
       pending_local_video:activeVideo, draft_video_reference:reference?{...reference,media_asset_id:reference.id}:null}
   }
-  episode(id) {
+  /** @param {string} id @returns {T.EpisodeView} */ episode(id) {
     const episode = this.require(id,'episode'), project = this.project(episode.project_id)
     const context = {
       cast: project.cast,
@@ -184,7 +184,7 @@ class Domain {
       cover_posters:this.store.list('cover', id).reverse(), generation_gate:{ready:true, reasons:[]},
       latest_export:jobs.findLast(item=>item.job_type==='VIDEO_EXPORT' && (!item.payload_json?.export_range || ['PENDING','RUNNING'].includes(item.status))) || null}
   }
-  bindEpisodeCover(episodeId, mediaId, { title = undefined, frameTime = undefined } = {}) {
+  /** @param {string} episodeId @param {string} mediaId @param {T.CoverOptions} [input] */ bindEpisodeCover(episodeId, mediaId, { title = undefined, frameTime = undefined } = {}) {
     const episode = this.require(episodeId, 'episode')
     const media = this.require(mediaId, 'media')
     if (!['image/png', 'image/jpeg', 'image/webp'].includes(media.mime_type) || !media.url) {
@@ -201,7 +201,7 @@ class Domain {
       ...(Number.isFinite(frameTime) ? { frame_time_seconds: frameTime } : {}),
     }, episodeId)
   }
-  library(kind, compact = false) {
+  /** @param {string} kind */ library(kind, compact = false) {
     const items = this.store.list(kind).map(item => ({
       ...item, versions:this.store.list(kind + '-version', item.id), projects:[],
     }))
@@ -225,7 +225,7 @@ class Domain {
     }
     return items
   }
-  createProject(body, initialize) {
+  /** @param {T.DocumentInput} body @param {(episode: T.EpisodeView) => T.EpisodeView} [initialize] */ createProject(body, initialize) {
     return this.store.transaction(()=>{
       let styleVersionId
       if (body.stylePresetKey) {
@@ -244,14 +244,14 @@ class Domain {
       return initialize ? initialize(episode) : episode
     })
   }
-  createEpisode(projectId,title) {
+  /** @param {string} projectId @param {string} title */ createEpisode(projectId,title) {
     this.require(projectId,'project')
     const number = this.store.count('episode', projectId) + 1
     const episode = this.store.put('episode', {project_id:projectId, title:title || `第${number}集`,
       episode_no:number, script:'', status:'DRAFT'}, projectId)
     return this.episode(episode.id)
   }
-  saveProjectAspectRatio(projectId, ratio, previousRatio) {
+  /** @param {string} projectId @param {string} ratio @param {string} previousRatio */ saveProjectAspectRatio(projectId, ratio, previousRatio) {
     if (!projectAspectRatios.includes(ratio)) throw Object.assign(new Error('请选择有效的项目画幅'), { status: 422 })
     return this.store.transaction(() => {
       const project = this.require(projectId, 'project')
@@ -271,13 +271,13 @@ class Domain {
       }
     })
   }
-  saveScript(episodeId,body) {
+  /** @param {string} episodeId @param {T.DocumentInput} body */ saveScript(episodeId,body) {
     const episode=this.require(episodeId,'episode')
     this.store.put('episode',{...episode,script:String(body.content||'')},episode.project_id)
     return {content:String(body.content||''),saved:true}
   }
-  mergeCast(projectId, characters) {
-    const cast = this.store.list('cast',projectId)
+  /** @param {string} projectId @param {T.CastInput[]} characters */ mergeCast(projectId, characters) {
+    /** @type {T.CastMemberRecord[]} */ const cast = this.store.list('cast',projectId)
     for (const {name, aliases, description, role, looks = [], referenceVersionId} of characters) {
       const existing = cast.find(item => item.extracted_name === name)
         || cast.find(item => aliases.includes(item.extracted_name) || castNames(item).includes(name))
@@ -299,7 +299,7 @@ class Domain {
     }
     return cast
   }
-  applyInitialScript(episodeId, { script, characters, title, expectedTitle, targetSeconds, preferredSeconds }) {
+  /** @param {string} episodeId @param {T.ScriptInput} input */ applyInitialScript(episodeId, { script, characters, title, expectedTitle, targetSeconds, preferredSeconds }) {
     return this.store.transaction(() => {
       const episode = this.require(episodeId,'episode')
       const project = this.require(episode.project_id,'project')
@@ -313,7 +313,7 @@ class Domain {
       return { content:script, character_count:characters.length }
     })
   }
-  applyCastReview(episodeId, characters, adjustment) {
+  /** @param {string} episodeId @param {T.CastInput[]} characters @param {string} adjustment */ applyCastReview(episodeId, characters, adjustment) {
     const episode = this.require(episodeId,'episode')
     return this.store.transaction(() => {
       this.store.put('revision',{episode_id:episodeId,scope:'assets',label:'调整角色设定前',snapshot:this.episode(episodeId),include_shots:true},episodeId)
@@ -340,7 +340,7 @@ class Domain {
       return {character_count:characters.length,pending_look_count:pendingLookCount}
     })
   }
-  analyze(episodeId,body) {
+  /** @param {string} episodeId @param {T.DocumentInput} body */ analyze(episodeId,body) {
     const episode=this.require(episodeId,'episode')
     const segments=splitScript(body.content||episode.script,body.segmentDurationSeconds)
     this.store.transaction(()=>{
@@ -363,7 +363,7 @@ class Domain {
     })
     return this.store.put('job',{job_type:'SCRIPT_ANALYSIS',status:'DONE',progress:100,message:`已按场次和段落拆分 ${segments.length} 个镜头`,result_json:{segment_count:segments.length,method:'LOCAL_PARAGRAPHS'}},episodeId)
   }
-  applyStoryboard(episodeId, {script, characters, shots, adjustment, targetSeconds, preferredSeconds, method = 'AI_STORYBOARD', expected}) {
+  /** @param {string} episodeId @param {T.StoryboardInput} input */ applyStoryboard(episodeId, {script, characters = undefined, shots, adjustment = undefined, targetSeconds, preferredSeconds, method = 'AI_STORYBOARD', expected = undefined}) {
     return this.store.transaction(() => {
       const previous = this.episode(episodeId)
       const episode = this.require(episodeId,'episode')
@@ -388,7 +388,7 @@ class Domain {
       },episodeId)
       const cast = rewritesScript ? this.mergeCast(projectId,characters) : previous.cast
       const byName = characterNameIndex(cast)
-      const sceneKey = (location, time) => (location + (time || '')).replace(/[\s/／·]+/gu, '')
+      const sceneKey = /** @param {string} location @param {string} time */ (location, time) => (location + (time || '')).replace(/[\s/／·]+/gu, '')
       const sceneBindings = new Map()
       for (const shot of previous.segments) {
         if (!shot.scene_version_id || !shot.scene) continue
@@ -419,11 +419,11 @@ class Domain {
       return {content:script,segment_count:shots.length,method}
     })
   }
-  insertShots(episodeId, afterSegmentId, drafts, expectedLayout) {
+  /** @param {string} episodeId @param {string} afterSegmentId @param {T.ShotDraft[]} drafts @param {string[] | string} expectedLayout */ insertShots(episodeId, afterSegmentId, drafts, expectedLayout) {
     return this.store.transaction(() => {
       const previous = this.episode(episodeId)
       const anchorIndex = previous.segments.findIndex(shot=>shot.id===afterSegmentId)
-      const expectedIds = Array.isArray(expectedLayout) ? expectedLayout : JSON.parse(expectedLayout).map(([id]) => id)
+      const expectedIds = Array.isArray(expectedLayout) ? expectedLayout : /** @type {[string, string][]} */ (JSON.parse(expectedLayout)).map(([id]) => id)
       if (anchorIndex < 0 || expectedIds.length !== previous.segments.length
           || previous.segments.some((shot, i) => shot.id !== expectedIds[i])) {
         throw Object.assign(new Error('分镜已变化，请重新确认插入位置'),{status:409})
@@ -438,18 +438,18 @@ class Domain {
       return ids
     })
   }
-  snapshotShots(previous, label) {
+  /** @param {T.EpisodeView} previous @param {string} label */ snapshotShots(previous, label) {
     this.store.put('revision', { episode_id:previous.id, scope:'shots', content:previous.script,
       snapshot:previous, label, include_shots:true, workbench:this.store.get('workbench-'+previous.id) }, previous.id)
   }
   // Caller owns the transaction, revision and timeline policy.
-  insertShotRows(previous, anchorIndex, drafts) {
+  /** @param {T.EpisodeView} previous @param {number} anchorIndex @param {T.ShotDraft[]} drafts */ insertShotRows(previous, anchorIndex, drafts) {
     const episodeId = previous.id
     const anchor = previous.segments[anchorIndex]
     const cast = this.store.list('cast',previous.project_id)
     const ids = drafts.map(({text,duration,speakers},index)=>{
       text = requireText(this.cleanShotPrompt(text),'分镜提示词',4000)
-      const shot = {
+      /** @type {Omit<T.SegmentRecord, 'id'>} */ const shot = {
         episode_id:episodeId,project_id:previous.project_id,segment_index:anchorIndex+index+2,
         scene_key:anchor.scene_key,scene_order:anchor.scene_order,location:anchor.location,
         time_of_day:anchor.time_of_day,scene_version_id:anchor.scene_version_id,status:'DRAFT',
@@ -467,7 +467,7 @@ class Domain {
     }
     return ids
   }
-  reviseScene({ episodeId, drafts, existing, layoutBefore, scriptBefore }, nextScript) {
+  /** @param {T.SceneRevision} input @param {string} nextScript */ reviseScene({ episodeId, drafts, existing, layoutBefore, scriptBefore }, nextScript) {
     return this.store.transaction(() => {
       const previous = this.episode(episodeId)
       if (shotLayout(previous.segments) !== layoutBefore || (previous.script || '') !== scriptBefore) {
@@ -497,7 +497,7 @@ class Domain {
       return insertedIds
     })
   }
-  applySceneLayout(episodeId, after, before) {
+  /** @param {string} episodeId @param {T.StoreDocument[]} after @param {T.StoreDocument[]} [before] */ applySceneLayout(episodeId, after, before) {
     return this.store.transaction(() => {
       const shots = this.store.list('segment', episodeId).sort((a, b) => a.segment_index - b.segment_index)
       const current = sceneLayout(shots)
@@ -520,11 +520,11 @@ class Domain {
       }
     })
   }
-  reorderSegments(episodeId, { segmentIds, expectedOrder }) {
+  /** @param {string} episodeId @param {T.OrderInput} input */ reorderSegments(episodeId, { segmentIds, expectedOrder }) {
     return this.store.transaction(() => {
       const current = this.require(episodeId, 'episode')
       const shots = this.store.list('segment', episodeId).sort((a, b) => a.segment_index - b.segment_index)
-      const matchesOrder = ids => Array.isArray(ids) && ids.length === shots.length
+      const matchesOrder = /** @param {string[]} ids */ ids => Array.isArray(ids) && ids.length === shots.length
         && shots.every((shot, index) => shot.id === ids[index])
       if (matchesOrder(segmentIds)) return this.episode(episodeId)
       if (!matchesOrder(expectedOrder)) {
@@ -546,7 +546,7 @@ class Domain {
       return this.episode(episodeId)
     })
   }
-  createLibrary(kind,body,withinTransaction=false) {
+  /** @param {string} kind @param {T.DocumentInput} body */ createLibrary(kind,body,withinTransaction=false) {
     const data=snake(body), name=requireText(body.name,kind==='character'?'角色名称':'素材名称',120)
     const create = () => {
       const item=this.store.put(kind,{...data,name,description:body.description||'',aliases:body.aliases||[],is_preset:false})
@@ -555,12 +555,12 @@ class Domain {
     }
     return withinTransaction ? create() : this.store.transaction(create)
   }
-  version(kind,id,body) {
+  /** @param {string} kind @param {string} id @param {T.DocumentInput} body */ version(kind,id,body) {
     this.require(id,kind)
     return this.store.put(kind+'-version',{...snake(body),[kind+'_id']:id,version_no:this.store.list(kind+'-version',id).length+1,status:'DRAFT'},id)
   }
-  saveSegment(id,body) {
-    const current=this.require(id,'segment')
+  /** @param {string} id @param {T.DocumentInput} body */ saveSegment(id,body) {
+    /** @type {T.SegmentRecord} */ const current=this.require(id,'segment')
     const patch = snake(body)
     if (typeof patch.description === 'string') patch.description = this.cleanShotPrompt(patch.description)
     if (typeof patch.video_prompt === 'string') {
@@ -587,7 +587,7 @@ class Domain {
       return updated
     })
   }
-  insertFilmClips(episodeId, segmentIds) {
+  /** @param {string} episodeId @param {string[]} segmentIds */ insertFilmClips(episodeId, segmentIds) {
     const workbench = this.store.get('workbench-'+episodeId)
     if (!Array.isArray(workbench?.data?.film?.clips)) return
     const shots = this.store.list('segment',episodeId).sort((a,b)=>a.segment_index-b.segment_index)
@@ -609,10 +609,10 @@ class Domain {
         storyboardIds:shots.map(shot=>shot.id)}},
     },episodeId)
   }
-  newSegment(episodeId,body,copy) {
+  /** @param {string} episodeId @param {T.DocumentInput} body @param {T.SegmentRecord} [copy] */ newSegment(episodeId,body,copy) {
     const episode=this.require(episodeId,'episode'),segments=this.episode(episodeId).segments
     const at=body.afterSegmentId ? segments.findIndex(item=>item.id===body.afterSegmentId)+1 : segments.length
-    const fresh={...(copy||{}),id:randomUUID(),episode_id:episodeId,project_id:episode.project_id,segment_index:at+1,scene_key:copy?.scene_key||segments[at-1]?.scene_key||'scene-1',scene_order:copy?.scene_order||segments[at-1]?.scene_order||1,location:copy?.location||segments[at-1]?.location||'',duration_seconds:body.durationSeconds||copy?.duration_seconds||8,video_prompt:copy?.video_prompt||'',description:copy?.description||'',dialogue:copy?.dialogue||'',character_ids:copy?.character_ids||[],current_video_id:null,status:'DRAFT'}
+    /** @type {T.SegmentRecord} */ const fresh={...(copy||{}),id:randomUUID(),episode_id:episodeId,project_id:episode.project_id,segment_index:at+1,scene_key:copy?.scene_key||segments[at-1]?.scene_key||'scene-1',scene_order:copy?.scene_order||segments[at-1]?.scene_order||1,location:copy?.location||segments[at-1]?.location||'',duration_seconds:body.durationSeconds||copy?.duration_seconds||8,video_prompt:copy?.video_prompt||'',description:copy?.description||'',dialogue:copy?.dialogue||'',character_ids:copy?.character_ids||[],current_video_id:null,status:'DRAFT'}
     fresh.video_prompt = this.cleanShotPrompt(fresh.video_prompt)
     fresh.description = this.cleanShotPrompt(fresh.description)
     delete fresh.video;delete fresh.scene;delete fresh.characters

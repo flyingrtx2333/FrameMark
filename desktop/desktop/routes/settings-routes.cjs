@@ -1,4 +1,5 @@
 // @ts-check
+/** @import * as T from '../../shared/types/services.d.ts' */
 const fsp = require('node:fs/promises')
 const path = require('node:path')
 const archives = require('../workspace-archive.cjs')
@@ -12,6 +13,7 @@ const { defaultUpscaleHost, defaultUpscaleModel, upscaleModels, validUpscaleHost
 const comfyImage = require('../comfy-image.cjs')
 const presets = require('../style-presets.json')
 
+/** @param {T.SettingsRoutesDeps} deps */
 function createSettingsRoutes({
   UNHANDLED,
   store,
@@ -39,7 +41,7 @@ function createSettingsRoutes({
   performanceSnapshot,
   failure,
 }) {
-  return async function handleSettingsRoute(method, p, data, { importMedia = undefined } = {}) {
+  return /** @param {string} method @param {string} p @param {T.Input} data */ async function handleSettingsRoute(method, p, data, { importMedia = undefined } = {}) {
     if (p === '/api/auth/me' || (p === '/api/story/profile' && method === 'GET')) return getProfile()
     if (p === '/api/story/profile' && method === 'PATCH') {
       store.put('profile', { id: 'local-profile', ...store.get('local-profile'), ...data })
@@ -57,7 +59,7 @@ function createSettingsRoutes({
     if (p === '/api/local/settings') {
       if (method === 'GET') {
         const keys = await vault.load()
-        const maskKey = (value) => {
+        const maskKey = /** @param {unknown} value */ (value) => {
           const text = String(value || '').trim()
           if (!text) return ''
           return text.length <= 8 ? `${text.slice(0, 2)}****${text.slice(-2)}` : `${text.slice(0, 4)}****${text.slice(-4)}`
@@ -169,7 +171,7 @@ function createSettingsRoutes({
       for (const row of backup.documents) if (!kinds.has(row.kind) || typeof row.body?.id !== 'string' || row.body.id.length > 100 || row.body.apiKey || row.body.videoApiKey) throw failure('备份数据无效，未导入', 422)
       for (const row of backup.documents) {
         if (row.kind === 'creative-agent-chat' && (!Array.isArray(row.body.messages)
-          || row.body.messages.some((message) => !message || typeof message.text !== 'string'
+          || row.body.messages.some(/** @param {T.Message} message */ (message) => !message || typeof message.text !== 'string'
             || (message.actions && (!Array.isArray(message.actions) || message.actions.some((action) => !action?.id)))))) {
           throw failure('备份中的创作对话无效', 422)
         }

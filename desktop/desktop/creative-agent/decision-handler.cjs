@@ -1,8 +1,10 @@
 // @ts-check
+/** @import * as T from '../../shared/types/services.d.ts' */
 const { randomUUID } = require('node:crypto')
 const { archiveScene } = require('../agent-scene-archive.cjs')
 const { drawsImage } = require('../agent-photo-research.cjs')
 
+/** @param {T.DecisionHandlerDeps} deps */
 function createDecisionHandler({
   kind,
   store,
@@ -17,7 +19,9 @@ function createDecisionHandler({
   execute,
   revertAction,
 }) {
+  /** @param {string} chatId @param {string} actionId @param {string} decision @param {string} [retryToken] @param {string} [referenceKey] @param {string[]} [portraitIds] */
   async function decide(chatId, actionId, decision, retryToken, referenceKey, portraitIds) {
+    /** @type {T.Chat} */
     const chat = domain.require(chatId, kind)
     const messageIndex = chat.messages.findIndex(message => message.actions?.some(item => item.id === actionId))
     const action = chat.messages[messageIndex]?.actions.find(item => item.id === actionId)
@@ -25,6 +29,7 @@ function createDecisionHandler({
     if (decision === 'select_portraits') {
       if (action.portraitJobs) return visibleChat(chat)
       const task = action.task?.kind === 'job' && store.get(action.task.id)
+      /** @type {T.Portrait[]} */
       const candidates = task?.status === 'DONE' && task.episode_id === action.episodeId && task.result_json?.portrait_candidates
       if (!candidates?.length) throw failure('没有待确认的角色设定图', 409)
       const selected = new Set(Array.isArray(portraitIds) ? portraitIds : [])
@@ -105,11 +110,13 @@ function createDecisionHandler({
               domain.saveSegment(shot.id, { currentVideoId: take.id, status: 'READY' })
             }
           }
+          /** @type {T.Chat} */
           const latest = domain.require(chatId, kind)
           const nextResult = decision === 'reject' && action.rollback?.createdCast && action.result
             ? { ...action.result, characterId: null } : action.result
           const archivedSceneKey = decision === 'accept' && action.tool === 'scene'
             ? archiveScene(store, domain, action, store.get(current.asset?.id), chatId) : null
+          /** @type {T.Message[]} */
           const messages = latest.messages.map(message => message.actions ? {
             ...message, actions: message.actions.map(item => item.id === actionId ? {
               ...item, ...(archivedSceneKey ? { archivedSceneKey } : {}), result: nextResult, reviewStatus: decision === 'accept' ? 'ACCEPTED' : 'REJECTED',
@@ -144,6 +151,7 @@ function createDecisionHandler({
     }
     executing.add(actionId)
     try {
+      /** @type {Partial<T.Action>} */
       let outcome = { status: 'CANCELLED' }
       if (decision !== 'cancel') {
         const attemptId = randomUUID()
@@ -157,6 +165,7 @@ function createDecisionHandler({
           }
           const retryPortrait = current.status === 'FAILED' && action.tool === 'create_character' && action.generateSheet
           const result = await execute(decision === 'retry' && !retryPortrait ? { ...action, result: null } : action, created => {
+            /** @type {T.Chat} */
             const latest = domain.require(chatId, kind)
             const saved = latest.messages[messageIndex].actions.find(item => item.id === actionId)
             Object.assign(saved, { episodeId: created.id, scope: created.project?.title, result: { episodeId: created.id, step: 'shots' } })
@@ -170,6 +179,7 @@ function createDecisionHandler({
           outcome = { attemptId, task: null, status: 'FAILED', error: error.message }
         }
       }
+      /** @type {T.Chat} */
       const latest = domain.require(chatId, kind)
       const messages = latest.messages.map(message => message.actions ? {
         ...message, actions: message.actions.map(item => item.id === actionId ? { ...item, ...outcome } : item),

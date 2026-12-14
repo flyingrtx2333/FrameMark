@@ -17,6 +17,12 @@ from mathutils import Vector, Matrix, Quaternion
 root = Path(sys.argv[sys.argv.index('--') + 1]).resolve()
 os.chdir(root)
 spec = json.loads(Path('shot.json').read_text('utf8'))
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from validate_shot import validate_shot_spec
+
+valid, errors = validate_shot_spec(spec)
+if not valid:
+    raise ValueError('Invalid shot.json: ' + '; '.join(errors[:3]))
 bpy.ops.wm.read_factory_settings(use_empty=True)
 scene = bpy.context.scene
 
@@ -43,6 +49,11 @@ if 'convert' in spec:
     bpy.ops.export_scene.gltf(filepath=str(root/'model.glb'), export_format='GLB', export_yup=True,
                               export_animations=True, export_skins=True)
     sys.exit(0)
+
+import cycles_setup
+import stage_composite
+from stage_motion import animate, cut_cameras, xyz
+from stage_lighting import environment, link_lights, receiver_branches
 
 
 def restore_rig(name, record):
@@ -72,134 +83,14 @@ for rig_name, rig_record in spec.get('rigSources', {}).items():
 
 shot = spec['shot']
 render = scene.render
-render.engine = 'CYCLES'
-render.resolution_x, render.resolution_y = spec['resolution']
-render.resolution_percentage = 100
-render.fps = 30
-render.image_settings.file_format = 'PNG'
-render.image_settings.color_mode = 'RGB'
-render.image_settings.compression = 8
-render.use_persistent_data = True
-render.use_motion_blur = shot.get('blur', False)
-render.motion_blur_shutter = (shot.get('shutter') or 151.2) / 360
-scene.frame_start = spec['start'] + 1
-scene.frame_end = spec['end'] + 1
-scene.cycles.samples = spec['samples']
 delivery = spec.get('delivery')
-film_filter = (delivery or {}).get('filmFilter', 'default')
-scene.cycles.use_denoising = film_filter == 'default'
-if film_filter in ('detail', 'raw', 'transport', 'guided'):
-    # Uniform integration inside one pixel, without resampling its neighbours.
-    scene.cycles.pixel_filter_type = 'BOX'
-scene.cycles.max_bounces = 3
-scene.cycles.diffuse_bounces = 1
-scene.cycles.glossy_bounces = 2
-scene.cycles.sample_clamp_indirect = 4
-profile = spec.get('profile', 'standard')
-feature = profile == 'feature'
-cinema = feature or profile == 'cinema'
-if cinema or profile == 'draft':
-    scene.cycles.use_adaptive_sampling = True
-    scene.cycles.adaptive_threshold = .008 if cinema else .09
-    scene.cycles.adaptive_min_samples = min(scene.cycles.samples, 12 if cinema else 2)
-    scene.cycles.max_bounces = 10 if cinema else 2
-    scene.cycles.diffuse_bounces = 4 if cinema else 1
-    scene.cycles.glossy_bounces = 5 if cinema else 1
-    scene.cycles.transmission_bounces = 8 if cinema else 2
-    scene.cycles.volume_bounces = 2 if cinema else 0
-    scene.cycles.sample_clamp_indirect = 12 if cinema else 3
-if feature:
-    # Preserve fine reflected detail and allow longer light paths through
-    # layered glass. Spend extra samples on pixels that have not converged.
-    scene.cycles.max_bounces = 16
-    scene.cycles.diffuse_bounces = 6
-    scene.cycles.glossy_bounces = 8
-    scene.cycles.transmission_bounces = 12
-    scene.cycles.transparent_max_bounces = 16
-    scene.cycles.volume_bounces = 4
-    scene.cycles.blur_glossy = .25
-    scene.cycles.sample_clamp_indirect = 32
-    scene.cycles.adaptive_threshold = .012
-    scene.cycles.adaptive_min_samples = min(scene.cycles.samples, 16)
-    if (spec.get('delivery') or {}).get('still'):
-        render.image_settings.color_depth = '16'
-sampling = (delivery or {}).get('sampling', 'profile')
-if sampling == 'uniform':
-    scene.cycles.use_adaptive_sampling = False
-elif sampling in ('indirect', 'variance', 'varianceGpu'):
-    # Keep the path distribution fixed across cuts, repairs and guide frames.
-    # In participating media an extra guaranteed bounce also extends noisy
-    # scattering paths. Leave roulette and light termination alone there.
-    scattering = shot.get('volume') or any(n.get('air') or n['kind'] == 'smoke' for n in shot['nodes'])
-    scene.cycles.use_adaptive_sampling = True
-    scene.cycles.adaptive_min_samples = 16 if spec['samples'] >= 128 else 12
-    scene.cycles.adaptive_threshold = .008 if spec['samples'] >= 128 or sampling == 'varianceGpu' else .012
-    if not scattering:
-        scene.cycles.min_light_bounces = 1
-        scene.cycles.min_transparent_bounces = 2
-        scene.cycles.light_sampling_threshold = 0.
-elif sampling in ('efficient', 'neural') and profile != 'draft' and spec['samples'] >= 16:
-    # The requested samples remain the ceiling on every pixel. Give difficult
-    # light transport (lens blur, shutter integration or volumes) a stricter
-    # convergence target for the entire shot, including animated apertures.
-    difficult = (cinema or render.use_motion_blur or shot.get('volume') or any(n.get('air') for n in shot['nodes'])
-                 or any(n['kind'] == 'smoke' or
-                        (n['kind'] == 'camera' and any(p.get('aperture') for p in spec['motion'][n['id']]))
-                        for n in shot['nodes']))
-    scene.cycles.use_adaptive_sampling = True
-    if sampling == 'neural':
-        scene.cycles.adaptive_threshold = .014 if difficult else .027
-    elif feature and spec['samples'] >= 128:
-        scene.cycles.adaptive_threshold = .032
-    else:
-        scene.cycles.adaptive_threshold = .018 if difficult else .032
-    scene.cycles.adaptive_min_samples = 12 if difficult else 8
-if sampling == 'neural' or ((feature or sampling == 'efficient') and (spec.get('delivery') or {}).get('master')):
-    scene.view_layers[0].cycles.pass_debug_sample_count = True
-if any(n['kind'] == 'smoke' and n.get('turbulence') for n in shot['nodes']):
-    # Limit ray marching through procedural cloud envelopes at landscape scale.
-    scene.cycles.volume_max_steps = 256 if cinema else 72
-    scene.cycles.volume_step_rate = 1.0 if cinema else 4.0
-    if shot.get('fogHeight') and shot.get('fog'):
-        # Camera-only haze makes every surface appear potentially emissive
-        # to the light tree, which would be rebuilt on every animation frame.
-        scene.cycles.use_light_tree = False
-scene.view_settings.view_transform = 'AgX'
-scene.view_settings.look = 'AgX - Medium High Contrast'
-scene.view_settings.exposure = shot.get('exposure', 0)
-matte = delivery and delivery.get('master') and 'matte' in delivery['passes']
-if delivery:
-    sys.path.insert(0, str(root))
-    import output
-    output.configure(scene, delivery)
-    if (root/'assets.json').is_file():
-        for file, expected in json.loads((root/'assets.json').read_text('utf8')).items():
-            if output.digest(root/file) != expected:
-                raise ValueError('Asset checksum mismatch: '+file)
-prefs = bpy.context.preferences.addons['cycles'].preferences
 device = spec['device']
-required_gpu = (delivery or {}).get('requiredGpu')
-if required_gpu and device != 'OPTIX':
-    raise RuntimeError('Expected OptiX on ' + required_gpu)
-if device != 'CPU':
-    prefs.compute_device_type = device
-    prefs.refresh_devices()
-    for d in prefs.devices:
-        d.use = d.type == device and (not required_gpu or d.name == required_gpu)
-    if not any(d.use for d in prefs.devices):
-        raise RuntimeError('No ' + device + ' device ' + (required_gpu or ''))
-    scene.cycles.device = 'GPU'
-    if device == 'OPTIX' and not feature:
-        scene.cycles.denoiser = 'OPTIX'
-        scene.cycles.denoising_use_gpu = True
-if feature:
-    # Keep path tracing on the selected GPU. Use the same guided final
-    # denoiser across devices without reserving more video memory for it.
-    scene.cycles.denoiser = 'OPENIMAGEDENOISE'
-    scene.cycles.denoising_quality = 'HIGH'
-    scene.cycles.denoising_input_passes = 'RGB_ALBEDO_NORMAL'
-    scene.cycles.denoising_prefilter = 'ACCURATE'
-    scene.cycles.denoising_use_gpu = False
+feature, cinema, sampling, film_filter = cycles_setup.configure(scene, spec, root)
+matte = delivery and delivery.get('master') and 'matte' in delivery.get('passes', [])
+if delivery:
+    import output
+if film_filter in ('transport', 'guided'):
+    import transport
 
 
 def rgb(value):
@@ -212,20 +103,11 @@ def rgba(value):
     return (*rgb(value), 1)
 
 
-def xyz(p):
-    return (p[0], -p[2], p[1])
-
-
 def obj(name, data=None):
     o = bpy.data.objects.new(name, data)
     scene.collection.objects.link(o)
     o.rotation_mode = 'QUATERNION'
     return o
-
-
-def matrix(n):
-    q = n['q']
-    return Matrix.LocRotScale(xyz(n['p']), Quaternion((q[3],q[0],-q[2],q[1])), (n['s'][0],n['s'][2],n['s'][1]))
 
 
 def tex(name):
@@ -250,32 +132,9 @@ def share_packed_textures():
             packed[key] = image
 
 
-world = bpy.data.worlds.new('Environment')
-scene.world = world
-world.use_nodes = True
-tree = world.node_tree
-bg = tree.nodes.get('Background')
-bg.inputs[0].default_value = rgba(shot['sky'])
-bg.inputs[1].default_value = shot['ambient']
-if shot.get('environment'):
-    sky = tree.nodes.new('ShaderNodeTexEnvironment')
-    sky.image = tex(shot['environment'])
-    if shot.get('skyYaw'):
-        coord = tree.nodes.new('ShaderNodeTexCoord')
-        rotate = tree.nodes.new('ShaderNodeVectorRotate')
-        rotate.inputs['Angle'].default_value = -math.radians(shot['skyYaw'])
-        tree.links.new(coord.outputs['Generated'], rotate.inputs['Vector'])
-        tree.links.new(rotate.outputs['Vector'], sky.inputs['Vector'])
-    tree.links.new(sky.outputs[0], bg.inputs[0])
-if shot.get('skyEV'):
-    # Keep HDR lighting and specular reflections unchanged when exposing the backdrop.
-    ray = tree.nodes.new('ShaderNodeLightPath')
-    strength = tree.nodes.new('ShaderNodeMath')
-    strength.operation = 'MULTIPLY_ADD'
-    strength.inputs[1].default_value = shot['ambient'] * (2 ** shot['skyEV'] - 1)
-    strength.inputs[2].default_value = shot['ambient']
-    tree.links.new(ray.outputs['Is Camera Ray'], strength.inputs[0])
-    tree.links.new(strength.outputs[0], bg.inputs['Strength'])
+
+environment(scene, shot, rgba, tex)
+stage_composite.configure(scene, spec, root, film_filter, cinema, rgb, rgba)
 
 
 def math_output(graph, name, *args, clamp=False):
@@ -325,81 +184,6 @@ def low_mist(material, height, density):
     graph.links.new(original, mix.inputs[1])
     graph.links.new(emission.outputs[0], mix.inputs[2])
     graph.links.new(mix.outputs[0], surface_input)
-
-
-def denoise_lighting(graph, layers):
-    # Preserve primary-ray light sources, signs and the sky. Only filter
-    # residual transport, including light reflected from those sources.
-    def combine(operation, a, b):
-        mix = graph.nodes.new('CompositorNodeMixRGB')
-        mix.blend_type = operation
-        mix.inputs[0].default_value = 1.
-        mix.use_clamp = False
-        graph.links.new(a, mix.inputs[1])
-        graph.links.new(b, mix.inputs[2])
-        return mix.outputs[0]
-
-    direct = combine('ADD', layers['Emit'], layers['Env'])
-    lighting = combine('SUBTRACT', layers['Image'], direct)
-    denoise = graph.nodes.new('CompositorNodeDenoise')
-    denoise.prefilter = 'ACCURATE'
-    denoise.quality = 'HIGH'
-    denoise.inputs['HDR'].default_value = True
-    graph.links.new(lighting, denoise.inputs['Image'])
-    for guide in ('Normal', 'Albedo'):
-        graph.links.new(layers['Denoising ' + guide], denoise.inputs[guide])
-    return combine('ADD', denoise.outputs[0], direct)
-
-
-flat_mist = shot.get('fog') and not shot.get('fogHeight')
-if film_filter == 'detail':
-    # Keep compositing on the CPU. Offload only the denoiser on OptiX
-    # for smaller frames to leave VRAM headroom for the scene.
-    if device == 'OPTIX' and render.resolution_x * render.resolution_y <= 2560 * 1440:
-        render.compositor_denoise_device = 'GPU'
-    layer = scene.view_layers[0]
-    layer.cycles.denoising_store_passes = True
-    layer.use_pass_emit = layer.use_pass_environment = True
-if film_filter in ('transport', 'guided'):
-    import transport
-    if flat_mist:
-        world.mist_settings.use_mist = True
-        world.mist_settings.start = 0
-        world.mist_settings.depth = 1 / shot['fog']
-        world.mist_settings.falloff = 'LINEAR'
-        scene.view_layers[0].use_pass_mist = True
-        spec['mist'] = rgb(shot.get('haze', shot['sky']))
-    transport.configure(scene, spec, root)
-elif flat_mist or shot.get('bloom') or film_filter == 'detail':
-    scene.use_nodes = True
-    graph = scene.node_tree
-    layers = graph.nodes.get('Render Layers')
-    image = denoise_lighting(graph, layers.outputs) if film_filter == 'detail' else layers.outputs['Image']
-    if flat_mist:
-        mix = graph.nodes.new('CompositorNodeMixRGB')
-        world.mist_settings.use_mist = True
-        world.mist_settings.start = 0
-        world.mist_settings.depth = 1 / shot['fog']
-        world.mist_settings.falloff = 'LINEAR'
-        scene.view_layers[0].use_pass_mist = True
-        falloff = graph.nodes.new('CompositorNodeMath')
-        falloff.operation = 'MULTIPLY'
-        falloff.inputs[1].default_value = .68
-        graph.links.new(layers.outputs['Mist'],falloff.inputs[0])
-        graph.links.new(falloff.outputs[0], mix.inputs[0])
-        graph.links.new(image,mix.inputs[1])
-        mix.inputs[2].default_value = rgba(shot.get('haze',shot['sky']))
-        image = mix.outputs[0]
-    if shot.get('bloom'):
-        glow = graph.nodes.new('CompositorNodeGlare')
-        glow.glare_type = 'FOG_GLOW'
-        glow.quality = 'HIGH' if cinema else 'LOW'
-        if 'Threshold' in glow.inputs:
-            glow.inputs['Threshold'].default_value = 1.2
-            glow.inputs['Strength'].default_value = shot['bloom']
-        graph.links.new(image,glow.inputs[0])
-        image = glow.outputs[0]
-    graph.links.new(image,graph.nodes.get('Composite').inputs[0])
 
 
 def mesh_object(name, vertices, faces):
@@ -1045,51 +829,7 @@ def finish_model(objects, finishes):
             hair_count += used
 
 
-def receiver_branches():
-    children = {}
-    contacts = {}
-    for n in shot['nodes']:
-        if n.get('parent'):
-            children.setdefault(n['parent'], []).append(n['id'])
-        if n.get('support') and not n.get('hidden'):
-            contacts[n['id']] = n['support']
-
-    def branch(key):
-        parts = [key]
-        for part in parts:
-            parts.extend(children.get(part, ()))
-        return parts
-
-    # A lamp can also be linked to an individual member of a supported group.
-    support_for = {part: rule['target'] for key, rule in contacts.items()
-                   if rule.get('shareLight') for part in branch(key)}
-    # Share the actual emitter, not a second copy that would double the
-    # subject's exposure. A linked group can contain several contact pairs.
-    receivers = {}
-    individual = set()
-    for n in shot['nodes']:
-        key = n.get('receiver')
-        if n['kind'] != 'area' or not key or n.get('lightMode') == 'flag':
-            continue
-        # Reflection-only lights include eye glints. Keep their original
-        # receiver mask even when the key and fill also illuminate the floor.
-        # Exclusion never propagates to a contact surface. An environment
-        # lamp can keep lighting the seat while leaving the actor to a rig.
-        mask = (key, n.get('lightMode') == 'reflection', bool(n.get('excludeReceiver')))
-        if mask in receivers:
-            continue
-        parts = branch(key)
-        shared = [] if mask[1] or mask[2] else [support_for[p] for p in parts if p in support_for]
-        receivers[mask] = tuple(dict.fromkeys([key, *shared]))
-        individual.update(parts)
-    for key, rule in contacts.items():
-        individual.update(branch(key))
-        individual.add(rule['target'])
-    individual.update(n['id'] for n in shot['nodes'] if n.get('hairGuard'))
-    return receivers, individual
-
-
-receiver_roots, linked_parts = receiver_branches()
+receiver_roots, linked_parts = receiver_branches(shot)
 linked_copies = 0
 
 
@@ -1339,127 +1079,7 @@ share_packed_textures()
 # imported assets or procedural animation (including rain and water).
 source_animation = bool(bpy.data.actions)
 mapping = output.identities(nodes, shot) if matte else {}
-fill_lamps = {}
-for n in shot['nodes']:
-    o, shader = nodes[n['id']]
-    if n.get('parent'):
-        o.parent = nodes[n['parent']][0]
-    poses = spec['motion'][n['id']]
-    # A moving object need not invalidate its entire shading graph or light
-    # tree every frame. Write constant channels once, even on dense tracks.
-    first = poses[0]
-    varying = {key for key in first if any(p.get(key) != first[key] for p in poses)}
-    flag = n['kind'] == 'area' and n.get('lightMode') == 'flag'
-    gain = n.get('reflectionGain')
-    fill = None
-    if (n['kind'] == 'area' and n.get('lightMode', 'full') == 'full' and not n.get('indirectOnly')
-            and gain is not None and 0 < gain < 1):
-        # Keep the reflective fraction on a full emitter. The complement
-        # only lights non-glossy paths, so diffuse power sums to unity.
-        # Both endpoints need only the original light.
-        fill = obj(o.name + ' · Non-glossy', o.data.copy())
-        fill.parent = o.parent
-        fill.visible_transmission = o.visible_transmission
-        fill.visible_glossy = False
-        fill_lamps[n['id']] = fill
-    for f, pose in enumerate(poses, spec['start']+1):
-        # Blender cameras and lights look down local -Z. Mesh axes were converted
-        # on import, but these native objects still need their local-axis rotation.
-        transform = matrix(pose)
-        if o.type in ('CAMERA','LIGHT') or flag:
-            transform @= Matrix.Rotation(math.pi / 2, 4, 'X')
-        if flag:
-            transform @= Matrix.Diagonal((pose['size'], n.get('areaHeight', pose['size']), 1, 1))
-        o.matrix_basis = transform
-        if n['kind'] == 'camera':
-            o.data.lens = pose['lens']
-            o.data.dof.focus_distance = pose['focus']
-            if 'lens' in varying:
-                o.data.keyframe_insert('lens',frame=f)
-            if 'focus' in varying:
-                o.data.dof.keyframe_insert('focus_distance',frame=f)
-            if 'aperture' in pose:
-                o.data.dof.use_dof = bool(pose['aperture'])
-                o.data.dof.aperture_fstop = max(.1,pose['aperture'])
-                if 'aperture' in varying:
-                    o.data.dof.keyframe_insert('use_dof',frame=f)
-                    o.data.dof.keyframe_insert('aperture_fstop',frame=f)
-        if o.type=='LIGHT':
-            o.data.energy = pose['power'] * gain if fill is not None else pose['power']
-            if 'power' in varying:
-                o.data.keyframe_insert('energy',frame=f)
-            attr = {'area':'size','sun':'angle','spot':'spot_size','point':'shadow_soft_size'}[n['kind']]
-            value = pose.get('angle' if n['kind']=='spot' else 'size')
-            if value is not None:
-                setattr(o.data,attr,math.radians(value) if n['kind'] in ('spot','sun') else value)
-                if ('angle' if n['kind']=='spot' else 'size') in varying:
-                    o.data.keyframe_insert(attr,frame=f)
-            if fill is not None:
-                fill.data.energy = pose['power'] * (1 - gain)
-                fill.data.size = o.data.size
-                if 'power' in varying:
-                    fill.data.keyframe_insert('energy', frame=f)
-                if 'size' in varying:
-                    fill.data.keyframe_insert('size', frame=f)
-        if shader:
-            for key, socket in [('glow','Emission Strength'),('metal','Metallic'),('rough','Roughness'),('opacity','Alpha')]:
-                if key not in pose or (pose is not first and key not in varying):
-                    continue
-                channel = shader.inputs[socket]
-                if channel.is_linked and key in ('metal','rough'):
-                    channel = channel.links[0].from_node.inputs[1]
-                channel.default_value = pose[key]
-                if key in varying:
-                    channel.keyframe_insert('default_value',frame=f)
-        if 'p' in varying:
-            o.keyframe_insert('location',frame=f)
-        if 'q' in varying or 's' in varying or (flag and 'size' in varying):
-            # Negative scales can also change the decomposed rotation.
-            o.keyframe_insert('rotation_quaternion',frame=f)
-            o.keyframe_insert('scale',frame=f)
-    if fill is not None:
-        fill.matrix_basis = o.matrix_basis
-        if o.animation_data and o.animation_data.action:
-            fill.animation_data_create().action = o.animation_data.action
-
-
-def link_lights():
-    # Build once after parenting. Keep collections outside the scene tree
-    # so linking does not add any render instances.
-    collections = {}
-    boundaries = {root for root, _ in nodes.values()}
-    for n in shot['nodes']:
-        target = n.get('receiver')
-        if not target or n['kind'] != 'area' or n.get('lightMode') == 'flag':
-            continue
-        lamp = nodes[n['id']][0]
-        exclude = bool(n.get('excludeReceiver'))
-        mask = receiver_roots[target, n.get('lightMode') == 'reflection', exclude]
-        cache_key = (mask, exclude)
-        if cache_key not in collections:
-            root = nodes[target][0]
-            receivers = bpy.data.collections.new('Receivers · ' + root.name)
-            for part in (root, *root.children_recursive):
-                if part.type in ('MESH', 'CURVE', 'CURVES', 'VOLUME') and part.visible_camera:
-                    receivers.objects.link(part)
-            for key in mask[1:]:
-                for part in meshes(nodes[key][0], boundaries):
-                    if part.name not in receivers.objects:
-                        receivers.objects.link(part)
-            if len(collections) >= 63:
-                raise ValueError('含接触面的独立受光组过多')
-            if exclude:
-                for membership in receivers.collection_objects:
-                    membership.light_linking.link_state = 'EXCLUDE'
-            collections[cache_key] = receivers
-        receivers = collections[cache_key]
-        for emitter in (lamp, fill_lamps.get(n['id'])):
-            if emitter is None:
-                continue
-            if receivers.objects:
-                emitter.light_linking.receiver_collection = receivers
-            elif not exclude:
-                emitter.hide_render = True
+fill_lamps = animate(spec, nodes, obj)
 
 
 def local_air(parent, options):
@@ -1503,7 +1123,7 @@ has_contacts = any(n.get('support') for n in shot['nodes'])
 if has_contacts:
     from grounding import ground, meshes
 if receiver_roots:
-    link_lights()
+    link_lights(shot, nodes, receiver_roots, fill_lamps, meshes if has_contacts else None)
 if has_contacts:
     ground(scene, spec, nodes)
 if shot.get('fogHeight') and shot.get('fog'):
@@ -1539,10 +1159,7 @@ if shot.get('volume'):
                 constraint.influence = float(cam == active)
                 constraint.keyframe_insert('influence', frame=i+1)
 
-for i,cam in enumerate(spec['cameras']):
-    if i == 0 or cam!=spec['cameras'][i-1]:
-        scene.timeline_markers.new('Cut',frame=scene.frame_start+i).camera = nodes[cam][0]
-scene.camera = nodes[spec['cameras'][0]][0]
+cut_cameras(scene, spec, nodes)
 if hair_count and delivery:
     from portrait import bake_sway, bind_guards
     guard_count = bind_guards(nodes, shot['nodes'])

@@ -11,7 +11,7 @@ function createFrameLibrary(store) {
     return labels.get(shot.id) || `${shot.scene_order || 1}-${shot.segment_index || 1}`
   }
 
-  function add(media, { shot, episodeId = shot?.episode_id, source = 'imported' } = {}) {
+  function add(media, { shot = undefined, episodeId = shot?.episode_id, source = 'imported' } = {}) {
     const current = store.get(media.id) || media
     if (current.frame_library) return current
     const episode = store.get(episodeId)

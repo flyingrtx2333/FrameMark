@@ -1,8 +1,10 @@
 // @ts-check
+/** @import * as T from '../../../shared/types/studio.d.ts' */
 import { computed, nextTick, ref, watch } from 'vue'
 import { storyApi } from '@/api/story.js'
 import { isFavorite, libraryFavoriteId } from '@/composables/assetFavorites.js'
 
+/** @param {T.MediaLibraryPanelDeps} deps */
 export function useMediaLibraryPanel({
   project,
   episode,
@@ -75,6 +77,7 @@ export function useMediaLibraryPanel({
     if ((tab === 'frames' || tab === 'videos') && episode.value?.id) void loadMediaLibrary()
   })
 
+  /** @param {T.Payload} item */
   function matchesLibraryFilters(item) {
     if (libraryProjectOnly.value && project.value?.id && item.project_id !== project.value.id) return false
     if (sceneFilter.value && item.scene_key !== sceneFilter.value) return false
@@ -89,6 +92,7 @@ export function useMediaLibraryPanel({
   const filteredLibraryVideos = computed(() => libraryVideos.value.filter(item => matchesLibraryFilters(item)
     && (!libraryFavoritesOnly.value || isFavorite('video', libraryFavoriteId(item)))))
 
+  /** @param {T.LibraryReference} input */
   async function referenceLibraryFrameToShot({ item, shot }) {
     if (!item?.media_id || !shot || referencingLibraryItem.value) return
     referencingLibraryItem.value = true
@@ -111,6 +115,7 @@ export function useMediaLibraryPanel({
     }
   }
 
+  /** @param {T.LibraryReference} input */
   async function referenceLibraryVideoToShot({ item, shot }) {
     if (!item?.url || !shot) return
     libraryVideoPreview.value = null
@@ -127,6 +132,7 @@ export function useMediaLibraryPanel({
     })
   }
 
+  /** @param {T.Payload} item */
   function locateLibraryShot(item) {
     const target = segments.value.find(shot => shot.id === item?.segment_id)
     if (!target) return
@@ -140,6 +146,7 @@ export function useMediaLibraryPanel({
     wb.ask('重新确认剧本', '将重新拆分本集剧本。当前分镜会先保存到历史版本。', analyzeScript)
   }
 
+  /** @param {{directorStyle?: string, adaptive?: boolean, planMode: string, targetDuration?: number, speed?: '舒缓' | '标准' | '紧凑' | '快节奏'}} plan */
   async function reextractWorkbench(plan) {
     const id = episode.value.id
     const target = plan.planMode === 'duration' && plan.targetDuration ? plan.targetDuration : Number(targetDuration.value)
@@ -159,10 +166,12 @@ export function useMediaLibraryPanel({
     }))
   }
 
+  /** @param {T.Shot} segment */
   function restoreWorkbenchPrompt(segment) {
     wb.ask('恢复默认提示词', '将当前编辑内容替换为本镜头已保存的提示词。', async () => { segmentDrafts.value[segment.id].videoPrompt = segment.video_prompt || segment.script_text || '' })
   }
 
+  /** @param {[string, string][]} items */
   async function insertWorkbenchPresets(items) {
     const shotId = currentShot.value?.id
     const draft = segmentDrafts.value[shotId]
@@ -177,24 +186,28 @@ export function useMediaLibraryPanel({
     if (currentShot.value?.id === shotId) shotPromptEditor.value?.[0]?.revealText(prefix.length)
   }
 
+  /** @param {MouseEvent & {currentTarget: HTMLElement}} event */
   async function toggleWorkbenchModelMenu(event) {
     const trigger = event.currentTarget
     wb.toggleMenu('model')
     if (wb.menu === 'model') {
       await nextTick()
-      trigger?.parentElement?.querySelector('[aria-checked="true"]')?.focus()
+      const selected = trigger?.parentElement?.querySelector('[aria-checked="true"]')
+      if (selected instanceof HTMLElement) selected.focus()
     }
   }
 
+  /** @param {KeyboardEvent & {currentTarget: HTMLElement}} event */
   function onWorkbenchModelKeydown(event) {
     if (!['ArrowDown', 'ArrowUp', 'Home', 'End'].includes(event.key)) return
-    const choices = [...event.currentTarget.querySelectorAll('[role="menuitemradio"]')]
-    const index = choices.indexOf(document.activeElement)
+    const choices = [...event.currentTarget.querySelectorAll('[role="menuitemradio"]')].filter(item => item instanceof HTMLElement)
+    const index = choices.findIndex(item => item === document.activeElement)
     const next = event.key === 'Home' ? 0 : event.key === 'End' ? choices.length - 1 : (index + (event.key === 'ArrowDown' ? 1 : -1) + choices.length) % choices.length
     event.preventDefault()
     choices[next]?.focus()
   }
 
+  /** @param {T.Model} model */
   async function selectWorkbenchModel(model) {
     const shot = currentShot.value
     const settings = shot && segmentSettings.value[shot.id]
@@ -215,6 +228,7 @@ export function useMediaLibraryPanel({
     }
   }
 
+  /** @param {T.Payload} item */
   async function selectWorkbenchLibrary(item) {
     await wb.guard(async () => {
       const attached = await storyApi.attachWorkbenchAsset(episode.value.id, { id: item.sourceId || item.id, category: item.sourceCategory || item.category, variantId: item.variantId || null, kind: wb.assetKind })
@@ -227,6 +241,7 @@ export function useMediaLibraryPanel({
     wb.imageEditor = { url: '', name: '未命名画布', kind: workbenchAssetKind.value, asset: null }
   }
 
+  /** @param {File} file */
   async function saveWorkbenchImage(file) {
     const source = wb.imageEditor || {}
     const kind = source.kind || 'prop'
@@ -237,6 +252,7 @@ export function useMediaLibraryPanel({
     else source.saveError = wb.error || '图片保存失败，请重试'
   }
 
+  /** @param {T.Payload} source */
   async function workbenchImageAi(source) {
     wb.openAsset(source.kind || 'prop', source.aiMode === 'generate' ? null : source.asset || null)
     if (source.aiMode === 'generate') wb.assetPrompt = ''
@@ -253,6 +269,7 @@ export function useMediaLibraryPanel({
     wb.modal = 'batch'
   }
 
+  /** @param {string} type */
   async function generateWorkbenchBatch(type) {
     if (type === 'asset') {
       if (wb.batchAssetKind === 'character' && agentPanel.value?.shortcutBusy) return

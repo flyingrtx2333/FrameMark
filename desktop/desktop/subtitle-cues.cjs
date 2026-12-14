@@ -10,6 +10,7 @@ function parseTime(value) {
   return Number(hours) * 3600 + Number(minutes) * 60 + Number(seconds)
 }
 
+/** @param {string} text @returns {import('../shared/types/services.d.ts').SubtitleCue[]} */
 function parseSubRip(text) {
   const blocks = text.replaceAll('\r', '').trim().split('\n\n').filter(block => block.trim())
   return blocks.map((block, index) => {

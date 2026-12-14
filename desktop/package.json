@@ -54,6 +54,7 @@
     "files": [
       "dist/**/*",
       "desktop/**/*",
+      "shared/schemas/**/*",
       "!desktop/machine-defaults.mac.cjs",
       "package.json",
       "build/icon.png",

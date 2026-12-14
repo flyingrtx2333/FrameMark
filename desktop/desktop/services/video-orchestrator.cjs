@@ -1,4 +1,5 @@
 // @ts-check
+/** @import * as T from '../../shared/types/services.d.ts' */
 const fs = require('node:fs')
 const path = require('node:path')
 const { createHash } = require('node:crypto')
@@ -15,6 +16,7 @@ const { withShotLooks } = require('../agent-shot-looks.cjs')
 const { shotPromptDialogue, readStoredShotDialogue, applyShotAliases, characterNameIndex } = require('../shot-prompt.cjs')
 const { formatShotImageMention } = require('../shot-image-mention.mjs')
 
+/** @param {T.VideoOrchestratorDeps} deps */
 function createVideoOrchestrator({
   store,
   domain,
@@ -49,6 +51,7 @@ function createVideoOrchestrator({
   filmPortraits,
   failure,
 }) {
+  /** @param {T.Shot} segment @param {T.VideoInput} data */
   async function prepareVideoPrompt(segment, data, optimize = false, saveOptimization = true) {
     const config = localConfig(settings())
     const provider = cloudProviderForModel(data.modelName)
@@ -58,7 +61,7 @@ function createVideoOrchestrator({
     const request = { ...data, sourcePrompt: source }
     const cloud = provider && cloudVideoInput(segment, request, source, provider.model)
     const { durationSeconds, aspectRatio, references, signature, frameLabel, extraLabels } = cloud
-      ? { ...cloud, durationSeconds: cloud.plan.duration, aspectRatio: cloud.plan.ratio }
+      ? { frameLabel: undefined, extraLabels: undefined, ...cloud, durationSeconds: cloud.plan.duration, aspectRatio: cloud.plan.ratio }
       : localVideoInput(segment, request, localVideoConfig(config))
     const rewriteReferences = cloud?.plan.first
       ? references.map((reference, index) => ({ ...reference, label: `<Picture ${index + 1}>`, role: index === 0 ? 'first_frame' : 'last_frame' }))
@@ -97,6 +100,7 @@ function createVideoOrchestrator({
     const stylePriority = data.styleVersionId ? '本次选定的画面风格优先。保留原稿的角色、动作和对白。' : ''
     if (stylePriority) productionRules.push(stylePriority)
     const rules = [...new Set([...productionRules, typeof data.instruction === 'string' && data.instruction.trim()].filter(Boolean))]
+    /** @type {Array<{ label: string, url?: string, dataUrl?: string }>} */
     const visualInputs = cloud?.plan.first
       ? [
         { url: cloud.plan.first, label: '<Picture 1> — strict opening first frame' },
@@ -188,6 +192,7 @@ function createVideoOrchestrator({
           sourceSegmentId: asset.source_segment_id, sourceSegmentIndex: asset.source_segment_index, sourceVideoId: asset.source_video_id,
         }
       })
+      /** @type {T.Input} */
       const videoSettings = {
         modelName: data.modelName, resolution: cloud?.plan.resolution || '480p',
         continuityMode: cloud?.plan.first ? 'STRICT_FIRST_FRAME' : 'REFERENCE', usePreviousTail: Boolean(provider && data.usePreviousTail),
@@ -216,6 +221,7 @@ function createVideoOrchestrator({
     return { ...result, prompt, optimized: true, ...(data.persistDraft === true ? { segment: updated } : {}) }
   }
 
+  /** @param {T.Shot} segment @param {T.Input} continuity */
   function checkedContinuityTake(segment, continuity) {
     const ordered = store.list('segment', segment.episode_id).sort((a, b) => a.segment_index - b.segment_index)
     const index = ordered.findIndex((s) => s.id === segment.id)
@@ -227,20 +233,23 @@ function createVideoOrchestrator({
     return video
   }
 
+  /** @param {string} id @param {T.Input[]} choices @param {string} source */
   function shotForTake(id, choices, source) {
     const segment = domain.require(id, 'segment')
     return choices?.length ? withShotLooks(segment, choices, domain.segment(segment, source).characters) : segment
   }
 
+  /** @param {T.Shot} segment @param {string} source */
   function checkTakeSource(segment, source) {
     const shot = domain.segment(segment, source)
     const assets = store.get('workbench-' + segment.episode_id)?.data
     const props = assets?.shotAssets?.[segment.id]?.props || []
-    checkShotMentions(source, shot, (assets?.props || []).filter((p) => props.includes(p.id)))
+    checkShotMentions(source, shot, (assets?.props || []).filter(/** @param {{id: string}} p */ (p) => props.includes(p.id)))
     return shot
   }
 
-  async function generateAgentVideo(segmentId, data, quick, continuity, actionId, production) {
+  /** @param {string} segmentId @param {T.VideoInput} data @param {boolean} quick @param {T.Input} [continuity] @param {string} [actionId] @param {T.Input} [production] */
+  async function generateAgentVideo(segmentId, data, quick, continuity, actionId, production = undefined) {
     if (!segmentId) return generateVideo(null, data, quick, true)
     const nativeH3 = data.modelName === h3ModelName || Boolean(cloudProviderForModel(data.modelName))
     const existing = actionId && store.list('video', segmentId).find((v) => v.agent_action_id === actionId && (production || videoPending(v) || v.status === 'SUCCEEDED'))
@@ -298,7 +307,7 @@ function createVideoOrchestrator({
 
   /**
    * @param {string | null} segmentId
-   * @param {Record<string, any>} data
+   * @param {T.VideoInput} data
    * @param {boolean} [quick]
    * @param {boolean | Record<string, any>} [agentRequest]
    */
@@ -361,7 +370,7 @@ function createVideoOrchestrator({
         const optimized = quick && data.autoOptimizePrompt ? removeRetentionAnalysis(await ai.text('把以下内容整理为视频提示词，保留人物与对白，只输出提示词：\n' + providerPrompt)) : providerPrompt
         const actualPrompt = appendProductionRules(optimized, productionRules)
         store.put('video', { ...store.get(video.id), provider_prompt: actualPrompt }, quick ? 'quick' : segmentId)
-        const media = await ai.video(actualPrompt, data, (providerId) => store.put('video', { ...store.get(video.id), provider_task_id: providerId, status: 'RUNNING' }, quick ? 'quick' : segmentId))
+        const media = await ai.video(actualPrompt, data, /** @param {string} providerId */ (providerId) => store.put('video', { ...store.get(video.id), provider_task_id: providerId, status: 'RUNNING' }, quick ? 'quick' : segmentId))
         return completeGeneratedVideo(video.id, { output_url: media.url, phase: 'done' })
       } catch (error) {
         store.put('video', { ...store.get(video.id), status: 'FAILED', error_message: error.message }, quick ? 'quick' : segmentId)

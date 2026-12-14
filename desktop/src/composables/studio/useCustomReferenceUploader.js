@@ -1,15 +1,19 @@
 // @ts-check
+/** @import * as T from '../../../shared/types/studio.d.ts' */
 import { storyApi } from '@/api/story.js'
 import { nextShotImageNumber } from '../../../desktop/shot-image-mention.mjs'
 
+/** @type {Record<string, string>} */
 const referenceExtensions = { 'image/jpeg': 'jpg', 'image/png': 'png', 'image/webp': 'webp' }
 
+/** @param {File} file */
 export function referenceImageError(file) {
   if (!Object.hasOwn(referenceExtensions, file.type)) return '请选择 JPEG、PNG 或 WebP 图片'
   if (!file.size || file.size > 10 * 1024 * 1024) return '图片不能为空或超过 10MB'
   return ''
 }
 
+/** @param {T.CustomReferenceUploaderDeps} deps */
 export function useCustomReferenceUploader({
   episode,
   project,
@@ -35,6 +39,7 @@ export function useCustomReferenceUploader({
   shotImages,
   setShotImageReference,
 }) {
+  /** @param {T.Shot} segment @param {File} [file] */
   function openCustomReferenceUploader(segment, file = null) {
     const settings = segmentSettings.value[segment.id]
     customReferenceUploader.value = {
@@ -52,6 +57,10 @@ export function useCustomReferenceUploader({
     customReferenceFileInput.value?.click()
   }
 
+  /**
+   * @param {import('../../../shared/types/domain.d.ts').SegmentRecord} segment
+   * @param {T.PasteImages} input
+   */
   async function pastePromptImages(segment, { files, insert }) {
     const settings = segmentSettings.value[segment.id]
     if (!settings || !files.length) return
@@ -99,6 +108,7 @@ export function useCustomReferenceUploader({
     }
   }
 
+  /** @param {File} file */
   function setCustomReferenceFile(file) {
     const uploader = customReferenceUploader.value
     if (!uploader || !file) return
@@ -114,12 +124,14 @@ export function useCustomReferenceUploader({
     reader.readAsDataURL(file)
   }
 
+  /** @param {T.InputEvent} event */
   function onCustomReferenceFileChange(event) {
     const file = event.target.files?.[0]
     event.target.value = ''
     if (file) setCustomReferenceFile(file)
   }
 
+  /** @param {DragEvent} event */
   function dropCustomReferenceInModal(event) {
     if (!customReferenceUploader.value) return
     customReferenceUploader.value.dragging = false
@@ -127,6 +139,7 @@ export function useCustomReferenceUploader({
     if (file) setCustomReferenceFile(file)
   }
 
+  /** @param {T.Shot} segment @param {DragEvent} event */
   function dropCustomReferenceOnShot(segment, event) {
     customReferenceDragSegmentId.value = ''
     const file = event.dataTransfer?.files?.[0]
@@ -167,6 +180,7 @@ export function useCustomReferenceUploader({
     }
   }
 
+  /** @param {T.Shot} segment */
   function openCustomReferencePreview(segment) {
     const url = segmentSettings.value[segment.id]?.customReferenceUrl
     if (!url) return

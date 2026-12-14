@@ -29,6 +29,7 @@ export function storyCreatorProfile() {
   }
 }
 
+/** @param {Record<string, unknown> & { nickname?: string }} profile */
 export function saveStoryCreatorProfile(profile) {
   localStorage.setItem('story_creator_profile', JSON.stringify(profile || {}))
   const nickname = String(profile?.nickname || '').trim()
@@ -44,6 +45,7 @@ export function saveStoryCreatorProfile(profile) {
   window.dispatchEvent(new CustomEvent('story:profile-updated', { detail: profile || {} }))
 }
 
+/** @param {{ access_token: string, tenant_id?: string | number, user?: object }} payload */
 export function saveStorySession(payload) {
   localStorage.setItem('athletereel_token', payload.access_token)
   if (payload.tenant_id) localStorage.setItem('tenant_id', String(payload.tenant_id))

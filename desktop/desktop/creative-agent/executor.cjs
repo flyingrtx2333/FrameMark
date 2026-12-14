@@ -1,4 +1,5 @@
 // @ts-check
+/** @import * as T from '../../shared/types/services.d.ts' */
 const { requireText, shotLayout, characterReferenceUrl, snake } = require('../domain.cjs')
 const { shotNumbers } = require('../shot-numbers.mjs')
 const { sceneScript } = require('../agent-scene-revision.cjs')
@@ -6,6 +7,7 @@ const { normalizeShotImageMention, hasShotImageMention } = require('../shot-imag
 const { conciseShotGuidance } = require('../shot-prompt.cjs')
 const { activeStates } = require('./tools.cjs')
 
+/** @param {T.ExecutorDeps} deps */
 function createExecutor({
   store,
   domain,
@@ -23,6 +25,7 @@ function createExecutor({
   inspectShotAppearance,
   editFilmSubtitles,
 }) {
+  /** @param {T.Episode} episode @param {string} scope */
   function snapshot(episode, scope) {
     store.put('revision', {
       episode_id: episode.id, scope, label: 'AI Agent 修改前', content: episode.script || '',
@@ -30,11 +33,12 @@ function createExecutor({
     }, episode.id)
   }
 
+  /** @param {T.Action} action @param {(created: T.Episode) => void} checkpoint @returns {Promise<Partial<T.Action>>} */
   async function execute(action, checkpoint) {
     const { tool, text, name, episodeId, segmentId, attachmentId } = action
     const photoNotes = action.photoResearch?.notes
       ? `实拍资料中可沿用的细节：${action.photoResearch.notes}` : ''
-    const researched = max => photoNotes ? `${text.slice(0, max - photoNotes.length - 1)}\n${photoNotes}` : text
+    const researched = /** @param {number} max */ max => photoNotes ? `${text.slice(0, max - photoNotes.length - 1)}\n${photoNotes}` : text
 
     const episode = episodeId && domain.episode(episodeId)
     const ratio = action.ratio || episode?.project.aspect_ratio || '16:9'
@@ -181,7 +185,7 @@ function createExecutor({
         return { result: { episodeId, step: 'script' }, rollback }
       }
       case 'edit_subtitles': {
-        const rendered = await editFilmSubtitles(action)
+        const rendered = await editFilmSubtitles(/** @type {T.Action & T.SubtitleEdit} */ (action))
         return { result: { episodeId, step: 'film' }, task: { kind: 'job', id: rendered.id } }
       }
       case 'apply_shot_prompt': {
@@ -232,11 +236,12 @@ function createExecutor({
       }
       case 'insert_shots': {
         const rollback = { segments: store.list('segment', episodeId) }
-        const insertedIds = domain.insertShots(episodeId, action.afterSegmentId, action.drafts, action.layoutBefore)
+        const insertedIds = domain.insertShots(episodeId, action.afterSegmentId, /** @type {T.ShotDraft[]} */ (action.drafts), action.layoutBefore)
         return { result: { episodeId, segmentId: insertedIds[0], insertedIds, step: 'shots' }, rollback }
       }
       case 'revise_scene': {
-        const insertedIds = domain.reviseScene(action, sceneScript(action)?.next)
+        const revision = /** @type {T.Action & T.SceneRevision & {scriptChange: T.Input}} */ (action)
+        const insertedIds = domain.reviseScene(revision, sceneScript(revision)?.next)
         return { result: { episodeId, segmentId: action.drafts[0].id, insertedIds, step: 'shots' } }
       }
       case 'rewrite_shot_prompts': {
@@ -264,7 +269,7 @@ function createExecutor({
       }
       case 'replace_storyboard': {
         domain.applyStoryboard(episodeId, {
-          script: text, shots: action.drafts, targetSeconds: action.targetSeconds,
+          script: text, shots: /** @type {T.StoryboardInput['shots']} */ (action.drafts), targetSeconds: action.targetSeconds,
           preferredSeconds: episode.project.segment_duration_seconds, method: 'AGENT_STORYBOARD',
           expected: { script: action.scriptBefore, layout: action.layoutBefore },
         })
@@ -340,7 +345,7 @@ function createExecutor({
         ].filter(Boolean).join('\n'), {
           size,
           references: await Promise.all((refs ? refs.map(ref => imageAsset(ref.id)) : [reference].filter(Boolean)).map(imageInput)),
-          ...(isCover ? { persist: bytes => saveCover(bytes, ratio) } : {}),
+          ...(isCover ? { persist: /** @param {Uint8Array} bytes */ bytes => saveCover(bytes, ratio) } : {}),
         }), isCover ? { destination: action.destination, aspectRatio: ratio, references: refs || [] } : undefined)
         break
       }
@@ -349,7 +354,7 @@ function createExecutor({
         const model = options.models.find(item => item.model_name === (action.modelName || options.default_model))
         if (!model) throw failure('请先在「AI 接口」配置视频模型', 422)
         const preferredDuration = segment?.duration_seconds || 5
-        const durationSeconds = action.duration || model.duration_seconds.reduce((best, seconds) =>
+        const durationSeconds = action.duration || /** @type {number[]} */ (model.duration_seconds).reduce((best, seconds) =>
           Math.abs(seconds - preferredDuration) < Math.abs(best - preferredDuration) ? seconds : best)
         if (!model.duration_seconds.includes(durationSeconds)) throw failure('所选视频模型不支持这个时长，请重新指定', 422)
         const source = imageAsset(attachmentId)
@@ -374,18 +379,20 @@ function createExecutor({
     return { task: { kind: 'job', id: task.id } }
   }
 
+  /** @param {T.Action} action @param {T.VisibleAction} resolved */
   function revertAction(action, resolved) {
     const { tool, episodeId, segmentId, rollback } = action
     if (!rollback && !['scene', 'image', 'shot_image'].includes(tool)) return
     store.transaction(() => {
       if (tool === 'shot_image' && segmentId) {
+        /** @type {T.Shot} */
         const current = store.get(segmentId)
         if (!current) return
         const assetId = resolved.asset?.id
         const assetUrl = resolved.asset?.url
         const previousFrame = rollback?.frameUrl ?? action.frameBefore ?? ''
         if (action.append) {
-          const matchesAdded = item => (assetId && item.media_id === assetId) || (assetUrl && item.url === assetUrl)
+          const matchesAdded = /** @param {T.ShotImageRef} item */ item => (assetId && item.media_id === assetId) || (assetUrl && item.url === assetUrl)
           if (current.shot_images?.some(matchesAdded)) {
             store.put('segment', { ...current, shot_images: current.shot_images.filter(item => !matchesAdded(item)) }, current.episode_id)
           } else if (!previousFrame && assetUrl && current.frame_url === assetUrl) {
@@ -415,6 +422,7 @@ function createExecutor({
       } else if (tool === 'apply_script' && episodeId && rollback?.script !== undefined) {
         domain.saveScript(episodeId, { content: rollback.script })
       } else if (tool === 'apply_shot_prompt' && segmentId && rollback?.segment) {
+        /** @type {T.Shot} */
         const current = store.get(segmentId)
         const prev = rollback.segment
         if (current) {

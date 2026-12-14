@@ -1,6 +1,7 @@
 // @ts-check
 import { storyApi } from '../../api/story'
 
+/** @param {import('../../../shared/types/studio.d.ts').ContinuityFramePickerDeps} deps */
 export function useContinuityFramePicker({ continuityFramePicker, error }) {
   let continuityFrameSearchTimer = 0
 

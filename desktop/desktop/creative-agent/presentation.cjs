@@ -1,4 +1,5 @@
 // @ts-check
+/** @import * as T from '../../shared/types/services.d.ts' */
 const { shotNumbers } = require('../shot-numbers.mjs')
 const { sceneScript } = require('../agent-scene-revision.cjs')
 const { hasCutCandidate } = require('../agent-film-production.cjs')
@@ -12,7 +13,14 @@ const {
   estimateTokens,
 } = require('./tools.cjs')
 
+/** @param {T.PresentationDeps} deps */
 function createPresentation({ store, domain, executing, chatSummary }) {
+  /** @param {{id: string, name: string, role: string, instruction?: string}} candidate */
+  function portraitCandidate({ id, name, role, instruction }) {
+    return { id, name, role, outfit: Boolean(instruction) }
+  }
+
+  /** @param {T.ChatHistory} chat */
   function summaryContext(chat) {
     const { text: value, throughMessageId } = chat.contextSummary || {}
     const text = limit(value, maxSummaryLength)
@@ -21,6 +29,7 @@ function createPresentation({ store, domain, executing, chatSummary }) {
     return { text: messageCount ? text : '', throughMessageId, messageCount }
   }
 
+  /** @param {T.Input} result */
   function assetResult(result, mediaType = 'image') {
     const url = result?.output_url || result?.face_url || result?.reference_url || result?.url
     const media = result?.id && store.get(result.id)
@@ -28,12 +37,14 @@ function createPresentation({ store, domain, executing, chatSummary }) {
     return url ? { asset: { id: item?.id, url, mediaType } } : {}
   }
 
+  /** @param {string} purpose @param {string} number @param {number} imageNumber @param {string} kind @param {string} name */
   function shotReferenceLabel(purpose, number, imageNumber, kind, name) {
     const label = purpose === 'edit' ? '底图' : purpose === 'composition' ? '画面参考' : purpose === 'appearance' ? '质感参考' : '场景参考'
     const source = number || name || (kind === 'attachment' ? '本轮附图' : ['previous', 'conversation'].includes(kind) ? '对话图片' : '')
     return source ? `${label} ${source}${imageNumber == null ? '' : ` · 分镜图 ${imageNumber}`}` : `已保存的${label}`
   }
 
+  /** @param {T.Action[]} actions @param {boolean} autoConfirm */
   function shotImageReply(actions, autoConfirm) {
     const [first] = actions || []
     if (!first || actions.some((action) => action.tool !== 'shot_image')) return ''
@@ -52,6 +63,7 @@ function createPresentation({ store, domain, executing, chatSummary }) {
     return autoConfirm ? reply : reply + '请确认生成。'
   }
 
+  /** @param {T.Action[]} actions @param {boolean} autoConfirm */
   function sceneImageReply(actions, autoConfirm) {
     const [action] = actions
     if (actions.length !== 1 || action.tool !== 'scene') return ''
@@ -59,6 +71,7 @@ function createPresentation({ store, domain, executing, chatSummary }) {
     return `将生成「${action.name}」场景图。${destination}${autoConfirm ? '' : '请确认生成。'}`
   }
 
+  /** @param {T.Action} action @param {T.ShotLayout} layout */
   function shotScope(action, layout) {
     if (!action.segmentId || !layout) return action.scope
     const number = layout.labels.get(action.segmentId)
@@ -78,10 +91,12 @@ function createPresentation({ store, domain, executing, chatSummary }) {
     return [layout.title, `镜头 ${number}`, action.tool === 'scene' ? action.name : reference].filter(Boolean).join(' · ')
   }
 
+  /** @param {import('../../shared/types/domain.d.ts').CreativeAction} action @param {T.ShotLayout} layout */
   function actionPreview(action, layout) {
     const { tool, submission, status } = action
     if (tool === 'regroup_shots') return { sceneChanges: action.layout.changes }
     if (tool === 'produce_film') {
+      /** @type {T.Job} */
       const job = action.task && store.get(action.task.id)
       const reviewedShots = job?.production_shots?.filter((row) => row.keep || row.attempts.some((a) => a.review)).map((row) => {
         const take = row.attempts.find((a) => a.videoId === row.accepted) || row.attempts.findLast((a) => a.review)
@@ -104,8 +119,9 @@ function createPresentation({ store, domain, executing, chatSummary }) {
       }
     }
     if (tool === 'revise_scene') {
+      const { scriptBefore, scriptChange, drafts } = action
       return {
-        targetDuration: action.targetSeconds, scriptText: sceneScript(action)?.replacement,
+        targetDuration: action.targetSeconds, scriptText: sceneScript({ scriptBefore, scriptChange, drafts })?.replacement,
         scriptStart: action.scriptChange?.start, scriptUntil: action.scriptChange?.until,
         shots: action.drafts.map((draft, index) => ({
           id: draft.id || action.result?.insertedIds?.[index - action.existing],
@@ -117,7 +133,7 @@ function createPresentation({ store, domain, executing, chatSummary }) {
     const episode = action.episodeId && store.get(action.episodeId)
     const task = action.task && store.get(action.task.id)
     const finished = task ? ['DONE', 'SUCCEEDED'].includes(task.status) : status === 'DONE'
-    const portraits = (action.portraitJobs || task?.result_json?.portraits || []).map((item) => {
+    const portraits = (action.portraitJobs || task?.result_json?.portraits || []).map(/** @param {{id?: string, name: string, error?: string}} item */ (item) => {
       const child = item.id && store.get(item.id)
       return {
         name: item.name, status: child?.status || 'FAILED', error: child?.error_message || item.error,
@@ -142,7 +158,7 @@ function createPresentation({ store, domain, executing, chatSummary }) {
       portraits: portraits.length ? portraits : undefined,
       storyboardDraft: finished && task?.result_json?.method === 'LOCAL_PARAGRAPHS',
       portraitCandidates: finished && !action.portraitJobs
-        ? task?.result_json?.portrait_candidates?.map(({ id, name, role, instruction }) => ({ id, name, role, outfit: Boolean(instruction) }))
+        ? task?.result_json?.portrait_candidates?.map(portraitCandidate)
         : undefined,
       scriptText: ['create_story', 'import_script'].includes(tool) ? episode?.script || task?.result_json?.content : undefined,
       promptBefore: domain.cleanShotPrompt(action.promptBefore),
@@ -157,11 +173,13 @@ function createPresentation({ store, domain, executing, chatSummary }) {
     }
   }
 
+  /** @param {T.Action} action @param {T.ShotLayout} [layout] @returns {T.VisibleAction} */
   function visibleAction(action, layout) {
     const { id, label, scope, status, error, episodeId, segmentId, tool } = action
     if (tool === 'upscale_video') {
       const task = store.get(action.task.id)
       const current = layout?.labels.get(task?.current_segment_id)
+      /** @type {Array<{segmentId: string, error: string}>} */
       const failures = task?.upscale_failures || []
       return {
         id, label, episodeId, segmentId, tool, step: segmentId ? 'shots' : 'film',
@@ -206,6 +224,7 @@ function createPresentation({ store, domain, executing, chatSummary }) {
     const retryToken = deleted || anchorRemoved || tool === 'regroup_shots' ? undefined : action.task?.id || action.attemptId || id
     const reviewStatus = action.reviewStatus || null
     const canReview = !action.submission && !action.splitStoryboard && !['stage3d', 'list_projects', 'create_project', 'add_shot_image', 'edit_subtitles', 'set_project_aspect_ratio', 'regroup_shots', 'replace_storyboard', 'apply_shot_prompt', 'rewrite_shot_prompts', 'revise_scene', 'produce_film', 'inspect_shot_appearance'].includes(tool)
+    /** @type {T.VisibleAction} */
     const details = {
       id, label, autoStarting: status === 'PROPOSED' && Date.now() - action.submittedAt < 15000, ...actionPreview(action, layout), scope: action.submission && layout?.title ? layout.title : layout ? shotScope(action, layout) : scope, text, status, error, episodeId, segmentId, tool,
       shotNumber: layout ? layout.labels.get(segmentId) : action.shotNumber,
@@ -217,7 +236,7 @@ function createPresentation({ store, domain, executing, chatSummary }) {
       ...(sceneReferenceAsset ? { sceneReferenceAsset } : {}), ...action.result,
     }
     if ((deleted || anchorRemoved) && status === 'PROPOSED') return { ...details, status: 'CANCELLED' }
-    const failed = (message) => ({
+    const failed = /** @param {string} message */ (message) => ({
       ...details, status: 'FAILED', error: message === 'fetch failed' ? '连接 AI 服务失败。' : message,
       retryToken,
     })
@@ -251,8 +270,10 @@ function createPresentation({ store, domain, executing, chatSummary }) {
     }
   }
 
+  /** @param {T.ChatHistory} chat */
   function visibleChat(chat) {
     const layouts = new Map()
+    /** @param {string} episodeId */
     function layoutFor(episodeId) {
       if (!episodeId) return null
       if (!layouts.has(episodeId)) {
@@ -263,6 +284,7 @@ function createPresentation({ store, domain, executing, chatSummary }) {
       return layouts.get(episodeId)
     }
     const { text, throughMessageId, messageCount } = summaryContext(chat)
+    /** @type {T.Message[]} */
     const messages = chat.messages.map((message) => {
       if (!message.actions?.length) return message
       const actions = message.actions.map((action) => visibleAction(action, layoutFor(action.episodeId)))
@@ -278,14 +300,14 @@ function createPresentation({ store, domain, executing, chatSummary }) {
       const maxTokens = storedUsage.maxTokens || defaultContextWindow
       const usedTokens = Math.max(0, storedUsage.usedTokens)
       const { inputTokens, historyCount, imageCount } = storedUsage
-      contextUsage = { usedTokens, maxTokens, source: storedUsage.source || 'estimated', inputTokens, historyCount, imageCount }
+      contextUsage = { usedTokens, maxTokens, cache: storedUsage.cache, source: storedUsage.source || 'estimated', inputTokens, historyCount, imageCount }
     } else {
       const activeMessages = chat.messages.slice(Math.max(messageCount, chat.messages.length - recentMessageCount))
       const recentUserIds = new Set(activeMessages.filter((item) => item.role === 'user').slice(-3).map((item) => item.id))
       const historyTokens = activeMessages.length ? estimateTokens(activeMessages.map((message) => ({
         role: message.role, text: limit(message.text, recentUserIds.has(message.id) ? 24000 : 1600), workspace: message.workspace,
         image: message.attachment?.name,
-        actions: message.actions?.map((action) => ({ name: action.label, status: action.status, scope: action.scope })),
+        actions: message.actions?.map(/** @param {import('../../shared/types/domain.d.ts').CreativeAction} action */ (action) => ({ name: action.label, status: action.status, scope: action.scope })),
       }))) : 0
       const summaryTokens = text ? estimateTokens(text) : 0
       const usedTokens = (activeMessages.length || summaryTokens)
@@ -300,6 +322,7 @@ function createPresentation({ store, domain, executing, chatSummary }) {
     }
   }
 
+  /** @param {T.Message[]} messages */
   function historyFor(messages) {
     const recentUserIds = new Set(messages.filter((item) => item.role === 'user').slice(-3).map((item) => item.id))
     return visibleChat({ messages }).messages.map((message) => {
@@ -312,7 +335,7 @@ function createPresentation({ store, domain, executing, chatSummary }) {
         ...(msgAttachments.length === 1 ? { imageId: msgAttachments[0].id, image: '用户附图' } : {}),
         ...(msgAttachments.length > 1 ? { attachmentImageIds: msgAttachments.map((item) => item.id), image: `用户附图 ${msgAttachments.length} 张` } : {}),
         ...(message.images?.length ? { images: message.images.map((image) => image.label).filter(Boolean) } : {}),
-        actions: message.actions?.map((action) => ({
+        actions: message.actions?.map(/** @param {import('../../shared/types/domain.d.ts').CreativeAction} action */ (action) => ({
           actionId: action.id, name: action.label, shot: action.shotNumber,
           formerShot: action.originalShotNumber, status: action.status, scope: action.scope,
           ...(action.tool === 'regroup_shots' && action.status === 'DONE' ? { renumbered: action.sceneChanges.map(({ from, to }) => [from, to]) } : {}),

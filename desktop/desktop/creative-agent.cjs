@@ -1,4 +1,5 @@
 // @ts-check
+/** @import * as T from '../shared/types/services.d.ts' */
 const { randomUUID } = require('node:crypto')
 const { requireText, characterReferenceUrl } = require('./domain.cjs')
 const { shotNumbers } = require('./shot-numbers.mjs')
@@ -25,11 +26,13 @@ const { createExecutor } = require('./creative-agent/executor.cjs')
 const { createDecisionHandler } = require('./creative-agent/decision-handler.cjs')
 const { createTurnPlanner } = require('./creative-agent/turn-planner.cjs')
 
+/** @param {T.CreativeAgentDeps} input */
 function creativeAgent({ store, domain, ai, invoke, job, failure, imageAsset, imageInput, saveCover, savePhotoReference, projectStyle, directShotPrompt, directInsertedShots, sampleImageVideo, videoModels, generateVideo, filmProduction, inspectShotAppearance, bindGeneratedFrame, queueCastPortrait, readFilmSubtitles, editFilmSubtitles, fetchPublic, readableImage }) {
   const runningTurns = new Set()
   const executing = new Set()
   const kind = 'creative-agent-chat'
 
+  /** @param {T.Chat} chat */
   function chatProject(chat) {
     if (chat.project_id) return { projectId: chat.project_id, episodeId: chat.episode_id || null }
     for (const message of chat.messages || []) {
@@ -43,6 +46,7 @@ function creativeAgent({ store, domain, ai, invoke, job, failure, imageAsset, im
     return { projectId: null, episodeId: null }
   }
 
+  /** @param {T.Chat} chat */
   function chatSummary(chat, projects = new Map()) {
     const { projectId, episodeId } = chatProject(chat)
     if (projectId && !projects.has(projectId)) {
@@ -69,6 +73,7 @@ function creativeAgent({ store, domain, ai, invoke, job, failure, imageAsset, im
     historyFor,
   } = createPresentation({ store, domain, executing, chatSummary })
 
+  /** @param {T.Workspace} [data] */
   function createChat(data = {}) {
     const episode = data.episodeId ? domain.require(data.episodeId, 'episode') : null
     const projectId = episode?.project_id || data.projectId || null
@@ -78,6 +83,7 @@ function creativeAgent({ store, domain, ai, invoke, job, failure, imageAsset, im
     }))
   }
 
+  /** @param {T.Episode} episode @param {T.Job} task @param {string} [chatId] */
   function trackUpscale(episode, task, chatId) {
     const selected = chatId && store.kindOf(chatId) === kind && store.get(chatId)
     const chat = selected && chatProject(selected).projectId === episode.project_id ? selected
@@ -87,37 +93,41 @@ function creativeAgent({ store, domain, ai, invoke, job, failure, imageAsset, im
     const label = segmentId ? '视频超分' : '批量超分'
     const action = { id: task.id, tool: 'upscale_video', label, status: 'RUNNING', episodeId: episode.id, segmentId,
       scope: `${targets.length} 个分镜`, task: { id: task.id, kind: 'job' } }
-    const messages = [...(chat?.messages || []), { id: randomUUID(), role: 'assistant', actions: [action] }]
+    const messages = [...(chat?.messages || []), { id: randomUUID(), role: /** @type {const} */ ('assistant'), actions: [action] }]
     return visibleChat(store.put(kind, {
       title: label, project_id: episode.project_id, episode_id: episode.id, ...chat, messages,
     }))
   }
 
+  /** @param {T.Input} data */
   function submit(data) {
     const chatId = data.requestId
     if (typeof chatId !== 'string' || chatId.length !== 36) throw failure('创作请求编号无效', 422)
     const existing = store.get(chatId)
     if (existing) return visibleChat(domain.require(chatId, kind))
-    const tool = data.tool
+    const tool = /** @type {keyof typeof submissionLabels} */ (data.tool)
     if (!Object.hasOwn(submissionLabels, tool)) throw failure('创作操作无效', 422)
     const text = requireText(data.text, '创作要求', scriptLimit)
+    /** @type {T.VideoInput} */
     const options = data.options && typeof data.options === 'object' ? data.options : {}
     if (options.referenceAssetIds != null && !Array.isArray(options.referenceAssetIds)) throw failure('参考素材格式无效', 422)
     const label = submissionLabels[tool]
     const action = { id: randomUUID(), label, text, tool, status: 'PROPOSED', submission: options, submittedAt: Date.now() }
+    /** @type {T.Chat} */
     const chat = store.put(kind, {
       id: chatId, title: tool === 'create_story' ? text.slice(0, 24) : label,
       messages: [
-        { id: chatId, role: 'user', text, attachments: (options.referenceAssetIds || []).slice(0, 12)
+        { id: chatId, role: /** @type {const} */ ('user'), text, attachments: (options.referenceAssetIds || []).slice(0, 12)
           .map(id => store.get(id)).filter(asset => asset?.mime_type?.startsWith('image/') && asset.url)
           .map(asset => ({ id: asset.id, url: asset.url, name: '参考图' })) },
-        { id: randomUUID(), role: 'assistant', actions: [action] },
+        { id: randomUUID(), role: /** @type {const} */ ('assistant'), actions: [action] },
       ],
     })
     setImmediate(() => void decide(chatId, action.id, 'confirm').catch(error => console.error('创作提交失败', error.message)))
     return visibleChat(chat)
   }
 
+  /** @param {T.Workspace} [data] */
   function projectContext(data = {}) {
     data = { ...data, sourcePrompt:domain.cleanShotPrompt(data?.sourcePrompt) }
     const episode = data.episodeId ? domain.episode(data.episodeId) : null
@@ -135,9 +145,9 @@ function creativeAgent({ store, domain, ai, invoke, job, failure, imageAsset, im
     const byNumber = new Map(episode?.segments.map(item => [labels.get(item.id), item]))
     const style = episode ? projectStyle(episode.project_id) : ''
     const castByName = characterNameIndex(episode?.cast || [])
-    const shotCast = item => item.characters.map(character => ({ name: character.extracted_name, look: character.look_name,
+    const shotCast = /** @param {T.Shot} item */ item => item.characters.map(character => ({ name: character.extracted_name, look: character.look_name,
       hasReference: Boolean(characterReferenceUrl(character)) }))
-    const shotImages = item => [
+    const shotImages = /** @param {T.Shot} item */ item => [
       ...(item.frame_url ? [shotImageMention] : []),
       ...(item.shot_images || []).map(image => `@${shotImageMentionNameFor(image.number)}`),
     ]
@@ -250,6 +260,7 @@ function creativeAgent({ store, domain, ai, invoke, job, failure, imageAsset, im
 
   // Presentation, preview formatting, and history serialization live in ./creative-agent/presentation.cjs
 
+  /** @param {T.Message[]} messages @param {T.Turn['attachments']} attachments */
   function conversationImages(messages, attachments) {
     const currentList = Array.isArray(attachments) ? attachments : (attachments ? [attachments] : [])
     const currentIds = new Set(currentList.map(item => item.id))
@@ -296,6 +307,7 @@ function creativeAgent({ store, domain, ai, invoke, job, failure, imageAsset, im
     return images.filter((image, index) => images.findIndex(other => other.id === image.id) === index)
   }
 
+  /** @param {string} chatId */
   async function compact(chatId) {
     const chat = domain.require(chatId, kind)
     if (runningTurns.has(chatId)) throw failure('正在处理这段对话，请稍后再试', 409)
@@ -388,7 +400,7 @@ function creativeAgent({ store, domain, ai, invoke, job, failure, imageAsset, im
         .sort((a, b) => String(b.updatedAt).localeCompare(String(a.updatedAt)))
     },
     create: createChat,
-    get: id => visibleChat(domain.require(id, kind)),
+    get: /** @param {string} id */ id => visibleChat(domain.require(id, kind)),
     turn,
     submit,
     trackUpscale,

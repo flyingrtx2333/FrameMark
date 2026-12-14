@@ -1,3 +1,4 @@
+import { validateShotSpec } from '../../shared/schemas/validate-shot.mjs'
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js'
 import { Matrix4, Quaternion, Vector3 } from 'three'
 import { clock } from './delivery.mjs'
@@ -320,6 +321,8 @@ export async function bake(
     const ref = Object.keys(files).find((k) => files[k] === location)
     spec.dependencies[name] = { id: ref, sha256: delivery?.hashes?.[ref] }
   }
+  const { errors } = validateShotSpec(spec)
+  if (errors.length) throw Error('三维场景数据无效 · ' + errors.slice(0, 3).join(' · '))
   await writeFile(path.join(dir, 'shot.json'), JSON.stringify(spec))
   return paths
 }

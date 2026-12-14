@@ -184,7 +184,7 @@ function aiClient(settings, credentials, saveMedia, localImage) {
     }
     throw new Error('漫画修图接口未返回图片')
   }
-  async function image(prompt, { size = '1024x1024', reference, references = reference ? [reference] : [], persist = saveMedia } = {}) {
+  async function image(prompt, { size = '1024x1024', reference = undefined, references = reference ? [reference] : [], persist = saveMedia } = {}) {
     const config = settings()
     if (config.imageBackend === 'comfyui') {
       const comfyPrompt = await translatePromptForComfy(prompt)

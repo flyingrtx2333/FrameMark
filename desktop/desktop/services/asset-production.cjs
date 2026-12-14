@@ -1,9 +1,11 @@
 // @ts-check
+/** @import * as T from '../../shared/types/services.d.ts' */
 const { snake, characterReferenceUrl } = require('../domain.cjs')
 const { renderScene } = require('../scene-images.cjs')
 const { prepareCharacterSheet } = require('../character-sheet.cjs')
 const { hasShotImageMention, nextShotImageNumber, removeShotImageMention } = require('../shot-image-mention.mjs')
 
+/** @param {T.AssetProductionDeps} deps */
 function createAssetProduction({
   store,
   domain,
@@ -22,9 +24,10 @@ function createAssetProduction({
   getVideoHelpers,
   failure,
 }) {
+  /** @param {T.SceneImage} input @param {T.Progress} update */
   async function produceSceneImage({ projectId, name, description, instruction, aspectRatio, timeOfDay, referenceVersionId, referenceMediaId, reuse, searchPublic }, update) {
     const style = projectId ? projectVisualStyle(projectId) : ''
-    const normalize = (value) => String(value || '').normalize('NFKC').replace(/[\s·/]+/g, '').toLowerCase()
+    const normalize = /** @param {unknown} value */ (value) => String(value || '').normalize('NFKC').replace(/[\s·/]+/g, '').toLowerCase()
     const localReference = projectId && !referenceVersionId && !referenceMediaId
       ? store.list('segment').find((shot) => shot.project_id === projectId && shot.scene_version_id
         && normalize(shot.location) === normalize(name) && normalize(shot.time_of_day) === normalize(timeOfDay)
@@ -52,6 +55,7 @@ function createAssetProduction({
     return { ...result.media, ...fields, reference_url: result.media.url, output_url: result.media.url }
   }
 
+  /** @param {Error & {providerError?: {status?: number}}} error */
   function shouldRetryCharacterSheet(error) {
     if (isClosing()) return false
     const message = String(error?.message || '')
@@ -62,6 +66,7 @@ function createAssetProduction({
       || status === 429 || status === 408 || status >= 500
   }
 
+  /** @param {string} identity @param {string} style @param {{bytes: Uint8Array, mimeType: string, filename: string}} reference @param {T.Progress} update @param {string} [referenceUsage] */
   async function generateCharacterSheet(identity, style, reference, update, referenceUsage) {
     if (!ffmpeg) throw failure('本机媒体引擎不可用，无法处理角色三视图', 422)
     const maxAttempts = 3
@@ -83,7 +88,7 @@ function createAssetProduction({
         return await ai.image(prompt, {
           size: '1536x1024',
           reference,
-          persist: async (bytes) => {
+          persist: /** @param {Uint8Array} bytes */ async (bytes) => {
             try {
               const { sheet, identity: idCard } = await prepareCharacterSheet(ffmpeg, bytes)
               const portrait = await saveMedia(idCard, '.png', 'image/png')
@@ -109,6 +114,7 @@ function createAssetProduction({
     throw lastError
   }
 
+  /** @param {T.Doc} version */
   async function characterSourceImage(version) {
     const url = characterReferenceUrl(version)
     if (!url) return undefined
@@ -118,6 +124,7 @@ function createAssetProduction({
     return { bytes, mimeType: types[file.extension], filename: 'character' + file.extension }
   }
 
+  /** @param {T.Cast} cast @param {T.MediaAsset} media @param {string} style @param {T.Look} [look] */
   function saveCastImage(cast, media, style, look) {
     const current = store.get(cast.character_version_id)
     const description = look?.description || cast.description || ''
@@ -135,8 +142,10 @@ function createAssetProduction({
     return { cast: saved, version }
   }
 
+  /** @param {T.Episode} episode @param {string} castId @param {T.Input} [data] @param {T.Portrait} [candidate] */
   function queueCastPortrait(episode, castId, data = {}, candidate) {
     const id = episode.id
+    /** @type {T.Cast} */
     const cast = domain.require(castId, 'cast')
     if (cast.project_id !== episode.project_id) throw failure('角色不属于此项目')
     if (candidate && (cast.extracted_name !== candidate.name || cast.role_type === 'EXTRA'
@@ -163,6 +172,7 @@ function createAssetProduction({
           : await characterSourceImage(store.get(look?.character_version_id || cast.character_version_id))
       const referenceUsage = sourceImage && typeof data.referenceUsage === 'string' ? data.referenceUsage.trim().slice(0, 500) : ''
       const media = await generateCharacterSheet(identity, style, reference, update, referenceUsage)
+      /** @type {T.Cast} */
       const latest = store.get(cast.id)
       const latestLook = latest?.looks?.find((item) => item.id === look?.id)
       if (!latest || latest.extracted_name !== cast.extracted_name || latest.description !== cast.description || latest.character_version_id !== cast.character_version_id
@@ -174,6 +184,7 @@ function createAssetProduction({
     }, target)
   }
 
+  /** @param {T.Input} data */
   function selectedCastImage(data) {
     if (!data.faceMediaId) return null
     const media = domain.require(data.faceMediaId, 'media')
@@ -181,6 +192,7 @@ function createAssetProduction({
     return media
   }
 
+  /** @param {string} mediaId @param {T.Shot} shot */
   function sceneVersionForImage(mediaId, shot) {
     const media = domain.require(mediaId, 'media')
     if (!media.url || !media.mime_type?.startsWith('image/')) throw failure('请选择场景图片', 422)
@@ -194,6 +206,7 @@ function createAssetProduction({
     return store.put('scene-version', { ...version, status: 'LOCKED' }, scene.id).id
   }
 
+  /** @param {T.Shot} shot @param {string} sceneVersionId */
   function bindSceneReference(shot, sceneVersionId) {
     const useSceneReference = Boolean(store.get(sceneVersionId)?.reference_url)
     return domain.saveSegment(shot.id, {
@@ -205,6 +218,7 @@ function createAssetProduction({
     })
   }
 
+  /** @param {T.Shot} shot @param {string[]} [requestedIds] */
   function shotImageReferences(shot, requestedIds) {
     const images = shot?.shot_images || []
     if (requestedIds !== undefined && (!Array.isArray(requestedIds)
@@ -217,18 +231,28 @@ function createAssetProduction({
     return images.filter((image) => ids.has(image.media_id))
   }
 
+  /** @param {T.ShotImageRef[]} images @param {string[]} pictureUrls */
   function shotImageLabels(images, pictureUrls) {
     return new Map(images.map((image) => [image.number, `<Picture ${pictureUrls.indexOf(image.url) + 1}>`]))
   }
 
+  /**
+   * @param {string} episodeId
+   * @param {string} segmentId
+   * @param {string} mediaId
+   * @param {{append: boolean, expectedUrl?: string}} input
+   */
   function bindGeneratedFrame(episodeId, segmentId, mediaId, { append, expectedUrl }) {
     const media = domain.require(mediaId, 'media')
+    /** @type {T.Shot} */
     const shot = domain.require(segmentId, 'segment')
     frameLibrary.add(media, { shot, source: 'generated' })
     return bindWorkbenchImage(episodeId, segmentId, { kind: 'frame', mediaId, append, expectedUrl })
   }
 
+  /** @param {string} episodeId @param {string} segmentId @param {T.Input} data */
   function bindWorkbenchImage(episodeId, segmentId, data) {
+    /** @type {T.Shot} */
     const shot = domain.require(segmentId, 'segment')
     if (shot.episode_id !== episodeId) throw failure('镜头不属于当前剧集', 422)
     const kind = data.kind || 'storyboard'
@@ -295,6 +319,7 @@ function createAssetProduction({
         }
       }
       const videoSettings = { ...shot.video_settings, ...shot.video_settings_json }
+      /** @type {T.Fields} */
       const changes = {}
       if (!frameUrl || typeof data.useCurrentFrame === 'boolean') changes.useCurrentFrame = Boolean(frameUrl && data.useCurrentFrame)
       else if (hasShotImageMention(shot.video_prompt || '')

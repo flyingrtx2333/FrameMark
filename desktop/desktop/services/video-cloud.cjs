@@ -1,4 +1,5 @@
 // @ts-check
+/** @import * as T from '../../shared/types/services.d.ts' */
 const { createHash } = require('node:crypto')
 const { requireText } = require('../domain.cjs')
 const { providerFor, videoPlan } = require('../cloud-h3.cjs')
@@ -7,6 +8,7 @@ const { characterNameIndex } = require('../shot-prompt.cjs')
 const { formatShotFrameMentions, formatShotImageMention, shotImageMentionNameFor } = require('../shot-image-mention.mjs')
 const { promptMentionParts } = require('../prompt-mentions.mjs')
 
+/** @param {T.VideoCloudServiceDeps} deps */
 function createVideoCloudService({
   store,
   domain,
@@ -33,6 +35,7 @@ function createVideoCloudService({
   getExportComicWhenReady,
   failure,
 }) {
+  /** @param {{key: string, model: {display_name: string}}} provider */
   async function cloudKey(provider) {
     const key = (await vault.load())[provider.key]
     if (!key) throw failure('请在「AI 接口」保存 ' + provider.model.display_name + ' 密钥', 422)
@@ -40,6 +43,7 @@ function createVideoCloudService({
   }
 
   const vgenvCancellations = new Map()
+  /** @param {T.Video} video */
   async function cancelVgenvVideo(video) {
     if (video.cloud_h3_provider !== 'vgenv') throw failure('此视频任务暂不支持取消', 422)
     if (video.status === 'CANCELLED') return video
@@ -66,12 +70,14 @@ function createVideoCloudService({
     try { return await cancellation } finally { vgenvCancellations.delete(video.id) }
   }
 
+  /** @param {T.Video} video */
   async function runCloudVideo(video) {
     const providerKey = video.cloud_h3_provider
     const provider = providerFor(providerKey)
     const parent = video.segment_id || 'quick'
     const readKey = () => cloudKey(provider)
     const isActive = () => !isClosing() && videoPending(store.get(video.id))
+    /** @param {Partial<T.Video>} patch */
     function update(patch) {
       const current = !isClosing() && store.get(video.id)
       if (!videoPending(current)) return
@@ -101,7 +107,7 @@ function createVideoCloudService({
         taskId = await cloudH3.submit(providerKey, key, plan, body, video.id)
         if (!update({ provider_task_id: taskId, status: 'QUEUED', phase: 'waiting' })) return
       }
-      const result = await cloudH3.waitForVideo(providerKey, readKey, taskId, (status, message) => {
+      const result = await cloudH3.waitForVideo(providerKey, readKey, taskId, /** @param {string} status @param {string} message */ (status, message) => {
         update({ ...(status ? { status, phase: status === 'QUEUED' ? 'waiting' : 'render' } : {}), error_message: message })
       }, cloudPollMs, isActive)
       if (!result || !isActive()) return
@@ -133,6 +139,7 @@ function createVideoCloudService({
     }
   }
 
+  /** @param {T.Shot} segment @param {T.VideoInput} data @param {string} prompt @param {T.CloudModel} model */
   function cloudVideoInput(segment, data, prompt, model) {
     const providerKey = model.provider_key
     const shot = segment && domain.segment(segment, data.sourcePrompt || prompt)
@@ -146,6 +153,7 @@ function createVideoCloudService({
     const shotImages = first ? [] : selectedImages
     const images = new Map()
     const characterImages = new Map()
+    /** @param {string} url @param {string} purpose */
     function addImage(url, purpose, metadata = {}) {
       if (url && !images.has(url)) images.set(url, { url, media_type: 'image', purpose, ...metadata })
     }
@@ -232,7 +240,7 @@ function createVideoCloudService({
       ...(first ? [{ url: first, media_type: 'image', purpose: 'frame_input', mode: 'STRICT_FIRST_FRAME', frame_role: 'first', source_key: data.firstFrameInput?.sourceKey }] : []),
       ...(last ? [{ url: last, media_type: 'image', purpose: 'frame_input', mode: 'STRICT_FIRST_FRAME', frame_role: 'last', source_key: data.lastFrameInput?.sourceKey }] : []),
       ...images.values(),
-      ...plan.videos.map((url) => {
+      ...plan.videos.map(/** @param {string} url */ (url) => {
         const ref = store.get(data.videoReferenceAssetId)
         return {
           url, media_type: 'video', purpose: 'motion_reference',
@@ -244,8 +252,9 @@ function createVideoCloudService({
             : {}),
         }
       }),
-      ...plan.audio.map((url) => ({ url, media_type: 'audio', purpose: 'reference_audio' })),
+      ...plan.audio.map(/** @param {string} url */ (url) => ({ url, media_type: 'audio', purpose: 'reference_audio' })),
     ]
+    /** @type {Record<string, string[]>} */
     const roles = {
       character: ['identity', '角色参考图', '角色身份与本场造型'], scene: ['location', '场景图', '空间与场景'],
       destination_scene: ['destination', '落幅地点参考', '运动终点的环境、空间和光线'],
@@ -255,7 +264,9 @@ function createVideoCloudService({
       motion_reference: ['motion', '参考视频', '动作与节奏'],
       reference_audio: ['audio', '参考音频', '声音与节奏'], frame_input: ['frame', '', '帧画面'],
     }
+    /** @type {Record<string, number>} */
     const counts = { image: 0, video: 0, audio: 0 }
+    /** @type {Record<string, string>} */
     const referenceTypes = { image: 'Picture', video: 'Video', audio: 'Audio' }
     const references = reference_assets_json.map((item) => {
       const [role, name, purpose] = roles[item.purpose]
@@ -270,6 +281,7 @@ function createVideoCloudService({
     return { plan, referenceAssets: reference_assets_json, references, signature, shotImages }
   }
 
+  /** @param {T.Shot} segment @param {T.VideoInput} data @param {boolean} quick @param {string} prompt @param {T.CloudModel} model @param {T.Fields} provenance */
   function generateCloudVideo(segment, data, quick, prompt, model, provenance) {
     const providerKey = model.provider_key
     const autoOptimizePrompt = Boolean(quick && providerKey !== 'vgenv' && data.autoOptimizePrompt)

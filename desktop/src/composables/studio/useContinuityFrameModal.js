@@ -1,12 +1,15 @@
 // @ts-check
+/** @import * as T from '../../../shared/types/studio.d.ts' */
 import { nextTick } from 'vue'
 import { storyApi } from '@/api/story.js'
 
+/** @param {T.Shot} segment */
 export function trustedFrameReady(segment) {
   return segment.provider_metadata_json?.seedance_input_trusted === true
     && Boolean(segment.frame_url) && segment.status === 'READY'
 }
 
+/** @param {T.Settings} settings */
 export function promptFrameRoleSettings(settings) {
   return {
     continuityMode: settings.continuityMode || 'REFERENCE',
@@ -17,6 +20,7 @@ export function promptFrameRoleSettings(settings) {
   }
 }
 
+/** @param {T.Settings} settings @param {string} key */
 export function clearPromptFrameRoleForKey(settings, key) {
   if (!settings || !key) return
   if (settings.firstFrameKey === key) {
@@ -31,6 +35,7 @@ export function clearPromptFrameRoleForKey(settings, key) {
   }
 }
 
+/** @param {T.Settings} settings */
 export function clearPromptFrameRoles(settings) {
   if (!settings) return
   settings.continuityMode = 'REFERENCE'
@@ -40,6 +45,7 @@ export function clearPromptFrameRoles(settings) {
   settings.lastFrameUrl = ''
 }
 
+/** @param {number} seconds */
 export function continuityFrameTimeLabel(seconds) {
   const value = Math.max(0, Number(seconds || 0))
   const minutes = Math.floor(value / 60)
@@ -47,15 +53,18 @@ export function continuityFrameTimeLabel(seconds) {
   return `${String(minutes).padStart(2, '0')}:${remaining.toFixed(2).padStart(5, '0')}`
 }
 
+/** @param {T.Frame} frame */
 export function continuityFrameSourceLabel(frame) {
   const sourceIndex = Number(frame?.sourceSegmentIndex ?? frame?.previousFrameSourceSegmentIndex ?? 0)
   return sourceIndex ? `分镜 ${sourceIndex}` : '历史视频'
 }
 
+/** @param {T.Video} video */
 export function continuityVideoPoster(video) {
   return video?.last_frame_url || video?.first_frame_url || ''
 }
 
+/** @param {T.ContinuityFrameModalDeps} deps */
 export function useContinuityFrameModal({
   project,
   segments,
@@ -71,16 +80,19 @@ export function useContinuityFrameModal({
   syncLegacyPreviousFrameFields,
   closeContinuityFramePicker,
 }) {
+  /** @param {T.Shot} segment @param {string} key @param {string} role */
   function frameRoleActive(segment, key, role) {
     const settings = segmentSettings.value[segment.id]
     return String(settings?.[role === 'first_frame' ? 'firstFrameKey' : 'lastFrameKey'] || '') === key
   }
 
+  /** @param {T.Shot} segment @param {string} key */
   function canSetPromptLastFrame(segment, key) {
     const settings = segmentSettings.value[segment.id]
     return Boolean(settings?.firstFrameUrl && settings.firstFrameKey !== key)
   }
 
+  /** @param {T.Shot} segment @param {string} key @param {string} url @param {string} role */
   function promptFrameInput(segment, key, url, role) {
     const settings = segmentSettings.value[segment.id]
     const previousFrame = key.startsWith('previous:')
@@ -98,6 +110,7 @@ export function useContinuityFrameModal({
     }
   }
 
+  /** @param {T.Shot} segment */
   async function persistPromptFrameRoles(segment) {
     const settings = segmentSettings.value[segment.id]
     if (!settings) return
@@ -110,6 +123,7 @@ export function useContinuityFrameModal({
     segment.video_settings_json = updated.video_settings_json
   }
 
+  /** @param {T.Shot} segment @param {string} key @param {string} url @param {string} role */
   async function setPromptFrameRole(segment, key, url, role) {
     const settings = segmentSettings.value[segment.id]
     if (!settings || !url || !supportsFrameInputs(settings)) return
@@ -156,6 +170,7 @@ export function useContinuityFrameModal({
     }
   }
 
+  /** @param {string} segmentId @param {string} mode */
   async function setContinuityMode(segmentId, mode) {
     const settings = segmentSettings.value[segmentId]
     const segment = segments.value.find((item) => item.id === segmentId)
@@ -206,6 +221,7 @@ export function useContinuityFrameModal({
     }
   }
 
+  /** @param {T.Shot} segment */
   function hasSelectedPreviousFrame(segment) {
     const settings = segmentSettings.value[segment.id]
     return Boolean(Array.isArray(settings?.previousFrames) && settings.previousFrames.some((frame) => (
@@ -213,6 +229,7 @@ export function useContinuityFrameModal({
     )))
   }
 
+  /** @param {T.Shot} segment */
   async function openContinuityFramePicker(segment) {
     const previous = previousSegment(segment)
     const settings = segmentSettings.value[segment.id]
@@ -260,6 +277,7 @@ export function useContinuityFrameModal({
     }
   }
 
+  /** @param {T.Video} video */
   async function selectContinuitySourceVideo(video) {
     const picker = continuityFramePicker.value
     if (!picker || picker.saving || picker.selectedVideo?.id === video.id) return
@@ -275,6 +293,7 @@ export function useContinuityFrameModal({
     await nextTick()
   }
 
+  /** @param {T.VideoEvent} event */
   function onContinuityVideoMetadata(event) {
     if (!continuityFramePicker.value) return
     const duration = Number(event.target.duration || continuityFramePicker.value.durationSeconds || 0)
@@ -286,11 +305,13 @@ export function useContinuityFrameModal({
     event.target.currentTime = continuityFramePicker.value.timeSeconds
   }
 
+  /** @param {T.VideoEvent} event */
   function onContinuityVideoTimeUpdate(event) {
     if (!continuityFramePicker.value || continuityFramePicker.value.saving) return
     continuityFramePicker.value.timeSeconds = Number(event.target.currentTime || 0)
   }
 
+  /** @param {T.InputEvent} event */
   function seekContinuityFrame(event) {
     if (!continuityFramePicker.value) return
     const value = Number(event.target.value || 0)

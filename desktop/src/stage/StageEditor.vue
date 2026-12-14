@@ -1,4 +1,6 @@
 <script setup>
+import { useStageDelivery } from './useStageDelivery.js'
+import { useStageReview } from './useStageReview.js'
 import { computed, nextTick, onBeforeUnmount, onMounted, reactive, ref, shallowRef, watch } from 'vue'
 import { useRouter } from 'vue-router'
 import { storyApi as api } from '@/api/story.js'
@@ -21,7 +23,7 @@ import StoryCloseIcon from '@/components/StoryCloseIcon.vue'
 import StageTree from './StageTree.vue'
 import StageInspector from './StageInspector.vue'
 import MasterPanel from './MasterPanel.vue'
-import { rates, views, filmFilters, passes as passOptions, estimateBytes, frameCount, usesHdr } from '../../desktop/stage/delivery.mjs'
+import { rates, views, filmFilters, passes as passOptions, frameCount, usesHdr } from '../../desktop/stage/delivery.mjs'
 import StageTimeline from './StageTimeline.vue'
 import { viewport } from './viewport.js'
 import { adjustLightRig } from '../../desktop/stage/lighting.mjs'
@@ -85,24 +87,7 @@ const saving = ref(false),
 const history = ref([]),
   jobs = ref([]),
   dialog = ref(''),
-  result = ref(null),
-  batchStart = ref(0),
-  batchEnd = ref(0)
-const settings = reactive({
-  height: 1080,
-  profile: 'standard',
-  sampling: 'profile',
-  filmFilter: 'default',
-  backend: 'cycles',
-  rate: '30',
-  view: 'AgX',
-  master: false,
-  passes: ['geometry', 'matte', 'light'],
-  samples: renderProfiles.standard.samples,
-  device: 'auto',
-  adopt: true,
-  scope: 'shot',
-})
+  result = ref(null)
 const showStats = ref(false),
   skipped = ref(0),
   stats = shallowRef(),
@@ -135,75 +120,10 @@ const libraries = ref([]),
   libraryId = ref(''),
   external = shallowRef([]),
   copying = ref(false)
-const multiShot = computed(() =>
-  settings.scope === 'episode'
-    ? shots.value.length > 1
-    : settings.scope === 'range' && batchEnd.value > batchStart.value,
-)
-const renderShots = computed(() =>
-  settings.scope === 'episode'
-    ? shots.value
-    : settings.scope === 'range'
-      ? shots.value.slice(batchStart.value, batchEnd.value + 1)
-      : shots.value.slice(index.value, index.value + 1),
-)
-const hasBlur = computed(() =>
-  renderShots.value.some((s) => (s.id === sid.value ? shot.value : doc.value?.shots[s.id])?.blur),
-)
-const availableSpace = ref()
-const cinema = reactive({ linear: false, prores: false, lightSampling: 'tree', clamp: 32, from: '', to: '', keepFrom: '', keepTo: '' })
-const caps = computed(() => doc.value?.backends?.find(b => b.id === settings.backend))
-const transport = computed(() => settings.filmFilter === 'transport')
-const hdr = computed(() => usesHdr(settings.filmFilter))
-function applyDrama(event) {
-  const samples = Number(event.target.value)
-  event.target.value = ''
-  if (!samples || hasBlur.value) return
-  Object.assign(settings, { height: 1080, rate: '24', profile: 'cinema', filmFilter: 'transport',
-    view: 'AgX', sampling: 'varianceGpu', samples })
-  Object.assign(cinema, { linear: true, clamp: 32, lightSampling: 'tree' })
-}
-const reviewVideo = ref(null)
-const showingPatch = ref(false)
-const samplingStats = computed(() => result.value?.stats?.lightSamplingStats)
-const reviewPatch = computed(() => samplingStats.value?.patch)
-function regionStyle({ x, y, width, height }) {
-  const [w, h] = result.value.resolution
-  return { left: x / w * 100 + '%', top: y / h * 100 + '%', width: width / w * 100 + '%', height: height / h * 100 + '%' }
-}
-const refinementBoxes = computed(() => (samplingStats.value?.regions || []).map(([x, y, right, bottom]) =>
-  regionStyle({ x, y, width: right - x, height: bottom - y })))
-watch(result, () => { showingPatch.value = false })
-function togglePatch() {
-  showingPatch.value = !showingPatch.value
-  if (showingPatch.value && reviewVideo.value) {
-    reviewVideo.value.pause()
-    reviewVideo.value.currentTime = reviewPatch.value.seconds
-  }
-}
-function checkPatchTime() {
-  if (showingPatch.value && Math.abs(reviewVideo.value.currentTime - reviewPatch.value.seconds) > .016)
-    showingPatch.value = false
-}
-const singleTake = computed(() => settings.scope !== 'frame' && renderShots.value.length === 1 && caps.value?.outputRange)
-const cinemaSettings = computed(() => {
-  const video = settings.scope !== 'frame'
-  const count = singleTake.value ? frameCount(renderShots.value[0], settings) : 0
-  const outputRange = singleTake.value && (cinema.from || cinema.to) ? [(cinema.from || 1)-1, cinema.to || count] : undefined
-  const masterRange = singleTake.value && transport.value && settings.master && (cinema.keepFrom || cinema.keepTo)
-    ? [cinema.keepFrom ? cinema.keepFrom-1 : outputRange?.[0] ?? 0, cinema.keepTo || outputRange?.[1] || count] : undefined
-  return { outputRange, masterRange, adopt: video && settings.adopt && !outputRange,
-    masterLayout: transport.value && settings.master ? 'cinema41' : undefined,
-    temporalMode: video && hdr.value && cinema.linear ? 'linear' : undefined,
-    lightSampling: hdr.value && caps.value?.lightSampling?.includes(cinema.lightSampling) ? cinema.lightSampling : undefined,
-    indirectClamp: hdr.value ? cinema.clamp : undefined, prores: video && hdr.value && cinema.prores }
-})
-const masterBudget = computed(() => {
-  const passes = settings.passes.filter((k) => k !== 'motion' || !hasBlur.value)
-  const count = settings.scope === 'frame' ? 1 : renderShots.value.reduce((n, s) => n + frameCount(s, {...settings,...cinemaSettings.value}), 0)
-  const bytes = estimateBytes({ ...settings, ...cinemaSettings.value, passes }, props.episode.project.aspect_ratio, count)
-  return count + ' 帧 · ' + (bytes / 2 ** 30).toFixed(2) + ' GiB'
-})
+const { settings, renderShots, hasBlur, availableSpace, cinema, caps, transport, hdr, applyDrama, singleTake, cinemaSettings, masterBudget, batchStart, batchEnd, multiShot } =
+  useStageDelivery({ props, doc, shot, shots, index, sid })
+const { reviewVideo, showingPatch, samplingStats, reviewPatch, regionStyle, refinementBoxes, togglePatch, checkPatchTime } =
+  useStageReview({ result })
 function trackMaster(job) {
   const ix = jobs.value.findIndex((j) => j.id === job.id)
   if (ix < 0) jobs.value.unshift(job)
@@ -211,18 +131,6 @@ function trackMaster(job) {
   if (job.status === 'DONE' && job.result_json?.video_id) emit('reload')
   poll()
 }
-watch(multiShot, (multiple) => {
-  if (!multiple && settings.device === 'together') settings.device = 'auto'
-})
-watch([() => settings.profile, () => settings.samples, hdr], ([profile, samples, isHdr]) => {
-  if (settings.sampling === 'indirect' && !isHdr) settings.sampling = 'profile'
-  if (['efficient', 'indirect'].includes(settings.sampling) && (profile === 'draft' || samples < 16)) settings.sampling = 'profile'
-})
-watch([() => settings.filmFilter, () => settings.profile, () => settings.samples], ([filter, profile, samples]) => {
-  if (['variance', 'varianceGpu'].includes(settings.sampling) && (filter !== 'transport' || profile === 'draft' || samples < 32))
-    settings.sampling = 'profile'
-  if (settings.sampling === 'eyes' && (filter !== 'guided' || profile === 'draft' || samples < 24)) settings.sampling = 'profile'
-})
 watch(shelf, (open) => {
   if (open)
     guard(async () => {

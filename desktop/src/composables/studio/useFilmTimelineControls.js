@@ -1,4 +1,5 @@
 // @ts-check
+/** @import * as T from '../../../shared/types/studio.d.ts' */
 import { computed, nextTick, ref, watch } from 'vue'
 import { defaultFilmFps } from '../../../desktop/film-target.mjs'
 import { filmMediaKey } from '@/utils/filmMedia.js'
@@ -7,6 +8,7 @@ import { filmClipTrim } from '@/utils/filmClipTrim.js'
 import { filmTransitionFrame, filmDissolveLayer, syncFilmWhipSound } from '@/utils/filmTimeline.js'
 import { useFilmClipMutations } from './useFilmClipMutations.js'
 
+/** @param {T.FilmTimelineControlsDeps} deps */
 export function useFilmTimelineControls({
   project,
   episode,
@@ -64,6 +66,7 @@ export function useFilmTimelineControls({
   const lookPreview = ref(null)
   const displayLook = computed(() => lookPreview.value || currentFilmClip.value?.look)
 
+  /** @param {string} panel */
   async function toggleFilmLookPanel(panel) {
     const time = filmPlayheadOffset.value
     const wasExport = Boolean(previewExport.value)
@@ -81,9 +84,10 @@ export function useFilmTimelineControls({
   const filmDissolve = computed(() => {
     if (previewExport.value) return null
     const cut = filmCuts.value.find(cut => cut.effect?.type === 'dissolve' && Math.abs(cut.time - filmPlayheadOffset.value) < cut.half + 0.5)
-    return filmDissolveLayer(cut, filmPlayheadOffset.value, clip => clip.source)
+    return filmDissolveLayer(cut, filmPlayheadOffset.value, /** @param {T.Clip} clip */ clip => clip.source)
   })
 
+  /** @param {T.Payload} look */
   async function editInlineFilmLook(look) {
     const id = currentFilmClip.value?.id
     if (!id) return
@@ -134,18 +138,21 @@ export function useFilmTimelineControls({
   })
   const filmActiveCaptions = computed(() => filmTrack.value?.activeCaptions || [])
 
+  /** @param {T.Clip} clip */
   function filmClipTitle(clip) {
     if (missingFilmClipIds.value.has(clip.id)) return '素材缺失'
     if (clip.source) return clip.source.name
     return clip.segment ? `镜头 ${wb.shotLabel(clip.segment)}` : clip.label || '素材缺失'
   }
 
+  /** @param {T.Clip} clip */
   function selectFilmClip(clip) {
     filmPlayer.value?.pause()
     quickFilmCutId.value = ''
     void seekFilmPreview(clip.start)
   }
 
+  /** @param {KeyboardEvent & {target: Element}} event */
   function filmKeyboard(event) {
     if (activeStep.value !== 'film' || wb.filmEditor || exportConfirmation.value || event.defaultPrevented || event.metaKey || event.ctrlKey || event.altKey || event.shiftKey) return
     if (!event.target.closest('.episode-production-timeline, .workbench-film-preview, .episode-export-result')
@@ -164,6 +171,7 @@ export function useFilmTimelineControls({
     }
   }
 
+  /** @param {T.Clip} clip */
   function startFilmTrim(clip) {
     const sourceTime = previewExport.value
       ? (clip.trimStart || 0) + Math.max(0, filmExportTime.value - clip.start) * (clip.speed || 1)
@@ -181,6 +189,7 @@ export function useFilmTimelineControls({
     }
   }
 
+  /** @param {{id: string, start: number, end: number, edge: string}} range */
   async function previewFilmTrim(range) {
     const trim = filmTrim.value
     if (!trim || trim.id !== range.id) return
@@ -197,6 +206,7 @@ export function useFilmTimelineControls({
     filmSeekRevision.value++
   }
 
+  /** @param {{cancelled: boolean}} input */
   async function finishFilmTrim({ cancelled }) {
     const trim = filmTrim.value
     if (!trim) return
@@ -224,6 +234,7 @@ export function useFilmTimelineControls({
     }
   }
 
+  /** @param {number} value */
   async function seekFilmPreview(value, play = false, continuous = false) {
     const { clips, duration } = filmTimeline.value
     const position = Math.min(duration, Math.max(0, Number(value)))
@@ -251,11 +262,13 @@ export function useFilmTimelineControls({
     filmPlayer.value?.pause()
   }
 
+  /** @param {number} time */
   function seekFilmRuler(time) {
     if (filmScrubbing.value) filmScrubTime.value = time
     void seekFilmPreview(time, !filmScrubbing.value && Boolean(filmPlayer.value?.playing))
   }
 
+  /** @param {number} time */
   async function finishFilmScrub(time) {
     filmScrubTime.value = time
     await seekFilmPreview(time, resumeAfterScrub && time < filmTimeline.value.duration)
@@ -264,6 +277,7 @@ export function useFilmTimelineControls({
     resumeAfterScrub = false
   }
 
+  /** @param {number} sourceTime */
   function updateFilmPreview(sourceTime) {
     const clip = currentFilmClip.value
     filmSourceTime.value = sourceTime
@@ -349,7 +363,7 @@ export function useFilmTimelineControls({
     if (filmScrubbing.value || filmTrim.value) return
     const track = filmTrack.value?.scrollContainer
     const playhead = track?.querySelector('.film-timeline-playhead')
-    if (!playhead) return
+    if (!(playhead instanceof HTMLElement)) return
     const position = playhead.offsetLeft
     if (position < track.scrollLeft || position >= track.scrollLeft + track.clientWidth) {
       track.scrollLeft = position - 24

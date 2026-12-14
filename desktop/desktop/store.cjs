@@ -1,10 +1,12 @@
 // @ts-check
+/** @import * as T from '../shared/types/domain.d.ts' */
 const { DatabaseSync } = require('node:sqlite')
 const { mkdirSync, chmodSync } = require('node:fs')
 const path = require('node:path')
 const { randomUUID } = require('node:crypto')
 
 class Store {
+  /** @param {string} directory */
   constructor(directory) {
     this.directory = directory
     mkdirSync(path.join(directory, 'media'), { recursive: true, mode:0o700 })
@@ -47,6 +49,7 @@ class Store {
       this.changed()
     }
   }
+  /** @param {string} id @param {string} since @param {() => { messages: T.CreativeChatMessage[] }} read */
   poll(id, since, read) {
     this.checkExternalWrites()
     const previous = this.readSets.get(id)
@@ -61,6 +64,7 @@ class Store {
       return {stamp:reads.stamp,chat}
     } finally { this.reading = null }
   }
+  /** @param {T.DocumentKind} [kind] @param {string} [id] @param {string} [parent] */
   changed(kind,id,parent) {
     for (const [key,reads] of this.readSets) {
       if (!kind || reads.ids.has(id) || reads.lists.has(kind) || reads.lists.has(kind+':'+parent)) this.readSets.delete(key)
@@ -86,9 +90,11 @@ class Store {
     const row = url && this.mediaByUrl.get(url)
     return row ? JSON.parse(String(row.body)) : null
   }
+  /** @param {string} id @param {string} scope */
   revisionList(id, scope) {
     return this.history.all(id).filter(item => !scope || item.scope === scope)
   }
+  /** @param {string} state @param {number} offset @param {number} limit @param {string} keyword */
   videoHistory(state, offset, limit, keyword) {
     let where = `kind='video' AND coalesce(json_extract(body,'$.copied_from_video_id'),'')=''`
     const args = []
@@ -100,7 +106,7 @@ class Store {
     if (keyword) {
       this.checkExternalWrites()
       this.search ||= require('./history-search.cjs').historySearch(this.db)
-      const filter = this.search.filter(keyword,id => this.get(id))
+      const filter = this.search.filter(keyword,/** @param {string} id */ id => this.get(id))
       where += ' AND rowid IN (SELECT rowid FROM temp.video_text WHERE ' + filter.sql + ')'
       args.push(...filter.args)
     }
@@ -109,7 +115,7 @@ class Store {
     const query = 'SELECT body' + base + ' ORDER BY updated DESC LIMIT ? OFFSET ?'
     args.push(limit, offset)
     const projects = new Map(), segments = new Map()
-    const lookup = (cache, id) => {
+    const lookup = /** @param {Map<string, T.StoreDocument>} cache @param {string} id */ (cache, id) => {
       if (!id) return null
       if (!cache.has(id)) cache.set(id, this.get(id))
       return cache.get(id)
@@ -125,7 +131,8 @@ class Store {
     }
     return {items, total}
   }
-  kindOf(id) { return this.kindById.get(id)?.kind }
+  /** @param {string} id */
+  kindOf(id) { return /** @type {string} */ (this.kindById.get(id)?.kind) }
   /**
    * @param {import('../shared/types/domain.d.ts').DocumentKind} kind
    * @param {string | null} [parent]
@@ -140,11 +147,19 @@ class Store {
       return item
     })
   }
+  /** @param {string} kind @param {string} [parent] */
   count(kind, parent) {
-    return parent === undefined ? this.db.prepare('SELECT count(*) AS total FROM documents WHERE kind=?').get(kind).total
-      : this.parentCount.get(kind, parent).total
+    return Number(parent === undefined ? this.db.prepare('SELECT count(*) AS total FROM documents WHERE kind=?').get(kind).total
+      : this.parentCount.get(kind, parent).total)
   }
+  /** @param {string} projectId */
   projectVideos(projectId) { return this.videos.all(projectId).map(row => JSON.parse(String(row.body))) }
+  /** @template {T.DocumentInput} D
+   * @param {T.DocumentKind} kind
+   * @param {D} body
+   * @param {string} [parent]
+   * @returns {D & T.StoreDocument}
+   */
   put(kind, body, parent = null) {
     const now = new Date().toISOString()
     const value = { ...body, id: body.id || randomUUID(), created_at: body.created_at || now, updated_at: now }
@@ -152,7 +167,11 @@ class Store {
     this.changed(kind,value.id,parent)
     return value
   }
+  /** @param {string} id */
   delete(id) { this.db.prepare('DELETE FROM documents WHERE id=?').run(id); this.changed() }
+  /** @template Result
+   * @param {() => Result} action
+   */
   transaction(action) { this.db.exec('BEGIN IMMEDIATE'); try { const result = action(); this.db.exec('COMMIT'); return result } catch (error) { this.db.exec('ROLLBACK'); this.changed(); throw error } }
   close() { this.db.close() }
 }

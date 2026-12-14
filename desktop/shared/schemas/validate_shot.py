@@ -12,15 +12,12 @@ import sys
 from pathlib import Path
 from typing import Any
 
-VALID_PROFILES = {"draft", "standard", "cinema", "feature"}
-EXPECTED_SPACE = {
-    "units": "m",
-    "up": "Y",
-    "handedness": "right",
-    "rotation": "xyzw",
-    "lens": "mm",
-    "color": "sRGB",
-}
+FIELDS = json.loads(Path(__file__).with_name("shot.v2.schema.json").read_text("utf8"))["oneOf"][1]["properties"]
+VALID_PROFILES = FIELDS["profile"]["enum"]
+EXPECTED_SPACE = {k: FIELDS["space"]["properties"][k]["const"] for k in FIELDS["space"]["required"]}
+POSE = FIELDS["motion"]["additionalProperties"]["items"]
+VECTORS = {k: POSE["properties"][k]["minItems"] for k in POSE["required"]}
+SCALARS = tuple(k for k, rule in POSE["properties"].items() if rule["type"] == "number")
 SHA256_RE = re.compile(r"^[a-f0-9]{64}$")
 
 
@@ -42,11 +39,13 @@ def validate_shot_spec(spec: Any) -> tuple[bool, list[str]]:
         return False, ["spec must be a JSON object"]
 
     if "convert" in spec:
+        if len(spec) != 1:
+            errors.append("unexpected conversion fields")
         if not isinstance(spec["convert"], str) or not spec["convert"].strip():
             errors.append("convert must be a non-empty string")
         return len(errors) == 0, errors
 
-    if spec.get("sceneVersion") != 2:
+    if spec.get("sceneVersion") != FIELDS["sceneVersion"]["const"]:
         errors.append(f"sceneVersion must be 2 (got {spec.get('sceneVersion')!r})")
 
     space = spec.get("space")
@@ -80,32 +79,52 @@ def validate_shot_spec(spec: Any) -> tuple[bool, list[str]]:
     if not isinstance(shot, dict) or not isinstance(shot.get("nodes"), list):
         errors.append("shot.nodes must be an array")
     else:
-        node_ids: set[str] = set()
+        count = (spec["end"] - spec["start"] + 1
+                 if _is_int(spec.get("start")) and _is_int(spec.get("end")) else 0)
+        if (not isinstance(time, dict) or not _is_int(time.get("first")) or not _is_int(time.get("last"))
+                or time["last"] - time["first"] + 1 != count):
+            errors.append("time range does not match frame count")
+        nodes = {}
+        motion = spec.get("motion")
         for idx, node in enumerate(shot["nodes"]):
-            if not isinstance(node, dict) or not isinstance(node.get("id"), str) or not node["id"]:
-                errors.append(f"shot.nodes[{idx}].id must be a non-empty string")
-            else:
-                node_ids.add(node["id"])
-            if not isinstance(node, dict) or not isinstance(node.get("kind"), str) or not node["kind"]:
-                errors.append(f"shot.nodes[{idx}].kind must be a non-empty string")
+            if (not isinstance(node, dict) or not isinstance(node.get("id"), str)
+                    or not node["id"] or node["id"] in nodes):
+                errors.append(f"shot.nodes[{idx}].id must be a unique non-empty string")
+                continue
+            if not isinstance(node.get("kind"), str) or not node["kind"]:
+                errors.append(f"shot.nodes[{idx}].kind is missing")
+            nodes[node["id"]] = node.get("kind")
+            if not isinstance(motion, dict) or node["id"] not in motion:
+                errors.append(f'missing motion.{node["id"]}')
 
         cameras = spec.get("cameras")
         if isinstance(cameras, list):
-            for idx, cam_id in enumerate(cameras):
-                if not isinstance(cam_id, str) or not cam_id:
-                    errors.append(f"cameras[{idx}] must be a non-empty string")
-                elif node_ids and cam_id not in node_ids:
-                    errors.append(f'cameras[{idx}] references unknown node "{cam_id}"')
+            if len(cameras) != count:
+                errors.append("cameras must contain one entry per frame")
+            for i, key in enumerate(cameras):
+                if not isinstance(key, str) or nodes.get(key) != "camera":
+                    errors.append(f'cameras[{i}] references invalid camera "{key}"')
+                    break
 
-        motion = spec.get("motion")
         if isinstance(motion, dict):
-            for node_id, poses in motion.items():
-                if not isinstance(poses, list) or not poses:
-                    errors.append(f"motion.{node_id} must be a non-empty array")
+            for key, poses in motion.items():
+                if key not in nodes:
+                    errors.append(f"motion.{key} references unknown node")
+                if not isinstance(poses, list) or not poses or len(poses) not in (1, count):
+                    errors.append(f"motion.{key} must have one or {count} samples")
                     continue
-                first = poses[0]
-                if not isinstance(first, dict) or not _is_vec(first.get("p"), 3) or not _is_vec(first.get("q"), 4):
-                    errors.append(f"motion.{node_id}[0] must have numeric vec3 p and vec4 q")
+                kind = nodes.get(key)
+                for i, v in enumerate(poses):
+                    if (not isinstance(v, dict) or any(not _is_vec(v.get(k), size) for k, size in VECTORS.items())
+                            or any(k in v and not _is_num(v[k]) for k in SCALARS)
+                            or (kind == "camera" and not (v.get("lens", 0) > 0 and _is_num(v.get("focus"))))
+                            or (kind in ("area", "sun", "point", "spot") and not _is_num(v.get("power")))):
+                        errors.append(f"invalid pose at motion.{key}[{i}]")
+                        break
+        regions = spec.get("faceRegions")
+        if "faceRegions" in spec and (not isinstance(regions, list) or len(regions) not in (1, count)
+                or any(not isinstance(frame, list) or any(not _is_vec(r, 3) for r in frame) for frame in regions)):
+            errors.append("invalid faceRegions")
 
     res = spec.get("resolution")
     if not (isinstance(res, list) and len(res) == 2 and all(_is_int(x) and x >= 1 for x in res)):
@@ -128,7 +147,7 @@ def validate_shot_spec(spec: Any) -> tuple[bool, list[str]]:
     if not isinstance(spec.get("cameras"), list) or not spec["cameras"]:
         errors.append("cameras must be a non-empty array")
 
-    if "rigSources" in spec and spec["rigSources"] is not None:
+    if "rigSources" in spec:
         rigs = spec["rigSources"]
         if not isinstance(rigs, dict):
             errors.append("rigSources must be an object")

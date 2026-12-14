@@ -81,8 +81,9 @@ if (detail) {
   for (const filmFilter of ['default', 'detail']) {
     const dir = join(target, 'cycles-' + filmFilter)
     await mkdir(dir)
-    for (const name of ['engine.py', 'output.py'])
-      await copyFile(new URL('../desktop/stage/' + name, import.meta.url), join(dir, name))
+    const { copyEngine } = await import('../desktop/stage/engine-bundle.cjs')
+    await copyEngine(dir)
+    await copyFile(new URL('../desktop/stage/output.py', import.meta.url), join(dir, 'output.py'))
     const delivery = {
       rate: values.rate,
       master: true,

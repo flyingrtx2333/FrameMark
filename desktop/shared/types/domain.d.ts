@@ -13,6 +13,7 @@ export type DocumentKind =
   | 'video'
   | 'cast'
   | 'media'
+  | 'film-asset'
   | 'job'
   | 'revision'
   | 'export'
@@ -45,7 +46,8 @@ export interface ProjectRecord extends StoreDocument {
   cover_url?: string
   auto_cover?: {
     frame_url?: string
-    video?: VideoTakeRecord
+    video?: Partial<VideoTakeRecord>
+    pending?: boolean
   }
 }
 
@@ -62,6 +64,9 @@ export interface CastMemberRecord extends StoreDocument {
   project_id: string
   extracted_name: string
   library_name?: string
+  look_name?: string
+  ark_asset_id?: string
+  ark_asset_ids?: string[]
   aliases?: string[]
   role_type?: 'LEAD' | 'SUPPORTING' | 'EXTRA' | string
   description?: string
@@ -82,6 +87,7 @@ export interface VideoTakeRecord extends StoreDocument {
   segment_id?: string | null
   episode_id?: string | null
   project_id?: string | null
+  credential_mode?: string
   version_no: number
   status: 'PENDING' | 'SUBMITTING' | 'QUEUED' | 'RUNNING' | 'SUCCEEDED' | 'FAILED' | 'STALE' | 'CANCELLED' | 'REJECTED' | string
   model_name?: string
@@ -124,6 +130,9 @@ export interface SegmentRecord extends StoreDocument {
   video?: VideoTakeRecord | null
   scene?: { name?: string; reference_url?: string; [key: string]: any } | null
   characters?: CastMemberRecord[]
+  character_ids?: string[]
+  manual_character_ids?: string[]
+  excluded_character_ids?: string[]
   character_look_ids?: Record<string, string>
   independent_opening?: boolean
   video_settings?: Record<string, any>
@@ -131,15 +140,21 @@ export interface SegmentRecord extends StoreDocument {
   status?: string
 }
 
+export type SubtitleSource = {subtitle_source?: string, subtitle_url?: string, burned_subtitle_url?: string}
+
 export interface JobRecord extends StoreDocument {
   episode_id?: string | null
+  production_shots?: ProductionShot[]
   job_type: string
   status: 'PENDING' | 'RUNNING' | 'DONE' | 'FAILED' | 'CANCELLED' | string
   progress?: number
   message?: string
   error_message?: string
-  payload_json?: Record<string, any>
-  result_json?: Record<string, any>
+  payload_json?: Record<string, any> & { targets?: Array<{segmentId: string, videoId: string}> }
+  result_json?: Record<string, any> & SubtitleSource & {
+    results?: Array<{segmentId: string, video_id: string, adopted?: boolean}>
+    failures?: Array<{segmentId: string, error?: string}>
+  }
 }
 
 export interface EpisodeView extends StoreDocument {
@@ -181,7 +196,12 @@ export interface ValidationResult {
 export interface StagePoseSample {
   p: [number, number, number]
   q: [number, number, number, number]
-  [key: string]: any
+  s: [number, number, number]
+  lens?: number
+  focus?: number
+  aperture?: number
+  power?: number
+  [key: string]: unknown
 }
 
 export interface StageShotSpec {
@@ -233,6 +253,13 @@ export interface CreativeAction {
   episodeId?: string | null
   segmentId?: string | null
   shotNumber?: string | null
+  castId?: string
+  lookId?: string
+  drafts?: Array<Partial<ShotDraft & SegmentRecord>>
+  coverReferences?: Array<{id: string, usage: string, label: string}>
+  submission?: DocumentInput & {referenceAssetIds?: string[]}
+  sceneChanges?: { from: string, to: string }[]
+  videoInputs?: { lookChoices?: { name: string, look: string }[], firstFrameUrl?: string, [key: string]: unknown }
   reviewStatus?: 'ACCEPTED' | 'REJECTED' | null
   task?: { kind: 'job' | 'video'; id: string } | null
   result?: Record<string, any> | null
@@ -265,4 +292,34 @@ export interface CreativeChatRecord extends StoreDocument {
   messages: CreativeChatMessage[]
   contextSummary?: { text: string; throughMessageId: string }
   contextUsage?: Record<string, any>
+}
+
+// Inputs used before a record has acquired its database id.
+export type DocumentInput = Partial<StoreDocument>
+export type CastInput = {
+  name: string, aliases: string[], description?: string, role?: string, referenceVersionId?: string,
+  looks?: Array<Partial<CharacterLookRecord> & { name: string, shotNumbers?: number[] }>
+}
+export type ShotContext = {
+  cast: CastMemberRecord[], castById: Map<string, CastMemberRecord>,
+  shotAssets?: Record<string, { excludedCharacters?: string[] }>
+}
+export type ScriptInput = {
+  script: string, characters: CastInput[], title?: string, expectedTitle?: string,
+  targetSeconds: number, preferredSeconds: number
+}
+export type StoryboardInput = Omit<ScriptInput, 'characters'> & {
+  characters?: CastInput[], shots: Array<Partial<SegmentRecord> & { cast_names: string[] }>,
+  adjustment?: string, method?: string, expected?: { script: string, layout: string }
+}
+export type ShotDraft = { id?: string, text: string, duration: number, speakers?: string[] }
+export type SceneRevision = {
+  episodeId: string, drafts: ShotDraft[], existing: number, layoutBefore: string, scriptBefore: string
+}
+export type CoverOptions = { title?: string, frameTime?: number }
+export type OrderInput = { segmentIds: string[], expectedOrder?: string[] }
+
+export type ProductionShot = DocumentInput & {
+  id: string, number: string, accepted?: string,
+  attempts: Array<DocumentInput & {videoId: string, review?: DocumentInput}>
 }

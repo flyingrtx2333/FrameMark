@@ -120,11 +120,21 @@
             "minItems": 1,
             "items": {
               "type": "object",
-              "required": ["p", "q"],
+              "required": ["p", "q", "s"],
               "properties": {
-                "p": { "type": "array", "minItems": 3, "maxItems": 3 },
-                "s": { "type": "array", "minItems": 3, "maxItems": 3 },
-                "q": { "type": "array", "minItems": 4, "maxItems": 4 }
+                "lens": { "type": "number" },
+                "focus": { "type": "number" },
+                "glow": { "type": "number" },
+                "power": { "type": "number" },
+                "aperture": { "type": "number" },
+                "metal": { "type": "number" },
+                "rough": { "type": "number" },
+                "opacity": { "type": "number" },
+                "size": { "type": "number" },
+                "angle": { "type": "number" },
+                "p": { "type": "array", "minItems": 3, "maxItems": 3, "items": { "type": "number" } },
+                "s": { "type": "array", "minItems": 3, "maxItems": 3, "items": { "type": "number" } },
+                "q": { "type": "array", "minItems": 4, "maxItems": 4, "items": { "type": "number" } }
               }
             }
           }
@@ -158,7 +168,12 @@
             }
           }
         },
-        "faceRegions": { "type": "array" }
+        "faceRegions": {
+          "type": "array",
+          "items": { "type": "array", "items": {
+            "type": "array", "minItems": 3, "maxItems": 3, "items": { "type": "number" }
+          }}
+        }
       }
     }
   ]

@@ -141,7 +141,7 @@ for (const full of files) {
   }
 
   // 4b. TypeScript @ts-check coverage on vertical-slice directories
-  if (/^(?:shared\/schemas|desktop\/(?:routes|services|creative-agent)|src\/composables\/studio)\/[^/]+\.(?:cjs|mjs|js)$/.test(rel)) {
+  if (/^(?:shared\/schemas|desktop\/(?:routes|services|creative-agent)|src\/(?:api|composables\/studio))\/[^/]+\.(?:cjs|mjs|js)$/.test(rel)) {
     if (!content.startsWith('// @ts-check')) {
       failures.push(`${rel}: vertical-slice modules must start with "// @ts-check" for npm run check:types`)
     }

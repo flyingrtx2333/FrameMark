@@ -1,9 +1,11 @@
 // @ts-check
+/** @import * as T from '../../shared/types/services.d.ts' */
 const fsp = require('node:fs/promises')
 const path = require('node:path')
 const { cacheAccess } = require('../storage.cjs')
 const { requireText } = require('../domain.cjs')
 
+/** @param {T.LibraryRoutesDeps} deps */
 function createLibraryRoutes({
   UNHANDLED,
   store,
@@ -26,7 +28,7 @@ function createLibraryRoutes({
   isClosing,
   failure,
 }) {
-  return async function handleLibraryRoute(method, url, p, parts, data, { response = undefined } = {}) {
+  return /** @param {string} method @param {URL} url @param {string} p @param {string[]} parts @param {T.Input} data */ async function handleLibraryRoute(method, url, p, parts, data, { response = undefined } = {}) {
     if (p === '/api/story/characters' || p === '/api/story/scene-library' || p === '/api/story/style-library') {
       const kind = parts[2] === 'characters' ? 'character' : parts[2] === 'scene-library' ? 'scene' : 'style'
       if (method === 'POST') {
@@ -129,7 +131,7 @@ function createLibraryRoutes({
       const projectFilter = url.searchParams.get('project_id') || ''
       if (category === 'image-library') {
         const characters = domain.library('character').flatMap((character) => {
-          const variants = character.versions.flatMap((version) => {
+          const variants = /** @type {T.Doc[]} */ (character.versions).flatMap((version) => {
             const url = version.face_url || version.contact_sheet_url
             return url ? [{ id: version.id, url, title: `第 ${version.version_no} 版` }] : []
           }).sort((a, b) => b.title.localeCompare(a.title, 'zh-CN', { numeric: true }))

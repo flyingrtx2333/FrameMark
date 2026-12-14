@@ -1,4 +1,5 @@
 // @ts-check
+/** @import * as T from '../../shared/types/services.d.ts' */
 const fs = require('node:fs')
 const fsp = require('node:fs/promises')
 const path = require('node:path')
@@ -15,6 +16,7 @@ const { conciseShotGuidance, quotedShotText, shotPromptDialogue, shotPromptMenti
 const { hasShotImageMention, shotImageMentionNameFor } = require('../shot-image-mention.mjs')
 const { shotNumbers } = require('../shot-numbers.mjs')
 
+/** @param {T.CreativeDirectionDeps} deps */
 function createCreativeDirection({
   store,
   domain,
@@ -30,13 +32,13 @@ function createCreativeDirection({
   getAssetProduction,
   failure,
 }) {
-  function projectVisualStyle(projectId) {
+  /** @param {string} projectId */ function projectVisualStyle(projectId) {
     if (!projectId) return ''
     const style = domain.project(projectId).styles[0]
     return [style?.style_name, style?.prompt?.trim() || style?.style_description?.trim()].filter(Boolean).join('。')
   }
 
-  function castDirection(person) {
+  /** @param {T.Cast} person */ function castDirection(person) {
     return {
       look: person.look_name,
       imageStyle: person.image_style?.slice(0, 500) || undefined,
@@ -44,7 +46,7 @@ function createCreativeDirection({
     }
   }
 
-  function videoStyle(projectId, styleVersionId) {
+  /** @param {string} projectId @param {string} [styleVersionId] */ function videoStyle(projectId, styleVersionId) {
     if (!styleVersionId) return projectId ? domain.project(projectId).styles[0] : undefined
     const version = domain.require(styleVersionId, 'style-version')
     if (version.status !== 'LOCKED') throw failure('请选择已定稿的画面风格', 422)
@@ -52,12 +54,12 @@ function createCreativeDirection({
     return { ...version, style_name: style.name, style_description: style.description }
   }
 
-  function appendProjectStyle(prompt, projectId, styleVersionId, confirmed = false) {
+  /** @param {string} prompt @param {string} projectId @param {string} [styleVersionId] */ function appendProjectStyle(prompt, projectId, styleVersionId, confirmed = false) {
     const style = videoStyle(projectId, styleVersionId)
     return styleVersionId && confirmed ? prompt : appendVideoStyle(prompt, style, Boolean(styleVersionId))
   }
 
-  function shotReferenceImage(assetId) {
+  /** @param {string} assetId */ function shotReferenceImage(assetId) {
     if (!assetId) return null
     const media = domain.require(assetId, 'media')
     if (!['image/png', 'image/jpeg', 'image/webp'].includes(media.mime_type)) {
@@ -67,13 +69,13 @@ function createCreativeDirection({
     return media
   }
 
-  async function shotImageInput(media) {
+  /** @param {T.MediaAsset} media */ async function shotImageInput(media) {
     if (!media) return undefined
     const file = getVideoHelpers().h3Asset(media.url, 'image')
     return { bytes: await file.read(), mimeType: media.mime_type, filename: 'reference' + file.extension }
   }
 
-  function shotCreativeContext(shot, source, characterReferences) {
+  /** @param {T.Shot} shot @param {string} source @param {{id: string}[]} characterReferences */ function shotCreativeContext(shot, source, characterReferences) {
     const referenced = new Set(characterReferences.map((item) => item.id))
     const characters = shot.characters.map((item) => [item.extracted_name, item.look_name,
       referenced.has(item.id) ? '' : item.description].filter(Boolean).join('，'))
@@ -85,25 +87,25 @@ function createCreativeDirection({
     ].filter(Boolean).join('\n')
   }
 
-  function shotSourcePrompt(segment, raw) {
+  /** @param {T.Shot} segment @param {string} raw */ function shotSourcePrompt(segment, raw) {
     const source = typeof raw === 'string' ? raw.trim() : ''
     const prompt = domain.cleanShotPrompt(source || segment.video_prompt || segment.description || '')
     return prompt.trim() ? requireText(prompt, '分镜提示词') : ''
   }
 
-  function writeDirection(prompt, images, options = {}) {
+  /** @param {string} prompt @param {T.Fields[]} images */ function writeDirection(prompt, images, options = {}) {
     if (!images.length) return ai.text(prompt, true, options)
     const { textModel, comicVisionModel, textReasoningEffort } = settings()
     const reasoningEffort = comicVisionModel && comicVisionModel !== textModel ? '' : textReasoningEffort || ''
     return ai.multimodalText(prompt, images.slice(0, 12), true, { maxDimension: 960, ...options, reasoningEffort })
   }
 
-  function withProjectWritingInstruction(prompt, project) {
+  /** @param {string} prompt @param {T.Project} project */ function withProjectWritingInstruction(prompt, project) {
     const instruction = project?.ai_writer_instruction?.trim()
     return instruction ? `${prompt}\n项目创作要求只用于写作，不抄入正文。本轮明确修改的事项优先。\n${instruction}` : prompt
   }
 
-  async function saveVideoTail(videoUrl, metadata) {
+  /** @param {string} videoUrl @param {T.Fields} [metadata] */ async function saveVideoTail(videoUrl, metadata) {
     if (!ffmpeg) return
     const output = path.join(directory, 'tail-' + randomUUID() + '.jpg')
     try {
@@ -114,7 +116,7 @@ function createCreativeDirection({
     } finally { await fsp.rm(output, { force: true }) }
   }
 
-  function selectedCut(shot) {
+  /** @param {T.Shot} shot */ function selectedCut(shot) {
     if (!shot?.video?.output_url || shot.video.id !== shot.current_video_id || shot.film_bypassed) return
     const clips = store.get('workbench-' + shot.episode_id)?.data?.film?.clips
     if (!Array.isArray(clips)) return
@@ -124,9 +126,9 @@ function createCreativeDirection({
     if (Number.isFinite(start) && Number.isFinite(end) && start >= 0 && end > start) return { start, end }
   }
 
-  async function continuitySamples(video, matchTail, cut) {
+  /** @param {T.Video} video @param {boolean} matchTail @param {{start: number, end: number}} cut */ async function continuitySamples(video, matchTail, cut) {
     if (!video?.output_url || !['SUCCEEDED', 'STALE'].includes(video.status)) return []
-    const available = (url) => url && fs.existsSync(path.join(directory, 'media', path.basename(url)))
+    const available = /** @param {string} url */ (url) => url && fs.existsSync(path.join(directory, 'media', path.basename(url)))
     let tail = available(video.last_frame_url) ? video.last_frame_url : ''
     if (matchTail && !tail) {
       const recovered = await saveVideoTail(video.output_url, { source_video_id: video.id, source_segment_id: video.segment_id })
@@ -140,7 +142,7 @@ function createCreativeDirection({
     if (ffmpeg) {
       const film = require('../film.cjs')
       const filename = path.join(directory, 'media', path.basename(video.output_url))
-      const info = await film.probeMedia(ffmpeg, filename).catch(() => null)
+      const info = await film.probeMedia(ffmpeg, filename).catch(/** @returns {null} */ () => null)
       if (info?.duration > 0) {
         const finish = Math.min(cut?.end ?? info.duration, info.duration)
         const start = cut?.start < finish ? cut.start : 0
@@ -150,7 +152,7 @@ function createCreativeDirection({
         if (!tail) times.push(end)
         for (const time of times) {
           const seconds = Math.round(time * 1000) / 1000
-          const bytes = await film.shotStill({ filename, seconds, ffmpeg }).catch(() => null)
+          const bytes = await film.shotStill({ filename, seconds, ffmpeg }).catch(/** @returns {null} */ () => null)
           if (bytes) samples.push({ seconds, dataUrl: 'data:image/jpeg;base64,' + bytes.toString('base64') })
         }
       }
@@ -162,11 +164,12 @@ function createCreativeDirection({
     }))
   }
 
-  async function takeFrames(video, detailed = false) {
+  /** @param {Pick<T.Video, 'output_url'>} video */ async function takeFrames(video, detailed = false) {
     if (!ffmpeg || !video?.output_url) return null
-    return require('../film.cjs').shotReviewFrames({ filename: path.join(directory, 'media', path.basename(video.output_url)), ffmpeg, detailed }).catch(() => null)
+    return require('../film.cjs').shotReviewFrames({ filename: path.join(directory, 'media', path.basename(video.output_url)), ffmpeg, detailed }).catch(/** @returns {null} */ () => null)
   }
 
+  /** @param {T.InsertDirection} input */
   async function directInsertedShots({ episode, afterSegmentId, drafts, instruction, supplied }) {
     const index = episode.segments.findIndex((shot) => shot.id === afterSegmentId)
     const neighbors = [episode.segments[index], episode.segments[index + 1]]
@@ -188,12 +191,12 @@ function createCreativeDirection({
       }),
     ].join('\n'), episode.project)
     const images = [...boundaryImages.filter(Boolean), ...supplied]
-    const request = async (extra) => readStoryboardJson(await writeDirection(prompt + extra, images))?.prompts
-    const invalid = (prompts, i) => {
+    const request = /** @param {string} extra */ async (extra) => readStoryboardJson(await writeDirection(prompt + extra, images))?.prompts
+    const invalid = /** @param {string[]} prompts @param {number} i */ (prompts, i) => {
       const candidate = prompts?.[i]
       if (typeof candidate !== 'string' || !candidate.trim() || candidate.length > 4000) return true
       const original = drafts[i].text
-      const preserves = (read) => JSON.stringify(read(original)) === JSON.stringify(read(candidate))
+      const preserves = /** @param {(text: string) => unknown} read */ (read) => JSON.stringify(read(original)) === JSON.stringify(read(candidate))
       const castIds = shotPromptMentionedCharacterIds(candidate, episode.cast)
       return !preserves(quotedShotText) || !preserves((text) => shotPromptDialogue(text, episode.cast, drafts[i].speakers))
         || shotPromptMentionedCharacterIds(original, episode.cast).some((id) => !castIds.includes(id))
@@ -205,6 +208,7 @@ function createCreativeDirection({
       ? { ...draft, text: domain.cleanShotPrompt(prompts[i].trim()) } : draft))
   }
 
+  /** @param {T.ShotDirection} input */
   async function directShotPrompt({ episode, shot, source, script, instruction, proposal, supplied = [], format, preserveDialogue = false, target, continuityShotId, requireTake = false, matchTail = false, allowReferenceChoice = false, chooseLooks = false, signal }) {
     source = domain.cleanShotPrompt(source)
     proposal = domain.cleanShotPrompt(proposal)
@@ -269,10 +273,10 @@ function createCreativeDirection({
       videoReference: referenceFrames ? { label: referenceLabel, duration: referenceVideo.duration_seconds, allowChoice: allowReferenceChoice } : undefined,
     }, format)
     const prompt = withProjectWritingInstruction(appendProductionRules(request, rulesFor('storyboard', source, shot)), episode.project)
-    let seen = []
-    const draft = async (reqPrompt) => {
+    /** @type {string[]} */ let seen = []
+    const draft = /** @param {string} reqPrompt */ async (reqPrompt) => {
       seen = []
-      const result = readStoryboardJson(await writeDirection(reqPrompt, images, { signal, ...(frames ? { maxDimension: 1600, detail: 'high' } : {}), onImageInput: (labels) => { seen = labels } }))
+      const result = readStoryboardJson(await writeDirection(reqPrompt, images, { signal, ...(frames ? { maxDimension: 1600, detail: 'high' } : {}), onImageInput: /** @param {string[]} labels */ (labels) => { seen = labels } }))
       if (result?.videoPrompt) result.videoPrompt = domain.cleanShotPrompt(result.videoPrompt)
       return result
     }
@@ -280,7 +284,7 @@ function createCreativeDirection({
     const speakers = readStoredShotDialogue(shot.dialogue).map((item) => item.speaker)
     const dialogue = preserveDialogue ? shotPromptDialogue(source || '', cast, speakers) : []
     if (dialogue.length) {
-      const matchesDialogue = (candidate) => {
+      const matchesDialogue = /** @param {{videoPrompt?: string}} candidate */ (candidate) => {
         const spoken = shotPromptDialogue(typeof candidate?.videoPrompt === 'string' ? candidate.videoPrompt : '', cast, speakers)
         return spoken.length === dialogue.length && spoken.every((item, i) => item.speaker === dialogue[i].speaker && item.line === dialogue[i].line)
       }
@@ -321,8 +325,8 @@ function createCreativeDirection({
   }
 
   const pendingIdentityCards = new Map()
-  async function filmPortraits(cast, video) {
-    const result = []
+  /** @param {T.Cast[]} cast @param {T.Video} [video] */ async function filmPortraits(cast, video) {
+    /** @type {Array<{id: string, name: string, url: string, cardId?: string}>} */ const result = []
     for (const person of cast) {
       const recorded = video && takePortrait(video, person)
       if (recorded) {
@@ -350,24 +354,24 @@ function createCreativeDirection({
     return result
   }
 
-  function videoIdentityUrl(cast, data) {
+  /** @param {T.Cast} cast @param {T.Input} data */ function videoIdentityUrl(cast, data) {
     if (cast.video_identity_url && fs.existsSync(path.join(directory, 'media', path.basename(cast.video_identity_url)))) return cast.video_identity_url
     const source = characterReferenceUrl(cast)
     const card = store.get(data.identityReferenceIds?.[cast.id])
     return card?.identity_sheet_url === source && card?.url ? card.url : source
   }
 
-  function identityMetadata(person) {
+  /** @param {T.Cast} person */ function identityMetadata(person) {
     return {
       cast_id: person.id, name: person.extracted_name, look_name: person.look_name,
       description: person.description?.slice(0, 600), image_style: person.image_style?.slice(0, 500),
     }
   }
 
-  async function lockFilmScene(episode, rows, source, signal) {
+  /** @param {T.Episode} episode @param {T.ProductionShot[]} rows @param {T.SceneSource} source @param {AbortSignal} signal */ async function lockFilmScene(episode, rows, source, signal) {
     const shot = episode.segments.find((s) => s.id === source.shotId)
     if (!shot?.video?.output_url || shot.video.id !== source.videoId) throw failure('场景来源镜头的采用版本已变更', 409)
-    const sameScene = (s) => (s.scene_key || s.scene_order || s.location) === (shot.scene_key || shot.scene_order || shot.location)
+    const sameScene = /** @param {T.Shot} s */ (s) => (s.scene_key || s.scene_order || s.location) === (shot.scene_key || shot.scene_order || shot.location)
     const targets = episode.segments.filter((s) => sameScene(s) && rows.some((r) => r.id === s.id))
     let media = store.list('media').find((m) => m.scene_plate_video_id === source.videoId && fs.existsSync(path.join(directory, 'media', path.basename(m.url))))
     if (!media) {
@@ -389,7 +393,7 @@ function createCreativeDirection({
     })
   }
 
-  async function inspectShotAppearance(shot, video, signal, checkPicture = false, userRequest) {
+  /** @param {T.Shot} shot @param {T.Video} video @param {AbortSignal} signal @param {string} [userRequest] */ async function inspectShotAppearance(shot, video, signal, checkPicture = false, userRequest) {
     const renderedCast = domain.segment(shot, video.source_prompt || shot.video_prompt).characters
     const cast = [...new Map([...shot.characters, ...renderedCast].map((person) => [person.id, person])).values()]
     const plate = shot.scene?.reference_media_id && store.get(shot.scene.reference_media_id)
@@ -404,7 +408,7 @@ function createCreativeDirection({
     })
   }
 
-  async function locateFilmArrival(episode, shot, ref, signal, pickupBrief) {
+  /** @param {T.Episode} episode @param {T.Shot} shot @param {T.SceneSource} ref @param {AbortSignal} signal @param {string} pickupBrief */ async function locateFilmArrival(episode, shot, ref, signal, pickupBrief) {
     const source = episode.segments.find((s) => s.id === ref.shotId)
     const sameShot = source?.id === shot.id
     const video = sameShot ? store.get(ref.videoId) : source?.video
@@ -424,7 +428,7 @@ function createCreativeDirection({
     return { mediaId: media.id, url: media.url, description: plate.description }
   }
 
-  async function joinFilmPickup(episode, row, pickup, key, check) {
+  /** @param {T.Episode} episode @param {T.ProductionShot} row @param {T.Video} pickup @param {string} key @param {() => void} check */ async function joinFilmPickup(episode, row, pickup, key, check) {
     const saved = store.list('video', row.id).find((v) => v.edit?.pickup_key === key)
     if (saved) return saved
     const head = domain.require(row.pickup.videoId, 'video')
@@ -433,7 +437,7 @@ function createCreativeDirection({
     const { duration, width, height } = await probeMedia(ffmpeg, getVideoHelpers().h3Asset(pickup.output_url, 'video').file)
     const tailSeconds = row.targetSeconds - (row.pickup.cut - row.pickup.start)
     if (duration < tailSeconds) throw failure('实拍尾段短于剪辑需要的时长', 422)
-    const findMedia = (v) => store.mediaForUrl(v.output_url)?.id
+    const findMedia = /** @param {Pick<T.Video, 'output_url'>} v */ (v) => store.mediaForUrl(v.output_url)?.id
     const clips = [
       { mediaId: findMedia(head), start: row.pickup.start, end: row.pickup.cut },
       { mediaId: findMedia(pickup), start: duration - tailSeconds, end: duration },

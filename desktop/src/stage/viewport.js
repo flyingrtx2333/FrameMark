@@ -1,11 +1,9 @@
+import { prepareAreaLights, stageLoaders } from './loaders.js'
 import * as T from 'three'
 import { irisMaps, irisSize } from '../../desktop/stage/iris.mjs'
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js'
 import { TransformControls } from 'three/addons/controls/TransformControls.js'
-import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js'
-import { HDRLoader } from 'three/addons/loaders/HDRLoader.js'
 import { clone } from 'three/addons/utils/SkeletonUtils.js'
-import { RectAreaLightUniformsLib } from 'three/addons/lights/RectAreaLightUniformsLib.js'
 import { captureHeadPath, createLightRig, measureLightAnchor } from '../../desktop/stage/lighting.mjs'
 import {
   at,
@@ -213,7 +211,6 @@ export function viewport(canvas, events) {
   const virtual = virtualTextures(renderer, invalidate)
   const native = nativeLighting(renderer, invalidate, events.issue, geometry, virtual.originalMap)
   const pages = instancePages()
-  RectAreaLightUniformsLib.init()
   const scene = new T.Scene(),
     editor = new T.PerspectiveCamera(45, 1, 0.012, 20000)
   const grid = new T.GridHelper(100, 100, 0x889bab, 0x6c7582)
@@ -387,8 +384,7 @@ export function viewport(canvas, events) {
     }
   }
   const raster = new T.TextureLoader(),
-    hdr = new HDRLoader(),
-    loader = new GLTFLoader()
+    { hdr, loader } = stageLoaders(raster)
   function invalidate() {
     dirty = true
   }
@@ -486,11 +482,6 @@ export function viewport(canvas, events) {
   }
   canvas.addEventListener('pointerdown', onDown)
   canvas.addEventListener('pointerup', onUp)
-  // Embedded images load as local blob images under the desktop content policy.
-  loader.register((parser) => {
-    parser.textureLoader = raster
-    return { name: 'FrameMarkLocalImages' }
-  })
   // Reuse a small, separate target. Capturing never changes the live shot camera.
   let thumbRenderer
   async function thumbnail(asset) {
@@ -1012,6 +1003,10 @@ export function viewport(canvas, events) {
     loading?.abort()
     loading = new AbortController()
     const { signal } = loading
+    if (data.nodes.some((node) => node.kind === 'area')) {
+      await prepareAreaLights()
+      if (dead || generation !== epoch) return
+    }
     const needed = new Set([data.environment])
     const originals = new Set()
     for (const actor of directionSubjects(data)) originals.add(actor.asset)

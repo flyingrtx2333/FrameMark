@@ -17,7 +17,9 @@ const reviewFiles = [
   ...cycles.neuralKernels.filter((name) => !cycles.linearKernels.includes(name)),
 ]
 const inputs = [
-  'engine.py',
+  'engine-bundle.cjs',
+  ...require('./engine-bundle.cjs').runtime,
+  '../../shared/schemas/validate-shot.mjs',
   'portrait.py',
   'grounding.py',
   'output.py',
@@ -148,6 +150,13 @@ const reviewV24 = 'b3f7c15cf84916187769bf5b862590eae825f9f18a53e8fe9a40db20996be
 // v25 interpolates overlapping acting cues and smooths automatic gains.
 const transportV25 = 'e9b61f16ad63e155c4da19e474a46e1f3bce6d051aa039194a8b427e18e14359'
 const reviewV25 = 'ac9701dad6da22030eb42ecfb8ee674bdbf502bb140812c33125bd00f33e213d'
+// v26 splits the adapter and validates the exchange without changing shading.
+const transportV26 = 'addf6dcd2554ad63289925beceb46b11387a6b5df8cf1d0f68fb1ce5094bb163'
+const reviewV26 = '59e49bf2c933243f7b3098f11c4eb72b8f8cf82806414d357fbbe7d4a8ee6d59'
+// v27 adds type annotations to the shot validator only. Pin both hashes
+// so future changes to validation or rendering still invalidate the cache.
+const transportV27 = '24be9d470169ab6197e10d21a3828b6bdf73b88f8f65de623dba384ae834560c'
+const reviewV27 = '98eab23752888aa3c0e8acc3690c0b9745007991512cbbcafcedd9456df0a318'
 // Keep this tied to the archived kernel revision, not the current build.
 function reflectionRevision(locked) {
   if ([transportV20, transportV21].includes(locked)) return undefined
@@ -168,44 +177,44 @@ function legacyScene(shot) {
 }
 function resolveVersion(previous, settings, shot) {
   const hdr = ['guided', 'transport'].includes(settings?.filmFilter)
-  if (hdr ? transportVersion === transportV25 && previous === transportV24 :
-      version === reviewV25 && previous === reviewV24) return previous
+  if (hdr ? transportVersion === transportV27 && [transportV26, transportV25, transportV24].includes(previous) :
+      version === reviewV27 && [reviewV26, reviewV25, reviewV24].includes(previous)) return previous
   if (shot?.nodes?.some(n => n.direction)) return hdr ? transportVersion : version
-  if (hdr ? transportVersion === transportV25 && previous === transportV23 :
-      version === reviewV25 && previous === reviewV23) return previous
+  if (hdr ? transportVersion === transportV27 && previous === transportV23 :
+      version === reviewV27 && previous === reviewV23) return previous
   if (shot?.nodes?.some(n => n.hairGuard || n.finishes?.some(({ portrait: p }) =>
     p?.rounding || p?.fit || p?.pigment || p?.complexion))) return hdr ? transportVersion : version
-  if (hdr ? transportVersion === transportV25 && previous === transportV22 :
-      version === reviewV25 && previous === reviewV22) return previous
-  if (hdr ? transportVersion === transportV25 && previous === transportV21 :
-      version === reviewV25 && previous === reviewV21) return previous
+  if (hdr ? transportVersion === transportV27 && previous === transportV22 :
+      version === reviewV27 && previous === reviewV22) return previous
+  if (hdr ? transportVersion === transportV27 && previous === transportV21 :
+      version === reviewV27 && previous === reviewV21) return previous
   if ((hdr && settings.frame != null) ||
       shot?.nodes?.some(n => n.finishes?.some(f => f.portrait?.curves && (f.portrait.taper || f.portrait.sway))))
     return hdr ? transportVersion : version
-  if (hdr ? transportVersion === transportV25 && previous === transportV20 :
-      version === reviewV25 && previous === reviewV20) return previous
+  if (hdr ? transportVersion === transportV27 && previous === transportV20 :
+      version === reviewV27 && previous === reviewV20) return previous
   if (settings?.sampling === 'varianceGpu') return transportVersion
   if (shot?.nodes?.some(n => n.finishes?.some(f => f.portrait))) {
     // v19 already rendered portrait shading, but no geometry or skin masks.
     if (!shot.nodes.some(n => n.finishes?.some(f => f.portrait?.curves || f.portrait?.zones)) &&
-        (hdr ? transportVersion === transportV25 && previous === transportV19 :
-          version === reviewV25 && previous === reviewV19)) return previous
+        (hdr ? transportVersion === transportV27 && previous === transportV19 :
+          version === reviewV27 && previous === reviewV19)) return previous
     return hdr ? transportVersion : version
   }
-  if (transportVersion === transportV25 && previous === transportV19 &&
+  if (transportVersion === transportV27 && previous === transportV19 &&
       ['guided', 'transport'].includes(settings?.filmFilter)) return previous
   if (['variance', 'eyes'].includes(settings?.sampling)) return transportVersion
-  if (transportVersion === transportV25 && previous === transportV18 &&
+  if (transportVersion === transportV27 && previous === transportV18 &&
       ['guided', 'transport'].includes(settings?.filmFilter)) return previous
   if (settings?.sampling === 'indirect') return transportVersion
   const compatible = compatibleV15(shot) && shot.nodes.every(n => !n.lightRig?.scope && !n.excludeReceiver &&
     !n.support && n.reflectionGain == null && !n.hideTransmission)
-  if (transportVersion === transportV25 && [transportV17, transportV16].includes(previous) &&
+  if (transportVersion === transportV27 && [transportV17, transportV16].includes(previous) &&
       ['guided', 'transport'].includes(settings?.filmFilter)) return previous
-  if (transportVersion === transportV25 && previous === transportV15 &&
+  if (transportVersion === transportV27 && previous === transportV15 &&
       ['guided', 'transport'].includes(settings?.filmFilter) && compatibleV15(shot)) return previous
-  const sameTransport = transportVersion === transportV25 && compatible
-  const sameReview = version === reviewV25 && compatible
+  const sameTransport = transportVersion === transportV27 && compatible
+  const sameReview = version === reviewV27 && compatible
   if (sameTransport && ['guided', 'transport'].includes(settings?.filmFilter)) {
     if (previous === transportV14) return previous
     if (previous === transportV13 && unchangedLighting(shot)) return previous
@@ -213,8 +222,8 @@ function resolveVersion(previous, settings, shot) {
   }
   if (settings?.filmFilter === 'guided') return transportVersion
   if (previous === version) return version
-  if (version === reviewV25 && [reviewV19, reviewV18, reviewV17, reviewV16].includes(previous)) return previous
-  if (version === reviewV25 && previous === reviewV15 && compatibleV15(shot)) return previous
+  if (version === reviewV27 && [reviewV19, reviewV18, reviewV17, reviewV16].includes(previous)) return previous
+  if (version === reviewV27 && previous === reviewV15 && compatibleV15(shot)) return previous
   if (sameReview && previous === reviewV14) return previous
   if (sameReview && previous === reviewV13 && unchangedLighting(shot)) return previous
   if (sameReview && [reviewCharacter, reviewV12].includes(previous) && legacyScene(shot)) return previous
@@ -295,10 +304,10 @@ register({
     const locked = context.snapshot.executor.version
     if (resolveVersion(locked, context.settings, context.shot) !== locked) throw Error('渲染执行端版本已变化')
     const guided = context.settings.filmFilter === 'guided'
-    const archiveV3 = [transportVersion, transportV24, transportV23, transportV22, transportV21, transportV20, transportV19, transportV18, transportV17, transportV16, transportV15, transportV14, transportV13, transportCharacter, transportV12, transportV11].includes(locked)
+    const archiveV3 = [transportVersion, transportV26, transportV25, transportV24, transportV23, transportV22, transportV21, transportV20, transportV19, transportV18, transportV17, transportV16, transportV15, transportV14, transportV13, transportCharacter, transportV12, transportV11].includes(locked)
     const blockArchive = archiveV3 || [transportV10, transportV9, transportV8].includes(locked)
     const sharedPaths = !guided && !['indirect', 'variance', 'varianceGpu'].includes(context.settings.sampling) && legacyScene(context.shot) &&
-      [transportV25, transportV24, transportV23, transportV22, transportV21, transportV20, transportV19, transportV18, transportV17, transportV16, transportV15, transportV14, transportV13, transportV12, transportV11, transportV10, transportV9, transportV8, transportV7].includes(locked)
+      [transportV27, transportV26, transportV25, transportV24, transportV23, transportV22, transportV21, transportV20, transportV19, transportV18, transportV17, transportV16, transportV15, transportV14, transportV13, transportV12, transportV11, transportV10, transportV9, transportV8, transportV7].includes(locked)
     return cycles.render({
       ...context,
       linearRevision: locked === linearV1 ? 1 : 2,

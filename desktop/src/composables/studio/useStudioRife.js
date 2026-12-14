@@ -1,7 +1,9 @@
 // @ts-check
+/** @import * as T from '../../../shared/types/studio.d.ts' */
 import { watch } from 'vue'
 import { storyApi } from '../../api/story'
 
+/** @param {T.StudioRifeDeps} deps */
 export function useStudioRife({
   episode,
   segments,
@@ -21,6 +23,7 @@ export function useStudioRife({
   seekFilmPreview,
   refreshRifeHistory,
 }) {
+  /** @param {T.Job} task */
   async function syncRifeVideos(task) {
     const payload = await storyApi.episode(task.episode_id)
     if (rifeTask.value?.id !== task.id) return
@@ -33,6 +36,7 @@ export function useStudioRife({
     if (resume && currentFilmClip.value?.id === current.id) await seekFilmPreview(position, playing)
   }
 
+  /** @param {T.TakeTarget[]} targets @param {Error} reason */
   function showRifeError(targets, reason) {
     const history = videoHistory.value
     if (history && targets.some((target) => target.segmentId === history.segment.id)) {
@@ -42,6 +46,7 @@ export function useStudioRife({
     }
   }
 
+  /** @param {T.Job} task */
   async function followRife(task) {
     const id = task.id
     rifeTask.value = task
@@ -87,6 +92,7 @@ export function useStudioRife({
     }
   }
 
+  /** @param {T.TakeTarget[]} targets @param {number} fps */
   async function startRife(targets, fps) {
     const id = episode.value?.id
     if (!id || !targets.length || rifeBusy.value) return

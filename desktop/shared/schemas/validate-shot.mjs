@@ -4,17 +4,20 @@
  * Keeps Node (bake.mjs / service.cjs) and Python (engine.py) aligned on one contract.
  */
 
-const VALID_PROFILES = new Set(['draft', 'standard', 'cinema', 'feature'])
-const EXPECTED_SPACE = {
-  units: 'm',
-  up: 'Y',
-  handedness: 'right',
-  rotation: 'xyzw',
-  lens: 'mm',
-  color: 'sRGB',
-}
+import { readFileSync } from 'node:fs'
 
+const schema = JSON.parse(readFileSync(new URL('./shot.v2.schema.json', import.meta.url), 'utf8')).oneOf[1]
+const fields = schema.properties
+const VALID_PROFILES = new Set(fields.profile.enum)
+const pose = fields.motion.additionalProperties.items
+/** @type {[string, number][]} */
+const vectors = pose.required.map(/** @param {string} k */ k => [k, pose.properties[k].minItems])
+const scalars = Object.keys(pose.properties).filter(k => pose.properties[k].type === 'number')
+const EXPECTED_SPACE = Object.fromEntries(fields.space.required.map(/** @param {string} k */ k => [k, fields.space.properties[k].const]))
+
+/** @param {unknown} v */
 const isObj = (v) => v !== null && typeof v === 'object' && !Array.isArray(v)
+/** @param {unknown} v @param {number} n */
 const isVec = (v, n) => Array.isArray(v) && v.length === n && v.every((x) => typeof x === 'number' && Number.isFinite(x))
 
 /**
@@ -28,13 +31,14 @@ export function validateShotSpec(spec) {
 
   // Asset conversion mode
   if ('convert' in spec) {
+    if (Object.keys(spec).length !== 1) errors.push('unexpected conversion fields')
     if (typeof spec.convert !== 'string' || !spec.convert.trim()) {
       errors.push('convert must be a non-empty string')
     }
     return { ok: errors.length === 0, errors }
   }
 
-  if (spec.sceneVersion !== 2) errors.push(`sceneVersion must be 2 (got ${spec.sceneVersion})`)
+  if (spec.sceneVersion !== fields.sceneVersion.const) errors.push(`sceneVersion must be 2 (got ${spec.sceneVersion})`)
 
   if (!isObj(spec.space)) {
     errors.push('space must be an object')
@@ -67,34 +71,51 @@ export function validateShotSpec(spec) {
   if (!isObj(spec.shot) || !Array.isArray(spec.shot.nodes)) {
     errors.push('shot.nodes must be an array')
   } else {
-    const nodeIds = new Set()
+    const count = spec.end - spec.start + 1
+    if (count !== spec.time?.last - spec.time?.first + 1) errors.push('time range does not match frame count')
+    const nodes = new Map()
     for (const [idx, node] of spec.shot.nodes.entries()) {
-      if (!isObj(node) || typeof node.id !== 'string' || !node.id) {
-        errors.push(`shot.nodes[${idx}].id must be a non-empty string`)
-      } else {
-        nodeIds.add(node.id)
+      if (!isObj(node) || typeof node.id !== 'string' || !node.id || nodes.has(node.id)) {
+        errors.push(`shot.nodes[${idx}].id must be a unique non-empty string`)
+        continue
       }
-      if (!isObj(node) || typeof node.kind !== 'string' || !node.kind) {
-        errors.push(`shot.nodes[${idx}].kind must be a non-empty string`)
-      }
+      if (typeof node.kind !== 'string' || !node.kind) errors.push(`shot.nodes[${idx}].kind is missing`)
+      nodes.set(node.id, node.kind)
+      if (!isObj(spec.motion) || !Object.hasOwn(spec.motion, node.id)) errors.push(`missing motion.${node.id}`)
     }
     if (Array.isArray(spec.cameras)) {
-      for (const [i, camId] of spec.cameras.entries()) {
-        if (typeof camId !== 'string' || !camId) errors.push(`cameras[${i}] must be a non-empty string`)
-        else if (nodeIds.size && !nodeIds.has(camId)) errors.push(`cameras[${i}] references unknown node "${camId}"`)
+      if (spec.cameras.length !== count) errors.push('cameras must contain one entry per frame')
+      for (const [i, id] of spec.cameras.entries()) {
+        if (nodes.get(id) !== 'camera') {
+          errors.push(`cameras[${i}] references invalid camera "${id}"`)
+          break
+        }
       }
     }
     if (isObj(spec.motion)) {
-      for (const [nodeId, poses] of Object.entries(spec.motion)) {
-        if (!Array.isArray(poses) || poses.length === 0) {
-          errors.push(`motion.${nodeId} must be a non-empty array`)
+      for (const [id, poses] of Object.entries(spec.motion)) {
+        if (!nodes.has(id)) errors.push(`motion.${id} references unknown node`)
+        if (!Array.isArray(poses) || !poses.length || (poses.length !== 1 && poses.length !== count)) {
+          errors.push(`motion.${id} must have one or ${count} samples`)
           continue
         }
-        const first = poses[0]
-        if (!isObj(first) || !isVec(first.p, 3) || !isVec(first.q, 4)) {
-          errors.push(`motion.${nodeId}[0] must have numeric vec3 p and vec4 q`)
+        const kind = nodes.get(id)
+        for (let i = 0; i < poses.length; i++) {
+          const v = poses[i]
+          if (!isObj(v) || vectors.some(([k, size]) => !isVec(v[k], size)) ||
+              scalars.some(k => v[k] !== undefined && !Number.isFinite(v[k])) ||
+              (kind === 'camera' && !(v.lens > 0 && Number.isFinite(v.focus))) ||
+              (['area', 'sun', 'point', 'spot'].includes(kind) && !Number.isFinite(v.power))) {
+            errors.push(`invalid pose at motion.${id}[${i}]`)
+            break
+          }
         }
       }
+    }
+    const regions = spec.faceRegions
+    if (regions !== undefined && (!Array.isArray(regions) || ![1, count].includes(regions.length) ||
+        regions.some(frame => !Array.isArray(frame) || frame.some(rect => !isVec(rect, 3))))) {
+      errors.push('invalid faceRegions')
     }
   }
 

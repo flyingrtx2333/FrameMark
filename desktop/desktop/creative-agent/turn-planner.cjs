@@ -1,4 +1,5 @@
 // @ts-check
+/** @import * as T from '../../shared/types/services.d.ts' */
 const { randomUUID } = require('node:crypto')
 const { projectResearch } = require('../agent-project-research.cjs')
 const { requireText, characterReferenceUrl } = require('../domain.cjs')
@@ -10,9 +11,11 @@ const {
   estimateTokens,
   contextWindowFor,
 } = require('./tools.cjs')
+const { cacheUsage } = require('./cache-usage.cjs')
 const { buildTurnPromptParts } = require('./prompt.cjs')
 const { createActionEnricher } = require('./action-enricher.cjs')
 
+/** @param {T.TurnPlannerDeps} deps */
 function createTurnPlanner({
   kind,
   store,
@@ -55,7 +58,9 @@ function createTurnPlanner({
     fetchPublic,
   })
 
+  /** @param {string} chatId @param {T.Input & T.EnrichmentInput['data']} data */
   async function turn(chatId, data) {
+    /** @type {T.Chat} */
     const chat = domain.require(chatId, kind)
     const requestId = typeof data.requestId === 'string' && /^[\da-f]{8}(?:-[\da-f]{4}){3}-[\da-f]{12}$/i.test(data.requestId)
       ? data.requestId : randomUUID()
@@ -77,6 +82,7 @@ function createTurnPlanner({
     }
   }
 
+  /** @param {T.Chat} chat @param {T.Input & T.EnrichmentInput['data']} data @param {string} requestId */
   async function planTurn(chat, data, requestId) {
     const text = requireText(data.text, '消息', scriptLimit)
     const autoConfirm = data.confirmationMode === 'all'
@@ -95,6 +101,7 @@ function createTurnPlanner({
       }
     }
     const scopedMessages = context.research?.currentMessages || chat.messages
+    /** @type {T.Message[]} */
     const recent = scopedMessages.slice(-12)
     const priorActions = recent.flatMap(message => message.actions || [])
     context.continuations = new Map(priorActions.filter(action => ['shot_image', 'scene'].includes(action.tool)
@@ -152,6 +159,7 @@ function createTurnPlanner({
       context, options, durations, actionLimit, autoConfirm, memory, history, attachments, rawAttachmentIds, visualImages, text,
     })
 
+    /** @param {T.AgentPlan} parsed */
     async function prepareReply(parsed) {
       let plans = Array.isArray(parsed?.actions) ? parsed.actions.filter(Boolean) : []
       const lastPlan = scopedMessages.at(-1)?.scenePlan
@@ -189,6 +197,7 @@ function createTurnPlanner({
       const images = resolveMessageImages(parsed?.images, context, attachments, previousImageId, visualImages)
       const lookup = plans.find(plan => plan.tool === 'list_subtitles')
       const listing = lookup && listSubtitles(lookup, context)
+      /** @type {import('../../shared/types/domain.d.ts').CreativeAction[]} */
       const actions = []
       for (const plan of plans) {
         if (plan.tool === 'list_subtitles') continue
@@ -196,7 +205,7 @@ function createTurnPlanner({
         if (action) actions.push(action)
       }
       if (context.selectedCharacters.length && actions.length) {
-        const targetKey = item => `${item.castId}:${item.lookId || ''}`
+        const targetKey = /** @param {{castId?: string, lookId?: string}} item */ item => `${item.castId}:${item.lookId || ''}`
         const expected = new Set(context.selectedCharacters.map(targetKey))
         const actual = new Set(actions.filter(action => action.tool === 'character').map(targetKey))
         if (actions.length !== expected.size || actual.size !== expected.size || [...actual].some(key => !expected.has(key))) {
@@ -217,12 +226,16 @@ function createTurnPlanner({
     }
 
     const notes = []
+    const usage = []
     const initialImages = visualImages
+    /** @type {Partial<Awaited<ReturnType<typeof prepareReply>>>} */
     let prepared
     let answer, apiUsage, modelName
     let lookups = 0
     let repairing = false
+    /** @type {T.AgentPlan} */
     let productionRepair
+    /** @type {T.AgentPlan} */
     let draftRepair
     let sceneRepair = false
     let replyRepair = false
@@ -235,7 +248,9 @@ function createTurnPlanner({
         : ai.textWithUsage(request, true)).catch(error => { throw failure(error.message, 502) })
       answer = typeof raw === 'string' ? raw : raw.content
       apiUsage = raw?.usage
+      usage.push(apiUsage)
       modelName = raw?.model
+      /** @type {T.AgentPlan} */
       let parsed
       try { parsed = JSON.parse(answer.trim().replace(/^```(?:json)?\s*|\s*```$/gi, '')) }
       catch { throw failure('AI 未返回有效的创作结果，请重试', 502) }
@@ -243,7 +258,7 @@ function createTurnPlanner({
         const lookup = parsed.lookup
         const reading = Array.isArray(lookup.ids)
         const result = reading ? context.research.read(lookup.ids, lookup.offset) : context.research.search(lookup)
-        const items = reading ? result : result.items
+        const items = Array.isArray(result) ? result : result.items
         const matches = items.map(item => context.research.images.get(item.imageId)).filter(Boolean)
         if (matches.length) candidates = matches
         if (reading && matches.length) {
@@ -411,6 +426,7 @@ function createTurnPlanner({
         usedTokens, maxTokens: contextWindowFor(modelName), messageCount: messages.length,
         source: hasApiUsage ? 'api' : 'estimated',
         inputTokens: promptTokens > 0 && Number.isFinite(promptTokens) ? promptTokens : undefined,
+        cache: cacheUsage(usage),
         historyCount: history.length, imageCount: visualImages.length,
       },
     })

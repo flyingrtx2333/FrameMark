@@ -58,13 +58,14 @@ test('buildTurnPromptParts keeps staticPrefix byte-identical across turns for KV
   const turn2 = buildTurnPromptParts({
     context: {
       ...baseContext,
+      selectedCharacters: [{ id: 'actor1' }],
       episode: { id: 'ep-1', segments: [{ id: 'seg-1' }, { id: 'seg-2' }], project: { ai_writer_instruction: '改为悬疑' } },
       summary: { project: '测试片A', shot: '1-2' },
     },
     options: { models: [{ model_name: 'model-b', display_name: 'B', resolutions: ['1080p'] }] },
     durations: [5, 10],
     actionLimit: 6,
-    autoConfirm: false,
+    autoConfirm: true,
     memory: { text: '历史摘要内容' },
     history: [{ role: 'user', text: '第一轮消息' }, { role: 'assistant', text: '已分析' }],
     attachments: [],
@@ -74,6 +75,8 @@ test('buildTurnPromptParts keeps staticPrefix byte-identical across turns for KV
   })
 
   assert.equal(turn1.staticPrefix, turn2.staticPrefix, 'Static prefix must remain byte-identical across turns')
+  assert.match(turn2.dynamicSuffix, /selectedCharacters/)
+  assert.match(turn2.dynamicSuffix, /本轮已选择全部确认/)
   assert.notEqual(turn1.dynamicSuffix, turn2.dynamicSuffix)
   assert.equal(turn1.prompt, `${turn1.staticPrefix}\n${turn1.dynamicSuffix}`)
   assert.match(turn2.dynamicSuffix, /把第二镜改成中近景缓推/)
@@ -87,4 +90,15 @@ test('token estimation, context window lookup, and shot number normalization beh
   assert.equal(contextWindowFor('claude-opus-4'), 200000)
   assert.equal(contextWindowFor('gemini-2.5-pro'), 1000000)
   assert.equal(normalizeShotNumber(' 1 — 3 '), '1-3')
+})
+
+test('planner cache counts only reported hits, including zero and lookup calls', async () => {
+  const { cacheUsage } = await import('../desktop/creative-agent/cache-usage.cjs')
+  assert.equal(cacheUsage([{ prompt_tokens: 800 }]), undefined)
+  assert.deepEqual(cacheUsage([
+    { prompt_tokens: 100, prompt_tokens_details: { cached_tokens: 0 } },
+    { prompt_tokens: 300, prompt_cache_hit_tokens: 220 },
+    { prompt_tokens: 50, prompt_cache_hit_tokens: 60 },
+    null,
+  ]), { requests: 2, totalRequests: 4, inputTokens: 400, cachedTokens: 220 })
 })

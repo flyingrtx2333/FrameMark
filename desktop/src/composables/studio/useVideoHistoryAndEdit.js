@@ -1,17 +1,21 @@
 // @ts-check
+/** @import * as T from '../../../shared/types/studio.d.ts' */
 import { nextTick, onBeforeUnmount } from 'vue'
 import { storyApi } from '@/api/story.js'
 import { clearPromptFrameRoleForKey } from './useContinuityFrameModal.js'
 import { useStudioUpscale } from './useStudioUpscale.js'
 
+/** @param {number} value */
 export function roundVideoEditSecond(value) {
   return Math.round((Number(value) || 0) * 100) / 100
 }
 
+/** @param {number} value */
 export function formatVideoEditSecond(value) {
   return roundVideoEditSecond(value).toFixed(2).replace(/\.00$/, '').replace(/(\.\d)0$/, '$1')
 }
 
+/** @param {T.VideoHistoryAndEditDeps} deps */
 export function useVideoHistoryAndEdit({
   route,
   episode,
@@ -50,8 +54,10 @@ export function useVideoHistoryAndEdit({
   videoFrameInputs,
   videoUsesCurrentFrame,
 }) {
+  /** @type {() => void} */
   let videoEditDragCleanup = null
 
+  /** @param {T.Shot} segment */
   async function openVideoHistory(segment, mode = 'edit') {
     videoHistory.value = { segment, mode, items: [], preview: null }
     videoEdit.value = null
@@ -79,6 +85,7 @@ export function useVideoHistoryAndEdit({
     videoEdit.value = null
   }
 
+  /** @param {T.Video} video */
   function initializeVideoEdit(video) {
     if (!videoHasPlayableOutput(video)) {
       videoEdit.value = null
@@ -100,12 +107,14 @@ export function useVideoHistoryAndEdit({
     }
   }
 
+  /** @param {T.Video} video */
   function previewVideoVersion(video) {
     if (!videoHistory.value) return
     videoHistory.value.preview = video
     initializeVideoEdit(video)
   }
 
+  /** @param {number} fps */
   function interpolateHistoryVideo(fps) {
     const history = videoHistory.value
     if (!history?.preview || rifeBusy.value) return
@@ -113,6 +122,7 @@ export function useVideoHistoryAndEdit({
     void startRife([{ segmentId: history.segment.id, videoId: history.preview.id, historyOnly: !history.preview.is_current }], fps)
   }
 
+  /** @param {T.Job} task */
   async function refreshRifeHistory(task) {
     const history = videoHistory.value
     if (!history?.preview) return
@@ -132,6 +142,7 @@ export function useVideoHistoryAndEdit({
     }
   }
 
+  /** @param {T.VideoEvent} event */
   function onVideoEditTimeUpdate(event) {
     const edit = videoEdit.value
     if (!edit) return
@@ -142,6 +153,7 @@ export function useVideoHistoryAndEdit({
     }
   }
 
+  /** @param {number} second */
   function videoEditPercent(second) {
     const edit = videoEdit.value
     if (!edit) return 0
@@ -157,6 +169,7 @@ export function useVideoHistoryAndEdit({
     videoEditDragging.value = ''
   }
 
+  /** @param {string} which @param {number} clientX */
   function applyVideoEditPointer(which, clientX) {
     const edit = videoEdit.value
     const track = videoEditTrack.value
@@ -180,6 +193,7 @@ export function useVideoHistoryAndEdit({
     if (videoHistoryPlayer.value) videoHistoryPlayer.value.currentTime = nextSecond
   }
 
+  /** @param {string} which @param {PointerEvent} event */
   function startVideoEditDrag(which, event) {
     const edit = videoEdit.value
     if (!edit || edit.saving) return
@@ -187,7 +201,7 @@ export function useVideoHistoryAndEdit({
     videoEditDragging.value = which
     videoEditActiveHandle.value = which
     applyVideoEditPointer(which, event.clientX)
-    const onMove = (moveEvent) => applyVideoEditPointer(which, moveEvent.clientX)
+    const onMove = /** @param {PointerEvent} moveEvent */ (moveEvent) => applyVideoEditPointer(which, moveEvent.clientX)
     const onUp = () => stopVideoEditDrag()
     window.addEventListener('pointermove', onMove)
     window.addEventListener('pointerup', onUp)
@@ -199,6 +213,7 @@ export function useVideoHistoryAndEdit({
     }
   }
 
+  /** @param {PointerEvent} event */
   function onVideoEditTrackPointerDown(event) {
     const edit = videoEdit.value
     const track = videoEditTrack.value
@@ -213,6 +228,7 @@ export function useVideoHistoryAndEdit({
     startVideoEditDrag(which, event)
   }
 
+  /** @param {string} which @param {KeyboardEvent} event */
   function nudgeVideoEditHandle(which, event) {
     const edit = videoEdit.value
     if (!edit || edit.saving) return
@@ -237,6 +253,7 @@ export function useVideoHistoryAndEdit({
     if (videoHistoryPlayer.value) videoHistoryPlayer.value.currentTime = edit.playhead
   }
 
+  /** @param {number} second */
   function seekVideoEditTo(second) {
     const edit = videoEdit.value
     if (!edit || !videoHistoryPlayer.value) return
@@ -340,6 +357,7 @@ export function useVideoHistoryAndEdit({
     }
   }
 
+  /** @param {T.Video} video */
   async function selectVideoVersion(video) {
     if (!videoHistory.value || !videoHasPlayableOutput(video) || selectingVideoId.value) return
     const segment = videoHistory.value.segment

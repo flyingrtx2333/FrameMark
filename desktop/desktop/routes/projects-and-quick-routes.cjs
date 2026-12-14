@@ -1,9 +1,11 @@
 // @ts-check
+/** @import * as T from '../../shared/types/services.d.ts' */
 const { snake, requireText } = require('../domain.cjs')
 const { cloudProviderForModel } = require('../cloud-h3.cjs')
 const { vgenvTierForModel } = require('../vgenv-model.mjs')
 const { projectTitleGuidance, parseProjectTitle } = require('../creative-script.cjs')
 
+/** @param {T.ProjectsAndQuickRoutesDeps} deps */
 function createProjectsAndQuickRoutes({
   UNHANDLED,
   store,
@@ -20,6 +22,7 @@ function createProjectsAndQuickRoutes({
   videoPending,
   failure,
 }) {
+  /** @param {string} method @param {URL} url @param {string} p @param {string[]} parts @param {T.Input} data */
   async function handleProjectsRoute(method, url, p, parts, data) {
     if (p === '/api/story/comic-projects' && method === 'POST') return createComicProject(data)
     if (p === '/api/story/projects') {
@@ -100,6 +103,7 @@ function createProjectsAndQuickRoutes({
     return UNHANDLED
   }
 
+  /** @param {string} method @param {URL} url @param {string} p @param {string[]} parts @param {T.Input} data */
   async function handleQuickAndMiscRoute(method, url, p, parts, data) {
     if (parts[2] === 'jobs' && method === 'GET') return domain.require(parts[3], 'job')
     if (parts[2] === 'videos' && method === 'GET') return domain.require(parts[3], 'video')
@@ -110,6 +114,7 @@ function createProjectsAndQuickRoutes({
       const offset = Math.max(0, parseInt(url.searchParams.get('offset'), 10) || 0)
       const limit = Math.max(1, Math.min(100, parseInt(url.searchParams.get('limit'), 10) || 20))
       const { items, total } = store.videoHistory(state, offset, limit, keyword)
+      /** @param {T.Video} video */
       function generationProviderInfo(video) {
         let original = video
         const seen = new Set([video.id])
@@ -144,7 +149,7 @@ function createProjectsAndQuickRoutes({
     if (p === '/api/story/workbench/voices') return { items: [] }
     if (p === '/api/story/admin/video-templates' && method === 'POST') {
       const cover = domain.require(data.coverAssetId, 'media')
-      const slots = (data.slots || []).map((slot, index) => {
+      const slots = /** @type {T.TemplateSlot[]} */ (data.slots || []).map((slot, index) => {
         const asset = domain.require(slot.assetId, 'media')
         return { key: 'slot-' + index, asset_id: asset.id, label: slot.label, replaceable: Boolean(slot.replaceable), reference: { url: asset.url, media_type: asset.mime_type.startsWith('video/') ? 'video' : 'image' } }
       })
@@ -155,7 +160,7 @@ function createProjectsAndQuickRoutes({
       if (data.version !== current.version) throw failure('模板版本已更新，请重新打开', 409)
       if (parts[5] === 'status') return store.put('template', { ...current, status: data.status === 'PUBLISHED' ? 'PUBLISHED' : 'DRAFT', version: current.version + 1 })
       const cover = data.coverAssetId === 'existing' ? current.cover_url : domain.require(data.coverAssetId, 'media').url
-      const slots = (data.slots || []).map((slot, index) => {
+      const slots = /** @type {T.TemplateSlot[]} */ (data.slots || []).map((slot, index) => {
         const asset = domain.require(slot.assetId, 'media')
         return { key: 'slot-' + index, asset_id: asset.id, label: slot.label, replaceable: Boolean(slot.replaceable), reference: { url: asset.url, media_type: asset.mime_type.startsWith('video/') ? 'video' : 'image' } }
       })
@@ -171,7 +176,7 @@ function createProjectsAndQuickRoutes({
         if (data.confirmCost !== true) throw failure('请确认使用接口生成', 422)
         const previous = store.list('video', 'quick').find((item) => data.idempotencyKey && item.request_json?.idempotencyKey === data.idempotencyKey)
         if (previous) return previous
-        const ids = template.slots.map((slot) => (slot.replaceable && data.replacements?.[slot.key]) || slot.asset_id)
+        const ids = template.slots.map(/** @param {{replaceable: boolean, asset_id: string, key: string}} slot */ (slot) => (slot.replaceable && data.replacements?.[slot.key]) || slot.asset_id)
         return generateVideo(null, { ...template.config, referenceAssetIds: ids, idempotencyKey: data.idempotencyKey }, true)
       }
     }

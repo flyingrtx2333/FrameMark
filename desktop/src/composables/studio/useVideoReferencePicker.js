@@ -1,7 +1,9 @@
 // @ts-check
+/** @import * as T from '../../../shared/types/studio.d.ts' */
 import { nextTick } from 'vue'
 import { storyApi } from '../../api/story'
 
+/** @param {number} seconds */
 export function videoReferenceTimeLabel(seconds) {
   const value = Math.max(0, Number(seconds || 0))
   const minutes = Math.floor(value / 60)
@@ -9,6 +11,7 @@ export function videoReferenceTimeLabel(seconds) {
   return `${String(minutes).padStart(2, '0')}:${remaining.toFixed(1).padStart(4, '0')}`
 }
 
+/** @param {T.VideoPicker} picker */
 export function normalizeVideoReferenceRange(picker) {
   if (!picker) return
   const duration = Math.max(0, Number(picker.durationSeconds || picker.selectedSource?.duration_seconds || 0))
@@ -23,6 +26,7 @@ export function normalizeVideoReferenceRange(picker) {
   picker.endSeconds = Number(end.toFixed(2))
 }
 
+/** @param {T.VideoReferencePickerDeps} deps */
 export function useVideoReferencePicker({
   project,
   segments,
@@ -57,6 +61,7 @@ export function useVideoReferencePicker({
     videoReferencePicker.value = null
   }
 
+  /** @param {T.Shot} segment @param {T.Video} [draggedVideo] */
   async function openVideoReferencePicker(segment, draggedVideo = null) {
     if (videoReferencePicker.value?.saving) return
     if (!draggedVideo && !supportsVideoReference(segmentSettings.value[segment.id])) {
@@ -170,6 +175,7 @@ export function useVideoReferencePicker({
     }, 260)
   }
 
+  /** @param {T.VideoPicker['selectedSource']} source */
   async function selectVideoReferenceSource(source) {
     const picker = videoReferencePicker.value
     if (!picker || picker.saving) return
@@ -188,6 +194,7 @@ export function useVideoReferencePicker({
     videoReferenceFileInput.value?.click()
   }
 
+  /** @param {File} file */
   function setVideoReferenceFile(file) {
     const picker = videoReferencePicker.value
     if (!picker || picker.dragged || picker.saving || !file) return
@@ -217,12 +224,14 @@ export function useVideoReferencePicker({
     picker.dragging = false
   }
 
+  /** @param {T.InputEvent} event */
   function onVideoReferenceFileChange(event) {
     const file = event.target.files?.[0]
     event.target.value = ''
     if (file) setVideoReferenceFile(file)
   }
 
+  /** @param {DragEvent} event */
   function dropVideoReferenceFile(event) {
     const picker = videoReferencePicker.value
     if (!picker || picker.dragged || picker.saving) return
@@ -231,6 +240,7 @@ export function useVideoReferencePicker({
     if (file) setVideoReferenceFile(file)
   }
 
+  /** @param {T.VideoEvent} event */
   function onVideoReferenceMetadata(event) {
     const picker = videoReferencePicker.value
     if (!picker) return
@@ -244,6 +254,7 @@ export function useVideoReferencePicker({
       : picker.startSeconds
   }
 
+  /** @param {T.VideoEvent} event */
   function updateVideoReferenceFrame(event) {
     const picker = videoReferencePicker.value
     const player = event.currentTarget
@@ -252,6 +263,7 @@ export function useVideoReferencePicker({
     if (picker.frameReady) picker.timeSeconds = player.currentTime
   }
 
+  /** @param {T.InputEvent} event */
   function seekVideoReferenceFrame(event) {
     const picker = videoReferencePicker.value
     const player = videoReferencePlayer.value
@@ -264,6 +276,7 @@ export function useVideoReferencePicker({
     }
   }
 
+  /** @param {string} mode */
   function setVideoReferenceMode(mode) {
     const picker = videoReferencePicker.value
     videoReferencePlayer.value?.pause()
@@ -272,6 +285,7 @@ export function useVideoReferencePicker({
     picker.error = ''
   }
 
+  /** @param {string} boundary @param {T.InputEvent} event */
   function updateVideoReferenceRange(boundary, event) {
     const picker = videoReferencePicker.value
     if (picker.saving) return
@@ -296,6 +310,7 @@ export function useVideoReferencePicker({
     player.play().catch(() => { picker.previewing = false })
   }
 
+  /** @param {T.VideoEvent} event */
   function onVideoReferenceTimeUpdate(event) {
     const picker = videoReferencePicker.value
     if (!picker) return
@@ -411,6 +426,7 @@ export function useVideoReferencePicker({
     }
   }
 
+  /** @param {string} segmentId */
   async function clearVideoReference(segmentId) {
     const settings = segmentSettings.value[segmentId]
     if (!settings) return false
@@ -440,6 +456,7 @@ export function useVideoReferencePicker({
     }
   }
 
+  /** @param {string} segmentId */
   async function clearVideoReferenceAndClose(segmentId) {
     if (await clearVideoReference(segmentId)) closeVideoReferencePicker()
   }

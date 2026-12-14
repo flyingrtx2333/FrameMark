@@ -3,6 +3,9 @@
 export const COMPSHARE_H3_TASKS_KEY = 'story_compshare_h3_tasks'
 export const LEGACY_COMPSHARE_H3_SETTINGS_KEY = 'story_compshare_h3_settings'
 
+/** @import { H3Status, H3Task, H3Input, H3Request } from '../../shared/types/api.d.ts' */
+/** @import { VideoTakeRecord } from '../../shared/types/domain.d.ts' */
+/** @type {H3Status} */
 let compshareH3Status = {
   configured: false,
   enabled: false,
@@ -10,10 +13,11 @@ let compshareH3Status = {
   credential_mode: 'PLATFORM_H3',
 }
 
+/** @param {string} key @param {VideoTakeRecord[]} fallback @returns {VideoTakeRecord[]} */
 function readLocalJson(key, fallback) {
   try {
     const value = JSON.parse(localStorage.getItem(key) || '')
-    return value && typeof value === 'object' ? value : fallback
+    return Array.isArray(value) ? value : fallback
   } catch {
     return fallback
   }
@@ -23,6 +27,7 @@ export function compshareH3Settings() {
   return { ...compshareH3Status }
 }
 
+/** @param {Partial<H3Status>} status */
 export function applyCompshareH3Status(status) {
   compshareH3Status = {
     configured: Boolean(status?.configured),
@@ -42,19 +47,22 @@ export function isCompshareH3Enabled() {
   return settings.configured && settings.enabled
 }
 
+/** @param {VideoTakeRecord} task */
 function updateCompshareH3Task(task) {
   const items = readLocalJson(COMPSHARE_H3_TASKS_KEY, [])
-  const list = Array.isArray(items) ? items.filter((item) => item?.id !== task.id) : []
+  const list = items.filter((item) => item?.id !== task.id)
   list.unshift(task)
   localStorage.setItem(COMPSHARE_H3_TASKS_KEY, JSON.stringify(list.slice(0, 80)))
   return task
 }
 
+/** @param {H3Task} task @param {Partial<VideoTakeRecord>} [fallback] @returns {VideoTakeRecord} */
 function normalizeCompshareVideo(task, fallback = {}) {
   const status = String(task?.status || 'queued').toLowerCase()
-  const normalizedStatus = {
+  const statuses = /** @type {Record<string, string>} */ ({
     queued: 'QUEUED', running: 'RUNNING', succeeded: 'SUCCEEDED', failed: 'FAILED', cancelled: 'FAILED',
-  }[status] || 'PENDING'
+  })
+  const normalizedStatus = statuses[status] || 'PENDING'
   return {
     ...fallback,
     id: `compshare-h3:${task?.id || fallback.provider_task_id || ''}`,
@@ -80,6 +88,7 @@ function ensureCompshareH3Enabled() {
   if (!settings.configured || !settings.enabled) throw new Error('平台尚未启用优云智算 MiniMax H3')
 }
 
+/** @param {H3Request} request */
 export function createCompshareH3Client(request) {
   async function loadCompshareH3Settings() {
     const status = await request('/api/story/compshare-h3/provider')
@@ -89,6 +98,7 @@ export function createCompshareH3Client(request) {
     return applyCompshareH3Status(status)
   }
 
+  /** @param {H3Input} payload */
   async function createCompshareH3Video(payload) {
     ensureCompshareH3Enabled()
     const duration = Number(payload.durationSeconds)
@@ -155,6 +165,7 @@ export function createCompshareH3Client(request) {
     }))
   }
 
+  /** @param {string} videoId */
   async function getCompshareH3Video(videoId, fallback = {}) {
     ensureCompshareH3Enabled()
     const taskId = String(videoId || '').replace(/^compshare-h3:/, '')
@@ -173,14 +184,16 @@ export function createCompshareH3Client(request) {
     }))
   }
 
+  /** @param {string} segmentId @param {VideoTakeRecord} task */
   async function syncCompshareH3SegmentVideo(segmentId, task) {
-    const status = {
+    const statuses = /** @type {Record<string, string>} */ ({
       PENDING: 'queued',
       QUEUED: 'queued',
       RUNNING: 'running',
       SUCCEEDED: 'succeeded',
       FAILED: 'failed',
-    }[String(task.status || '').toUpperCase()] || 'queued'
+    })
+    const status = statuses[String(task.status || '').toUpperCase()] || 'queued'
     const record = await request(`/api/story/segments/${segmentId}/external-videos`, {
       method: 'PUT',
       body: JSON.stringify({

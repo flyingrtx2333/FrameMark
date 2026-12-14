@@ -1,15 +1,18 @@
 // @ts-check
+/** @import * as T from '../../../shared/types/studio.d.ts' */
 import { computed, nextTick } from 'vue'
 import { storyApi } from '@/api/story.js'
 import { isFilmClipIncluded } from '../../../desktop/film-shot-participation.mjs'
 import { copyPlainText, formatStoryboardTable } from '@/utils/clipboard.js'
 import { formatVideoEditSecond } from './useVideoHistoryAndEdit.js'
 
+/** @param {number} value */
 export function formatExportTimecode(value) {
   const seconds = Math.max(0, Math.round(Number(value) || 0))
   return `${String(Math.floor(seconds / 60)).padStart(2, '0')}:${String(seconds % 60).padStart(2, '0')}`
 }
 
+/** @param {T.EpisodeExportAndCoverDeps} deps */
 export function useEpisodeExportAndCover({
   route,
   project,
@@ -71,6 +74,7 @@ export function useEpisodeExportAndCover({
     return clean || '导出视频'
   })
 
+  /** @param {T.FilmOutput} output */
   function exportedFilmDownloadUrl(output, label = '') {
     const url = output.output_url
     if (!url) return ''
@@ -82,6 +86,7 @@ export function useEpisodeExportAndCover({
     return `${url}${separator}filename=${encodeURIComponent(`${exportedMediaBaseName.value}${suffix}`)}`
   }
 
+  /** @param {T.Clip[]} [clips] */
   function canExportFilmClips(clips = []) {
     const included = clips.filter(clip => isFilmClipIncluded(clip, bypassedFilmShots.value))
     if (clips.length && !included.length) {
@@ -97,12 +102,14 @@ export function useEpisodeExportAndCover({
     return !hasMissingSource
   }
 
+  /** @param {T.FilmOutput} [output] */
   function openExportConfirmation(output = null) {
     if (output) return showExportPreview(null, output)
     if (!canExportFilmClips(wb.data.film?.clips)) return
     showExportPreview(quickFilmDraft())
   }
 
+  /** @param {T.Payload} film @param {T.FilmOutput} [output] */
   async function showExportPreview(film, output = null) {
     if (exportConfirmation.value || quickFilmSaving.value || filmTrim.value) return
     filmPlayer.value?.pause()
@@ -167,6 +174,7 @@ export function useEpisodeExportAndCover({
     notice.value = `已导出 ${storyboardTextItems.value.length} 段分镜文本`
   }
 
+  /** @param {T.Job} job */
   async function pollExportJob(job, { autoDownload = false } = {}) {
     if (!job?.id || pollingExportJobId.value === job.id) return
     const episodeId = job.episode_id || episode.value?.id
@@ -192,9 +200,9 @@ export function useEpisodeExportAndCover({
       if (burnJob && !previewExport.value) productionPreview.value = { status: 'READY' }
       if (!burnJob && current.result_json?.comparison && !exportConfirmation.value) {
         filmPlayer.value?.pause()
-        rifeComparison.value = current.result_json
+        rifeComparison.value = /** @type {T.FilmOutput} */ (current.result_json)
       } else if (autoDownload && !burnJob && current.result_json?.output_url) {
-        window.open(exportedFilmDownloadUrl(current.result_json), '_blank', 'noopener')
+        window.open(exportedFilmDownloadUrl(/** @type {T.FilmOutput} */ (current.result_json)), '_blank', 'noopener')
       }
     } catch (requestError) {
       if (String(route.params.episodeId) === episodeId) {
@@ -212,6 +220,7 @@ export function useEpisodeExportAndCover({
     openExportConfirmation()
   }
 
+  /** @param {string} kind */
   function saveRifeComparison(kind) {
     const result = rifeComparison.value
     const url = kind === 'before' ? result.comparison.before_url : kind === 'both' ? result.comparison.output_url : result.output_url
@@ -219,11 +228,13 @@ export function useEpisodeExportAndCover({
     window.open(exportedFilmDownloadUrl({ ...result, output_url: url }, label), '_blank', 'noopener')
   }
 
+  /** @param {T.FilmOutput} result */
   async function reviewRifeComparison(result) {
     await closeExportPreview()
     rifeComparison.value = result
   }
 
+  /** @param {T.Payload} exportRange */
   async function confirmVideoExport(exportRange, interpolation = {}) {
     const state = exportConfirmation.value
     if (!state || state.busy || state.episodeId !== episode.value?.id) return
@@ -301,6 +312,7 @@ export function useEpisodeExportAndCover({
     coverDesigner.value = null
   }
 
+  /** @param {T.VideoEvent} event */
   function onCoverVideoLoaded(event) {
     if (!coverDesigner.value) return
     const duration = Number(event.currentTarget.duration || coverDesigner.value.durationSeconds || 0)
@@ -313,6 +325,7 @@ export function useEpisodeExportAndCover({
     event.currentTarget.pause()
   }
 
+  /** @param {T.InputEvent} event */
   function updateCoverFrame(event) {
     if (!coverDesigner.value) return
     const nextTime = Number(event.target.value || 0)
@@ -330,11 +343,13 @@ export function useEpisodeExportAndCover({
     notice.value = `已选择 ${coverDesigner.value.timeSeconds.toFixed(2)} 秒画面`
   }
 
+  /** @param {T.VideoEvent} event */
   function onCoverVideoTimeUpdate(event) {
     if (!coverDesigner.value || coverDesigner.value.generating) return
     coverDesigner.value.timeSeconds = Number(event.currentTarget.currentTime || 0)
   }
 
+  /** @param {T.Job} job */
   async function pollCoverJob(job) {
     if (!job?.id || pollingCoverJobId.value === job.id) return
     pollingCoverJobId.value = job.id

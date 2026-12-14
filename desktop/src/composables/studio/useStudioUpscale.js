@@ -1,13 +1,16 @@
 // @ts-check
+/** @import * as T from '../../../shared/types/studio.d.ts' */
 import { computed } from 'vue'
 import { storyApi } from '@/api/story.js'
 import { creativeAgentTaskChat, openCreativeAgent } from '@/composables/creativeAgent.js'
 
+/** @param {T.Shot} segment */
 export function videoResolutionHeight(segment) {
   const res = String(segment.video?.resolution || '').trim().toLowerCase()
   return Number.parseInt(res, 10) || 0
 }
 
+/** @param {T.StudioUpscaleDeps} deps */
 export function useStudioUpscale({
   route,
   episode,
@@ -40,6 +43,7 @@ export function useStudioUpscale({
     return { id: segment.id, label: wb.shotLabel(segment), size, resolution: height + 'P' }
   }))
 
+  /** @param {number} targetHeight */
   function confirmBatchUpscale(targetHeight) {
     const targets = [...batchUpscaleTargets.value]
     if (!targets.length || batchUpscaling.value) return
@@ -50,6 +54,7 @@ export function useStudioUpscale({
     )
   }
 
+  /** @param {string} episodeId @param {T.TakeTarget[]} targets @param {number} targetHeight */
   async function submitUpscaleToAgent(episodeId, targets, targetHeight, adopt = false) {
     const chatId = agentPanel.value?.workspaceChatId()
     const { job, chat } = await storyApi.submitVideoUpscale(episodeId, { targets, targetHeight, adopt, chatId })
@@ -58,6 +63,7 @@ export function useStudioUpscale({
     return job
   }
 
+  /** @param {T.Shot[]} targets @param {number} targetHeight */
   async function runBatchUpscale(targets, targetHeight) {
     if (!targets.length || batchUpscaling.value || videoUpscaleTarget.value) return
     const episodeId = episode.value.id
@@ -81,6 +87,7 @@ export function useStudioUpscale({
     }
   }
 
+  /** @param {T.Video} video */
   function videoUpscaleTargets(video) {
     if (!videoHasPlayableOutput(video)) return []
     const resolution = String(video.resolution || '').trim().toLowerCase()
@@ -89,6 +96,7 @@ export function useStudioUpscale({
     return [768, 1080].filter(target => target > sourceHeight)
   }
 
+  /** @param {number} targetHeight */
   async function submitVideoUpscale(targetHeight) {
     const history = videoHistory.value
     if (batchUpscaling.value || videoUpscaleTarget.value || !videoUpscaleTargets(history?.preview).includes(targetHeight)) return

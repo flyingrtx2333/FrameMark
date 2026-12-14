@@ -14,17 +14,10 @@ import WorkbenchVideoRegion from '@/components/WorkbenchVideoRegion.vue'
 import WorkbenchOverlay from '@/components/WorkbenchOverlay.vue'
 import WorkbenchIcon from '@/components/WorkbenchIcon.vue'
 import WorkbenchDialogs from '@/components/WorkbenchDialogs.vue'
-import WorkbenchAssetGrid from '@/components/WorkbenchAssetGrid.vue'
 import { isFavorite, libraryFavoriteId } from '@/composables/assetFavorites.js'
-import WorkbenchMediaLibraryGrid from '@/components/WorkbenchMediaLibraryGrid.vue'
-import WorkbenchImageEditor from '@/components/WorkbenchImageEditor.vue'
-import WorkbenchVoice from '@/components/WorkbenchVoice.vue'
-import FilmExportDialog from '@/components/FilmExportDialog.vue'
 import FilmUpscaleButton from '@/components/FilmUpscaleButton.vue'
-import FilmClipPicker from '@/components/FilmClipPicker.vue'
 import { blackFilmMedia, filmMediaKey, filmShotMedia, filmShotPlaceholder } from '@/utils/filmMedia.js'
 import { filmClipClock, filmClipAt } from '@/utils/filmPlayback.js'
-import MasterPanel from '@/stage/MasterPanel.vue'
 import FilmTimelineTracks from '@/components/FilmTimelineTracks.vue'
 import FilmPreviewCaptions from '@/components/FilmPreviewCaptions.vue'
 import FilmTimelineRuler from '@/components/FilmTimelineRuler.vue'
@@ -55,13 +48,8 @@ import {
 } from '@/composables/studio/useContinuityFrameModal.js'
 import FilmClipTrimHandles from '@/components/FilmClipTrimHandles.vue'
 import { filmClipTrim } from '@/utils/filmClipTrim.js'
-import FilmLookFields from '@/components/FilmLookFields.vue'
-import FilmPostFields from '@/components/FilmPostFields.vue'
-import FilmTransitionFields from '@/components/FilmTransitionFields.vue'
 import { retainFilmTransitions, filmPostClipIds, filmClipDuration, filmSpeed, filmSpeedPresets, filmTransitionFrame, filmTransitionInfo, filmDissolveLayer, isMissingShotFilmClip, storyboardFilmClips, syncFilmWhipSound, retimeFilmSubtitles } from '@/utils/filmTimeline.js'
-import StoryboardPreview from '@/components/StoryboardPreview.vue'
 import { useDialogFocus } from '@/composables/useDialogFocus.js'
-import StylePickerDialog from '@/components/StylePickerDialog.vue'
 import WorkbenchProjectOptions from '@/components/WorkbenchProjectOptions.vue'
 import FrameLibraryGrid from '@/components/FrameLibraryGrid.vue'
 import { creativeAgentContext, creativeAgentTaskChat, openCreativeAgent } from '@/composables/creativeAgent.js'
@@ -310,6 +298,18 @@ watch(() => route.params.episodeId, (id, previous) => {
   load({ showLoading: true })
 })
 
+const WorkbenchImageEditor = defineAsyncComponent(() => import('@/components/WorkbenchImageEditor.vue'))
+const WorkbenchVoice = defineAsyncComponent(() => import('@/components/WorkbenchVoice.vue'))
+const FilmExportDialog = defineAsyncComponent(() => import('@/components/FilmExportDialog.vue'))
+const MasterPanel = defineAsyncComponent(() => import('@/stage/MasterPanel.vue'))
+const FilmLookFields = defineAsyncComponent(() => import('@/components/FilmLookFields.vue'))
+const FilmPostFields = defineAsyncComponent(() => import('@/components/FilmPostFields.vue'))
+const FilmTransitionFields = defineAsyncComponent(() => import('@/components/FilmTransitionFields.vue'))
+const StoryboardPreview = defineAsyncComponent(() => import('@/components/StoryboardPreview.vue'))
+const StylePickerDialog = defineAsyncComponent(() => import('@/components/StylePickerDialog.vue'))
+const FilmClipPicker = defineAsyncComponent(() => import('@/components/FilmClipPicker.vue'))
+const WorkbenchMediaLibraryGrid = defineAsyncComponent(() => import('@/components/WorkbenchMediaLibraryGrid.vue'))
+const WorkbenchAssetGrid = defineAsyncComponent(() => import('@/components/WorkbenchAssetGrid.vue'))
 const WorkbenchFilmEditor = defineAsyncComponent(() => import('@/components/WorkbenchFilmEditor.vue'))
 const StageEditor = defineAsyncComponent(() => import('@/stage/StageEditor.vue'))
 const studioStepKeys = new Set(['script', 'assets', 'shots', 'stage3d', 'film'])
@@ -941,6 +941,7 @@ const {
   editInlineFilmLook,
   toggleInlineFilmMirror,
   filmMotion,
+  syncFilmSound,
   filmPlayheadOffset,
   filmTrackEditDuration,
   filmTrackEditPosition,
@@ -3637,7 +3638,6 @@ function timelinePreview(segment) {
   return segmentVideoPoster(segment.video, segment)
 }
 
-// Filmstrip drag/drop & canvas helpers live in useFilmstripDragDrop.js
 
 const {
   openVideoHistory,
@@ -3661,6 +3661,7 @@ const {
   batchUpscaleTargets,
   batchUpscaleRows,
   confirmBatchUpscale,
+  runBatchUpscale,
   videoUpscaleTargets,
   submitVideoUpscale,
   submitVideoEdit,
@@ -3829,9 +3830,9 @@ const {
 
 const {
   onShotPosterError,
-  setFilmstripCanvas,
-  drawFilmstripFrame,
+  setFilmstripCanvas, drawFilmstripFrame,
   filmstripImageUrl,
+  filmstripVideo,
   startFilmstripDrag,
   finishFilmstripDrag,
   scrollFilmstrip,

@@ -123,6 +123,7 @@ async function requestNdjson(path, options = {}, onEvent = null) {
   throw new Error('提示词优化连接意外结束')
 }
 
+/** @satisfies {import('../../shared/types/api.d.ts').AuthApi} */
 export const authApi = {
   login: (userName, password) =>
     request('/api/auth/login', {
@@ -159,6 +160,7 @@ export const authApi = {
   revokeStoryMcpToken: (tokenId) => request(`/api/auth/story-mcp-tokens/${tokenId}`, { method: 'DELETE' }),
 }
 
+/** @satisfies {import('../../shared/types/api.d.ts').StoryApi} */
 export const storyApi = {
   aiSettings: () => request('/api/local/settings'),
   saveAiSettings: (payload) => request('/api/local/settings', { method: 'PUT', body: JSON.stringify(payload) }),
@@ -248,7 +250,7 @@ export const storyApi = {
   projectCards: (keyword = '') => request(`/api/story/projects?${new URLSearchParams({ keyword, view: 'cards' })}`),
   projectNavigation: () => request('/api/story/projects?navigation_only=true'),
   project: (projectId) => request(`/api/story/projects/${projectId}`),
-  episode: (episodeId) => request(`/api/story/episodes/${episodeId}?compact=true`).then(unpackEpisode),
+  episode: /** @returns {Promise<import('../../shared/types/domain.d.ts').EpisodeView>} */ (episodeId) => request(`/api/story/episodes/${episodeId}?compact=true`).then(unpackEpisode),
   shotVideoState: (episodeId) => request(`/api/story/episodes/${episodeId}/shot-video-state`),
   createProject: (payload) => request('/api/story/projects', { method: 'POST', body: JSON.stringify(payload) }),
   createComicProject: (payload) => request('/api/story/comic-projects', { method: 'POST', body: JSON.stringify(payload) }),
@@ -426,17 +428,17 @@ export const storyApi = {
   syncCompshareH3SegmentVideo: (segmentId, task) => syncCompshareH3SegmentVideo(segmentId, task),
   selectContinuityFrame: (segmentId, payload) =>
     request(`/api/story/segments/${segmentId}/continuity-frame`, { method: 'POST', body: JSON.stringify(payload) }),
-  continuityVideos: (segmentId, { projectId = '', keyword = '' } = {}) => request(
+  continuityVideos: /** @returns {Promise<import('../../shared/types/domain.d.ts').VideoTakeRecord[]>} */ (segmentId, { projectId = '', keyword = '' } = {}) => request(
     `/api/story/segments/${segmentId}/continuity-videos?${new URLSearchParams({ project_id: projectId, keyword })}`,
   ).then((data) => (Array.isArray(data) ? data : data?.items || [])),
-  referenceVideos: (segmentId, { projectId = '', keyword = '' } = {}) => request(
+  referenceVideos: /** @returns {Promise<import('../../shared/types/studio.d.ts').VideoPicker['selectedSource'][]>} */ (segmentId, { projectId = '', keyword = '' } = {}) => request(
     `/api/story/segments/${segmentId}/reference-videos?${new URLSearchParams({ project_id: projectId, keyword })}`,
   ).then((data) => (Array.isArray(data) ? data : data?.items || [])),
   selectReferenceVideoClip: (segmentId, payload) =>
     request(`/api/story/segments/${segmentId}/reference-video-clip`, { method: 'POST', body: JSON.stringify(payload) }),
   updateSegmentVideoSettings: (segmentId, payload) =>
     request(`/api/story/segments/${segmentId}/video-settings`, { method: 'PATCH', body: JSON.stringify(payload) }),
-  segmentVideoHistory: (segmentId) => request(`/api/story/segments/${segmentId}/videos`),
+  segmentVideoHistory: /** @returns {Promise<import('../../shared/types/domain.d.ts').VideoTakeRecord[]>} */ (segmentId) => request(`/api/story/segments/${segmentId}/videos`),
   saveVideoNote: (segmentId, videoId, note) =>
     request(`/api/story/segments/${segmentId}/videos/${videoId}/note`, {
       method: 'PUT', body: JSON.stringify({ note }),

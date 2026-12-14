@@ -395,7 +395,7 @@ async function startServer({
     ai, upload, h3Asset: videoLocal.h3Asset, proxies, frameLibrary, isClosing, failure,
   })
   const handleSegmentsRoute = createSegmentsRoutes({
-    UNHANDLED, store, domain, directory, ffmpeg, ai, h3Asset: videoLocal.h3Asset, saveMedia, saveVideoTail: direction.saveVideoTail,
+    UNHANDLED, store, domain, directory, ffmpeg, types, ai, h3Asset: videoLocal.h3Asset, saveMedia, saveVideoTail: direction.saveVideoTail,
     nextVideoVersion: videoLocal.nextVideoVersion, bindSceneReference: assets.bindSceneReference,
     sceneVersionForImage: assets.sceneVersionForImage, shotImageReferences: assets.shotImageReferences,
     submitShotPost: filmPost.submitShotPost, submitShotRife: filmPost.submitShotRife, videoUpscaleInput: filmPost.videoUpscaleInput,

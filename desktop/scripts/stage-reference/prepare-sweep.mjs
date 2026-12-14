@@ -120,7 +120,9 @@ await bake(
   'feature',
   delivery,
 )
-for (const f of ['engine.py', 'output.py', 'transport.py', 'exr_blocks.py', 'linear.py', 'linear.cl', 'reconstruct_gpu.py'])
+const { copyEngine } = await import('../../desktop/stage/engine-bundle.cjs')
+await copyEngine(dir)
+for (const f of ['output.py', 'transport.py', 'exr_blocks.py', 'linear.py', 'linear.cl', 'reconstruct_gpu.py'])
   await fs.copyFile(path.join(root, f), path.join(dir, f))
 await fs.copyFile(new URL('./capture-temporal.py', import.meta.url), path.join(dir, 'capture.py'))
 console.log(samples, dir)

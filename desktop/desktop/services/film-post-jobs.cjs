@@ -1,4 +1,5 @@
 // @ts-check
+/** @import * as T from '../../shared/types/services.d.ts' */
 const fsp = require('node:fs/promises')
 const path = require('node:path')
 const { requireText } = require('../domain.cjs')
@@ -9,6 +10,7 @@ const { readPost, activePost } = require('../film-post.mjs')
 const { defaultUpscaleHost, upscaleVideo, validUpscaleHost } = require('../video-upscale.cjs')
 const { parseSubRip, serializeSubRip, planSubtitleEdits } = require('../subtitle-cues.cjs')
 
+/** @param {T.FilmPostJobsDeps} deps */
 function createFilmPostJobs({
   store,
   domain,
@@ -27,6 +29,7 @@ function createFilmPostJobs({
   reviewCandidate,
   getAgent,
 }) {
+  /** @param {T.Shot} segment @param {string} videoId */
   function shotVideoFile(segment, videoId) {
     const source = domain.require(videoId, 'video')
     if (source.segment_id !== segment.id) throw failure('视频不属于该镜头', 422)
@@ -34,11 +37,13 @@ function createFilmPostJobs({
     return { source, file: h3Asset(source.output_url, 'video').file }
   }
 
+  /** @param {T.Shot} segment @param {string} videoId @param {number} targetHeight */
   function videoUpscaleInput(segment, videoId, targetHeight) {
     if (![768, 1080].includes(targetHeight)) throw failure('请选择 768P 或 1080P', 422)
     return shotVideoFile(segment, videoId)
   }
 
+  /** @param {T.ShotTake} input */
   async function saveShotTake({ segment, source, output, duration, edit, adopt = false, review = false }) {
     const media = await saveMedia(await fsp.readFile(output), '.mp4', 'video/mp4')
     const tail = await saveVideoTail(media.url)
@@ -73,6 +78,7 @@ function createFilmPostJobs({
     return { host: config.rifeHost, signal: mediaController.signal }
   }
 
+  /** @param {T.TakeTarget} input @param {number} fps @param {ReturnType<typeof rifeRemote>} remote @param {(time: number) => void} onTime */
   async function renderShotRife({ segmentId, videoId, historyOnly }, fps, remote, onTime) {
     const segment = domain.require(segmentId, 'segment')
     if (!historyOnly && segment.current_video_id !== videoId) return { skipped: true }
@@ -97,6 +103,10 @@ function createFilmPostJobs({
     }
   }
 
+  /**
+   * @param {string} episodeId
+   * @param {T.RifeRequest} input
+   */
   function submitShotRife(episodeId, { targets, fps }, historyOnly = false) {
     if (!rifeRates.includes(fps)) throw failure('补帧仅支持 48 或 60 FPS', 422)
     if (!Array.isArray(targets) || !targets.length) throw failure('请选择需要补帧的分镜', 422)
@@ -124,7 +134,7 @@ function createFilmPostJobs({
       for (const [index, item] of items.entries()) {
         if (isClosing()) return
         let last = -1
-        const onTime = (fraction) => {
+        const onTime = /** @param {number} fraction */ (fraction) => {
           const percent = Math.min(99, Math.round(fraction * 100))
           if (percent <= last) return
           last = percent
@@ -152,6 +162,7 @@ function createFilmPostJobs({
     }, { mode: 'RIFE', targets: items, fps, device: remote ? 'remote' : 'local', host: remote?.host })
   }
 
+  /** @param {T.Shot} segment @param {string} videoId @param {T.Input} data */
   function submitShotPost(segment, videoId, data) {
     const { source, file } = shotVideoFile(segment, videoId)
     const manual = readPost(data.post)
@@ -172,7 +183,7 @@ function createFilmPostJobs({
         update({ progress: 25, message: '正在渲染后期版' })
         const rendered = await require('../film.cjs').renderPostTake({
           filename: file, output, post, lightCut, ffmpeg,
-          onTime: (t) => update({ progress: 25 + Math.min(70, Math.round(t * 70)) }),
+          onTime: /** @param {number} t */ (t) => update({ progress: 25 + Math.min(70, Math.round(t * 70)) }),
         })
         if (isClosing()) return
         const take = await saveShotTake({
@@ -189,6 +200,7 @@ function createFilmPostJobs({
     }, { videoId, mode: 'POST' })
   }
 
+  /** @param {T.UpscaleInput} input @param {number} targetHeight @param {T.Progress} update */
   async function renderVideoUpscale({ source, file }, targetHeight, update, adopt = false) {
     const temp = await fsp.mkdtemp(path.join(directory, 'upscale-'))
     try {
@@ -217,6 +229,10 @@ function createFilmPostJobs({
     }
   }
 
+  /**
+   * @param {import('../../shared/types/domain.d.ts').EpisodeView} episode
+   * @param {T.UpscaleRequest} input
+   */
   function submitVideoUpscale(episode, { targets, targetHeight, adopt, chatId }) {
     if (!Array.isArray(targets) || !targets.length || targets.length > 200
       || new Set(targets.map((item) => item?.segmentId)).size !== targets.length) {
@@ -257,6 +273,7 @@ function createFilmPostJobs({
     })
   }
 
+  /** @param {string} episodeId @param {string} exportId */
   function requireFilmExport(episodeId, exportId) {
     const exported = store.get(exportId)
     if (!exported || exported.episode_id !== episodeId || exported.job_type !== 'VIDEO_EXPORT'
@@ -266,6 +283,7 @@ function createFilmPostJobs({
     return exported
   }
 
+  /** @param {T.Job} exported */
   function filmSubtitleSource(exported) {
     const sourceId = exported.payload_json?.subtitleSourceId
     const source = sourceId ? requireFilmExport(exported.episode_id, sourceId) : exported
@@ -273,17 +291,18 @@ function createFilmPostJobs({
     return baseUrl ? { ...source, result_json: { ...source.result_json, output_url: baseUrl } } : source
   }
 
-  const filmExportJobs = (episodeId) => store.list('job', episodeId).filter((item) => item.job_type === 'VIDEO_EXPORT')
-  const completedFilmExport = (exports) => exports.findLast((item) => item.status === 'DONE' && item.result_json?.output_url)
-  const hasSavedFilmSubtitles = (result) => ['audio', 'edited'].includes(result?.subtitle_source) && result.subtitle_url
-  const filmSubtitleUrl = (result) => result.burned_subtitle_url || hasSavedFilmSubtitles(result) || null
+  const filmExportJobs = /** @param {string} episodeId */ (episodeId) => store.list('job', episodeId).filter((item) => item.job_type === 'VIDEO_EXPORT')
+  const completedFilmExport = /** @param {T.Job[]} exports */ (exports) => exports.findLast((item) => item.status === 'DONE' && item.result_json?.output_url)
+  const hasSavedFilmSubtitles = /** @param {T.SubtitleSource} result */ (result) => ['audio', 'edited'].includes(result?.subtitle_source) && result.subtitle_url
+  const filmSubtitleUrl = /** @param {T.SubtitleSource} result */ (result) => result.burned_subtitle_url || hasSavedFilmSubtitles(result) || null
 
+  /** @param {string} episodeId */
   async function readFilmSubtitles(episodeId) {
     const exported = completedFilmExport(filmExportJobs(episodeId))
     if (!exported) return null
     const result = exported.result_json
     const subtitleUrl = filmSubtitleUrl(result)
-    const track = { exportId: exported.id, subtitleUrl, durationSeconds: result.duration_seconds, cues: [], error: '' }
+    const track = { exportId: exported.id, subtitleUrl, durationSeconds: result.duration_seconds, cues: /** @type {T.SubtitleCue[]} */ ([]), error: '' }
     if (!subtitleUrl) return track
     if (typeof subtitleUrl !== 'string') return { ...track, error: '成片字幕文件无效' }
     const file = path.basename(subtitleUrl)
@@ -296,6 +315,7 @@ function createFilmPostJobs({
     }
   }
 
+  /** @param {T.SubtitleEdit} input */
   async function editFilmSubtitles({ episodeId, exportId, subtitleUrl, edits }) {
     const track = await readFilmSubtitles(episodeId)
     const exports = filmExportJobs(episodeId)

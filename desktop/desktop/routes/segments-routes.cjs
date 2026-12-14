@@ -1,16 +1,19 @@
 // @ts-check
+/** @import * as T from '../../shared/types/services.d.ts' */
 const fsp = require('node:fs/promises')
 const path = require('node:path')
 const { snake, requireText, characterReferenceUrl } = require('../domain.cjs')
 const { appendProductionRules } = require('../production-rules.cjs')
 const { removeShotImageMention } = require('../shot-image-mention.mjs')
 
+/** @param {T.SegmentsRoutesDeps} deps */
 function createSegmentsRoutes({
   UNHANDLED,
   store,
   domain,
   directory,
   ffmpeg,
+  types,
   ai,
   h3Asset,
   saveMedia,
@@ -36,7 +39,7 @@ function createSegmentsRoutes({
   job,
   failure,
 }) {
-  return async function handleSegmentsRoute(method, url, parts, data, { deferFrameBinding = false } = {}) {
+  return /** @param {string} method @param {URL} url @param {string[]} parts @param {T.Input} data */ async function handleSegmentsRoute(method, url, parts, data, { deferFrameBinding = false } = {}) {
     if (parts[2] !== 'segments') return UNHANDLED
     const id = parts[3]
     const segment = domain.require(id, 'segment')
@@ -60,8 +63,8 @@ function createSegmentsRoutes({
       const washPrompt = '对参考图进行高清洗图重绘：严格保持原图的构图、机位、人物站位、外貌神态、服装道具与光影关系不变；彻底去除视频压缩伪影、运动模糊、涂抹感与噪点，恢复原生高清静图的皮肤质感、衣物纹理与清晰边缘。'
       const saved = await ai.image(washPrompt, {
         size,
-        references: [{ bytes, filename: path.basename(media.file), mimeType: media.mime_type || 'image/png' }],
-        persist: (outBytes, extension, type) => saveMedia(outBytes, extension, type, { is_washed: true }),
+        references: [{ bytes, filename: path.basename(media.file), mimeType: types[media.extension] }],
+        persist: /** @param {Uint8Array} outBytes @param {string} extension @param {string} type */ (outBytes, extension, type) => saveMedia(outBytes, extension, type, { is_washed: true }),
       })
       return { media: saved }
     }
@@ -142,7 +145,7 @@ function createSegmentsRoutes({
           && (item.payload_json.targetHeight ?? 1080) === targetHeight)
         if (active) return active
         if (store.list('job', segment.episode_id).some((item) => item.job_type === 'VIDEO_UPSCALE'
-          && ['PENDING', 'RUNNING'].includes(item.status) && item.payload_json?.targets?.some((target) => target.videoId === input.source.id))) {
+          && ['PENDING', 'RUNNING'].includes(item.status) && item.payload_json?.targets?.some(/** @param {T.TakeTarget} target */ (target) => target.videoId === input.source.id))) {
           throw failure('该视频正在超分', 409)
         }
         return job(segment.episode_id, 'VIDEO_UPSCALE', (_current, update) => renderVideoUpscale(input, targetHeight, update),
@@ -154,7 +157,7 @@ function createSegmentsRoutes({
         if (!sourceVideo.output_url || !['SUCCEEDED', 'STALE'].includes(sourceVideo.status)) throw failure('当前版本还没有可剪辑的视频', 422)
         const editMode = data.mode === 'KEEP_RANGE' ? 'KEEP_RANGE' : 'REMOVE_RANGE'
         const { file } = h3Asset(sourceVideo.output_url, 'video')
-        const probed = ffmpeg ? await require('../film.cjs').probeMedia(ffmpeg, file).catch(() => null) : null
+        const probed = ffmpeg ? await require('../film.cjs').probeMedia(ffmpeg, file).catch(/** @returns {null} */ () => null) : null
         const totalDuration = Math.max(0.1, probed?.duration || Number(sourceVideo.duration_seconds) || Number(segment.duration_seconds) || 5)
         const start = Number(data.startSeconds)
         const end = Number(data.endSeconds)
@@ -249,7 +252,7 @@ function createSegmentsRoutes({
       const ratio = domain.project(segment.project_id).aspect_ratio
       const size = ratio === '9:16' ? '1024x1536' : ratio === '1:1' ? '1024x1024' : '1536x1024'
       const rules = rulesFor('storyboard', source, segment)
-      const castLabel = (character) => {
+      const castLabel = /** @param {T.Cast} character */ (character) => {
         const role = data.characterNames?.[character.id]
         return role && [character.extracted_name, character.library_name, ...(character.aliases || [])].includes(role) ? role : character.extracted_name
       }
@@ -298,7 +301,7 @@ function createSegmentsRoutes({
         const media = await ai.image(prompt, {
           size,
           references: edit ? [...inputs, ...references] : [...references, ...inputs],
-          persist: deferFrameBinding ? (bytes, extension, type) => saveMedia(bytes, extension, type, { shot_image_preview: true }) : undefined,
+          persist: deferFrameBinding ? /** @type {typeof saveMedia} */ ((bytes, extension, type) => saveMedia(bytes, extension, type, { shot_image_preview: true })) : undefined,
         })
         if (!deferFrameBinding) bindGeneratedFrame(segment.episode_id, id, media.id, { append, expectedUrl })
         return { id: media.id, url: media.url }

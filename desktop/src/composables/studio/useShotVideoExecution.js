@@ -1,18 +1,22 @@
 // @ts-check
+/** @import * as T from '../../../shared/types/studio.d.ts' */
 import { isCompshareH3Enabled, storyApi } from '@/api/story.js'
 import { formatShotFrameMentions, formatShotImageMention } from '../../../desktop/shot-image-mention.mjs'
 import { characterReferenceUrl } from '../../../desktop/character-reference.mjs'
 import { appendVideoStyle } from '../../../desktop/video-style.mjs'
 import { usesArkCharacterAssets } from '@/utils/videoCharacterReferences.js'
 
+/** @param {string} shotNumber @param {string} message */
 export function shotVideoAlert(shotNumber, message) {
   return shotNumber ? `分镜 ${shotNumber} · ${message}` : message
 }
 
+/** @param {T.Video} video */
 export function isCompshareVideo(video) {
   return Boolean(video && !video.cloud_h3_provider && (video.direct_provider === 'compshare' || video.model_name === 'MiniMax-H3'))
 }
 
+/** @param {T.ShotVideoExecutionDeps} deps */
 export function useShotVideoExecution({
   project,
   episode,
@@ -66,6 +70,7 @@ export function useShotVideoExecution({
   pollExportJob,
   load,
 }) {
+  /** @param {T.Shot} segment */
   function videoInputSummary(segment) {
     const settings = segmentSettings.value[segment.id]
     if (settings?.continuityMode === 'STRICT_FIRST_FRAME'
@@ -78,6 +83,7 @@ export function useShotVideoExecution({
     return `参考图 ${videoReferenceCount(segment)}/9 · 参考视频 ${videoCount}/${videoLimit}`
   }
 
+  /** @param {T.Shot} segment */
   function videoGenerationBlockReason(segment) {
     if (pastingPromptImages.value === segment.id) return '正在添加参考图'
     if (savingCombatId.value === segment.id) return '正在保存武打设置'
@@ -138,6 +144,7 @@ export function useShotVideoExecution({
     notice.value = '正在为当前方舟账号提交私域角色素材'
     try {
       const result = await storyApi.migrateCharacterVirtualAssets()
+      /** @type {T.Job[]} */
       let jobs = Array.isArray(result.jobs) ? result.jobs : []
       while (jobs.some((job) => ['PENDING', 'RUNNING'].includes(job.status))) {
         await new Promise((resolve) => window.setTimeout(resolve, 1400))
@@ -156,11 +163,13 @@ export function useShotVideoExecution({
     }
   }
 
+  /** @param {T.Shot} segment */
   function segmentAssetsReady(segment) {
     const namedCharacters = (segment.characters || []).filter((item) => item.role_type !== 'EXTRA')
     return namedCharacters.length > 0 && namedCharacters.every(characterReferenceReady)
   }
 
+  /** @param {T.VideoConfirmation} [explicitConfirmation] */
   async function confirmVideoGeneration(explicitConfirmation = null) {
     const confirmation = explicitConfirmation || videoConfirmation.value
     if (!confirmation || confirmation.refreshingStyle) return
@@ -278,13 +287,14 @@ export function useShotVideoExecution({
     }
   }
 
+  /** @param {string} videoId @param {string} segmentId */
   async function pollVideo(videoId, segmentId) {
     if (pollingVideoIds.value.includes(videoId)) return
     pollingVideoIds.value = [...pollingVideoIds.value, videoId]
     const episodeId = episode.value?.id
     const target = segments.value.find(item => item.id === segmentId)
     const targetNumber = target ? wb.shotLabel(target) : ''
-    const reportError = message => {
+    const reportError = /** @param {string} message */ message => {
       if (episode.value?.id !== episodeId) return
       const current = segments.value.find(item => item.id === segmentId)
       error.value = shotVideoAlert(current ? wb.shotLabel(current) : targetNumber, message)
@@ -336,6 +346,7 @@ export function useShotVideoExecution({
     }
   }
 
+  /** @param {T.Shot} segment */
   async function resumeCompshareVideo(segment, { notify = false } = {}) {
     const persisted = segment.video
     if (!persisted?.provider_request_id || !isCompshareH3Enabled()) return
@@ -353,6 +364,7 @@ export function useShotVideoExecution({
     }
   }
 
+  /** @param {T.Shot} segment @param {T.Video} video */
   async function waitForCompsharePersistence(segment, video, { notify = true } = {}) {
     const storedVideoId = video.story_video_id
     if (!storedVideoId || persistingCompshareVideoIds.value.includes(storedVideoId)) return

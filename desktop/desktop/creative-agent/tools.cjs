@@ -1,7 +1,10 @@
 // @ts-check
+/** @import * as T from '../../shared/types/services.d.ts' */
 const { projectAspectRatios, snake } = require('../domain.cjs')
+const { estimateTokens } = require('../estimate-tokens.mjs')
 const stageAssistant = require('../stage/assistant.cjs')
 
+/** @type {Record<string, {label: string, fields: string, needs?: string}>} */
 const tools = {
   stage3d: { label: '三维演播厅', fields: stageAssistant.fields, needs: 'shot' },
   list_projects: { label: '我的项目', fields: '无参数，读取已有项目' },
@@ -49,8 +52,9 @@ const basePromptTokenOverhead = 1800
 const defaultContextWindow = 128000
 const scriptLimit = 100000
 
-const limit = (value, length) => (typeof value === 'string' ? value.trim().slice(0, length) : '')
+const limit = /** @param {unknown} value @param {number} length */ (value, length) => (typeof value === 'string' ? value.trim().slice(0, length) : '')
 
+/** @param {{hasEpisode: boolean, hasSegments: boolean}} input */
 function availableToolEntries({ hasEpisode, hasSegments }) {
   return Object.entries(tools)
     .filter(([, tool]) => tool.needs !== 'episode' || hasEpisode)
@@ -60,6 +64,7 @@ function availableToolEntries({ hasEpisode, hasSegments }) {
       : !['insert_shots', 'rewrite_shot_prompts', 'revise_scene'].includes(key) || hasSegments))
 }
 
+/** @param {T.Shot} shot @param {T.Input} selection @param {boolean} independent @param {string} [provider] */
 function shotVideoInputs(shot, selection, independent, provider) {
   const settings = { ...snake(shot.video_settings_json), ...snake(selection) }
   /** @type {Record<string, any>} */
@@ -88,25 +93,9 @@ function shotVideoInputs(shot, selection, independent, provider) {
   return Object.fromEntries(Object.entries(inputs).filter(([, value]) => value != null))
 }
 
-const normalizeShotNumber = (value) => String(value ?? '').normalize('NFKC').trim().replace(/\s*[-‐‑‒–—−]\s*/g, '-')
+const normalizeShotNumber = /** @param {unknown} value */ (value) => String(value ?? '').normalize('NFKC').trim().replace(/\s*[-‐‑‒–—−]\s*/g, '-')
 
-function estimateTokens(value) {
-  const text = typeof value === 'string' ? value : JSON.stringify(value || '')
-  if (!text) return 0
-  let cjk = 0
-  let other = 0
-  for (let i = 0; i < text.length; i += 1) {
-    const code = text.charCodeAt(i)
-    if ((code >= 0x2e80 && code <= 0x9fff) || (code >= 0xf900 && code <= 0xfaff)
-      || (code >= 0x3000 && code <= 0x30ff) || (code >= 0xff00 && code <= 0xffef)) {
-      cjk += 1
-    } else {
-      other += 1
-    }
-  }
-  return Math.ceil(cjk * 1.2 + other * 0.35)
-}
-
+/** @param {string} model */
 function contextWindowFor(model) {
   const name = typeof model === 'string' ? model.toLowerCase() : ''
   if (!name) return defaultContextWindow

@@ -22,7 +22,7 @@ const localBlender =
         'Library/Application Support/FrameMark/local-models/stage/Blender.app/Contents/MacOS/Blender',
       )
     : winBlender)
-const engine = path.join(__dirname, 'engine.py')
+const { copyEngine, engineFiles } = require('./engine-bundle.cjs')
 const output = path.join(__dirname, 'output.py')
 const reconstruction = path.join(__dirname, 'reconstruction.py')
 const neuralKernels = Object.freeze(['reconstruct.cl', 'reconstruct_gpu.py'])
@@ -112,7 +112,7 @@ function remote(host, signal) {
   return { run, upload, download }
 }
 async function convert(dir, input) {
-  await fs.copyFile(engine, path.join(dir, 'engine.py'))
+  await copyEngine(dir, true)
   await fs.writeFile(path.join(dir, 'shot.json'), JSON.stringify({ convert: input }))
   await exec(localBlender, args, { cwd: dir, timeout: 180000 })
 }
@@ -279,7 +279,7 @@ async function render({
     if (!delivery.linearGpu) kernels.push('reconstruct_gpu.py')
     kernels.push('sampling_gpu.py', 'sampling.cl')
   }
-  await fs.copyFile(engine, path.join(dir, 'engine.py'))
+  await copyEngine(dir)
   signal.throwIfAborted()
   for (const name of kernels) await fs.copyFile(path.join(__dirname, name), path.join(dir, name))
   await fs.copyFile(output, path.join(dir, 'output.py'))
@@ -346,7 +346,7 @@ async function render({
       await run("New-Item -Force -ItemType Directory '" + target + "','" + home + "/cache' | Out-Null")
       const inputs = (await fs.readdir(dir)).filter(
         (x) =>
-          ['engine.py', 'output.py', 'grounding.py', 'linear.py', 'transport.py', 'pass_cache.py', 'exr_blocks.py',
+          [...engineFiles, 'output.py', 'grounding.py', 'linear.py', 'transport.py', 'pass_cache.py', 'exr_blocks.py',
             'variance.py', 'portrait.py', 'reconstruction.py', 'neural.py', 'assets.json', 'shot.json'].includes(x) ||
           /^rig-\d+\.glb(?:\.delta)?$/.test(x),
       )

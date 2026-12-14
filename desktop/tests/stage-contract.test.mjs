@@ -48,10 +48,10 @@ function sampleValidShot() {
     samples: 128,
     profile: 'feature',
     motion: {
-      'cam-1': [{ p: [0, 1.5, 3], q: [0, 0, 0, 1], lens: 50 }],
+      'cam-1': [{ p: [0, 1.5, 3], q: [0, 0, 0, 1], s: [1, 1, 1], lens: 50, focus: 3 }],
       'actor-1': [{ p: [0, 0, 0], q: [0, 0, 0, 1], s: [1, 1, 1] }],
     },
-    cameras: ['cam-1'],
+    cameras: Array(24).fill('cam-1'),
   }
 }
 
@@ -92,6 +92,32 @@ test('Node and Python shot.v2 validators reject contract drift identically', () 
   assert.match(pyRes.stderr, /space\.up/)
   assert.match(pyRes.stderr, /missing-cam/)
   assert.match(pyRes.stderr, /rigSources\.rig-0\.glb/)
+})
+
+test('real bake validates a partial take and rejects corruption beyond the first pose', async () => {
+  const { blankShot } = await import('../desktop/stage/timeline.mjs')
+  const { bake } = await import('../desktop/stage/bake.mjs')
+  const { copyEngine, engineFiles } = await import('../desktop/stage/engine-bundle.cjs')
+  const dir = mkdtempSync(path.join(tmpdir(), 'framemark-exchange-'))
+  try {
+    const shot = blankShot()
+    await copyEngine(dir)
+    for (const name of engineFiles) assert.ok(readFileSync(path.join(dir, name)).length)
+    await bake(shot, {}, dir, 30, 7, 9, [1280, 720], 'OPTIX', 8, 'standard', { rate: '24' })
+    const file = path.join(dir, 'shot.json')
+    const take = JSON.parse(readFileSync(file, 'utf8'))
+    assert.equal(take.time.first, 7)
+    assert.equal(take.cameras.length, 3)
+    const check = () => execFileSync('python3', ['-B', path.join(dir, 'validate_shot.py'), file], { stdio: 'pipe' })
+    check()
+    const id = take.cameras[0]
+    take.motion[id] = [take.motion[id][0], { p: null }, take.motion[id][0]]
+    writeFileSync(file, JSON.stringify(take))
+    assert.ok(validateShotSpec(take).errors.includes(`invalid pose at motion.${id}[1]`))
+    assert.throws(check, /invalid pose at motion/)
+  } finally {
+    rmSync(dir, { recursive: true, force: true })
+  }
 })
 
 test('Stage3D delivery clock & frameCount invariants hold', () => {

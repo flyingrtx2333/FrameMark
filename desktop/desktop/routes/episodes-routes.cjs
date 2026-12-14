@@ -1,4 +1,5 @@
 // @ts-check
+/** @import * as T from '../../shared/types/services.d.ts' */
 const fsp = require('node:fs/promises')
 const path = require('node:path')
 const { randomUUID } = require('node:crypto')
@@ -11,7 +12,7 @@ const { creativeScriptRequest, castExtractionRequest, parseCreativeScript } = re
 const { storyboardRequest, parseStoryboard, draftStoryboard, castDirectionImages } = require('../storyboard.cjs')
 const { characterNameIndex } = require('../shot-prompt.cjs')
 const { filmBypassKey } = require('../film-shot-participation.mjs')
-
+/** @param {T.EpisodesRoutesDeps} deps */
 function createEpisodesRoutes({
   UNHANDLED,
   store,
@@ -51,7 +52,7 @@ function createEpisodesRoutes({
   rifeRemote,
   failure,
 }) {
-  return async function handleEpisodesRoute(method, url, parts, data, { deferFrameBinding = false, searchPublic = true } = {}) {
+  return /** @param {string} method @param {URL} url @param {string[]} parts @param {T.Input} data */ async function handleEpisodesRoute(method, url, parts, data, { deferFrameBinding = false, searchPublic = true } = {}) {
     if (parts[2] !== 'episodes') return UNHANDLED
     const id = parts[3]
     const suffix = parts[4]
@@ -60,8 +61,8 @@ function createEpisodesRoutes({
       return url.searchParams.get('compact') === 'true' ? packEpisode(result) : result
     }
     const episode = domain.require(id, 'episode')
-    if (suffix === 'video-interpolations' && method === 'POST') return submitShotRife(id, data)
-    if (suffix === 'video-upscales' && method === 'POST') return submitVideoUpscale(episode, data)
+    if (suffix === 'video-interpolations' && method === 'POST') return submitShotRife(id, /** @type {T.RifeRequest} */ (data))
+    if (suffix === 'video-upscales' && method === 'POST') return submitVideoUpscale(episode, /** @type {T.UpscaleRequest} */ (data))
     if (suffix === 'shot-video-state' && method === 'GET') {
       return store.db.prepare(`
         SELECT s.id AS segment_id, json_extract(s.body, '$.current_video_id') AS current_id,
@@ -84,6 +85,7 @@ function createEpisodesRoutes({
       if (analyzing && !(data.storyboard === true && settings().textModel && settings().baseUrl)) return domain.analyze(id, data)
       const project = domain.require(episode.project_id, 'project')
       const adjustment = typeof data.adjustment === 'string' ? data.adjustment.trim().slice(0, 4000) : ''
+      /** @type {import('../../shared/types/domain.d.ts').CastMemberRecord[]} */
       let projectCast = store.list('cast', episode.project_id)
       const projectNames = characterNameIndex(projectCast)
       const cast = projectCast.map(({ id: castId, extracted_name, aliases, description, looks }) => ({
@@ -118,7 +120,7 @@ function createEpisodesRoutes({
       const storyboardType = storyboardOnly ? 'STORYBOARD_GENERATE' : 'SCRIPT_GENERATE'
       return job(id, revisingCast ? 'CAST_ANALYSIS' : storyboardType, async (initial) => {
         let script = episode.script
-        let characters
+        /** @type {T.CastInput[]} */ let characters
         let title
         if (revisingCast || analyzing) {
           if (analyzing) script = requireText(data.content || script, '剧本')
@@ -163,7 +165,7 @@ function createEpisodesRoutes({
           if (sceneUrl) sceneImages.set(sceneUrl, { url: sceneUrl, label: [shot.location, shot.time_of_day, '场景参考'].filter(Boolean).join(' · ') })
         }
         const boundPeople = projectCast.map((item) => domain.cast(item))
-        const boundCast = characterNameIndex(boundPeople)
+        /** @type {Map<string, T.Cast>} */ const boundCast = characterNameIndex(boundPeople)
         const storyboardCast = (characters || cast).map((item) => {
           const bound = [item.name, ...(item.aliases || [])].map((name) => boundCast.get(name)).find(Boolean)
           const hasReference = Boolean(characterReferenceUrl(bound))
@@ -185,7 +187,7 @@ function createEpisodesRoutes({
         let shots
         let methodUsed = 'AI_STORYBOARD'
         const boardImages = [...references, ...castDirectionImages(boundPeople), ...sceneImages.values()]
-        const generateBoard = (prompt) => writeDirection(prompt, boardImages, { signal: AbortSignal.timeout(6 * 60_000) })
+        const generateBoard = /** @param {string} prompt */ (prompt) => writeDirection(prompt, boardImages, { signal: AbortSignal.timeout(6 * 60_000) })
         try {
           shots = parseStoryboard(await generateBoard(request), plan)
         } catch {
@@ -219,7 +221,7 @@ function createEpisodesRoutes({
       }, data.agentSubmissionId ? { agent_submission_id: data.agentSubmissionId } : undefined)
     }
     if (suffix === 'segments' && parts.length === 5 && method === 'POST') return domain.newSegment(id, data)
-    if (suffix === 'segments' && parts[5] === 'order' && method === 'PUT') return domain.reorderSegments(id, data)
+    if (suffix === 'segments' && parts[5] === 'order' && method === 'PUT') return domain.reorderSegments(id, /** @type {T.OrderInput} */ (data))
     if (suffix === 'cast' && parts[6] === 'generate-character') return queueCastPortrait(episode, parts[5], data)
     if (suffix === 'segments' && parts[5] === 'ai-write') {
       const fullEpisode = domain.episode(id)
@@ -238,7 +240,7 @@ function createEpisodesRoutes({
       })
     }
     if (suffix === 'segment-scenes' && method === 'PUT') {
-      const shots = (data.segmentIds || []).map((segmentId) => domain.require(segmentId, 'segment'))
+      const shots = /** @type {string[]} */ (data.segmentIds || []).map((segmentId) => domain.require(segmentId, 'segment'))
       if (shots.some((shot) => shot.episode_id !== id)) throw failure('镜头不属于当前剧集', 422)
       if (shots.length) {
         store.transaction(() => {
@@ -432,7 +434,7 @@ function createEpisodesRoutes({
       if (store.list('job', id).some((item) => item.job_type === 'STORYBOARD_PREVIEW' && ['PENDING', 'RUNNING'].includes(item.status))) throw failure('正在导出预演', 409)
       const workbench = store.get('workbench-' + id)?.data
       return job(id, 'STORYBOARD_PREVIEW', (_current, update) => require('../film.cjs').exportStoryboardPreview({
-        episode: snapshot, settings: workbench?.storyboardPreview, images: workbench?.images, subtitles: data.subtitles === true, store, directory, ffmpeg, onProgress: (patch) => update(patch),
+        episode: snapshot, settings: workbench?.storyboardPreview, images: workbench?.images, subtitles: data.subtitles === true, store, directory, ffmpeg, onProgress: /** @param {Partial<T.Job>} patch */ (patch) => update(patch),
       }))
     }
     if (suffix === 'exports' && parts[6] === 'subtitles' && method === 'POST') {
@@ -462,7 +464,7 @@ function createEpisodesRoutes({
         }
         const video = await burnFilmSubtitles({
           source: media.file, subtitle: subtitle.subtitle_url, duration: result.duration_seconds, directory, store, ffmpeg, encoder: source.result_json.encoder,
-          onProgress: (patch) => update({ ...patch, progress: Math.round(patch.progress * 0.99) }),
+          onProgress: /** @param {Partial<T.Job>} patch */ (patch) => update({ ...patch, progress: Math.round(patch.progress * 0.99) }),
         })
         return { ...source.result_json, ...subtitle, ...video }
       }, { ...source.payload_json, subtitleSourceId: source.id })
@@ -483,7 +485,7 @@ function createEpisodesRoutes({
         && ['PENDING', 'RUNNING'].includes(item.status))) throw failure('正在添加字幕，请稍后重试', 409)
       const videos = snapshot.segments.filter((shot) => shot.film_bypassed !== true && shot.video?.output_url).map((shot) => ({ video_id: shot.video.id }))
       return job(id, 'VIDEO_EXPORT', (_current, update) => scheduledExport({
-        episode: snapshot, film: data.film, store, directory, ffmpeg, remote: data.film?.rifeFps ? rifeRemote() : null, onProgress: (patch) => update(patch),
+        episode: snapshot, film: data.film, store, directory, ffmpeg, remote: data.film?.rifeFps ? rifeRemote() : null, onProgress: /** @param {Partial<T.Job>} patch */ (patch) => update(patch),
       }), {
         videos, ...(data.film?.exportRange ? { export_range: data.film.exportRange } : {}),
         film_bypass_key: filmBypassKey(snapshot.segments),

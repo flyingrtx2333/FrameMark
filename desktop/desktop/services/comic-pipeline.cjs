@@ -1,9 +1,11 @@
 // @ts-check
+/** @import * as T from '../../shared/types/services.d.ts' */
 const { requireText } = require('../domain.cjs')
 const { inspectBatch, referenceChoices, comicImages } = require('../comic.cjs')
 const { localConfig, validateConfig, isLocal, model: h3Model } = require('../local-h3.cjs')
 const { filmBypassKey } = require('../film-shot-participation.mjs')
 
+/** @param {T.ComicPipelineDeps} deps */
 function createComicPipeline({
   store,
   domain,
@@ -26,6 +28,7 @@ function createComicPipeline({
     if (!options.vision || !options.edit) throw failure('请先在「AI 接口」配置漫画解析与遮罩修图模型', 422)
   }
 
+  /** @param {T.Shot} shot @param {ReturnType<typeof localConfig>} config @param {T.Project} project */
   function queueComicShot(shot, config, project, withCast = false) {
     const video = generateLocalVideo(shot, {
       useCharacterReferences: withCast, useCurrentFrame: true,
@@ -34,6 +37,7 @@ function createComicPipeline({
     domain.saveSegment(shot.id, { currentVideoId: video.id })
   }
 
+  /** @param {T.Episode} episode */
   function startComicAnalysis(episode) {
     if (!episode.comic_enrich) throw failure('本集使用快速动画模式', 422)
     const existing = store.list('job', episode.id).filter((item) => item.job_type === 'COMIC_ANALYSIS').at(-1)
@@ -45,9 +49,12 @@ function createComicPipeline({
       if (!rawShots.length || rawShots.some((shot) => !shot.comic_original_frame_url || store.list('video', shot.id).length)) {
         throw new Error('漫画分镜已变化，请重新导入漫画')
       }
+      /** @type {T.ComicCheckpoint} */
       const saved = store.get(episode.id)?.comic_checkpoint
+      /** @type {T.ComicCheckpoint} */
       const checkpoint = saved?.panels.every((panel) => panel.h3Action) ? saved : { panels: [], characters: [], summaries: [] }
       if (checkpoint.panels.some((panel, index) => panel.id !== rawShots[index]?.id)) throw new Error('漫画分镜顺序已变化，请重新导入漫画')
+      /** @param {string} message @param {number} progress */
       function update(message, progress) {
         if (isClosing() || !store.get(episode.id)) throw new Error('漫画项目已关闭或删除')
         store.put('job', { ...store.get(initial.id), message, progress }, episode.id)
@@ -167,6 +174,7 @@ function createComicPipeline({
     })
   }
 
+  /** @param {string} episodeId */
   function exportComicWhenReady(episodeId) {
     const episode = store.get(episodeId)
     if (episode?.analysis_method !== 'COMIC_PANELS' || store.get(episode.project_id)?.entry_mode !== 'COMIC') return
@@ -177,13 +185,14 @@ function createComicPipeline({
     if (exports.some((item) => item.payload_json?.comic_auto_export || videoPending(item))) return
     const videos = included.map((shot) => ({ video_id: shot.video.id }))
     job(episodeId, 'VIDEO_EXPORT', async (_current, update) => {
-      const output = await scheduledExport({ episode: snapshot, store, directory, ffmpeg, onProgress: (patch) => update(patch) })
+      const output = await scheduledExport({ episode: snapshot, store, directory, ffmpeg, onProgress: /** @param {Partial<T.Job>} patch */ (patch) => update(patch) })
       const project = !isClosing() && store.get(episode.project_id)
       if (project) store.put('project', { ...project, status: 'COMPLETED', active_step: 'film' })
       return output
     }, { comic_auto_export: true, videos, film_bypass_key: filmBypassKey(snapshot.segments) })
   }
 
+  /** @param {T.Input} data */
   function createComicProject(data) {
     const requestId = data?.requestId
     if (typeof requestId !== 'string' || !/^[\da-f]{8}(?:-[\da-f]{4}){3}-[\da-f]{12}$/i.test(requestId)) {
@@ -200,7 +209,7 @@ function createComicPipeline({
     try { validateConfig(config) } catch (error) { throw failure(error.message, 422) }
     if (!h3Model.aspect_ratios.includes(ratio)) throw failure('请选择有效的漫剧画幅', 422)
     if (!Array.isArray(data.pages) || !data.pages.length || data.pages.length > 8) throw failure('请导入 1–8 张漫画图', 422)
-    const sourceImage = (id) => {
+    const sourceImage = /** @param {string} id */ (id) => {
       const asset = domain.require(id, 'media')
       h3Asset(asset.url, 'image')
       if (asset.size > 10 * 1024 * 1024) throw failure('漫画图不能超过 10 MB', 422)

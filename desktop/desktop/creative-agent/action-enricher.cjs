@@ -6,6 +6,7 @@ const { normalizeVideoModelName } = require('../vgenv-model.mjs')
 const { normalizeShotImageMention } = require('../shot-image-mention.mjs')
 const { shotVideoInputs } = require('./tools.cjs')
 
+/** @param {import('../../shared/types/services.d.ts').ActionEnricherDeps} deps */
 function createActionEnricher({
   store,
   ai,
@@ -16,6 +17,7 @@ function createActionEnricher({
   sampleImageVideo,
   fetchPublic,
 }) {
+  /** @param {import('../../shared/types/services.d.ts').EnrichmentInput} input */
   async function enrichActions({
     actions,
     reply,
@@ -52,7 +54,7 @@ function createActionEnricher({
         if (!action.verbatim) {
           action.drafts = await directInsertedShots({
             episode: context.episode, afterSegmentId: action.afterSegmentId,
-            drafts: action.drafts, instruction: text, supplied: attachments.map((image, i) => ({ url: image.url, label: `本轮附图 ${i + 1}` })),
+            drafts: /** @type {import('../../shared/types/domain.d.ts').ShotDraft[]} */ (action.drafts), instruction: text, supplied: attachments.map((image, i) => ({ url: image.url, label: `本轮附图 ${i + 1}` })),
           })
         }
         action.text = action.drafts.map((draft, i) => `新镜头 ${i + 1} · ${draft.duration} 秒\n${draft.text}`).join('\n\n')

@@ -83,6 +83,7 @@ function formatStoryboardPrompt({framing, action, dialogue, effects, screenText}
     .map(([label, value]) => `${label}：${value.trim()}`).join('\n')
 }
 
+/** @param {string} value @returns {Array<{speaker: string, line: string}>} */
 function readStoredShotDialogue(value) {
   return (value || '').split('\n').flatMap(text => {
     const field = text.indexOf('：')
@@ -95,6 +96,7 @@ function readStoredShotDialogue(value) {
 const namesPattern = names => new RegExp([...new Set(names)].sort((a,b)=>b.length-a.length)
   .map(name=>name.replace(/[.*+?^${}()|[\]\\]/g,'\\$&')).join('|'),'gu')
 
+/** @returns {Array<{speaker: string, line: string}>} */
 function shotPromptDialogue(source, cast, additionalSpeakers = []) {
   const lines = source.split('\n')
   const opening = lines.findIndex(line => line.startsWith('台词/旁白：'))

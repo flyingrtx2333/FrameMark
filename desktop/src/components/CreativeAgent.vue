@@ -1,5 +1,6 @@
 <script setup>
-import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
+import { estimateTokens } from '../../desktop/estimate-tokens.mjs'
+import { computed, nextTick, onBeforeUnmount, onMounted, ref, shallowRef, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { useVisiblePoll } from '@/composables/previewVisibility.js'
 import { storyApi } from '@/api/story.js'
@@ -14,10 +15,10 @@ import FrameLibraryGrid from '@/components/FrameLibraryGrid.vue'
 import StorySelect from '@/components/StorySelect.vue'
 import WorkbenchIcon from '@/components/WorkbenchIcon.vue'
 import WorkbenchOverlay from '@/components/WorkbenchOverlay.vue'
-import AgentReply from './AgentReply.vue'
 import CreativeAgentTaskCard from './CreativeAgentTaskCard.vue'
 import { vFloatingDrag } from '@/utils/floatingDrag.js'
 
+const AgentReply = shallowRef(null)
 const route = useRoute()
 const router = useRouter()
 const context = computed(() => route.name === 'studio' && route.params.episodeId === creativeAgentContext.value?.episodeId
@@ -65,23 +66,6 @@ const contextMeter = ref(null)
 const contextPinned = ref(false)
 const ringRadius = 7.5
 const ringCircumference = Number((2 * Math.PI * ringRadius).toFixed(3))
-
-function estimateTokens(value) {
-  const text = typeof value === 'string' ? value : ''
-  if (!text) return 0
-  let cjk = 0
-  let other = 0
-  for (let i = 0; i < text.length; i += 1) {
-    const code = text.charCodeAt(i)
-    if ((code >= 0x2e80 && code <= 0x9fff) || (code >= 0xf900 && code <= 0xfaff)
-      || (code >= 0x3000 && code <= 0x30ff) || (code >= 0xff00 && code <= 0xffef)) {
-      cjk += 1
-    } else {
-      other += 1
-    }
-  }
-  return Math.ceil(cjk * 1.2 + other * 0.35)
-}
 
 const contextMaxTokens = computed(() => chat.value?.contextUsage?.maxTokens || 128000)
 const workspaceEstimatedTokens = computed(() => {
@@ -162,7 +146,6 @@ const actionStatusLabel = action => action.status === 'DONE'
     : statusLabels[action.status] || ''
 const proposals = message => message.actions?.filter(action => action.status === 'PROPOSED' && !action.autoStarting) || []
 const pendingReviews = message => message.actions?.filter(action => action.status === 'DONE' && action.canReview && !action.reviewStatus) || []
-
 async function scrollToLatest() {
   await nextTick()
   if (transcript.value) transcript.value.scrollTop = transcript.value.scrollHeight
@@ -241,7 +224,8 @@ async function start() {
   loading.value = true
   error.value = ''
   try {
-    const available = await storyApi.agentChats()
+    const [available, reply] = await Promise.all([storyApi.agentChats(), import('./AgentReply.vue').catch(() => null)])
+    if (reply) AgentReply.value = reply.default
     if (request !== selectionRequest || scope !== activeProjectId.value) return false
     chats.value = available
     if (chat.value || creativeAgentHandoff.value?.status === 'submitting') return true
@@ -666,7 +650,7 @@ function openResult(action) {
           <details v-if="message.role === 'user' && message.text?.length > 550" class="agent-transcript-long-message">
             <summary>{{ message.text.slice(0, 96) }}…</summary><p>{{ message.text }}</p>
           </details>
-          <AgentReply v-else-if="message.role === 'assistant' && message.text" :text="message.text" />
+          <AgentReply v-else-if="AgentReply && message.role === 'assistant' && message.text" :text="message.text" />
           <p v-else-if="message.text">{{ message.text }}</p>
           <div v-if="message.choices?.length && message.id === chat.messages.at(-1)?.id && !optimistic"
             class="agent-reply-options">
@@ -793,6 +777,7 @@ function openResult(action) {
                   <span :class="contextToneClass" :style="{ width: `${contextRawPercent}%` }"></span>
                 </div>
                 <p class="creative-agent-context-tokens">{{ contextUsageLabel }} {{ contextUsedTokens.toLocaleString('zh-CN') }} / {{ formatTokenCount(contextMaxTokens) }} tokens</p>
+                <p v-if="chat?.contextUsage?.cache" class="creative-agent-context-tokens">规划缓存命中 {{ chat.contextUsage.cache.cachedTokens.toLocaleString() }} / {{ chat.contextUsage.cache.inputTokens.toLocaleString() }} · 已统计 {{ chat.contextUsage.cache.requests }}/{{ chat.contextUsage.cache.totalRequests }} 次</p>
                 <p v-if="chat?.contextUsage?.historyCount != null" class="creative-agent-context-tokens">历史消息 {{ chat.contextUsage.historyCount }} 条 · 图片 {{ chat.contextUsage.imageCount }} 张</p>
                 <p v-if="context?.label" class="creative-agent-context-workspace" :title="context.label">{{ context.label }}</p>
                 <div v-if="chat?.messages?.length || chat?.contextSummary" class="creative-agent-context-memory" :aria-busy="compacting">

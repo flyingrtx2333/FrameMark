@@ -1,20 +1,21 @@
 {
   "defaultMaxLines": 500,
   "agentsMdMaxBytes": {
-    "../AGENTS.md": 4000,
-    "AGENTS.md": 4500
+    "../AGENTS.md": 1200,
+    "../docs/ARCHITECTURE-MAP.md": 1200,
+    "AGENTS.md": 1550
   },
   "lineBudgets": {
     "src/views/StudioView.vue": 5659,
     "desktop/server.cjs": 608,
     "src/views/QuickHomeView.vue": 1799,
-    "src/stage/StageEditor.vue": 1741,
-    "desktop/stage/engine.py": 1581,
+    "src/stage/StageEditor.vue": 1649,
+    "desktop/stage/engine.py": 1198,
     "src/stage/viewport.js": 1457,
     "desktop/stage/service.cjs": 1175,
     "desktop/stage/transport.py": 1055,
     "src/stage/StageInspector.vue": 881,
-    "src/components/CreativeAgent.vue": 826,
+    "src/components/CreativeAgent.vue": 811,
     "src/views/CharacterLibraryView.vue": 783,
     "desktop/film.cjs": 745,
     "desktop/stage/portrait.py": 698,
