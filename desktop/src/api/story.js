@@ -1,268 +1,46 @@
+// @ts-check
 import { unpackEpisode } from '../../desktop/episode-transfer.mjs'
+import {
+  compshareH3Settings,
+  applyCompshareH3Status,
+  isCompshareH3Enabled,
+  createCompshareH3Client,
+} from './compshare-h3.js'
+import {
+  currentTenantId,
+  authToken,
+  hasStorySession,
+  storySession,
+  storyCreatorProfile,
+  saveStoryCreatorProfile,
+  saveStorySession,
+  clearStorySession,
+} from './session.js'
 
-function currentTenantId() {
-  return localStorage.getItem('tenant_id') || import.meta.env.VITE_STORY_DEV_TENANT_ID || '1'
-}
-function authToken() {
-  return localStorage.getItem('athletereel_token') || ''
-}
-
-const COMPSHARE_H3_TASKS_KEY = 'story_compshare_h3_tasks'
-const LEGACY_COMPSHARE_H3_SETTINGS_KEY = 'story_compshare_h3_settings'
-let compshareH3Status = {
-  configured: false,
-  enabled: false,
-  validation_status: 'UNCONFIGURED',
-  credential_mode: 'PLATFORM_H3',
-}
-
-function readLocalJson(key, fallback) {
-  try {
-    const value = JSON.parse(localStorage.getItem(key) || '')
-    return value && typeof value === 'object' ? value : fallback
-  } catch {
-    return fallback
-  }
-}
-
-export function compshareH3Settings() {
-  return { ...compshareH3Status }
-}
-
-export function applyCompshareH3Status(status) {
-  compshareH3Status = {
-    configured: Boolean(status?.configured),
-    enabled: Boolean(status?.enabled),
-    validation_status: String(status?.validation_status || 'UNCONFIGURED'),
-    validation_error: status?.validation_error || null,
-    provider_key: String(status?.provider_key || 'compshare'),
-    credential_mode: 'PLATFORM_H3',
-    updated_at: status?.updated_at || null,
-  }
-  window.dispatchEvent(new CustomEvent('story:compshare-h3-updated', { detail: compshareH3Settings() }))
-  return compshareH3Settings()
+export {
+  compshareH3Settings,
+  applyCompshareH3Status,
+  isCompshareH3Enabled,
+  hasStorySession,
+  storySession,
+  storyCreatorProfile,
+  saveStoryCreatorProfile,
+  saveStorySession,
+  clearStorySession,
 }
 
-export async function loadCompshareH3Settings() {
-  const status = await request('/api/story/compshare-h3/provider')
-  // Older builds stored the user's API key in this browser. Platform Provider
-  // mode must never migrate or retain that plaintext value.
-  localStorage.removeItem(LEGACY_COMPSHARE_H3_SETTINGS_KEY)
-  return applyCompshareH3Status(status)
-}
+export const {
+  loadCompshareH3Settings,
+  createCompshareH3Video,
+  getCompshareH3Video,
+  syncCompshareH3SegmentVideo,
+} = createCompshareH3Client((path, options) => request(path, options))
 
-export function isCompshareH3Enabled() {
-  const settings = compshareH3Settings()
-  return settings.configured && settings.enabled
-}
-
-function updateCompshareH3Task(task) {
-  const items = readLocalJson(COMPSHARE_H3_TASKS_KEY, [])
-  const list = Array.isArray(items) ? items.filter((item) => item?.id !== task.id) : []
-  list.unshift(task)
-  localStorage.setItem(COMPSHARE_H3_TASKS_KEY, JSON.stringify(list.slice(0, 80)))
-  return task
-}
-
-function normalizeCompshareVideo(task, fallback = {}) {
-  const status = String(task?.status || 'queued').toLowerCase()
-  const normalizedStatus = {
-    queued: 'QUEUED', running: 'RUNNING', succeeded: 'SUCCEEDED', failed: 'FAILED', cancelled: 'FAILED',
-  }[status] || 'PENDING'
-  return {
-    ...fallback,
-    id: `compshare-h3:${task?.id || fallback.provider_task_id || ''}`,
-    provider_task_id: task?.id || fallback.provider_task_id || '',
-    status: normalizedStatus,
-    model_name: 'MiniMax-H3',
-    resolution: String(task?.resolution || fallback.resolution || '768P').toLowerCase(),
-    duration_seconds: Number(task?.duration || fallback.duration_seconds || 5),
-    // Keep the project ratio. The provider may report "adaptive" for an image-first task,
-    // which is not a usable project aspect ratio for persistence or later exports.
-    aspect_ratio: fallback.aspect_ratio || task?.ratio || '9:16',
-    output_url: task?.content?.url || fallback.output_url || '',
-    error_message: task?.error?.message || fallback.error_message || '',
-    direct_provider: 'compshare',
-    is_current: true,
-    version_no: Number(fallback.version_no || 1),
-    created_at: fallback.created_at || new Date().toISOString(),
-  }
-}
-
-function ensureCompshareH3Enabled() {
-  const settings = compshareH3Settings()
-  if (!settings.configured || !settings.enabled) throw new Error('平台尚未启用优云智算 MiniMax H3')
-}
-
-export async function createCompshareH3Video(payload) {
-  ensureCompshareH3Enabled()
-  const duration = Number(payload.durationSeconds)
-  if (!Number.isInteger(duration) || duration < 4 || duration > 15) throw new Error('优云智算 MiniMax H3 仅支持 4–15 秒视频')
-  const resolution = String(payload.resolution || '768P').toUpperCase() === '2K'
-    ? '2K'
-    : (String(payload.resolution || '').toUpperCase() === '1080P' ? '1080P' : '768P')
-  const prompt = String(payload.prompt || '').trim()
-  if (!prompt) throw new Error('请先填写视频提示词')
-  const content = [{ type: 'text', text: prompt }]
-  const firstFrameUrl = String(payload.firstFrameUrl || '').trim()
-  const lastFrameUrl = String(payload.lastFrameUrl || '').trim()
-  if (lastFrameUrl && !firstFrameUrl) throw new Error('设置尾帧前必须先设置首帧')
-  if (lastFrameUrl && lastFrameUrl === firstFrameUrl) throw new Error('首帧和尾帧不能使用同一张画面')
-  const frameMode = Boolean(firstFrameUrl)
-  const references = frameMode
-    ? []
-    : [...new Set((payload.referenceImageUrls || []).filter(Boolean))].slice(0, 9)
-  const videoReferences = frameMode
-    ? []
-    : (payload.referenceVideos || []).filter((item) => item?.url).slice(0, 3)
-  if (videoReferences.some((item) => Number(item.durationSeconds || 0) < 2 || Number(item.durationSeconds || 0) > 15)) {
-    throw new Error('每个参考视频片段必须为 2–15 秒')
-  }
-  const referenceVideoDuration = videoReferences.reduce((sum, item) => sum + Number(item.durationSeconds || 0), 0)
-  if (referenceVideoDuration > 15) throw new Error('参考视频总时长不能超过 15 秒')
-  if (frameMode) {
-    content.push({ type: 'image_url', image_url: { url: firstFrameUrl }, role: 'first_frame' })
-    if (lastFrameUrl) content.push({ type: 'image_url', image_url: { url: lastFrameUrl }, role: 'last_frame' })
-  } else {
-    references.forEach((url) => content.push({ type: 'image_url', image_url: { url }, role: 'reference_image' }))
-    videoReferences.forEach((item) => content.push({
-      type: 'video_url', video_url: { url: item.url }, role: 'reference_video',
-    }))
-  }
-  const response = await request('/api/story/compshare-h3/video-generations', {
-    method: 'POST',
-    body: JSON.stringify({
-      idempotencyKey: crypto.randomUUID?.() || `story-${Date.now()}-${Math.random().toString(16).slice(2)}`,
-      model: 'MiniMax-H3', content, resolution, duration,
-      ratio: frameMode ? 'adaptive' : (payload.aspectRatio || '9:16'),
-      useContextIr: true,
-      aigcWatermark: false,
-    }),
-  })
-  const taskId = String(response?.task_id || response?.task?.id || '')
-  if (!taskId) throw new Error('优云智算未返回视频任务 ID')
-  return updateCompshareH3Task(normalizeCompshareVideo(response?.task || { id: taskId, status: 'queued' }, {
-    provider_task_id: taskId,
-    segment_id: payload.segmentId || '',
-    resolution,
-    duration_seconds: duration,
-    aspect_ratio: payload.aspectRatio || '9:16',
-    version_no: payload.versionNo || 1,
-    video_reference_asset_id: payload.videoReferenceAssetId || '',
-    first_frame_input: payload.firstFrameInput || null,
-    last_frame_input: payload.lastFrameInput || null,
-    reference_assets: payload.referenceAssets || [],
-    credential_mode: 'PLATFORM_H3',
-  }))
-}
-
-export async function getCompshareH3Video(videoId, fallback = {}) {
-  ensureCompshareH3Enabled()
-  const taskId = String(videoId || '').replace(/^compshare-h3:/, '')
-  if (!taskId) throw new Error('优云智算视频任务不存在')
-  const stored = {
-    ...fallback,
-    ...((readLocalJson(COMPSHARE_H3_TASKS_KEY, []) || []).find((item) => item?.provider_task_id === taskId) || {}),
-  }
-  const legacy = stored.credential_mode !== 'PLATFORM_H3'
-  const response = await request(
-    `/api/story/compshare-h3/video-generations/${encodeURIComponent(taskId)}${legacy ? '?legacy=true' : ''}`,
-  )
-  return updateCompshareH3Task(normalizeCompshareVideo(response?.task, {
-    ...stored,
-    credential_mode: legacy ? 'LOCAL_COMPSHARE' : 'PLATFORM_H3',
-  }))
-}
-
-export async function syncCompshareH3SegmentVideo(segmentId, task) {
-  const status = {
-    PENDING: 'queued',
-    QUEUED: 'queued',
-    RUNNING: 'running',
-    SUCCEEDED: 'succeeded',
-    FAILED: 'failed',
-  }[String(task.status || '').toUpperCase()] || 'queued'
-  const record = await request(`/api/story/segments/${segmentId}/external-videos`, {
-    method: 'PUT',
-    body: JSON.stringify({
-      providerTaskId: task.provider_task_id,
-      status,
-      resolution: String(task.resolution || '768P').toUpperCase(),
-      durationSeconds: Number(task.duration_seconds || 5),
-      aspectRatio: task.aspect_ratio || '9:16',
-      usePreviousTail: Boolean(task.use_previous_tail),
-      continuityMode: task.continuity_mode || 'REFERENCE',
-      continuityFrameUrl: task.continuity_frame_url || '',
-      continuityFrameUrls: task.continuity_frame_urls || [],
-      continuityFrames: task.continuity_frames || [],
-      frameInputs: [task.first_frame_input, task.last_frame_input].filter(Boolean),
-      referenceAssets: task.reference_assets || [],
-      videoReferenceAssetId: task.video_reference_asset_id || null,
-      outputUrl: task.output_url || '',
-      errorMessage: task.error_message || '',
-      credentialMode: task.credential_mode || 'PLATFORM_H3',
-    }),
-  })
-  return updateCompshareH3Task({
-    ...task,
-    story_video_id: record.id,
-    version_no: Number(record.version_no || task.version_no || 1),
-    server_status: record.status,
-  })
-}
-
-export function hasStorySession() {
-  return Boolean(authToken())
-}
-
-export function storySession() {
-  try {
-    return JSON.parse(localStorage.getItem('story_session') || '{}')
-  } catch {
-    return {}
-  }
-}
-
-export function storyCreatorProfile() {
-  try {
-    return JSON.parse(localStorage.getItem('story_creator_profile') || '{}')
-  } catch {
-    return {}
-  }
-}
-
-export function saveStoryCreatorProfile(profile) {
-  localStorage.setItem('story_creator_profile', JSON.stringify(profile || {}))
-  const nickname = String(profile?.nickname || '').trim()
-  if (nickname) {
-    try {
-      const session = JSON.parse(localStorage.getItem('story_session') || '{}')
-      session.tenant_name = nickname.endsWith('的创作空间') ? nickname : `${nickname}的创作空间`
-      localStorage.setItem('story_session', JSON.stringify(session))
-    } catch {
-      // 损坏的旧会话会在下一次登录时重建。
-    }
-  }
-  window.dispatchEvent(new CustomEvent('story:profile-updated', { detail: profile || {} }))
-}
-
-export function saveStorySession(payload) {
-  localStorage.setItem('athletereel_token', payload.access_token)
-  if (payload.tenant_id) localStorage.setItem('tenant_id', String(payload.tenant_id))
-  localStorage.setItem('story_session', JSON.stringify(payload.user || {}))
-  window.dispatchEvent(new Event('story:session-changed'))
-}
-
-export function clearStorySession() {
-  localStorage.removeItem('athletereel_token')
-  localStorage.removeItem('tenant_id')
-  localStorage.removeItem('story_session')
-  localStorage.removeItem('story_creator_profile')
-  localStorage.removeItem(LEGACY_COMPSHARE_H3_SETTINGS_KEY)
-  localStorage.removeItem(COMPSHARE_H3_TASKS_KEY)
-  window.dispatchEvent(new Event('story:session-changed'))
-}
-
+/**
+ * @param {string} path
+ * @param {RequestInit & { responseType?: 'blob' | 'json' }} [options]
+ * @returns {Promise<any>}
+ */
 async function request(path, options = {}) {
   const isForm = options.body instanceof FormData
   const token = authToken()
@@ -278,6 +56,7 @@ async function request(path, options = {}) {
   })
   if (!response.ok) {
     const payload = await response.json().catch(() => ({}))
+    /** @type {Error & { status?: number }} */
     const error = new Error(payload.detail || `请求失败（${response.status}）`)
     error.status = response.status
     if (response.status === 401 && !['/api/auth/login', '/api/auth/register', '/api/auth/story/sms-login'].includes(path)) {
@@ -289,6 +68,12 @@ async function request(path, options = {}) {
   return options.responseType === 'blob' ? response.blob() : response.json()
 }
 
+/**
+ * @param {string} path
+ * @param {RequestInit} [options]
+ * @param {((event: any) => void) | null} [onEvent]
+ * @returns {Promise<any>}
+ */
 async function requestNdjson(path, options = {}, onEvent = null) {
   const isForm = options.body instanceof FormData
   const token = authToken()
@@ -304,6 +89,7 @@ async function requestNdjson(path, options = {}, onEvent = null) {
   })
   if (!response.ok || !response.body) {
     const payload = await response.json().catch(() => ({}))
+    /** @type {Error & { status?: number }} */
     const error = new Error(payload.detail || `请求失败（${response.status}）`)
     error.status = response.status
     if (response.status === 401) {
@@ -326,6 +112,7 @@ async function requestNdjson(path, options = {}, onEvent = null) {
       onEvent?.(event)
       if (event.type === 'result') return event.data || {}
       if (event.type === 'error') {
+        /** @type {Error & { status?: number }} */
         const error = new Error(event.message || '提示词优化失败')
         error.status = Number(event.status) || 502
         throw error
@@ -415,7 +202,7 @@ export const storyApi = {
   workbenchFilmExports: (episodeId,scope='episode') => request(`/api/story/episodes/${episodeId}/workbench/film-exports?scope=${scope}`),
   uploadWorkbenchFilmAsset: (episodeId,file,kind) => { const form=new FormData();form.append('file',file);return request(`/api/story/episodes/${episodeId}/workbench/film-assets${kind ? `?kind=${kind}` : ''}`,{method:'POST',body:form}) },
   cancelWorkbenchMedia: (episodeId,jobId) => request(`/api/story/episodes/${episodeId}/workbench/media-jobs/${jobId}/cancel`,{method:'POST'}),
-  workbenchHistory: (episodeId, scope) => request(`/api/story/episodes/${episodeId}/workbench/history?${new URLSearchParams({ scope, summary:true })}`),
+  workbenchHistory: (episodeId, scope) => request(`/api/story/episodes/${episodeId}/workbench/history?${new URLSearchParams({ scope: String(scope ?? ''), summary: 'true' })}`),
   workbenchRevision: (episodeId, id) => request(`/api/story/episodes/${episodeId}/workbench/history/${id}`),
   saveWorkbenchRevision: (episodeId, payload) => request(`/api/story/episodes/${episodeId}/workbench/history?summary=true`, { method: 'POST', body: JSON.stringify(payload) }),
   restoreWorkbenchRevision: (episodeId, id) => request(`/api/story/episodes/${episodeId}/workbench/history/${id}/restore`, { method: 'POST' }),
@@ -452,7 +239,7 @@ export const storyApi = {
   }),
   deleteAiCredentials: () => request('/api/story/ai-credentials', { method: 'DELETE' }),
   wallet: () => request('/api/story/wallet'),
-  walletTransactions: (limit = 50) => request(`/api/story/wallet/transactions?${new URLSearchParams({ limit })}`),
+  walletTransactions: (limit = 50) => request(`/api/story/wallet/transactions?${new URLSearchParams({ limit: String(limit) })}`),
   videoCostEstimate: (payload) => request('/api/story/wallet/video-estimate', {
     method: 'POST', body: JSON.stringify(payload),
   }),
@@ -480,7 +267,7 @@ export const storyApi = {
     request(`/api/story/episodes/${episodeId}/scripts/storyboard`, { method: 'POST', body: JSON.stringify(payload) }),
   reviewScriptCast: (episodeId, payload) =>
     request(`/api/story/episodes/${episodeId}/scripts/cast`, { method: 'POST', body: JSON.stringify(payload) }),
-  characters: ({ latestOnly = false } = {}) => request(`/api/story/characters?${new URLSearchParams({ latest_only: latestOnly, project_names_only: true })}`),
+  characters: ({ latestOnly = false } = {}) => request(`/api/story/characters?${new URLSearchParams({ latest_only: String(latestOnly), project_names_only: 'true' })}`),
   createCharacter: (payload) => request('/api/story/characters', { method: 'POST', body: JSON.stringify(payload) }),
   updateCharacter: (characterId, payload) =>
     request(`/api/story/characters/${characterId}`, { method: 'PATCH', body: JSON.stringify(payload) }),
@@ -535,7 +322,7 @@ export const storyApi = {
     request(`/api/story/styles/${styleId}`, { method: 'PATCH', body: JSON.stringify(payload) }),
   generateStyle: (styleId) => request(`/api/story/styles/${styleId}/generate`, { method: 'POST' }),
   lockStyle: (styleId) => request(`/api/story/styles/${styleId}/lock`, { method: 'POST' }),
-  sceneLibrary: (keyword = '') => request(`/api/story/scene-library?${new URLSearchParams({ keyword, project_names_only: true })}`),
+  sceneLibrary: (keyword = '') => request(`/api/story/scene-library?${new URLSearchParams({ keyword, project_names_only: 'true' })}`),
   createLibraryScene: (payload) => request('/api/story/scene-library', { method: 'POST', body: JSON.stringify(payload) }),
   updateLibraryScene: (sceneId, payload) =>
     request(`/api/story/scene-library/${sceneId}`, { method: 'PATCH', body: JSON.stringify(payload) }),
@@ -609,9 +396,9 @@ export const storyApi = {
   approveFrame: (segmentId) => request(`/api/story/segments/${segmentId}/approve-frame`, { method: 'POST' }),
   imageOptions: () => request('/api/story/image-options'),
   videoOptions: () => request('/api/story/video-options'),
-  quickVideos: (limit = 12) => request(`/api/story/quick-videos?${new URLSearchParams({ limit })}`),
+  quickVideos: (limit = 12) => request(`/api/story/quick-videos?${new URLSearchParams({ limit: String(limit) })}`),
   quickVideoConversation: ({ limit = 1, cursor = null } = {}) => {
-    const params = new URLSearchParams({ limit })
+    const params = new URLSearchParams({ limit: String(limit) })
     if (cursor?.created_at && cursor?.id) {
       params.set('before_created_at', cursor.created_at)
       params.set('before_id', cursor.id)

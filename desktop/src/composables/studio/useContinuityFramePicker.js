@@ -1,3 +1,4 @@
+// @ts-check
 import { storyApi } from '../../api/story'
 
 export function useContinuityFramePicker({ continuityFramePicker, error }) {

@@ -1,3 +1,4 @@
+// @ts-check
 import { nextTick } from 'vue'
 import { storyApi } from '../../api/story'
 

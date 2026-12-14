@@ -1,3 +1,4 @@
+// @ts-check
 import { watch } from 'vue'
 import { storyApi } from '../../api/story'
 
