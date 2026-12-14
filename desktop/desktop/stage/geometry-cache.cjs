@@ -3,6 +3,8 @@ const { createHash } = require('node:crypto')
 const path = require('node:path')
 const fs = require('node:fs/promises')
 
+const { cacheAccess } = require('../storage.cjs')
+
 const proxy = 'proxy.glb'
 const maxDisk = 8 * 1024 ** 3
 const manifest = async (dir) => JSON.parse(await fs.readFile(path.join(dir, 'index.json'), 'utf8'))
@@ -104,7 +106,7 @@ function geometryCache(directory) {
     return target
   }
   return {
-    get,
+    get: (...args) => cacheAccess(directory, () => get(...args)),
     async close() {
       closed = true
       await worker?.terminate()

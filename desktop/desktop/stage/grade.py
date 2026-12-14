@@ -7,6 +7,11 @@ import bpy
 
 root = Path(__file__).resolve().parent
 edit = json.loads((root/'grade.json').read_text('utf8'))
+if edit.get('refineTransmission'):
+    import sys
+    sys.path.insert(0, str(root))
+    from transmission import refine_frame
+
 bpy.ops.wm.read_factory_settings(use_empty=True)
 scene = bpy.context.scene
 scene.render.engine = 'CYCLES'
@@ -14,6 +19,7 @@ scene.render.resolution_x, scene.render.resolution_y = edit['resolution']
 scene.render.resolution_percentage = 100
 scene.render.image_settings.file_format = 'PNG'
 scene.render.image_settings.color_mode = 'RGB'
+scene.render.image_settings.color_depth = edit.get('depth', '8')
 scene.view_settings.view_transform = edit['view']
 scene.view_settings.look = edit['look']
 scene.view_settings.exposure = edit['exposure']
@@ -30,6 +36,28 @@ def gain(offset):
 
 graph = scene.node_tree
 for i, file in enumerate(edit['files'], 1):
+    if edit.get('layer'):
+        import OpenImageIO as io
+        import numpy as np
+        if edit.get('refineTransmission'):
+            data = refine_frame(file, edit['auxiliaries'][i-1])
+        else:
+            src = io.ImageInput.open(file)
+            try:
+                names = list(src.spec().channelnames)
+                start = names.index(edit['layer']+'.Combined.R')
+                data = src.read_image(0, 0, start, start+3, io.FLOAT)
+            finally:
+                src.close()
+        pixels = np.ones((*data.shape[:2], 4), np.float32)
+        pixels[:, :, :3] = data[::-1]
+        preview = bpy.data.images.new('Linear', *edit['resolution'], alpha=False, float_buffer=True)
+        preview.pixels.foreach_set(pixels.ravel())
+        preview.save_render(str(root / ('frame-%06d.png' % i)), scene=scene)
+        bpy.data.images.remove(preview)
+        del pixels, data
+        print('FM_GRADE', i, flush=True)
+        continue
     graph.nodes.clear()
     image = bpy.data.images.load(file)
     base = graph.nodes.new('CompositorNodeImage')
@@ -37,7 +65,8 @@ for i, file in enumerate(edit['files'], 1):
     base.layer = 'Composite' if edit['composite'] else 'ViewLayer'
     matte = graph.nodes.new('CompositorNodeCryptomatteV2')
     matte.source = 'IMAGE'
-    matte.image = image
+    guide = bpy.data.images.load(edit['auxiliaries'][i-1]) if edit.get('auxiliaries') else image
+    matte.image = guide
     matte.layer_name = 'ViewLayer.CryptoMaterial' if edit['materials'] else 'ViewLayer.CryptoObject'
     matte.matte_id = ','.join(edit['mask'])
     mix = graph.nodes.new('CompositorNodeMixRGB')
@@ -48,5 +77,7 @@ for i, file in enumerate(edit['files'], 1):
     graph.links.new(mix.outputs[0], graph.nodes.new('CompositorNodeComposite').inputs[0])
     scene.render.filepath = str(root / ('frame-%06d.png' % i))
     bpy.ops.render.render(write_still=True)
+    if guide != image:
+        bpy.data.images.remove(guide)
     bpy.data.images.remove(image)
     print('FM_GRADE', i, flush=True)

@@ -1,6 +1,7 @@
 // Metres, Y up, degrees in XYZ order. A shot occupies [0, frameCount).
 import { Euler, Matrix4, Quaternion, Vector3, MathUtils } from 'three'
 import { generators } from './world.mjs'
+import { remapDirection } from './direction-schema.mjs'
 import { World, Body, Plane, Box, Sphere, Vec3 } from 'cannon-es'
 
 export const kinds = {
@@ -26,11 +27,27 @@ export const kinds = {
   smoke: '烟雾',
 }
 export const fps = 30
-export const textureSlots = ['map', 'normal', 'roughMap', 'metalMap', 'occlusionMap', 'emissionMap']
+export const textureSlots = ['map', 'normal', 'roughMap', 'metalMap', 'occlusionMap', 'emissionMap',
+  'microNormal', 'heightMap', 'coatRoughMap', 'absorptionMap', 'contactMap', 'scratchMap']
 export const renderProfiles = {
   draft: { name: '草稿', samples: 4 },
   standard: { name: '标准', samples: 12 },
   cinema: { name: '电影', samples: 64 },
+  feature: { name: '电影精制', samples: 192 },
+}
+export const opticalControls = {
+  camera: {
+    bladeAngle: ['叶片角度 °', -180, 180, 1, 0],
+    bokehRatio: ['光斑变形比', 0.25, 4, 0.05, 1],
+  },
+  area: {
+    areaHeight: ['高度 m', 0.0001, 100, 0.01],
+    spread: ['扩散角 ° · 离线', 1, 180, 1, 180],
+  },
+  spot: {
+    spotRadius: ['光源半径 m', 0, 100, 0.01, 0],
+    penumbra: ['边缘柔化', 0, 1, 0.01, 0.15],
+  },
 }
 export const frames = (shot) => Math.max(1, Math.round(Number(shot.duration_seconds || 5) * fps))
 export const rad = MathUtils.degToRad
@@ -39,7 +56,14 @@ export function object3d(kind, id = crypto.randomUUID()) {
   const node = { id, kind, name: kinds[kind], p: [0, 0, 0], r: [0, 0, 0], s: [1, 1, 1], keys: [] }
   if (kind === 'camera') return { ...node, p: [4, 2.4, 6], target: [0, 1, 0], lens: 40, aperture: 0, focus: 6 }
   if (['sun', 'point', 'area', 'spot'].includes(kind))
-    return { ...node, p: [3, 6, 4], target: [0, 0, 0], power: kind === 'sun' ? 3 : 220, color: '#ffe6c7', size: 1 }
+    return {
+      ...node,
+      p: [3, 6, 4],
+      target: [0, 0, 0],
+      power: kind === 'sun' ? 3 : 220,
+      color: '#ffe6c7',
+      ...(kind === 'spot' ? { angle: 45 } : { size: 1 }),
+    }
   if (kind === 'group' || kind === 'model') return node
   return {
     ...node,
@@ -133,22 +157,93 @@ export function cameraAt(shot, f) {
 export function rotation(n) {
   return new Quaternion().setFromEuler(new Euler(...n.r.map(rad)))
 }
-export function evaluate(shot, f, sim) {
-  const nodes = shot.nodes.map((n) => {
-    const v = { ...at(n, f) }
-    const a = Math.floor(f)
-    const first = sim?.[a]?.[n.id],
-      next = sim?.[a + 1]?.[n.id]
-    if (!first) return v
-    if (!next || f === a) return Object.assign(v, first)
-    v.p = mix(first.p, next.p, f - a)
-    const q = rotation(first).slerp(rotation(next), f - a)
-    v.r = new Euler().setFromQuaternion(q).toArray().slice(0, 3).map(deg)
-    return v
-  })
+function sampleNode(n, f, sim) {
+  const v = { ...at(n, f) }
+  const a = Math.floor(f)
+  const first = sim?.[a]?.[n.id],
+    next = sim?.[a + 1]?.[n.id]
+  if (!first) return v
+  if (!next || f === a) return Object.assign(v, first)
+  v.p = mix(first.p, next.p, f - a)
+  const q = rotation(first).slerp(rotation(next), f - a)
+  v.r = new Euler().setFromQuaternion(q).toArray().slice(0, 3).map(deg)
+  return v
+}
+export function localMatrix(n) {
+  return new Matrix4().compose(new Vector3(...n.p), rotation(n), new Vector3(...n.s))
+}
+
+// Evaluate just the animated nodes and the complete ancestry of their
+// targets. Sync and interactive edits still refresh the full scene.
+export function motionSet({ nodes, cuts }, records) {
+  const dynamic = new Set()
   const byId = new Map(nodes.map((n) => [n.id, n]))
+  const animated = new Set()
+  const directed = nodes.some(n => n.direction)
+  function include(id) {
+    const n = byId.get(id)
+    if (!n || animated.has(id)) return
+    animated.add(id)
+    include(n.parent)
+    include(n.track)
+    include(n.focusTarget)
+  }
+  for (const n of nodes) {
+    if (directed && ['camera', 'area', 'point'].includes(n.kind)) include(n.id)
+    if (
+      n.keys?.length ||
+      n.physics === 'dynamic' ||
+      n.shake ||
+      n.wind ||
+      (n.track && (!n.lightRig || n.follow)) ||
+      n.direction ||
+      n.focusTarget ||
+      records?.get(n.id)?.pose
+    ) {
+      dynamic.add(n.id)
+      include(n.id)
+    }
+  }
+  return { nodes: nodes.filter((n) => animated.has(n.id)), cuts, dynamic }
+}
+
+// Symmetric filter on the subject chain only. No playback history, so
+// scrubbing, single-frame repairs and full renders agree at fractional ticks.
+function lightAnchor(n, sources, cuts, f, sim) {
+  const chain = []
+  for (let obj = sources.get(n.track); obj; obj = sources.get(obj.parent)) {
+    if (chain.length > 64) throw Error('灯组跟随层级无效')
+    chain.push(obj)
+  }
+  const path = n.lightRig.path
+  const sample = (t) => {
+    const point = new Vector3(...n.offset)
+    if (path?.length) {
+      const i = Math.min(path.length - 1, Math.floor(t))
+      const u = path[i + 1] && !cuts?.some((cut) => cut.f === i + 1) ? t - i : 0
+      point.add(new Vector3(...(u ? mix(path[i], path[i + 1], u) : path[i])))
+    }
+    for (const obj of chain) point.applyMatrix4(localMatrix(sampleNode(obj, t, sim)))
+    return point
+  }
+  const point = sample(f)
+  if (!path && !chain.some((o) => o.keys?.length || o.physics === 'dynamic')) return point
+  let weight = 6
+  point.multiplyScalar(weight)
+  for (const d of [1, 2]) {
+    if (f < d || cuts?.some((cut) => cut.f > f - d && cut.f <= f + d)) break
+    const w = d === 1 ? 4 : 1
+    point.addScaledVector(sample(f - d), w).addScaledVector(sample(f + d), w)
+    weight += 2 * w
+  }
+  return point.divideScalar(weight)
+}
+export function evaluate(shot, f, sim) {
+  const nodes = shot.nodes.map((n) => sampleNode(n, f, sim))
+  const byId = new Map(nodes.map((n) => [n.id, n]))
+  let sources
   const world = (n) => {
-    const local = new Matrix4().compose(new Vector3(...n.p), rotation(n), new Vector3(...n.s))
+    const local = localMatrix(n)
     return n.parent && byId.has(n.parent) ? world(byId.get(n.parent)).multiply(local) : local
   }
   for (const n of nodes) {
@@ -157,6 +252,15 @@ export function evaluate(shot, f, sim) {
     }
     const subject = byId.get(n.track)
     if (!subject) continue
+    if (n.lightRig) {
+      if (!n.follow) continue
+      sources ??= new Map(shot.nodes.map((o) => [o.id, o]))
+      const delta = lightAnchor(n, sources, shot.cuts, f, sim).sub(new Vector3(...n.lightRig.origin))
+      const parent = byId.get(n.parent)
+      if (parent) delta.applyMatrix4(world(parent).invert().setPosition(0, 0, 0))
+      n.p = delta.add(new Vector3(...n.p)).toArray()
+      continue
+    }
     const target = new Vector3(...(n.offset || [0, 0, 0])).applyMatrix4(world(subject))
     const parent = byId.get(n.parent)
     if (parent) target.applyMatrix4(world(parent).invert())
@@ -257,12 +361,19 @@ export function subtree(nodes, id) {
     .filter((n) => selected.has(n.id))
     .map((n) => {
       const copy = JSON.parse(JSON.stringify(n))
+      remapDirection(copy, key => selected.has(key) ? key : undefined)
       if (n.id === id) delete copy.parent
       if (!selected.has(copy.track)) {
         delete copy.track
         delete copy.follow
+        if (copy.lightRig) delete copy.lightRig.path
       }
       if (!selected.has(copy.focusTarget)) delete copy.focusTarget
+      if (!selected.has(copy.receiver)) {
+        delete copy.receiver
+        delete copy.excludeReceiver
+      }
+      if (copy.support && !selected.has(copy.support.target)) delete copy.support
       return copy
     })
 }
@@ -272,9 +383,12 @@ export function instantiate(nodes) {
   return nodes.map((item) => {
     const n = JSON.parse(JSON.stringify(item))
     n.id = ids.get(n.id)
+    remapDirection(n, id => ids.get(id))
     if (n.parent) n.parent = ids.get(n.parent)
     if (n.track) n.track = ids.get(n.track)
     if (n.focusTarget) n.focusTarget = ids.get(n.focusTarget)
+    if (n.receiver) n.receiver = ids.get(n.receiver)
+    if (n.support) n.support.target = ids.get(n.support.target)
     return n
   })
 }

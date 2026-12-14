@@ -1,10 +1,12 @@
 """FrameMark's headless Blender adapter. The only inputs are local assets and a baked shot."""
 import json
 import base64
+import hashlib
 import math
 import os
 import random
 import sys
+import zlib
 from collections import Counter
 from pathlib import Path
 
@@ -42,6 +44,32 @@ if 'convert' in spec:
                               export_animations=True, export_skins=True)
     sys.exit(0)
 
+
+def restore_rig(name, record):
+    source = record['source']
+    if (not name.startswith('rig-') or not name.endswith('.glb') or not name[4:-4].isdigit()
+            or Path(source).name != source or source not in spec['dependencies']):
+        raise ValueError('Invalid rig source')
+    patch = zlib.decompress(Path(name + '.delta').read_bytes())
+    split = record['header']
+    digest = hashlib.sha256()
+    # The cache is shared across renders. Never rewrite a linked source.
+    with open(source, 'rb') as original, open(name, 'wb') as target:
+        original.seek(-record['bytes'], os.SEEK_END)
+        target.write(patch[:split])
+        digest.update(patch[:split])
+        while chunk := original.read(1024 * 1024):
+            target.write(chunk)
+            digest.update(chunk)
+        target.write(patch[split:])
+        digest.update(patch[split:])
+    if digest.hexdigest() != record['sha256']:
+        raise ValueError('Baked rig checksum mismatch: ' + name)
+
+
+for rig_name, rig_record in spec.get('rigSources', {}).items():
+    restore_rig(rig_name, rig_record)
+
 shot = spec['shot']
 render = scene.render
 render.engine = 'CYCLES'
@@ -57,14 +85,20 @@ render.motion_blur_shutter = (shot.get('shutter') or 151.2) / 360
 scene.frame_start = spec['start'] + 1
 scene.frame_end = spec['end'] + 1
 scene.cycles.samples = spec['samples']
-scene.cycles.use_denoising = True
+delivery = spec.get('delivery')
+film_filter = (delivery or {}).get('filmFilter', 'default')
+scene.cycles.use_denoising = film_filter == 'default'
+if film_filter in ('detail', 'raw', 'transport', 'guided'):
+    # Uniform integration inside one pixel, without resampling its neighbours.
+    scene.cycles.pixel_filter_type = 'BOX'
 scene.cycles.max_bounces = 3
 scene.cycles.diffuse_bounces = 1
 scene.cycles.glossy_bounces = 2
 scene.cycles.sample_clamp_indirect = 4
 profile = spec.get('profile', 'standard')
-cinema = profile == 'cinema'
-if profile in ('draft', 'cinema'):
+feature = profile == 'feature'
+cinema = feature or profile == 'cinema'
+if cinema or profile == 'draft':
     scene.cycles.use_adaptive_sampling = True
     scene.cycles.adaptive_threshold = .008 if cinema else .09
     scene.cycles.adaptive_min_samples = min(scene.cycles.samples, 12 if cinema else 2)
@@ -74,24 +108,53 @@ if profile in ('draft', 'cinema'):
     scene.cycles.transmission_bounces = 8 if cinema else 2
     scene.cycles.volume_bounces = 2 if cinema else 0
     scene.cycles.sample_clamp_indirect = 12 if cinema else 3
-sampling = (spec.get('delivery') or {}).get('sampling', 'profile')
+if feature:
+    # Preserve fine reflected detail and allow longer light paths through
+    # layered glass. Spend extra samples on pixels that have not converged.
+    scene.cycles.max_bounces = 16
+    scene.cycles.diffuse_bounces = 6
+    scene.cycles.glossy_bounces = 8
+    scene.cycles.transmission_bounces = 12
+    scene.cycles.transparent_max_bounces = 16
+    scene.cycles.volume_bounces = 4
+    scene.cycles.blur_glossy = .25
+    scene.cycles.sample_clamp_indirect = 32
+    scene.cycles.adaptive_threshold = .012
+    scene.cycles.adaptive_min_samples = min(scene.cycles.samples, 16)
+    if (spec.get('delivery') or {}).get('still'):
+        render.image_settings.color_depth = '16'
+sampling = (delivery or {}).get('sampling', 'profile')
 if sampling == 'uniform':
     scene.cycles.use_adaptive_sampling = False
+elif sampling in ('indirect', 'variance', 'varianceGpu'):
+    # Keep the path distribution fixed across cuts, repairs and guide frames.
+    # In participating media an extra guaranteed bounce also extends noisy
+    # scattering paths. Leave roulette and light termination alone there.
+    scattering = shot.get('volume') or any(n.get('air') or n['kind'] == 'smoke' for n in shot['nodes'])
+    scene.cycles.use_adaptive_sampling = True
+    scene.cycles.adaptive_min_samples = 16 if spec['samples'] >= 128 else 12
+    scene.cycles.adaptive_threshold = .008 if spec['samples'] >= 128 or sampling == 'varianceGpu' else .012
+    if not scattering:
+        scene.cycles.min_light_bounces = 1
+        scene.cycles.min_transparent_bounces = 2
+        scene.cycles.light_sampling_threshold = 0.
 elif sampling in ('efficient', 'neural') and profile != 'draft' and spec['samples'] >= 16:
     # The requested samples remain the ceiling on every pixel. Give difficult
     # light transport (lens blur, shutter integration or volumes) a stricter
     # convergence target for the entire shot, including animated apertures.
-    difficult = (cinema or render.use_motion_blur or shot.get('volume')
+    difficult = (cinema or render.use_motion_blur or shot.get('volume') or any(n.get('air') for n in shot['nodes'])
                  or any(n['kind'] == 'smoke' or
                         (n['kind'] == 'camera' and any(p.get('aperture') for p in spec['motion'][n['id']]))
                         for n in shot['nodes']))
     scene.cycles.use_adaptive_sampling = True
     if sampling == 'neural':
         scene.cycles.adaptive_threshold = .014 if difficult else .027
+    elif feature and spec['samples'] >= 128:
+        scene.cycles.adaptive_threshold = .032
     else:
         scene.cycles.adaptive_threshold = .018 if difficult else .032
     scene.cycles.adaptive_min_samples = 12 if difficult else 8
-if sampling == 'neural' or (sampling == 'efficient' and spec['delivery'].get('master')):
+if sampling == 'neural' or ((feature or sampling == 'efficient') and (spec.get('delivery') or {}).get('master')):
     scene.view_layers[0].cycles.pass_debug_sample_count = True
 if any(n['kind'] == 'smoke' and n.get('turbulence') for n in shot['nodes']):
     # Limit ray marching through procedural cloud envelopes at landscape scale.
@@ -104,7 +167,6 @@ if any(n['kind'] == 'smoke' and n.get('turbulence') for n in shot['nodes']):
 scene.view_settings.view_transform = 'AgX'
 scene.view_settings.look = 'AgX - Medium High Contrast'
 scene.view_settings.exposure = shot.get('exposure', 0)
-delivery = spec.get('delivery')
 matte = delivery and delivery.get('master') and 'matte' in delivery['passes']
 if delivery:
     sys.path.insert(0, str(root))
@@ -116,17 +178,28 @@ if delivery:
                 raise ValueError('Asset checksum mismatch: '+file)
 prefs = bpy.context.preferences.addons['cycles'].preferences
 device = spec['device']
+required_gpu = (delivery or {}).get('requiredGpu')
+if required_gpu and device != 'OPTIX':
+    raise RuntimeError('Expected OptiX on ' + required_gpu)
 if device != 'CPU':
     prefs.compute_device_type = device
     prefs.refresh_devices()
     for d in prefs.devices:
-        d.use = d.type == device
+        d.use = d.type == device and (not required_gpu or d.name == required_gpu)
     if not any(d.use for d in prefs.devices):
-        raise RuntimeError('No ' + device + ' device')
+        raise RuntimeError('No ' + device + ' device ' + (required_gpu or ''))
     scene.cycles.device = 'GPU'
-    if device == 'OPTIX':
+    if device == 'OPTIX' and not feature:
         scene.cycles.denoiser = 'OPTIX'
         scene.cycles.denoising_use_gpu = True
+if feature:
+    # Keep path tracing on the selected GPU. Use the same guided final
+    # denoiser across devices without reserving more video memory for it.
+    scene.cycles.denoiser = 'OPENIMAGEDENOISE'
+    scene.cycles.denoising_quality = 'HIGH'
+    scene.cycles.denoising_input_passes = 'RGB_ALBEDO_NORMAL'
+    scene.cycles.denoising_prefilter = 'ACCURATE'
+    scene.cycles.denoising_use_gpu = False
 
 
 def rgb(value):
@@ -157,6 +230,24 @@ def matrix(n):
 
 def tex(name):
     return bpy.data.images.load(str(root / name), check_existing=True)
+
+
+def share_packed_textures():
+    # An imported GLB may embed the same full-resolution images as another
+    # asset, even when object/material IDs must stay unique for Cryptomatte.
+    # Never merge editable pixels, sequences, UDIMs or different data roles.
+    packed = {}
+    for image in list(bpy.data.images):
+        if (image.source != 'FILE' or image.is_dirty or image.is_multiview
+                or len(image.packed_files) != 1 or not image.users):
+            continue
+        key = (image.colorspace_settings.name, image.alpha_mode,
+               hashlib.sha256(image.packed_file.data).digest())
+        if key in packed:
+            image.user_remap(packed[key])
+            bpy.data.images.remove(image)
+        else:
+            packed[key] = image
 
 
 world = bpy.data.worlds.new('Environment')
@@ -236,12 +327,54 @@ def low_mist(material, height, density):
     graph.links.new(mix.outputs[0], surface_input)
 
 
+def denoise_lighting(graph, layers):
+    # Preserve primary-ray light sources, signs and the sky. Only filter
+    # residual transport, including light reflected from those sources.
+    def combine(operation, a, b):
+        mix = graph.nodes.new('CompositorNodeMixRGB')
+        mix.blend_type = operation
+        mix.inputs[0].default_value = 1.
+        mix.use_clamp = False
+        graph.links.new(a, mix.inputs[1])
+        graph.links.new(b, mix.inputs[2])
+        return mix.outputs[0]
+
+    direct = combine('ADD', layers['Emit'], layers['Env'])
+    lighting = combine('SUBTRACT', layers['Image'], direct)
+    denoise = graph.nodes.new('CompositorNodeDenoise')
+    denoise.prefilter = 'ACCURATE'
+    denoise.quality = 'HIGH'
+    denoise.inputs['HDR'].default_value = True
+    graph.links.new(lighting, denoise.inputs['Image'])
+    for guide in ('Normal', 'Albedo'):
+        graph.links.new(layers['Denoising ' + guide], denoise.inputs[guide])
+    return combine('ADD', denoise.outputs[0], direct)
+
+
 flat_mist = shot.get('fog') and not shot.get('fogHeight')
-if flat_mist or shot.get('bloom'):
+if film_filter == 'detail':
+    # Keep compositing on the CPU. Offload only the denoiser on OptiX
+    # for smaller frames to leave VRAM headroom for the scene.
+    if device == 'OPTIX' and render.resolution_x * render.resolution_y <= 2560 * 1440:
+        render.compositor_denoise_device = 'GPU'
+    layer = scene.view_layers[0]
+    layer.cycles.denoising_store_passes = True
+    layer.use_pass_emit = layer.use_pass_environment = True
+if film_filter in ('transport', 'guided'):
+    import transport
+    if flat_mist:
+        world.mist_settings.use_mist = True
+        world.mist_settings.start = 0
+        world.mist_settings.depth = 1 / shot['fog']
+        world.mist_settings.falloff = 'LINEAR'
+        scene.view_layers[0].use_pass_mist = True
+        spec['mist'] = rgb(shot.get('haze', shot['sky']))
+    transport.configure(scene, spec, root)
+elif flat_mist or shot.get('bloom') or film_filter == 'detail':
     scene.use_nodes = True
     graph = scene.node_tree
     layers = graph.nodes.get('Render Layers')
-    image = layers.outputs['Image']
+    image = denoise_lighting(graph, layers.outputs) if film_filter == 'detail' else layers.outputs['Image']
     if flat_mist:
         mix = graph.nodes.new('CompositorNodeMixRGB')
         world.mist_settings.use_mist = True
@@ -295,10 +428,25 @@ def dust_cloud(n):
     return mesh_object(n['name'], points, faces)
 
 
+def bounded_cloud(n):
+    # Only volume_cloud has an analytic zero outside the radius-.5 sphere.
+    return (delivery and delivery.get('boundVolumes') and n['kind'] == 'smoke'
+            and n.get('turbulence'))
+
+
 def volume_cloud(tree, volume, n):
     # Shape the density in local space so scaling and moving the envelope
     # preserves the plume. Fade at all six faces to avoid box-shaped seams.
-    pos = tree.nodes.new('ShaderNodeTexCoord').outputs['Generated']
+    coordinates = tree.nodes.new('ShaderNodeTexCoord')
+    if bounded_cloud(n):
+        # Reproduce the unit cube's texture domain regardless of hull size.
+        shift = tree.nodes.new('ShaderNodeVectorMath')
+        shift.operation = 'ADD'
+        tree.links.new(coordinates.outputs['Object'], shift.inputs[0])
+        shift.inputs[1].default_value = (.5, .5, .5)
+        pos = shift.outputs[0]
+    else:
+        pos = coordinates.outputs['Generated']
     distance = tree.nodes.new('ShaderNodeVectorMath')
     distance.operation = 'DISTANCE'
     tree.links.new(pos, distance.inputs[0])
@@ -306,6 +454,20 @@ def volume_cloud(tree, volume, n):
     edge = math_output(tree, 'MULTIPLY', distance.outputs['Value'], 2, clamp=True)
     fade = math_output(tree, 'SUBTRACT', 1, math_output(tree, 'POWER', edge, 2))
     noise = tree.nodes.new('ShaderNodeTexNoise')
+    if n.get('rise'):
+        # Evaluate advection from the absolute time, including isolated stills.
+        noise.noise_dimensions = '4D'
+        offset = tree.nodes.new('ShaderNodeVectorMath')
+        offset.operation = 'ADD'
+        tree.links.new(pos, offset.inputs[0])
+        noise.inputs['Distortion'].default_value = .64
+        for f in (1, max(2, spec['end']+1)):
+            seconds = (spec['time']['first']+f-1) * scene.render.fps_base / scene.render.fps
+            offset.inputs[1].default_value = (.047*seconds, 0, -n['rise']*seconds/n['s'][1])
+            offset.inputs[1].keyframe_insert('default_value', frame=f)
+            noise.inputs['W'].default_value = n.get('seed', 1)%193 + .33*seconds
+            noise.inputs['W'].keyframe_insert('default_value', frame=f)
+        pos = offset.outputs[0]
     tree.links.new(pos, noise.inputs['Vector'])
     noise.inputs['Scale'].default_value = n['turbulence']
     noise.inputs['Detail'].default_value = 6
@@ -333,9 +495,48 @@ def tile_image(idx):
     return tiles[idx]
 
 
+def micro_geometry(rule, part, slot=None):
+    if not rule.get('heightMap') or not rule.get('displacement') or not part.data.uv_layers:
+        return
+    levels = rule.get('subdivision', 0)
+    if len(part.data.polygons)*4**levels > 4000000:
+        raise ValueError('微位移细分超过四百万面')
+    group = None
+    if slot is not None:
+        group = part.vertex_groups.new(name='Relief')
+        indices = {v for p in part.data.polygons if p.material_index == slot for v in p.vertices}
+        if indices:
+            group.add(list(indices), 1., 'REPLACE')
+    if levels and not part.modifiers.get('Macro'):
+        subdiv = part.modifiers.new('Macro', 'SUBSURF')
+        subdiv.subdivision_type = 'SIMPLE'
+        subdiv.render_levels = levels
+    texture = bpy.data.textures.new('Height', type='IMAGE')
+    texture.image = images[(rule['heightMap'], True)]
+    repeat = rule.get('repeat', 1)
+    uv = part.data.uv_layers.active
+    if repeat != 1:
+        coords = [0.] * (len(part.data.loops)*2)
+        uv.data.foreach_get('uv', coords)
+        detail = part.data.uv_layers.new(name='DetailUV')
+        detail.data.foreach_set('uv', [x*repeat for x in coords])
+        part.data.uv_layers.active = uv
+        uv = detail
+    modifier = part.modifiers.new('Relief', 'DISPLACE')
+    modifier.texture_coords = 'UV'
+    modifier.uv_layer = uv.name
+    modifier.texture = texture
+    modifier.strength = rule['displacement']
+    if group:
+        modifier.vertex_group = group.name
+
+
 def surface_maps(n, tree, shader):
     paths = {'map': 'Base Color', 'normal': 'Normal', 'metalMap': 'Metallic',
-             'roughMap': 'Roughness', 'emissionMap': 'Emission Color', 'occlusionMap': 'Base Color'}
+             'roughMap': 'Roughness', 'emissionMap': 'Emission Color', 'occlusionMap': 'Base Color',
+             'coatRoughMap': 'Coat Roughness', 'microNormal': 'Normal',
+             'heightMap': 'Normal', 'absorptionMap': 'Density',
+             'contactMap': 'IOR', 'scratchMap': 'Roughness'}
     uv = None
     if n.get('repeat', 1) != 1:
         coords = tree.nodes.new('ShaderNodeTexCoord')
@@ -344,36 +545,79 @@ def surface_maps(n, tree, shader):
         repeat.inputs['Scale'].default_value = n['repeat']
         tree.links.new(coords.outputs['UV'], repeat.inputs[0])
         uv = repeat.outputs[0]
+    textures, channels = {}, {}
+    contact, wear = 1., None
     for key, socket in paths.items():
         generated = key == 'map' and 'tileId' in n
         if not generated and not n.get(key):
             continue
-        im = tree.nodes.new('ShaderNodeTexImage')
-        if generated:
-            im.image = tile_image(n['tileId'])
-        else:
-            raw = key not in ('map', 'emissionMap')
-            ref = (n[key], raw)
-            if ref not in images:
+        raw = key not in ('map', 'emissionMap')
+        ref = n['tileId'] if generated else (n[key], raw)
+        # A contact mask identifies geometry, so UV tiling for surface
+        # detail must not repeat the liquid/air boundary.
+        tiled = uv is not None and key != 'contactMap'
+        sampler = (ref, tiled)
+        if sampler not in textures:
+            im = tree.nodes.new('ShaderNodeTexImage')
+            if not generated and ref not in images:
                 image = bpy.data.images.load(str(root / n[key]), check_existing=False)
                 if raw:
                     image.colorspace_settings.name = 'Non-Color'
                 images[ref] = image
-            im.image = images[ref]
-        if uv is not None:
-            tree.links.new(uv, im.inputs['Vector'])
-        out = im.outputs[0]
-        if key == 'normal':
+            im.image = tile_image(ref) if generated else images[ref]
+            if tiled:
+                tree.links.new(uv, im.inputs['Vector'])
+            textures[sampler] = im.outputs[0]
+        out = textures[sampler]
+        if key == 'contactMap':
+            contact = out
+            continue
+        if key == 'scratchMap':
+            wear = out
+            continue
+        if key == 'absorptionMap':
+            absorption = next((a for a in tree.nodes if a.type == 'VOLUME_ABSORPTION'), None)
+            if absorption:
+                density = absorption.inputs['Density']
+                tree.links.new(math_output(tree, 'MULTIPLY', out, density.default_value), density)
+            continue
+        if key == 'heightMap':
+            bump = tree.nodes.new('ShaderNodeBump')
+            bump.inputs['Distance'].default_value = n.get('displacement', .0001)
+            bump.inputs['Strength'].default_value = n.get('microStrength', .24)
+            if shader.inputs[socket].is_linked:
+                tree.links.new(shader.inputs[socket].links[0].from_socket, bump.inputs['Normal'])
+            tree.links.new(out, bump.inputs['Height'])
+            out = bump.outputs[0]
+        elif key in ('normal', 'microNormal'):
+            if key == 'microNormal' and shader.inputs[socket].is_linked:
+                # Tangent-space vectors add their slopes around +Z.
+                original = shader.inputs[socket].links[0].from_node
+                if original.type == 'NORMAL_MAP' and original.inputs['Color'].is_linked:
+                    combine = tree.nodes.new('ShaderNodeMixRGB')
+                    combine.blend_type = 'LINEAR_LIGHT'
+                    combine.inputs[0].default_value = .5*n.get('microStrength', .3)
+                    tree.links.new(original.inputs['Color'].links[0].from_socket, combine.inputs[1])
+                    tree.links.new(out, combine.inputs[2])
+                    tree.links.new(combine.outputs[0], original.inputs['Color'])
+                    continue
             normal = tree.nodes.new('ShaderNodeNormalMap')
+            normal.inputs['Strength'].default_value = (n.get('microStrength', .3) if key == 'microNormal'
+                                                       else n.get('normalStrength', 1.))
             tree.links.new(out, normal.inputs['Color'])
             out = normal.outputs[0]
-        elif key in ('metalMap', 'roughMap', 'occlusionMap'):
-            separate = tree.nodes.new('ShaderNodeSeparateColor')
-            tree.links.new(out, separate.inputs[0])
-            out = separate.outputs[{'metalMap': 2, 'roughMap': 1, 'occlusionMap': 0}[key]]
-            if key != 'occlusionMap':
+        elif key == 'coatRoughMap':
+            if not n.get('replaceMaps'):
                 out = math_output(tree, 'MULTIPLY', out, shader.inputs[socket].default_value)
-        if key in ('occlusionMap', 'emissionMap'):
+        elif key in ('metalMap', 'roughMap', 'occlusionMap'):
+            if ref not in channels:
+                separate = tree.nodes.new('ShaderNodeSeparateColor')
+                tree.links.new(out, separate.inputs[0])
+                channels[ref] = separate.outputs
+            out = channels[ref][{'metalMap': 2, 'roughMap': 1, 'occlusionMap': 0}[key]]
+            if key != 'occlusionMap' and not n.get('replaceMaps'):
+                out = math_output(tree, 'MULTIPLY', out, shader.inputs[socket].default_value)
+        if key in ('occlusionMap', 'emissionMap') or (key == 'map' and not generated):
             mix = tree.nodes.new('ShaderNodeMixRGB')
             mix.blend_type = 'MULTIPLY'
             mix.inputs[0].default_value = 1.
@@ -385,9 +629,92 @@ def surface_maps(n, tree, shader):
             tree.links.new(out, mix.inputs[2])
             out = mix.outputs[0]
         tree.links.new(out, shader.inputs[socket])
+    outside = (n.get('optics') or {}).get('outsideIOR', 1.)
+    if outside != 1.:
+        # One oriented interface per boundary. Cycles reciprocates the
+        # ratio on back faces. Preserve the interior IOR on the free surface.
+        ior = shader.inputs['IOR']
+        inside = ior.links[0].from_socket if ior.is_linked else ior.default_value
+        medium = math_output(tree, 'MULTIPLY_ADD', contact, outside - 1., 1.)
+        tree.links.new(math_output(tree, 'DIVIDE', inside, medium), ior)
+    if wear is not None:
+        strength = n.get('scratches', .15)
+        if strength > 0:
+            scratch = math_output(tree, 'MULTIPLY', wear, strength)
+            apply_wear(tree, shader, scratch)
+    elif n.get('scratches'):
+        coord = tree.nodes.new('ShaderNodeTexCoord')
+        scale = tree.nodes.new('ShaderNodeVectorMath')
+        scale.operation = 'MULTIPLY'
+        scale.inputs[1].default_value = (1., 1., .024)
+        tree.links.new(coord.outputs['Object'], scale.inputs[0])
+        noise = tree.nodes.new('ShaderNodeTexNoise')
+        noise.inputs['Scale'].default_value = 2850
+        noise.inputs['Detail'].default_value = 1
+        noise.noise_dimensions = '4D'
+        noise.inputs['W'].default_value = n.get('seed', 1)%191
+        tree.links.new(scale.outputs[0], noise.inputs['Vector'])
+        scratch = math_output(tree, 'SUBTRACT', noise.outputs[0], .66, clamp=True)
+        scratch = math_output(tree, 'MULTIPLY', scratch, n['scratches']*8)
+        apply_wear(tree, shader, scratch)
 
 
-def surface(n, objects):
+def apply_wear(tree, shader, scratch):
+    rough = shader.inputs['Roughness']
+    original = rough.links[0].from_socket if rough.is_linked else rough.default_value
+    tree.links.new(math_output(tree, 'ADD', scratch, original), rough)
+    bump = tree.nodes.new('ShaderNodeBump')
+    bump.inputs['Distance'].default_value = .000029
+    bump.invert = True
+    if shader.inputs['Normal'].is_linked:
+        tree.links.new(shader.inputs['Normal'].links[0].from_socket, bump.inputs['Normal'])
+    tree.links.new(scratch, bump.inputs['Height'])
+    tree.links.new(bump.outputs[0], shader.inputs['Normal'])
+
+
+def optical_surface(bsdf, settings):
+    if not settings:
+        return
+    tree = bsdf.id_data
+    for key, name in (('roughness', 'Roughness'), ('metallic', 'Metallic'),
+                      ('coat', 'Coat Weight'), ('coatRough', 'Coat Roughness'),
+                      ('transmission', 'Transmission Weight'), ('ior', 'IOR'),
+                      ('anisotropy', 'Anisotropic'), ('anisoAngle', 'Anisotropic Rotation')):
+        if key not in settings:
+            continue
+        channel = bsdf.inputs[name]
+        # A glTF material may drive this input with a texture. Disconnect
+        # only an explicitly overridden socket, retaining all other maps.
+        for link in list(channel.links):
+            tree.links.remove(link)
+        value = settings[key]
+        channel.default_value = (value / 360) % 1 if key == 'anisoAngle' else value
+    if settings.get('anisotropy') and not bsdf.inputs['Tangent'].is_linked:
+        tangent = tree.nodes.new('ShaderNodeTangent')
+        tangent.direction_type = 'UV_MAP'
+        tree.links.new(tangent.outputs['Tangent'], bsdf.inputs['Tangent'])
+    if 'absorptionDistance' in settings:
+        output = tree.get_output_node('CYCLES')
+        if not output:
+            return
+        volume = output.inputs['Volume']
+        for link in list(volume.links):
+            tree.links.remove(link)
+        distance = settings['absorptionDistance']
+        if distance > 0:
+            # Beer-Lambert: the chosen linear RGB transmittance is reached
+            # at the specified distance inside a closed mesh.
+            tint = rgb(settings.get('absorptionColor', '#ffffff'))
+            depth = [-math.log(max(1e-6, c)) for c in tint]
+            peak = max(depth)
+            if peak > 0:
+                absorb = tree.nodes.new('ShaderNodeVolumeAbsorption')
+                absorb.inputs['Color'].default_value = (*[1 - c/peak for c in depth], 1)
+                absorb.inputs['Density'].default_value = peak / distance
+                tree.links.new(absorb.outputs['Volume'], volume)
+
+
+def surface(n, objects, shared=False):
     mat = bpy.data.materials.new(n['name'])
     mat.use_nodes = True
     tree = mat.node_tree
@@ -409,11 +736,18 @@ def surface(n, objects):
         shader.inputs['Alpha'].default_value = n.get('opacity',1)
         shader.inputs['Subsurface Weight'].default_value = n.get('skin',0)
         shader.inputs['Subsurface Scale'].default_value = .004
+        shader.inputs['Coat Roughness'].default_value = .1
+        optical_surface(shader, n.get('optics'))
         surface_maps(n,tree,shader)
     for o in objects:
         if o.type=='MESH':
-            o.data.materials.clear()
-            o.data.materials.append(mat)
+            micro_geometry(n, o)
+            if shared:
+                o.material_slots[0].link = 'OBJECT'
+                o.material_slots[0].material = mat
+            else:
+                o.data.materials.clear()
+                o.data.materials.append(mat)
     return shader
 
 
@@ -455,6 +789,7 @@ def model_key(n):
 
 uses = Counter(model_key(n) for n in shot['nodes'] if n['kind'] == 'model' and not n.get('color'))
 prototypes = {}
+hair_count = 0
 
 
 def rigid(m):
@@ -463,8 +798,147 @@ def rigid(m):
             and (m.type != 'MESH' or not m.data.shape_keys))
 
 
+def portrait_finish(bsdf, rule):
+    """UV-anchored detail for skinned meshes. Keep authored texture links."""
+    graph = bsdf.id_data
+    controls = rule['portrait']
+    hair = rule['style'] == 'hair'
+    uv = graph.nodes.new('ShaderNodeTexCoord').outputs['UV']
+
+    def copy_input(source, target):
+        if source.is_linked:
+            graph.links.new(source.links[0].from_socket, target)
+        elif source.type == 'VALUE' and target.type == 'RGBA':
+            target.default_value = (source.default_value,)*3 + (1.,)
+        else:
+            target.default_value = source.default_value
+
+    def modulate(name, signal, amount):
+        channel = bsdf.inputs[name]
+        blend = graph.nodes.new('ShaderNodeMixRGB')
+        blend.blend_type = 'MULTIPLY'
+        blend.inputs[0].default_value = amount
+        copy_input(channel, blend.inputs[1])
+        if isinstance(signal, tuple):
+            blend.inputs[2].default_value = signal
+        else:
+            graph.links.new(signal, blend.inputs[2])
+        graph.links.new(blend.outputs[0], channel)
+
+    if hair:
+        if controls.get('pigment'):
+            from portrait import compress_paint
+            compress_paint(graph, bsdf.inputs['Base Color'], controls['pigment'])
+        tangent = graph.nodes.new('ShaderNodeTangent')
+        tangent.direction_type = 'UV_MAP'
+        graph.links.new(tangent.outputs[0], bsdf.inputs['Tangent'])
+        bsdf.inputs['Anisotropic Rotation'].default_value = (controls['flow'] % 360) / 360.
+        rotate = graph.nodes.new('ShaderNodeVectorRotate')
+        rotate.rotation_type = 'Z_AXIS'
+        graph.links.new(uv, rotate.inputs['Vector'])
+        rotate.inputs['Angle'].default_value = math.radians(90-controls['flow'])
+        stretch = graph.nodes.new('ShaderNodeVectorMath')
+        stretch.operation = 'MULTIPLY'
+        stretch.inputs[1].default_value = (320., 6., 1.)
+        graph.links.new(rotate.outputs[0], stretch.inputs[0])
+        uv = stretch.outputs[0]
+        strength = controls['strands']
+    else:
+        bsdf.subsurface_method = 'RANDOM_WALK'
+        bsdf.inputs['Subsurface Scale'].default_value = controls['scatter']*.001
+        bsdf.inputs['Subsurface Radius'].default_value = (1., .43, .24)
+        bsdf.inputs['Specular IOR Level'].default_value = controls['specular']
+        if controls['warmth']:
+            modulate('Base Color', (1.07, .82, .77, 1.), controls['warmth'])
+        if controls.get('zones'):
+            from portrait import skin_response
+            skin_response(bsdf, rule, uv)
+        # Object-rest coordinates follow deformations without a UV seam at the cheek.
+        tone = controls.get('complexion', 0.)
+        if tone:
+            rest = graph.nodes.new('ShaderNodeTexCoord').outputs['Generated']
+            for scale, tint in ((27., (1.12, .75, .71, 1.)), (183., (.88, .82, .78, 1.))):
+                grain = graph.nodes.new('ShaderNodeTexNoise')
+                graph.links.new(rest, grain.inputs['Vector'])
+                grain.inputs['Scale'].default_value = scale
+                grain.inputs['Detail'].default_value = 2.
+                signal = math_output(graph, 'MULTIPLY_ADD', grain.outputs['Fac'], 2.8*tone, -1.4*tone)
+                blend = graph.nodes.new('ShaderNodeMixRGB')
+                blend.blend_type = 'MULTIPLY'
+                copy_input(bsdf.inputs['Base Color'], blend.inputs[1])
+                blend.inputs[2].default_value = tint
+                graph.links.new(signal, blend.inputs[0])
+                graph.links.new(blend.outputs[0], bsdf.inputs['Base Color'])
+            modulate('Roughness', math_output(graph, 'MULTIPLY_ADD', signal, .4, 1.), 1.)
+        strength = controls['pores']
+
+    if strength:
+        noise = graph.nodes.new('ShaderNodeTexNoise')
+        graph.links.new(uv, noise.inputs['Vector'])
+        noise.inputs['Scale'].default_value = 1. if hair else 245.
+        noise.inputs['Detail'].default_value = 1.5
+        noise.inputs['Roughness'].default_value = .52
+        signal = noise.outputs['Fac']
+        variation = math_output(graph, 'MULTIPLY_ADD', signal, 1.6, .2)
+        modulate('Roughness', variation, strength*.55)
+        if hair:
+            modulate('Base Color', variation, strength)
+        bump = graph.nodes.new('ShaderNodeBump')
+        bump.inputs['Distance'].default_value = .00009 if hair else .000035
+        bump.inputs['Strength'].default_value = strength
+        if bsdf.inputs['Normal'].is_linked:
+            copy_input(bsdf.inputs['Normal'], bump.inputs['Normal'])
+        graph.links.new(signal, bump.inputs['Height'])
+        graph.links.new(bump.outputs[0], bsdf.inputs['Normal'])
+        if not hair and not bsdf.inputs['Coat Normal'].is_linked:
+            graph.links.new(bump.outputs[0], bsdf.inputs['Coat Normal'])
+
+    if hair and controls.get('curves') and controls.get('taper'):
+        from portrait import soften_cards
+        soften_cards(bsdf, signal if strength else None, controls['taper'])
+    if not hair or not controls['second']:
+        return
+    # Tilt the second reflection along the strand, not the camera axis.
+    # A convex mixture preserves opacity and avoids adding energy twice.
+    geom = graph.nodes.new('ShaderNodeNewGeometry')
+    direction = graph.nodes.new('ShaderNodeVectorRotate')
+    direction.rotation_type = 'AXIS_ANGLE'
+    graph.links.new(tangent.outputs[0], direction.inputs['Vector'])
+    graph.links.new(geom.outputs['Normal'], direction.inputs['Axis'])
+    direction.inputs['Angle'].default_value = math.radians(controls['flow'])
+    tilted = graph.nodes.new('ShaderNodeVectorMath')
+    tilted.operation = 'MULTIPLY_ADD'
+    graph.links.new(direction.outputs[0], tilted.inputs[0])
+    tilted.inputs[1].default_value = (math.tan(math.radians(controls['shift'])),)*3
+    if bsdf.inputs['Normal'].is_linked:
+        copy_input(bsdf.inputs['Normal'], tilted.inputs[2])
+    else:
+        graph.links.new(geom.outputs['Normal'], tilted.inputs[2])
+    normal = graph.nodes.new('ShaderNodeVectorMath')
+    normal.operation = 'NORMALIZE'
+    graph.links.new(tilted.outputs[0], normal.inputs[0])
+    secondary = graph.nodes.new('ShaderNodeBsdfPrincipled')
+    secondary.inputs['Metallic'].default_value = 1.
+    secondary.inputs['Roughness'].default_value = .29
+    secondary.inputs['Anisotropic'].default_value = rule['weight']*.9
+    copy_input(bsdf.inputs['Base Color'], secondary.inputs['Base Color'])
+    copy_input(bsdf.inputs['Alpha'], secondary.inputs['Alpha'])
+    graph.links.new(normal.outputs[0], secondary.inputs['Normal'])
+    graph.links.new(direction.outputs[0], secondary.inputs['Tangent'])
+    links = [link.to_socket for link in bsdf.outputs[0].links]
+    mix = graph.nodes.new('ShaderNodeMixShader')
+    mix.inputs[0].default_value = controls['second']
+    graph.links.new(bsdf.outputs[0], mix.inputs[1])
+    graph.links.new(secondary.outputs[0], mix.inputs[2])
+    for socket in links:
+        graph.links.new(mix.outputs[0], socket)
+
+
 def finish_model(objects, finishes):
+    global hair_count
     slots = {'FrameMarkSlot_' + str(f['slot']): f for f in finishes}
+    shaded = set()
+    growth = {}
     bpy.context.view_layer.update()
     for part in objects:
         if part.type != 'MESH':
@@ -480,8 +954,20 @@ def finish_model(objects, finishes):
             style = rule['style']
             if style == 'collision':
                 collide = True
+                continue
             if style == 'cloth' and rule['simulate']:
                 cloth_slots[index] = rule['pin']
+            controls = rule.get('portrait') or {}
+            if style == 'skin' and controls.get('zones'):
+                from portrait import skin_mask
+                skin_mask(part.data, index)
+            if style == 'hair' and controls.get('curves') and material.use_nodes:
+                growth.setdefault(rule['slot'], []).append((part, index, material, controls))
+            # Shared materials need one shader graph, but each mesh needs
+            # its own displacement modifier and simulation groups.
+            if material in shaded:
+                micro_geometry(rule, part, index)
+                continue
             if not material.use_nodes:
                 continue
             bsdf = next((n for n in material.node_tree.nodes if n.type == 'BSDF_PRINCIPLED'), None)
@@ -496,6 +982,22 @@ def finish_model(objects, finishes):
             elif style == 'hair':
                 bsdf.inputs['Anisotropic'].default_value = rule['weight']
                 bsdf.inputs['Anisotropic Rotation'].default_value = .25
+            optical_surface(bsdf, rule.get('optics'))
+            if rule.get('flipNormalY') and bsdf.inputs['Normal'].is_linked:
+                normal = bsdf.inputs['Normal'].links[0].from_node
+                if normal.type == 'NORMAL_MAP' and normal.inputs['Color'].is_linked:
+                    graph = material.node_tree
+                    invert = graph.nodes.new('ShaderNodeVectorMath')
+                    invert.operation = 'MULTIPLY_ADD'
+                    invert.inputs[1].default_value = (1., -1., 1.)
+                    invert.inputs[2].default_value = (0., 1., 0.)
+                    graph.links.new(normal.inputs['Color'].links[0].from_socket, invert.inputs[0])
+                    graph.links.new(invert.outputs[0], normal.inputs['Color'])
+            surface_maps(rule, material.node_tree, bsdf)
+            if rule.get('portrait'):
+                portrait_finish(bsdf, rule)
+            shaded.add(material)
+            micro_geometry(rule, part, index)
         if cloth_slots:
             # Only vertices fully inside a garment may move. Keep borders
             # shared with other materials pinned to the animated rig.
@@ -525,9 +1027,74 @@ def finish_model(objects, finishes):
             sim.point_cache.frame_end = scene.frame_end
         elif collide:
             part.modifiers.new('Collider', 'COLLISION')
+    if growth:
+        from portrait import grow
+        for pieces in growth.values():
+            pieces.sort(key=lambda item: (item[0].name, item[1]))
+            areas = [sum(f.area for f in part.data.polygons if f.material_index == index)
+                     for part, index, _, _ in pieces]
+            total = sum(areas)
+            if not total:
+                continue
+            budget = pieces[0][-1]['curves']
+            used = 0
+            for (part, index, material, controls), area in zip(pieces, areas):
+                bsdf = next((n for n in material.node_tree.nodes if n.type == 'BSDF_PRINCIPLED'), None)
+                if bsdf:
+                    used += grow(part, index, bsdf, controls, min(budget-used, round(budget*area/total)))
+            hair_count += used
+
+
+def receiver_branches():
+    children = {}
+    contacts = {}
+    for n in shot['nodes']:
+        if n.get('parent'):
+            children.setdefault(n['parent'], []).append(n['id'])
+        if n.get('support') and not n.get('hidden'):
+            contacts[n['id']] = n['support']
+
+    def branch(key):
+        parts = [key]
+        for part in parts:
+            parts.extend(children.get(part, ()))
+        return parts
+
+    # A lamp can also be linked to an individual member of a supported group.
+    support_for = {part: rule['target'] for key, rule in contacts.items()
+                   if rule.get('shareLight') for part in branch(key)}
+    # Share the actual emitter, not a second copy that would double the
+    # subject's exposure. A linked group can contain several contact pairs.
+    receivers = {}
+    individual = set()
+    for n in shot['nodes']:
+        key = n.get('receiver')
+        if n['kind'] != 'area' or not key or n.get('lightMode') == 'flag':
+            continue
+        # Reflection-only lights include eye glints. Keep their original
+        # receiver mask even when the key and fill also illuminate the floor.
+        # Exclusion never propagates to a contact surface. An environment
+        # lamp can keep lighting the seat while leaving the actor to a rig.
+        mask = (key, n.get('lightMode') == 'reflection', bool(n.get('excludeReceiver')))
+        if mask in receivers:
+            continue
+        parts = branch(key)
+        shared = [] if mask[1] or mask[2] else [support_for[p] for p in parts if p in support_for]
+        receivers[mask] = tuple(dict.fromkeys([key, *shared]))
+        individual.update(parts)
+    for key, rule in contacts.items():
+        individual.update(branch(key))
+        individual.add(rule['target'])
+    individual.update(n['id'] for n in shot['nodes'] if n.get('hairGuard'))
+    return receivers, individual
+
+
+receiver_roots, linked_parts = receiver_branches()
+linked_copies = 0
 
 
 def place_model(n, o):
+    global linked_copies
     key = model_key(n)
     share = not matte and not n.get('color') and uses[key] > 1
     if not share or key not in prototypes:
@@ -564,6 +1131,15 @@ def place_model(n, o):
                 owner.objects.unlink(m)
             collection.objects.link(m)
         prototypes[key] = collection
+    if n['id'] in linked_parts:
+        # Per-placement light links and ray queries require distinct
+        # objects, but an immutable rigid mesh needs only one GLB import.
+        copies = {part: part.copy() for part in prototypes[key].objects}
+        for part, copy in copies.items():
+            scene.collection.objects.link(copy)
+            copy.parent = copies.get(part.parent, o)
+        linked_copies += 1
+        return None
     o.instance_type = 'COLLECTION'
     o.instance_collection = prototypes[key]
 
@@ -645,9 +1221,63 @@ def field_objects(n, parent):
     return surface(n, primary)
 
 
+primitive_meshes = {}
+
+
+def primitive(kind, name):
+    # A denser silhouette should cost one mesh per shape, even on a set
+    # with many separately lit, keyed and masked copies of that shape.
+    if kind in primitive_meshes:
+        return obj(name, primitive_meshes[kind])
+    if kind == 'plume':
+        # Circumscribe the support, including the middle of every triangle.
+        # An inscribed mesh would clip the soft tail of the density function.
+        bpy.ops.mesh.primitive_ico_sphere_add(radius=.5, subdivisions=3)
+        mesh = bpy.context.object.data
+        radius = min(face.center.dot(face.normal) for face in mesh.polygons)
+        mesh.transform(Matrix.Scale(.50001 / radius, 4))
+    elif kind == 'sphere':
+        bpy.ops.mesh.primitive_uv_sphere_add(radius=.5, segments=160 if feature else 48,
+                                            ring_count=80 if feature else 24)
+    elif kind == 'cylinder':
+        bpy.ops.mesh.primitive_cylinder_add(radius=.5, depth=1, vertices=192 if feature else 64)
+    elif kind == 'torus':
+        bpy.ops.mesh.primitive_torus_add(major_radius=.42, minor_radius=.08, major_segments=192 if feature else 96,
+                                        minor_segments=64 if feature else 12)
+    elif kind == 'plane':
+        bpy.ops.mesh.primitive_plane_add(size=1)
+    else:
+        bpy.ops.mesh.primitive_cube_add(size=1)
+    item = bpy.context.object
+    if kind in ('sphere', 'torus') or (feature and kind == 'cylinder'):
+        for face in item.data.polygons:
+            face.use_smooth = kind != 'cylinder' or len(face.vertices) == 4
+    item.data.materials.append(None)
+    primitive_meshes[kind] = item.data
+    return item
+
+
+def light_flag(name):
+    # Black velvet card. A zero closure absorbs secondary rays without
+    # emitting negative radiance or punching a hole in the camera image.
+    card = mesh_object(name, [(-.5, -.5, 0), (.5, -.5, 0), (.5, .5, 0), (-.5, .5, 0)], [(0, 1, 2, 3)])
+    card.visible_camera = card.visible_transmission = False
+    black = bpy.data.materials.new(name)
+    black.use_nodes = True
+    black.node_tree.nodes.clear()
+    tree = black.node_tree
+    absorb = tree.nodes.new('ShaderNodeBsdfDiffuse')
+    absorb.inputs['Color'].default_value = (0, 0, 0, 1)
+    tree.links.new(absorb.outputs[0], tree.nodes.new('ShaderNodeOutputMaterial').inputs['Surface'])
+    card.data.materials.append(black)
+    return card
+
+
 def build(n):
     kind = n['kind']
     name = n['name']
+    if kind == 'area' and n.get('lightMode') == 'flag':
+        return light_flag(name), None
     o = obj(name, bpy.data.cameras.new(name) if kind=="camera" else bpy.data.lights.new(name,kind.upper()) if kind in ("sun","area","spot","point") else None)
     shader = None
     if kind=='camera':
@@ -657,14 +1287,34 @@ def build(n):
         o.data.sensor_width = n.get('sensor',36)
         o.data.dof.use_dof = bool(n.get('aperture'))
         o.data.dof.aperture_fstop = max(.1,n.get('aperture',0))
+        o.data.dof.aperture_blades = n.get('blades', 0)
+        o.data.dof.aperture_rotation = math.radians(n.get('bladeAngle', 0))
+        o.data.dof.aperture_ratio = n.get('bokehRatio', 1)
     elif kind in ('sun','point','area','spot'):
         o.data.color = rgb(n['color'])
+        if kind == 'area' and n.get('lightMode') == 'reflection':
+            o.visible_diffuse = o.visible_transmission = o.visible_volume_scatter = False
+        elif n.get('indirectOnly'):
+            o.visible_glossy = o.visible_transmission = False
+        elif kind == 'area':
+            o.visible_transmission = not n.get('hideTransmission')
+            if n.get('reflectionGain') == 0:
+                o.visible_glossy = False
         if kind=='sun':
             o.data.angle = math.radians(n.get('size',1))
         elif kind=='area':
             o.data.size = n['size']
+            if 'spread' in n:
+                o.data.spread = math.radians(n['spread'])
+            if n.get('roundLight'):
+                o.data.shape = 'DISK'
+            if 'areaHeight' in n:
+                o.data.shape = 'ELLIPSE' if n.get('roundLight') else 'RECTANGLE'
+                o.data.size_y = n['areaHeight']
         elif kind=='spot':
             o.data.spot_size = math.radians(n.get('angle',45))
+            o.data.shadow_soft_size = n.get('spotRadius', 0)
+            o.data.spot_blend = n.get('penumbra', .15)
         else:
             o.data.shadow_soft_size = n.get('size',.1)
     elif kind=='model':
@@ -672,33 +1322,24 @@ def build(n):
     elif kind in ('terrain', 'forest', 'water', 'city', 'rain', 'snow'):
         shader = field_objects(n, o)
     elif kind!='group':
-        if kind=='particles':
-            item = dust_cloud(n)
-        else:
-            if kind=='sphere':
-                bpy.ops.mesh.primitive_uv_sphere_add(radius=.5,segments=48,ring_count=24)
-            elif kind=='cylinder':
-                bpy.ops.mesh.primitive_cylinder_add(radius=.5,depth=1,vertices=64)
-            elif kind=='torus':
-                bpy.ops.mesh.primitive_torus_add(major_radius=.42,minor_radius=.08,major_segments=96)
-            elif kind=='plane':
-                bpy.ops.mesh.primitive_plane_add(size=1)
-            else:
-                bpy.ops.mesh.primitive_cube_add(size=1)
-            item = bpy.context.object
-            if kind in ('sphere','torus'):
-                for poly in item.data.polygons:
-                    poly.use_smooth = True
+        shape = 'plume' if bounded_cloud(n) else kind
+        item = dust_cloud(n) if kind == 'particles' else primitive(shape, name)
         item.parent = o
-        shader = surface(n,[item])
+        shader = surface(n, [item], shared=kind != 'particles')
     return o,shader
 
 
 nodes = {n['id']:build(n) for n in shot['nodes']}
+if hair_count:
+    print('FM_STATS ' + json.dumps({'hairCurves': hair_count}), flush=True)
+if linked_copies:
+    print('FM_STATS ' + json.dumps({'linkedPlacements': linked_copies}), flush=True)
+share_packed_textures()
 # Before adding the baked transform curves, any existing actions belong to
 # imported assets or procedural animation (including rain and water).
 source_animation = bool(bpy.data.actions)
 mapping = output.identities(nodes, shot) if matte else {}
+fill_lamps = {}
 for n in shot['nodes']:
     o, shader = nodes[n['id']]
     if n.get('parent'):
@@ -708,12 +1349,27 @@ for n in shot['nodes']:
     # tree every frame. Write constant channels once, even on dense tracks.
     first = poses[0]
     varying = {key for key in first if any(p.get(key) != first[key] for p in poses)}
+    flag = n['kind'] == 'area' and n.get('lightMode') == 'flag'
+    gain = n.get('reflectionGain')
+    fill = None
+    if (n['kind'] == 'area' and n.get('lightMode', 'full') == 'full' and not n.get('indirectOnly')
+            and gain is not None and 0 < gain < 1):
+        # Keep the reflective fraction on a full emitter. The complement
+        # only lights non-glossy paths, so diffuse power sums to unity.
+        # Both endpoints need only the original light.
+        fill = obj(o.name + ' · Non-glossy', o.data.copy())
+        fill.parent = o.parent
+        fill.visible_transmission = o.visible_transmission
+        fill.visible_glossy = False
+        fill_lamps[n['id']] = fill
     for f, pose in enumerate(poses, spec['start']+1):
         # Blender cameras and lights look down local -Z. Mesh axes were converted
         # on import, but these native objects still need their local-axis rotation.
         transform = matrix(pose)
-        if o.type in ('CAMERA','LIGHT'):
+        if o.type in ('CAMERA','LIGHT') or flag:
             transform @= Matrix.Rotation(math.pi / 2, 4, 'X')
+        if flag:
+            transform @= Matrix.Diagonal((pose['size'], n.get('areaHeight', pose['size']), 1, 1))
         o.matrix_basis = transform
         if n['kind'] == 'camera':
             o.data.lens = pose['lens']
@@ -729,7 +1385,7 @@ for n in shot['nodes']:
                     o.data.dof.keyframe_insert('use_dof',frame=f)
                     o.data.dof.keyframe_insert('aperture_fstop',frame=f)
         if o.type=='LIGHT':
-            o.data.energy = pose['power']
+            o.data.energy = pose['power'] * gain if fill is not None else pose['power']
             if 'power' in varying:
                 o.data.keyframe_insert('energy',frame=f)
             attr = {'area':'size','sun':'angle','spot':'spot_size','point':'shadow_soft_size'}[n['kind']]
@@ -738,6 +1394,13 @@ for n in shot['nodes']:
                 setattr(o.data,attr,math.radians(value) if n['kind'] in ('spot','sun') else value)
                 if ('angle' if n['kind']=='spot' else 'size') in varying:
                     o.data.keyframe_insert(attr,frame=f)
+            if fill is not None:
+                fill.data.energy = pose['power'] * (1 - gain)
+                fill.data.size = o.data.size
+                if 'power' in varying:
+                    fill.data.keyframe_insert('energy', frame=f)
+                if 'size' in varying:
+                    fill.data.keyframe_insert('size', frame=f)
         if shader:
             for key, socket in [('glow','Emission Strength'),('metal','Metallic'),('rough','Roughness'),('opacity','Alpha')]:
                 if key not in pose or (pose is not first and key not in varying):
@@ -750,13 +1413,106 @@ for n in shot['nodes']:
                     channel.keyframe_insert('default_value',frame=f)
         if 'p' in varying:
             o.keyframe_insert('location',frame=f)
-        if 'q' in varying or 's' in varying:
+        if 'q' in varying or 's' in varying or (flag and 'size' in varying):
             # Negative scales can also change the decomposed rotation.
             o.keyframe_insert('rotation_quaternion',frame=f)
             o.keyframe_insert('scale',frame=f)
+    if fill is not None:
+        fill.matrix_basis = o.matrix_basis
+        if o.animation_data and o.animation_data.action:
+            fill.animation_data_create().action = o.animation_data.action
+
+
+def link_lights():
+    # Build once after parenting. Keep collections outside the scene tree
+    # so linking does not add any render instances.
+    collections = {}
+    boundaries = {root for root, _ in nodes.values()}
+    for n in shot['nodes']:
+        target = n.get('receiver')
+        if not target or n['kind'] != 'area' or n.get('lightMode') == 'flag':
+            continue
+        lamp = nodes[n['id']][0]
+        exclude = bool(n.get('excludeReceiver'))
+        mask = receiver_roots[target, n.get('lightMode') == 'reflection', exclude]
+        cache_key = (mask, exclude)
+        if cache_key not in collections:
+            root = nodes[target][0]
+            receivers = bpy.data.collections.new('Receivers · ' + root.name)
+            for part in (root, *root.children_recursive):
+                if part.type in ('MESH', 'CURVE', 'CURVES', 'VOLUME') and part.visible_camera:
+                    receivers.objects.link(part)
+            for key in mask[1:]:
+                for part in meshes(nodes[key][0], boundaries):
+                    if part.name not in receivers.objects:
+                        receivers.objects.link(part)
+            if len(collections) >= 63:
+                raise ValueError('含接触面的独立受光组过多')
+            if exclude:
+                for membership in receivers.collection_objects:
+                    membership.light_linking.link_state = 'EXCLUDE'
+            collections[cache_key] = receivers
+        receivers = collections[cache_key]
+        for emitter in (lamp, fill_lamps.get(n['id'])):
+            if emitter is None:
+                continue
+            if receivers.objects:
+                emitter.light_linking.receiver_collection = receivers
+            elif not exclude:
+                emitter.hide_render = True
+
+
+def local_air(parent, options):
+    # A bounded participating medium. The group sets the ellipsoid axes;
+    # extinction is in world metres, independent of object scaling.
+    bpy.ops.mesh.primitive_ico_sphere_add(subdivisions=3, radius=.5)
+    envelope = bpy.context.object
+    envelope.parent = parent
+    envelope.name = parent.name + ' · Air'
+    medium = bpy.data.materials.new(envelope.name)
+    medium.use_nodes = True
+    graph = medium.node_tree
+    graph.nodes.remove(graph.nodes.get('Principled BSDF'))
+    coords = graph.nodes.new('ShaderNodeTexCoord')
+    radius = graph.nodes.new('ShaderNodeVectorMath')
+    radius.operation = 'DISTANCE'
+    radius.inputs[1].default_value = (.5, .5, .5)
+    graph.links.new(coords.outputs['Generated'], radius.inputs[0])
+    fade = graph.nodes.new('ShaderNodeMapRange')
+    fade.interpolation_type = 'SMOOTHSTEP'
+    fade.inputs['From Min'].default_value = .5 * (1 - options['falloff'])
+    fade.inputs['From Max'].default_value = .5
+    fade.inputs['To Min'].default_value = 1 / options['distance']
+    fade.inputs['To Max'].default_value = 0
+    graph.links.new(radius.outputs['Value'], fade.inputs['Value'])
+    scatter = graph.nodes.new('ShaderNodeVolumeScatter')
+    scatter.inputs['Anisotropy'].default_value = options['anisotropy']
+    absorb = graph.nodes.new('ShaderNodeVolumeAbsorption')
+    volume = graph.nodes.new('ShaderNodeAddShader')
+    # Scatter by albedo and absorb its complement. Changing tint therefore
+    # doesn't silently change the designated extinction distance.
+    for i, part in enumerate((scatter, absorb)):
+        part.inputs['Color'].default_value = rgba(options['color'])
+        graph.links.new(fade.outputs['Result'], part.inputs['Density'])
+        graph.links.new(part.outputs[0], volume.inputs[i])
+    graph.links.new(volume.outputs[0], graph.nodes.get('Material Output').inputs['Volume'])
+    envelope.data.materials.append(medium)
+
+
+has_contacts = any(n.get('support') for n in shot['nodes'])
+if has_contacts:
+    from grounding import ground, meshes
+if receiver_roots:
+    link_lights()
+if has_contacts:
+    ground(scene, spec, nodes)
 if shot.get('fogHeight') and shot.get('fog'):
-    for material in {m for o in bpy.data.objects if o.type == 'MESH' for m in o.data.materials if m}:
+    for material in {s.material for o in bpy.data.objects if o.type == 'MESH' for s in o.material_slots if s.material}:
         low_mist(material, shot['fogHeight'], shot['fog'])
+
+for n in shot['nodes']:
+    if n.get('air'):
+        local_air(nodes[n['id']][0], n['air'])
 
 if shot.get('volume'):
     # A finite camera-centred atmosphere preserves illumination from the HDR
@@ -787,6 +1543,14 @@ for i,cam in enumerate(spec['cameras']):
     if i == 0 or cam!=spec['cameras'][i-1]:
         scene.timeline_markers.new('Cut',frame=scene.frame_start+i).camera = nodes[cam][0]
 scene.camera = nodes[spec['cameras'][0]][0]
+if hair_count and delivery:
+    from portrait import bake_sway, bind_guards
+    guard_count = bind_guards(nodes, shot['nodes'])
+    if guard_count:
+        print('FM_STATS ' + json.dumps({'hairGuardMeshes': guard_count}), flush=True)
+    peak_sway = bake_sway(scene, spec)
+    if peak_sway is not None:
+        print('FM_STATS ' + json.dumps({'hairLagPercent': peak_sway}), flush=True)
 for action in bpy.data.actions:
     for curve in action.fcurves:
         for key in curve.keyframe_points:
@@ -803,7 +1567,10 @@ if delivery:
     # Only the host launcher may supply a native library, never shot data.
     extra = sys.argv[sys.argv.index('--')+2:]
     library = extra[0] if device == 'METAL' and extra else None
-    output.deliver(root, scene, spec, mapping, source_animation, library)
+    if film_filter in ('transport', 'guided'):
+        transport.deliver(root, scene, spec, mapping)
+    else:
+        output.deliver(root, scene, spec, mapping, source_animation, library)
 elif spec.get('preroll'):
     for f in range(scene.frame_start, scene.frame_end + 1):
         scene.frame_set(f)

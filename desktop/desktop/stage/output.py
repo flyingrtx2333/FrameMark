@@ -8,7 +8,44 @@ import time
 import bpy
 
 
+def windows_sha256(file):
+    # Blender's bundled hashlib can dominate EXR verification on Windows.
+    # Stream through the OS SHA-256 provider without mapping the entire file.
+    import ctypes as ct
+
+    cng = ct.WinDLL('bcrypt.dll', winmode=0x800)
+
+    def check(status):
+        if status != 0:
+            raise OSError('BCrypt status %d' % status)
+
+    algorithm = ct.c_void_p()
+    handle = ct.c_void_p()
+    check(cng.BCryptOpenAlgorithmProvider(ct.byref(algorithm), 'SHA256', None, 0))
+    try:
+        check(cng.BCryptCreateHash(algorithm, ct.byref(handle), None, 0, None, 0, 0))
+        try:
+            buffer = bytearray(1024*1024)
+            pointer = (ct.c_ubyte * len(buffer)).from_buffer(buffer)
+            with file.open('rb') as stream:
+                while length := stream.readinto(buffer):
+                    check(cng.BCryptHashData(handle, pointer, length, 0))
+            digest = ct.create_string_buffer(32)
+            check(cng.BCryptFinishHash(handle, digest, len(digest), 0))
+            return digest.raw.hex()
+        finally:
+            cng.BCryptDestroyHash(handle)
+    finally:
+        cng.BCryptCloseAlgorithmProvider(algorithm, 0)
+
+
 def digest(file):
+    if os.name == 'nt':
+        try:
+            return windows_sha256(file)
+        except OSError:
+            # Provider unavailable. Always compute and verify the full digest.
+            pass
     with file.open('rb') as stream:
         return hashlib.file_digest(stream, 'sha256').hexdigest()
 
@@ -78,7 +115,8 @@ def identities(nodes, shot):
         for i, part in enumerate(parts):
             part.name = tag + '_o' + str(i)
             names.append(part.name)
-            for mat in part.data.materials:
+            for slot in part.material_slots:
+                mat = slot.material
                 if mat and mat not in materials:
                     mat.name = tag + '_m' + str(len(materials))
                     materials[mat] = mat.name
@@ -86,10 +124,12 @@ def identities(nodes, shot):
     return result
 
 
-def check_exr(path, resolution, passes):
+def check_exr(path, resolution, passes, film_filter='default', auxiliary=False):
     # Check layer layout, data window and the ZIP scanline offset table before
     # accepting an output. No EXR pixel buffers are copied into the job JSON.
-    keys = {'ViewLayer.Combined.R'}
+    keys = {'ViewLayer.Depth.Z'} if auxiliary else {'ViewLayer.Combined.R'}
+    if film_filter == 'detail':
+        keys.update(('Composite.Combined.R', 'ViewLayer.Emit.R', 'ViewLayer.Env.R'))
     if 'geometry' in passes:
         keys.update(('ViewLayer.Depth.Z', 'ViewLayer.Normal.X'))
     if 'motion' in passes:
@@ -186,7 +226,8 @@ def deliver(root, scene, spec, mapping, source_animation, library=None):
     receipts = root / 'verified'
     receipts.mkdir(exist_ok=True)
     revision = settings['fingerprint'] + '/' + bpy.app.version_string + '/' + spec['device']
-    total = 1 if spec['preroll'] else spec['end'] + 1
+    still_frame = spec.get('stillFrame', spec['end'] if spec['preroll'] else None)
+    total = 1 if still_frame is not None else spec['end'] + 1
     selected = set(settings.get('only') or range(total))
     cloth = any(s.get('simulate') for n in spec['shot']['nodes'] for s in n.get('finishes') or [])
     tracks = hold_tracks(scene, spec, source_animation, cloth)
@@ -238,7 +279,7 @@ def deliver(root, scene, spec, mapping, source_animation, library=None):
     def png_format():
         fmt.file_format = 'PNG'
         fmt.color_mode = 'RGB'
-        fmt.color_depth = '8'
+        fmt.color_depth = '16' if settings.get('still') and spec.get('profile') == 'feature' else '8'
 
     def finish(following=None):
         nonlocal pending
@@ -256,9 +297,9 @@ def deliver(root, scene, spec, mapping, source_animation, library=None):
     for f in range(scene.frame_start, scene.frame_end + 1):
         if cloth:
             scene.frame_set(f)
-        if spec['preroll'] and f != scene.frame_end:
+        if still_frame is not None and f != still_frame + 1:
             continue
-        i = 0 if spec['preroll'] else f - 1
+        i = 0 if still_frame is not None else f - 1
         if i not in selected:
             continue
         name = 'frame-%06d' % (i + 1)
@@ -304,8 +345,8 @@ def deliver(root, scene, spec, mapping, source_animation, library=None):
             bpy.ops.render.render(write_still=True)
             info = dict(index=i, revision=revision, camera=camera)
             if master:
-                channels = check_exr(stage, spec['resolution'], settings['passes'])
-                if settings.get('sampling') == 'efficient' or (neural and not temporal):
+                channels = check_exr(stage, spec['resolution'], settings['passes'], settings.get('filmFilter'))
+                if scene.view_layers[0].cycles.pass_debug_sample_count and not (neural and temporal):
                     info['meanSamples'] = measured_samples(stage, channels, spec['samples'])
                 info.update(sha256=digest(stage), bytes=stage.stat().st_size)
                 os.replace(stage, exr)
@@ -338,7 +379,7 @@ def deliver(root, scene, spec, mapping, source_animation, library=None):
             commit(stage, png, proof, info, start)
             continue
         elif master and channels is None:
-            channels = check_exr(exr, spec['resolution'], settings['passes'])
+            channels = check_exr(exr, spec['resolution'], settings['passes'], settings.get('filmFilter'))
         if temporal and (valid or mode == 'held'):
             # Alternating guide names may now refer to a later frame.
             temporal.reset()

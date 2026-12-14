@@ -3,7 +3,8 @@ import { rayBands } from './ray-bands.js'
 import { rayResolve, lampFlux } from './ray-resolve.js'
 import * as T from 'three'
 import { FullScreenQuad } from 'three/addons/postprocessing/Pass.js'
-import { traceGeometry, traceHeader, traceLights } from './trace-scene.js'
+import { indexedGeometry, traceGeometry, traceHeader, traceLights } from './trace-scene.js'
+import { rayStream } from './ray-stream.js'
 
 // Six 8³ directional volumes sit side-by-side in one 3D texture. Linear
 // filtering resolves all eight neighbours in three texture reads per pixel.
@@ -27,7 +28,13 @@ const gather = `
     return light.rgb * (fmGain*fade*smoothstep(.03,.42,light.w*fmInvStep));
   }`
 
-export function nativeLighting(renderer, invalidate, issue, proxy) {
+export function nativeLighting(renderer, invalidate, issue, { proxy, raySources }, originalMap) {
+  const stream = renderer.extensions.has('EXT_color_buffer_float') ? rayStream(renderer) : null
+  let hardware,
+    indexed,
+    preparing,
+    usingProxy = false,
+    uploadQuality
   const uniforms = {
     fmProbes: { value: null },
     fmOrigin: { value: new T.Vector3() },
@@ -36,6 +43,8 @@ export function nativeLighting(renderer, invalidate, issue, proxy) {
   }
   let quad,
     plate,
+    variance,
+    batches = 0,
     token,
     geometry,
     animated,
@@ -44,7 +53,9 @@ export function nativeLighting(renderer, invalidate, issue, proxy) {
     busy = false,
     disposed = false,
     failed = false,
-    retry
+    retry,
+    settle,
+    scrubUntil = 0
   let epoch = 0,
     last,
     probeKey,
@@ -84,19 +95,31 @@ export function nativeLighting(renderer, invalidate, issue, proxy) {
       )
   }
   function clearImage() {
-    count = 0
+    count = batches = 0
     plate?.dispose()
-    plate = null
+    variance?.dispose()
+    plate = variance = null
+    if (quad) {
+      quad.material.uniforms.image.value = null
+      quad.material.uniforms.moment.value = null
+    }
   }
   function reset() {
     stills.clear()
     resolve.park()
     bands.reset()
     epoch++
+    preparing?.abort()
+    indexed = null
+    usingProxy = false
+    uploadQuality = null
     last = token = geometry = animated = lights = shapeFrame = lightFrame = probeKey = gpu = null
     failed = false
     uniforms.fmGain.value = 0
     clearImage()
+    stream?.release()
+    scrubUntil = 0
+    clearTimeout(settle)
     clearTimeout(retry)
   }
   function showProbes(data, origin, step, strength, key) {
@@ -123,26 +146,56 @@ export function nativeLighting(renderer, invalidate, issue, proxy) {
     resolve.observe(plate, data, w, h, count, spp, last)
     if (resolve.settled) bands.release()
     if (!plate) {
+      stream?.clear()
       plate = new T.DataTexture(data, w, h, T.RGBAFormat, T.FloatType)
+      variance = new T.DataTexture(new Float32Array(w * h), w, h, T.RedFormat, T.FloatType)
       if (linear) plate.minFilter = plate.magFilter = T.LinearFilter
     } else {
       const previous = plate.image.data
       const factor = spp / (count + spp)
-      for (let i = 0; i < data.length; i++) previous[i] += (data[i] - previous[i]) * factor
+      // Weighted Welford update on batch luminance. The first dispatch
+      // usually has fewer samples, so equal weights overestimate noise.
+      const moment = variance.image.data
+      for (let i = 0; i < data.length; i += 4) {
+        const r = data[i] - previous[i],
+          g = data[i + 1] - previous[i + 1],
+          b = data[i + 2] - previous[i + 2]
+        const delta = 0.2126 * r + 0.7152 * g + 0.0722 * b
+        moment[i / 4] += delta * delta * count * factor
+        previous[i] += r * factor
+        previous[i + 1] += g * factor
+        previous[i + 2] += b * factor
+        previous[i + 3] += (data[i + 3] - previous[i + 3]) * factor
+      }
     }
     count += spp
-    plate.needsUpdate = true
+    batches++
+    plate.needsUpdate = variance.needsUpdate = true
   }
-  function present() {
+  function present(lens) {
     quad ??= new FullScreenQuad(
       new T.ShaderMaterial({
-        uniforms: { image: { value: null } },
+        uniforms: {
+          image: { value: null },
+          moment: { value: null },
+          varianceScale: { value: 0 },
+          live: { value: false },
+          haze: { value: new T.Color() },
+          fog: { value: new T.Vector3() },
+          rayY: { value: new T.Vector3() },
+        },
         depthTest: false,
         depthWrite: false,
         vertexShader: 'varying vec2 coord;void main(){coord=uv;gl_Position=vec4(position.xy,0.,1.);}',
-        fragmentShader: `varying vec2 coord; uniform sampler2D image;
-        void main(){
-          vec4 center=texture2D(image,coord);
+        fragmentShader: `varying vec2 coord; uniform sampler2D image, moment;
+        uniform vec3 haze, fog, rayY;
+        uniform float varianceScale;
+        uniform bool live;
+        float noiseAt(vec2 uv,vec3 color){
+          float lum=dot(color,vec3(.2126,.7152,.0722));
+          return texture2D(moment,uv).r*varianceScale/(.006+lum);
+        }
+        vec3 denoise(vec4 center){
           vec2 texel=1./vec2(textureSize(image,0));
           vec3 lo=vec3(64.),hi=vec3(0.);
           for(int i=0;i<4;i++){
@@ -154,6 +207,7 @@ export function nativeLighting(renderer, invalidate, issue, proxy) {
           // Reject isolated specular outliers. Use view depth and compressed
           // colour distances to avoid mixing foreground and background.
           vec3 guide=sqrt(clamp(center.rgb,lo*.7,hi*1.25+.02));
+          float noise=noiseAt(coord,center.rgb);
           vec3 sum=vec3(0.);
           float weights=0.;
           for(int y=-2;y<=2;y++) for(int x=-2;x<=2;x++){
@@ -161,31 +215,103 @@ export function nativeLighting(renderer, invalidate, issue, proxy) {
             vec4 v=texture2D(image,coord+off*texel);
             float dz=(v.a-center.a)/max(.002,.018*center.a);
             vec3 delta=sqrt(v.rgb)-guide;
-            float w=exp2(-dot(off,off)*.22-dz*dz-dot(delta,delta)*10.);
+            float uncertainty=noise+noiseAt(coord+off*texel,v.rgb);
+            float bandwidth=varianceScale>0.?.009+min(1.25*uncertainty,1.5):.1;
+            float w=exp2(-dot(off,off)*.22-dz*dz-dot(delta,delta)/bandwidth);
             sum+=v.rgb*w;
             weights+=w;
           }
-          gl_FragColor=vec4(weights>.001?sum/weights:center.rgb,1.);
+          return weights>.001?sum/weights:center.rgb;
+        }
+        void main(){
+          vec4 center=texture2D(image,coord);
+          gl_FragColor=vec4(live?center.rgb:denoise(center),1.);
+          // Reconstruct altitude from camera-axis depth. Misses are sky.
+          if(fog.x>0. && center.a>0.){
+            float altitude=fog.z+center.a*dot(rayY,vec3(coord*2.-1.,1.));
+            float weight=.16+.84*clamp(1.-altitude/max(fog.y,.0001),0.,1.);
+            float depth=fog.x*center.a;
+            float air=fog.y>0.?(1.-exp(-depth))*weight:1.-exp(-depth*depth);
+            gl_FragColor.rgb=mix(gl_FragColor.rgb,haze,air);
+          }
           #include <tonemapping_fragment>
           #include <colorspace_fragment>
         }`,
       }),
     )
-    quad.material.uniforms.image.value = plate
-    quad.render(renderer)
+    const { shot, camera } = last
+    if (plate && hardware && last.continuous) stream?.warm()
+    const uniforms = quad.material.uniforms
+    const m = camera.matrixWorld.elements,
+      projection = camera.projectionMatrix.elements
+    const live = !plate && stream.present()
+    const image = live ? live.texture : plate
+    uniforms.image.value = image
+    uniforms.live.value = !!live
+    uniforms.moment.value = variance
+    uniforms.varianceScale.value = batches > 1 ? 1 / (count * (batches - 1)) : 0
+    uniforms.haze.value.set(shot.haze || shot.sky)
+    uniforms.fog.value.set(shot.fog || 0, shot.fogHeight || 0, m[13])
+    uniforms.rayY.value.set(m[1] / projection[0], m[5] / projection[5], -m[9])
+    if (live) {
+      // The timeline may already be one tick ahead of the returned image.
+      const h = live.header
+      uniforms.fog.value.z = h[9]
+      uniforms.rayY.value.set(h[13], h[17], h[21]).divideScalar(Math.hypot(h[20], h[21], h[22]) || 1)
+    }
+    lens.renderNative(quad, image.image.width, image.image.height, shot.bloom, last.quality)
   }
   async function dispatch(state, job) {
     busy = true
     const generation = epoch
+    const started = performance.now()
+    let follow = false
     const { scene, records, shot, camera, frame, shapesMove, lampsMove, movingRoots } = state
     try {
-      const header = traceHeader(shot, camera, job)
-      const rebuild = !geometry || (shapesMove && shapeFrame !== frame)
+      if (hardware == null) {
+        const caps = await fetch('/api/stage/native')
+        hardware = caps.ok && (await caps.json()).hardware === true
+        if (generation !== epoch) return
+        if (job.live && !hardware) return invalidate()
+      }
+      const header = traceHeader(shot, camera, job, state.optics)
+      const quality = state.monitor ? state.quality : 'draft'
+      const detailed = quality !== 'draft'
+      if (
+        hardware &&
+        (uploadQuality !== quality || (indexed && shapesMove && shapeFrame !== frame && !indexed.valid()))
+      ) {
+        indexed = token = null
+        uploadQuality = quality
+      }
+      const rebuild = !(hardware ? indexed : geometry) || (shapesMove && shapeFrame !== frame)
       const relight = !lights || (lampsMove && lightFrame !== frame)
       if (rebuild || relight) {
-        scene.updateMatrixWorld(true)
         const roots = Array.from(records.values(), (r) => r.o).filter((o) => o.parent === scene)
-        if (rebuild) {
+        if (hardware && !indexed) {
+          let source = proxy
+          usingProxy = false
+          if (detailed) {
+            preparing = new AbortController()
+            const result = await raySources(roots, preparing.signal)
+            if (generation !== epoch) return
+            source = result.source
+            usingProxy = result.proxy
+          }
+          const textures = { environment: scene.environment, originalMap, quality }
+          try {
+            indexed = indexedGeometry(roots, source, textures)
+          } catch (error) {
+            if (!detailed || usingProxy || error.code !== 'RT_BUDGET') throw error
+            indexed = indexedGeometry(roots, proxy, textures)
+            usingProxy = true
+          }
+          // An asynchronous page read may span several animation ticks.
+          // Never combine an old camera with a newer pose.
+          if (job.live && frame !== last.frame) return invalidate()
+        }
+        scene.updateMatrixWorld(true)
+        if (rebuild && !hardware) {
           const moving = (mesh) => {
             for (let node = mesh; node; node = node.parent) if (movingRoots.has(node)) return true
             return false
@@ -197,8 +323,8 @@ export function nativeLighting(renderer, invalidate, issue, proxy) {
           if (!geometry.length && !next.length) throw Error('原生光照需要不透明表面')
           if (next.length !== animated?.length) token = null
           animated = next
-          shapeFrame = frame
         }
+        if (rebuild) shapeFrame = frame
         if (relight) {
           const next = traceLights(roots)
           if (next.length !== lights?.length) token = null
@@ -210,12 +336,14 @@ export function nativeLighting(renderer, invalidate, issue, proxy) {
       // A light-only update retains the resident triangle hierarchy as well.
       if (job.band) bands.aim(header, job.band)
       const parts = [header]
-      const partial = token && rebuild && animated.length
+      const partial = token && rebuild && (hardware || animated.length)
       if (!token || relight || partial) {
         header[5] = lights.length / 12
         parts.push(lights)
       }
-      if (!token || partial) {
+      if (hardware && (!token || partial)) {
+        parts.push(indexed.packet(header, !!partial))
+      } else if (!token || partial) {
         header[4] = ((partial ? 0 : geometry.length) + animated.length) / 32
         header[28] = geometry.length / 32
         header[29] = partial ? 1 : 0
@@ -232,11 +360,20 @@ export function nativeLighting(renderer, invalidate, issue, proxy) {
       if (header[5] && calibrated) parts[1] = lampFlux(lights.slice())
       calibratedLights = calibrated
       const body = new Blob(parts, { type: 'application/octet-stream' })
+      const resident = !!token
+      const headers = token ? { 'X-Stage-Scene': token } : {}
+      if (hardware) headers['X-Stage-Ray'] = 'hardware'
+      const submitted = hardware ? indexed : geometry
       const response = await fetch('/api/stage/native', {
         method: 'POST',
-        headers: token ? { 'X-Stage-Scene': token } : {},
+        headers,
         body,
       })
+      // The worker finishes the upload even if the user scrubs away from
+      // this sample. Retain its token only for the exact same scene layout.
+      // Never accumulate the old pixels into the new view.
+      if (submitted === (hardware ? indexed : geometry))
+        token = response.ok ? response.headers.get('X-Stage-Scene') : null
       if (generation !== epoch) {
         await response.body?.cancel()
         return
@@ -246,16 +383,25 @@ export function nativeLighting(renderer, invalidate, issue, proxy) {
         retry = setTimeout(invalidate, 100)
         return
       }
+      if (!response.ok && hardware && response.status >= 500) {
+        hardware = false
+        reset()
+        return
+      }
       if (!response.ok) throw Error('原生光照不可用')
-      const pixels = new Float32Array(await response.arrayBuffer())
+      const buffer = await response.arrayBuffer()
       if (generation !== epoch) return
-      if (pixels.length !== job.w * job.h * 4) throw Error('原生光照数据不完整')
-      token = response.headers.get('X-Stage-Scene')
+      if (buffer.byteLength !== job.w * job.h * 16) throw Error('原生光照数据不完整')
       gpu = response.headers.get('X-Stage-GPU')
       uploadBytes = body.size
-      if (job.origin) showProbes(pixels, job.origin, job.step, shot.probeGI, job.key)
-      else accumulate(pixels, job.w, job.h, job.spp)
-      if (!last.playing) invalidate()
+      if (job.live) {
+        stream.receive(job, new Uint32Array(buffer), header, performance.now() - started, resident)
+        // Submit only the newest tick. A slow frame must not build a queue
+        // or add a full animation callback of latency to the next one.
+        follow = last.live && last.frame !== frame
+      } else if (job.origin) showProbes(new Float32Array(buffer), job.origin, job.step, shot.probeGI, job.key)
+      else accumulate(new Float32Array(buffer), job.w, job.h, job.spp)
+      if (job.live || !last.playing) invalidate()
     } catch (error) {
       if (generation !== epoch) return
       failed = true
@@ -265,12 +411,24 @@ export function nativeLighting(renderer, invalidate, issue, proxy) {
       invalidate()
     } finally {
       busy = false
+      if (follow && generation === epoch) void dispatch(last, stream.request(last))
       if (!disposed && generation !== epoch) invalidate()
     }
   }
 
   function update(state) {
-    const { camera, quality, frame, playing, monitor, shot, focus, shapesMove, lampsMove } = state
+    const { camera, quality, frame, playing, shot, optics, shapesMove, lampsMove } = state
+    const continuous = !!stream && state.continuous && hardware !== false
+    const delta = last ? frame - last.frame : 0
+    if (continuous && !playing && delta) {
+      scrubUntil = performance.now() + 140
+      clearTimeout(settle)
+      settle = setTimeout(invalidate, 145)
+    }
+    state.live = continuous && (playing || performance.now() < scrubUntil)
+    state.direction = playing ? 1 : Math.sign(delta) || last?.direction || 1
+    const monitor = state.monitor && (!playing || state.live)
+    state.monitor = monitor
     const probes = shot.probeGI > 0 && quality !== 'draft'
     if (!monitor) bands.reset()
     if (last && resolve.enabled(last) && !resolve.enabled(state)) {
@@ -278,9 +436,22 @@ export function nativeLighting(renderer, invalidate, issue, proxy) {
       resolve.park()
     }
     if (!probes && !monitor) {
-      if (last) reset()
+      if (indexed && state.keepScene) {
+        if (last) {
+          epoch++
+          last = null
+          clearImage()
+          stream?.release()
+          uniforms.fmGain.value = 0
+        }
+      } else if (last || indexed) reset()
       return false
     }
+    const jumped = playing
+      ? delta < 0 || delta > 3
+      : state.live
+        ? Math.abs(delta) > 1 || state.direction !== last?.direction
+        : delta !== 0
     const cut =
       last &&
       (last.camera !== camera ||
@@ -288,9 +459,9 @@ export function nativeLighting(renderer, invalidate, issue, proxy) {
         last.continuous !== state.continuous ||
         last.quality !== quality ||
         last.monitor !== monitor ||
+        last.live !== state.live ||
         last.playing !== playing ||
-        frame < last.frame ||
-        frame > last.frame + (playing ? 3 : 0))
+        jumped)
     if (cut) {
       if (
         plate && !busy && !failed && resolve.settled && resolve.enabled(state) && stills.canReuse(state, last)
@@ -306,9 +477,11 @@ export function nativeLighting(renderer, invalidate, issue, proxy) {
       resolve.reset()
       bands.reset()
       epoch++
-      // A superseded request may have updated the resident lights or geometry.
-      if (busy) token = null
+      preparing?.abort()
       clearImage()
+      // Retain only an exact-frame result during the promotion to a still.
+      if (last.quality !== quality || !monitor) stream?.release()
+      else if (state.live || last.camera !== camera || stream?.frame !== frame) stream?.clear()
       uniforms.fmGain.value = 0
       probeKey = null
       failed = false
@@ -324,7 +497,9 @@ export function nativeLighting(renderer, invalidate, issue, proxy) {
       }
     }
     if (!failed && !busy) {
-      if (monitor) {
+      if (state.live) {
+        if (stream.frame !== frame) void dispatch(state, stream.request(state))
+      } else if (monitor) {
         const max = quality === 'high' ? 1152 : quality === 'draft' ? 448 : 768
         const w = Math.round(max * Math.min(1, camera.aspect)),
           h = Math.round(max / Math.max(1, camera.aspect))
@@ -335,7 +510,7 @@ export function nativeLighting(renderer, invalidate, issue, proxy) {
         const step = (shot.probeSpan ?? 12) / 7
         const origin = camera
           .getWorldDirection(new T.Vector3())
-          .multiplyScalar(focus || 5)
+          .multiplyScalar(optics.focus || 5)
           .add(camera.getWorldPosition(new T.Vector3()))
           .divideScalar(step)
           .round()
@@ -349,7 +524,7 @@ export function nativeLighting(renderer, invalidate, issue, proxy) {
         }
       }
     }
-    return !!plate
+    return !!plate || !!(monitor && !failed && stream?.canShow(state))
   }
   return {
     configure,
@@ -370,14 +545,19 @@ export function nativeLighting(renderer, invalidate, issue, proxy) {
     },
     reset,
     stats: () =>
-      gpu && !failed
+      gpu && !failed && (indexed || geometry)
         ? {
             settled: count > 0 && resolve.settled,
             sampleError: count ? resolve.error : null,
             gpu,
-            spp: count,
+            spp: count || (stream?.canShow(last) ? 1 : 0),
+            live: !count && stream?.canShow(last) ? stream.stats() : null,
             probes: uniforms.fmGain.value ? 512 : 0,
-            faces: (geometry.length + animated.length) / 32,
+            faces: indexed?.triangles ?? (geometry.length + animated.length) / 32,
+            unique: indexed?.unique,
+            maps: indexed?.maps,
+            environment: indexed?.environment,
+            proxy: usingProxy,
             uploadBytes,
             reusedLighting: !!last?.reusedLighting,
             ...last?.recalled?.stats,
@@ -386,6 +566,7 @@ export function nativeLighting(renderer, invalidate, issue, proxy) {
     dispose() {
       disposed = true
       reset()
+      stream?.dispose()
       quad?.material.dispose()
       stills.dispose()
       resolve.dispose()

@@ -424,6 +424,7 @@ export function virtualTextures(renderer, invalidate) {
   return {
     sync,
     patch,
+    originalMap: (material) => bindings.get(material)?.original,
     update,
     dispose: clear,
     release(root) {

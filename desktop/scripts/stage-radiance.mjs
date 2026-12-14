@@ -100,10 +100,10 @@ async function run() {
     for (let j = 0; j < 3; j++) for (let i = j; i < pixels.length; i += 4) sum[j] += pixels[i]
     return sum.map((n) => +(n / (w * h)).toFixed(2))
   }
-  async function waitFor(test, name) {
+  async function waitFor(test, name, playing = false) {
     const start = performance.now()
     for (;;) {
-      view.draw(false)
+      view.draw(playing)
       if (error) throw Error(error)
       if (test(stats?.native)) {
         const mean = average(read(name))
@@ -123,7 +123,9 @@ async function run() {
     const blue = await waitFor((s) => s?.probes, 'right')
     if (Math.max(...unlit) > 2 || red.mean[0] < red.mean[2] + 5 || blue.mean[2] < blue.mean[0] + 5)
       throw Error('画外反弹无效 ' + JSON.stringify({ unlit, red, blue }))
-    if (blue.uploadBytes !== 128 + 24 * 128 || blue.uploadBytes >= red.uploadBytes) throw Error('静态布景重复上传')
+    // Four transforms (two lights made of shared boxes, floor, sphere), three mesh descriptors.
+    const updateSize = blue.unique ? 128 + 4 * 144 + 3 * 16 : 128 + 24 * 128
+    if (blue.uploadBytes !== updateSize || blue.uploadBytes >= red.uploadBytes) throw Error('静态布景重复上传')
 
     const light = Object.assign(object3d('area'), { p: [1, 3, 1], size: 2, power: 32 })
     Object.assign(shot, { sky: '#7b8bb4', ambient: 0.36, probeGI: 0, temporalAA: true })
@@ -174,7 +176,31 @@ async function run() {
     view.draw(true)
     const reference = read()
     if (!reference.every((v, i) => v === cut[i])) throw Error('跳帧残留历史')
-    return { pose, unlit, red, blue, first, final, playbackMedianMs: +times.sort((a, b) => a - b)[6].toFixed(2) }
+    let live
+    if (final.unique && gl.getExtension('EXT_color_buffer_float')) {
+      const second = Object.assign(object3d('camera'), { p: [-2, 1, 3], target: [0, 0.5, 0] })
+      shot.nodes.push(second)
+      shot.cuts = [{ f: 3, id: second.id }]
+      config('live')
+      await view.sync(shot, [], 60, 1, 16 / 9)
+      const atFrame = (f) => waitFor((s) => s?.live?.frame === f, null, true)
+      await atFrame(1)
+      view.seek(2)
+      const next = await atFrame(2)
+      view.seek(3)
+      live = await atFrame(3)
+      const afterCut = read()
+      view.seek(3, true)
+      await atFrame(3)
+      const clean = read()
+      if (!next.live.history || live.live.history || !clean.every((v, i) => v === afterCut[i]))
+        throw Error('连续光追切镜历史异常')
+      view.seek(1)
+      const scrub = await waitFor((s) => s?.live?.frame === 1 || s?.spp >= 2)
+      if (scrub.live?.history) throw Error('倒拖残留光追历史')
+      await waitFor((s) => !s?.live && s?.spp >= 16)
+    }
+    return { pose, unlit, red, blue, first, final, live, playbackMedianMs: +times.sort((a, b) => a - b)[6].toFixed(2) }
   } finally {
     view.dispose()
   }

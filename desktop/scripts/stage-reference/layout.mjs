@@ -10,7 +10,7 @@ const shapes = { box: 'Cube', sphere: 'Sphere', cylinder: 'Cylinder', plane: 'Pl
 
 // RH Y-up metres to LH Z-up centimetres. UE's transform channels are
 // translation XYZ, roll/pitch/yaw, then scale XYZ. Preserve roll on cuts.
-function pose(world, previous) {
+export function pose(world, previous) {
   const p = new Vector3().setFromMatrixPosition(world)
   const right = new Vector3(),
     vertical = new Vector3(),
@@ -87,6 +87,7 @@ export function nativeLayout(shot, duration, rate = '30', resolution = [1920, 10
         if (n.kind !== 'sun' && !Object.hasOwn(shapes, n.kind)) throw Error('对照工程不支持此对象 · ' + n.name)
         if (
           textureSlots.some((k) => n[k]) ||
+          Object.keys(n.optics || {}).length ||
           n.layers?.length ||
           n.opacity < 1 ||
           n.wind ||

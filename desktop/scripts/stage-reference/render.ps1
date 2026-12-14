@@ -1,8 +1,13 @@
 # Run against a newly generated, isolated FrameMark comparison project.
-param([string]$Editor = "C:/Program Files/Epic Games/UE_5.6/Engine/Binaries/Win64/UnrealEditor-Cmd.exe")
+param(
+    [string]$Editor = "C:/Program Files/Epic Games/UE_5.6/Engine/Binaries/Win64/UnrealEditor-Cmd.exe",
+    [switch]$Narrow
+)
 $ErrorActionPreference = 'Stop'
 $Project = Join-Path $PSScriptRoot 'FrameMark.uproject'
 $Frames = Join-Path $PSScriptRoot 'Frames'
+$Spec = Get-Content -LiteralPath "$PSScriptRoot/layout.json" -Raw -Encoding UTF8 | ConvertFrom-Json
+if ($Narrow -and !$Spec.pathSamples) { throw 'Narrow requires a Path Tracer project' }
 if (!(Test-Path -LiteralPath $Editor -PathType Leaf)) { throw "Missing UnrealEditor-Cmd.exe" }
 if (Test-Path -LiteralPath $Frames) { throw "Frames already exists. Use an empty project directory." }
 $BuildLog = Join-Path $PSScriptRoot 'prepare.log'
@@ -11,7 +16,6 @@ $RenderLog = Join-Path $PSScriptRoot 'render.log'
 if ($LASTEXITCODE -ne 0 -or !(Select-String -Path $BuildLog -SimpleMatch 'FM_STAGE_READY' -Quiet)) {
     throw "Sequence creation failed. See $BuildLog"
 }
-$Spec = Get-Content -LiteralPath "$PSScriptRoot/layout.json" -Raw -Encoding UTF8 | ConvertFrom-Json
 if ($Spec.live) {
     if (!(Select-String -Path $BuildLog -SimpleMatch 'FM_LIVE_PLAYER /Game/Shot.Shot' -Quiet)) { throw 'Missing live player' }
     # Begin after RHI startup. One loop lasts 120 fixed ticks. Discard the
@@ -30,10 +34,19 @@ if ($Spec.live) {
     }
     return
 }
-& $Editor $Project '/Game/Stage' -game '-LevelSequence=/Game/Shot.Shot' '-MoviePipelineConfig=/Game/Reference.Reference' -d3d12 -RenderOffscreen -windowed -ResX=1920 -ResY=1080 -ForceRes -unattended -nop4 -nosound -nosplash -stdout -FullStdOutLogOutput *> $RenderLog
+$Extension = 'png'
+$Extra = @()
+if ($Spec.pathSamples) {
+    if (!(Select-String -Path $BuildLog -SimpleMatch "FM_PATH_TRACER $($Spec.pathSamples)" -Quiet)) { throw 'Missing path tracer preset' }
+    $Extension = 'exr'
+    $Flags = '-ExecCmds=r.ScreenPercentage 100,r.DynamicRes.OperationMode 0,r.VSync 0'
+    if ($Narrow) { $Flags += ',r.PathTracing.Denoiser 0,r.PathTracing.FilterWidth 1.732051' }
+    $Extra += $Flags
+}
+& $Editor $Project '/Game/Stage' -game '-LevelSequence=/Game/Shot.Shot' '-MoviePipelineConfig=/Game/Reference.Reference' -d3d12 -RenderOffscreen -windowed "-ResX=$($Spec.resolution[0])" "-ResY=$($Spec.resolution[1])" -ForceRes -unattended -nop4 -nosound -nosplash -stdout -FullStdOutLogOutput @Extra *> $RenderLog
 if ($LASTEXITCODE -ne 0) { throw "Rendering failed. See $RenderLog" }
 for ($Index=0; $Index -lt $Spec.frames.Count; $Index++) {
-    $Name = 'shot_{0:000000}.png' -f $Index
+    $Name = 'shot_{0:000000}.{1}' -f $Index, $Extension
     if (!(Test-Path -LiteralPath "$Frames/$Name" -PathType Leaf)) { throw "Missing frame $Name" }
 }
 Write-Output "Rendered $($Spec.frames.Count) frames to $Frames"

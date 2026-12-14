@@ -132,10 +132,36 @@ export function lensPreview(renderer) {
   const show = pass(present)
   let pending, index, resumeAt
 
-  function cancel() {
+  function cancel(keepTarget = false) {
     pending = null
     temporal.clear()
-    if (sum.width !== 1) sum.setSize(1, 1)
+    if (!keepTarget && sum.width !== 1) sum.setSize(1, 1)
+  }
+  function extractHighlights(w, h) {
+    highlights.setSize(Math.ceil(w / 4), Math.ceil(h / 4))
+    renderer.setRenderTarget(highlights)
+    bright.render(renderer)
+    uniforms.shine.value = highlights.texture
+  }
+  // The ray tracer already sampled the aperture. Only develop its linear
+  // highlights here, reusing the idle raster accumulation target.
+  function renderNative(image, w, h, bloom, quality) {
+    const glow = supported && bloom > 0 && quality !== 'draft'
+    cancel(glow)
+    if (!glow) return image.render(renderer)
+    uniforms.pixel.value.set(1 / w, 1 / h)
+    uniforms.blurScale.value = 0
+    uniforms.glow.value = bloom
+    sum.setSize(w, h)
+    try {
+      renderer.setRenderTarget(sum)
+      image.render(renderer)
+      uniforms.colorMap.value = sum.texture
+      extractHighlights(w, h)
+    } finally {
+      renderer.setRenderTarget(null)
+    }
+    final.render(renderer)
   }
   // Only paused, full-frame high-quality monitoring accumulates. Never mix
   // history across movements, edits or cuts. Keep the live image on screen
@@ -220,12 +246,7 @@ export function lensPreview(renderer) {
       if (filtering) temporal.render(camera, tick, w, h, sample)
       else sample()
       if (direct) return
-      if (bloom > 0) {
-        highlights.setSize(Math.ceil(w / 4), Math.ceil(h / 4))
-        renderer.setRenderTarget(highlights)
-        bright.render(renderer)
-        uniforms.shine.value = highlights.texture
-      }
+      if (bloom > 0) extractHighlights(w, h)
     } finally {
       // Restores the letterbox or picture-in-picture scissor and viewport.
       renderer.setRenderTarget(null)
@@ -244,5 +265,5 @@ export function lensPreview(renderer) {
       quad.dispose()
     }
   }
-  return { render, refine, cancel, dispose, temporal }
+  return { render, renderNative, refine, cancel, dispose, temporal }
 }

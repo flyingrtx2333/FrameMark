@@ -4,8 +4,13 @@ const { pipeline } = require('node:stream/promises')
 const path = require('node:path')
 const { randomUUID, createHash } = require('node:crypto')
 const { mediaName } = require('../workspace-archive.cjs')
-const { frames, kinds, subtree, renderProfiles, textureSlots } = require('./timeline.mjs')
-const { operators } = require('./material.mjs')
+const { frames, kinds, subtree, renderProfiles, textureSlots, opticalControls } = require('./timeline.mjs')
+const { anchorNames, lightPresets, lightSubjects, rigScopes } = require('./lighting.mjs')
+const { validDirection } = require('./direction-schema.mjs')
+const { operators, opticsFields } = require('./material.mjs')
+const { validEye } = require('./iris.mjs')
+const { inspectSurfaces, validPortrait } = require('./finish.mjs')
+const { characterReport, proposeLook, validLook } = require('./character.mjs')
 const { fieldLimits, generators } = require('./world.mjs')
 const { library } = require('./library.cjs')
 const { inspect } = require('./glb.cjs')
@@ -13,7 +18,7 @@ const { geometryCache } = require('./geometry-cache.cjs')
 const { convert } = require('./worker.cjs')
 const { executor, capabilities } = require('./executors.cjs')
 const masters = require('./masters.cjs')
-const { views, passes: passTypes, frameCount, estimateBytes } = require('./delivery.mjs')
+const { views, passes: passTypes, frameCount, masterCount, estimateBytes, usesHdr } = require('./delivery.mjs')
 const { validUpscaleHost } = require('../video-upscale.cjs')
 
 const mime = {
@@ -41,6 +46,20 @@ const color = (v) =>
   v.length === 7 &&
   [...v.slice(1)].every((c) => '0123456789abcdef'.includes(c.toLowerCase()))
 const numeric = ['lens', 'focus', 'power', 'glow', 'aperture', 'metal', 'rough', 'opacity', 'size', 'angle', 'value']
+function validOptics(optics) {
+  return (
+    optics === undefined ||
+    (optics &&
+      typeof optics === 'object' &&
+      !Array.isArray(optics) &&
+      Object.entries(optics).every(([key, v]) => {
+        if (key === 'absorptionColor') return color(v)
+        if (!Object.hasOwn(opticsFields, key)) return false
+        const [, min, max] = opticsFields[key]
+        return Number.isFinite(v) && v >= min && v <= max
+      }))
+  )
+}
 function validateKeys(track) {
   check(!track.keys || (Array.isArray(track.keys) && track.keys.length <= 10000), '关键帧数量超限')
   let prev = -1
@@ -73,6 +92,8 @@ function checkSettings(
     frame,
     profile = 'standard',
     sampling = 'profile',
+    filmFilter = 'default',
+    sceneVersion, masterLayout, temporalMode, outputRange, masterRange, prores = false, indirectClamp, lightSampling,
     temporal = sampling === 'neural',
     backend = 'cycles',
     rate = '30',
@@ -83,7 +104,9 @@ function checkSettings(
   targets,
 ) {
   const caps = executor(backend).capabilities
+  check(caps.devices.includes(device), caps.requiredGpu ? '当前三维渲染仅使用 RTX 4080' : '渲染设备无效')
   check((caps.sampling || ['profile']).includes(sampling), '采样策略无效')
+  check((caps.filmFilters || ['default']).includes(filmFilter), '成像滤镜无效')
   check(sampling !== 'neural' || temporal === true, '神经重建需要启用时域处理')
   check(typeof temporal === 'boolean' && (!temporal || (caps.temporal && frame === undefined)), '时域降噪只适用于视频')
   check(
@@ -107,10 +130,34 @@ function checkSettings(
       Object.hasOwn(renderProfiles, profile) &&
       Number.isInteger(samples) &&
       samples > 0 &&
-      samples <= 1024 &&
-      caps.devices.includes(device),
+      samples <= 1024,
   )
   check(Array.isArray(targets) && targets.length > 0 && targets.length <= 200)
+  check(sceneVersion == null || sceneVersion === caps.sceneVersion, '场景版本不兼容')
+  const transport = filmFilter === 'transport'
+  const hdr = usesHdr(filmFilter)
+  check(!['variance', 'varianceGpu'].includes(sampling) || (transport && profile !== 'draft' && samples >= 32),
+    '方差分区补算需要影视分层、标准以上质量和至少 32 采样')
+  check(sampling !== 'eyes' || (filmFilter === 'guided' && profile !== 'draft' && samples >= 24),
+    '眼区精采需要轻量 HDR、标准以上质量和至少 24 采样')
+  check(sampling !== 'indirect' || (hdr && profile !== 'draft' && samples >= 16),
+    '间接光自适应需要轻量 HDR 或影视分层、标准以上质量和至少 16 采样')
+  check(filmFilter !== 'guided' || (!master && !passes.length), '多层 EXR 请选择影视分层')
+  check(!hdr || (!temporal && sampling !== 'neural'), 'HDR 请使用线性时域处理')
+  check(temporalMode == null || (hdr && caps.temporalModes?.includes(temporalMode) && frame === undefined), '时域模式无效')
+  check(masterLayout == null || (master && transport && caps.masterLayouts?.includes(masterLayout)), '母版布局无效')
+  check(!transport || !master || masterLayout === 'cinema41', '影视分层需要 41 通道母版')
+  check(indirectClamp == null || (hdr && [8,16,32].includes(indirectClamp)), '间接光限幅无效')
+  check(lightSampling === undefined || (hdr && caps.lightSampling?.includes(lightSampling)), '灯光采样无效')
+  check(typeof prores === 'boolean' && (!prores || (hdr && caps.prores && frame === undefined)), 'ProRes 需要轻量 HDR 或影视分层视频')
+  if (outputRange !== undefined || masterRange !== undefined) {
+    check(targets.length === 1 && frame === undefined && caps.outputRange && !temporal, '请选择一个镜头并关闭旧版时域处理')
+    const count = frameCount(targets[0], {rate})
+    const interval = (range, lo, hi) => Array.isArray(range) && range.length === 2 && range.every(Number.isInteger)
+      && range[0] >= lo && range[0] < range[1] && range[1] <= hi
+    check(outputRange === undefined || interval(outputRange, 0, count), '输出帧区间无效')
+    check(masterRange === undefined || (transport && master && interval(masterRange, ...(outputRange || [0,count]))), '母版保留区间无效')
+  }
   check(device !== 'together' || targets.length > 1, '双机协同需要至少两个镜头')
   if (frame !== undefined)
     check(Number.isInteger(frame) && frame >= 0 && frame < frames(targets[0]) && targets.length === 1)
@@ -145,9 +192,13 @@ function validate(shot, assets) {
   check(!shot.cuts || Array.isArray(shot.cuts))
   check(shot.temporalAA == null || typeof shot.temporalAA === 'boolean', '时序抗锯齿参数无效')
   check(shot.sunBounces == null || [1, 2, 3].includes(shot.sunBounces), '日光反弹次数无效')
+  check(shot.rayBounces == null || [0, 1, 2, 3, 4].includes(shot.rayBounces), '光追反弹次数无效')
   if (shot.environment) asset(shot.environment, 'environment')
   const byId = new Map(shot.nodes.map((n) => [n.id, n]))
+  const supports = new Set(shot.nodes.filter(n => n.support).map(n => n.support.target))
   check(byId.size === shot.nodes.length, '对象编号重复')
+  for (const n of shot.nodes) check(validDirection(n, byId), '表演、摄影或灯光目标无效')
+  check(new Set(shot.nodes.map((n) => n.receiver).filter(Boolean)).size <= 63, '独立受光组过多')
   if (shot.mirror) check(['plane', 'water'].includes(byId.get(shot.mirror)?.kind), '请选择反射平面')
   for (const n of shot.nodes) {
     check(
@@ -162,6 +213,50 @@ function validate(shot, assets) {
     )
     check((!n.target || vec(n.target)) && (!n.color || color(n.color)) && (!n.wind || vec(n.wind)))
     check(!n.track || (byId.has(n.track) && n.track !== n.id), '跟踪对象已删除')
+    if (n.excludeReceiver != null || n.eyeLight != null || n.bounceLight != null || n.fillLight != null)
+      check(n.kind === 'area' && [n.excludeReceiver, n.eyeLight, n.bounceLight, n.fillLight].every(
+        value => value == null || typeof value === 'boolean') && (!n.excludeReceiver || n.receiver), '灯光范围无效')
+    if (n.receiver) {
+      const receiver = byId.get(n.receiver)
+      check(n.kind === 'area' && receiver && !receiver.lightRig &&
+        (lightSubjects.includes(receiver.kind) || receiver.kind === 'plane'), '面光受光对象无效')
+    }
+    if (n.hideTransmission != null || n.reflectionGain != null)
+      check(n.kind === 'area' && (n.hideTransmission == null || typeof n.hideTransmission === 'boolean') &&
+        (n.reflectionGain == null || (Number.isFinite(n.reflectionGain) && n.reflectionGain >= 0 && n.reflectionGain <= 1)),
+      '面光反射或透射参数无效')
+    if (n.support != null) {
+      const { target, reach, gap = 0, shareLight, anchor, pin } = n.support
+      check(lightSubjects.includes(n.kind) && !n.lightRig && !supports.has(n.id) &&
+        ['plane', 'box', 'model', 'terrain'].includes(byId.get(target)?.kind), '接触面无效')
+      check(Number.isFinite(reach) && reach >= 0.001 && reach <= 10 &&
+        Number.isFinite(gap) && gap >= 0 && gap < reach &&
+        (anchor === undefined || vec(anchor)) && (pin === undefined || (vec(anchor) && vec(pin))) &&
+        (shareLight === undefined || typeof shareLight === 'boolean'),
+      '接触范围或锚点无效')
+    }
+    if (n.air != null) {
+      const { color: tint, distance, falloff, anisotropy } = n.air
+      check(n.kind === 'group' && !n.lightRig && color(tint) &&
+        Number.isFinite(distance) && distance >= 0.05 && distance <= 10000 &&
+        Number.isFinite(falloff) && falloff >= 0.05 && falloff <= 1 &&
+        Number.isFinite(anisotropy) && Math.abs(anisotropy) <= 0.9, '局部体积光参数无效')
+    }
+    if (n.lightRig !== undefined) {
+      const rig = n.lightRig
+      const target = byId.get(n.track)
+      check(n.kind === 'group' && rig && Object.hasOwn(lightPresets, rig.preset) &&
+        (rig.scope == null || Object.hasOwn(rigScopes, rig.scope)) &&
+        Object.hasOwn(anchorNames, rig.source) && vec(rig.origin) && vec(n.offset) &&
+        (rig.path === undefined || (Array.isArray(rig.path) && rig.path.length > 0 && rig.path.length <= 10000 && rig.path.every(vec))) &&
+        Number.isFinite(rig.span) && rig.span >= 0.01 && rig.span <= 20 &&
+        (!n.track || (lightSubjects.includes(target.kind) && !target.lightRig)) &&
+        (n.follow == null || typeof n.follow === 'boolean'), '灯组锚点无效')
+    }
+    if (n.lightMode !== undefined || n.roundLight !== undefined || n.spread !== undefined)
+      check(n.kind === 'area' && Number.isFinite(n.size) && n.size > 0 &&
+        (n.lightMode === undefined || ['full', 'reflection', 'flag'].includes(n.lightMode)) &&
+        (n.roundLight === undefined || typeof n.roundLight === 'boolean'), '面光模式无效')
     check(
       !n.focusTarget || (n.kind === 'camera' && byId.has(n.focusTarget) && n.focusTarget !== n.id),
       '对焦对象已删除',
@@ -169,8 +264,16 @@ function validate(shot, assets) {
     check(n.manualFocus == null || typeof n.manualFocus === 'boolean')
     check(n.focusOffset == null || vec(n.focusOffset))
     for (const key of numeric) if (n[key] != null) check(Number.isFinite(n[key]))
+    for (const [key, [label, min, max]] of Object.entries(opticalControls[n.kind] || {})) {
+      if (n[key] !== undefined) check(Number.isFinite(n[key]) && n[key] >= min && n[key] <= max, label + '超出范围')
+    }
+    if (n.kind === 'camera' && n.blades !== undefined)
+      check(n.blades === 0 || (Number.isInteger(n.blades) && n.blades >= 3 && n.blades <= 16), '光圈叶片数无效')
+    check(validOptics(n.optics), '光学材质参数无效')
     if (n.kind === 'model') {
       asset(n.asset, 'model')
+      if (n.characterLook != null)
+        check(validLook(n.characterLook, assets.find(a => a.id === n.asset)), '角色材质版本或源模型不匹配，请重新识别')
       check(!assets.find((a) => a.id === n.asset)?.motionOnly, '动作素材只能绑定到角色')
     }
     if (n.scatterAsset) {
@@ -204,7 +307,20 @@ function validate(shot, assets) {
     if (n.kind === 'particles') check(Number.isInteger(n.count) && n.count > 0 && n.count <= 20000)
     if (n.kind === 'smoke')
       check(n.turbulence == null || (Number.isFinite(n.turbulence) && n.turbulence >= 0 && n.turbulence <= 100))
-    for (const key of textureSlots) if (n[key]) asset(n[key], 'texture')
+    const range = (v, a, b) => Number.isFinite(v) && v >= a && v <= b
+    if (n.indirectOnly != null) check(typeof n.indirectOnly === 'boolean')
+    if (n.rise != null) check(n.kind === 'smoke' && range(n.rise, 0, 100), '上升速度无效')
+    if (n.hairGuard != null) check(n.kind === 'model' && typeof n.hairGuard === 'boolean', '发丝避让设置无效')
+    check(!n.finishes || Array.isArray(n.finishes))
+    for(const source of [n,...(n.finishes || [])]) {
+      check(source && typeof source === 'object')
+      if (source.replaceMaps !== undefined) check(typeof source.replaceMaps === 'boolean')
+      for (const key of textureSlots) if (source[key]) asset(source[key], 'texture')
+      for (const [k,min,max] of [['normalStrength',0,4],['microStrength',0,4],['displacement',0,.1],
+        ['subdivision',0,4],['scratches',0,1],['repeat',.01,256]])
+        if(source[k] != null) check(range(source[k],min,max), '材质细节参数无效')
+      if(source.subdivision != null) check(Number.isInteger(source.subdivision))
+    }
     if (n.layers != null) {
       check(Array.isArray(n.layers) && n.layers.length <= 12, '材质节点过多')
       for (const [i, l] of n.layers.entries()) {
@@ -229,13 +345,11 @@ function validate(shot, assets) {
           )
       }
     }
-    check(n.repeat == null || (Number.isFinite(n.repeat) && n.repeat >= 0.01 && n.repeat <= 256))
     check(n.skin == null || (Number.isFinite(n.skin) && n.skin >= 0 && n.skin <= 1))
     check(!n.offset || vec(n.offset))
     check(n.kind !== 'camera' || Number.isFinite(n.focus))
     if (n.kind === 'model') check(!n.ik || Array.isArray(n.ik))
     check(!n.actions || Array.isArray(n.actions))
-    const range = (v, a, b) => Number.isFinite(v) && v >= a && v <= b
     check(
       !n.finishes ||
         (n.kind === 'model' &&
@@ -246,13 +360,23 @@ function validate(shot, assets) {
             (s) =>
               Number.isInteger(s.slot) &&
               s.slot >= 0 &&
-              ['skin', 'hair', 'cloth', 'collision'].includes(s.style) &&
-              range(s.weight, 0, 1) &&
-              typeof s.simulate === 'boolean' &&
-              range(s.pin, 0.01, 0.9),
+              validOptics(s.optics) && validEye(s) && validPortrait(s) &&
+              (s.style === 'optics'
+                ? !s.simulate
+                : ['skin', 'hair', 'cloth', 'collision'].includes(s.style) &&
+                  range(s.weight, 0, 1) &&
+                  typeof s.simulate === 'boolean' &&
+                  range(s.pin, 0.01, 0.9)),
           )),
       '材质槽参数无效',
     )
+    if (n.finishes?.some(f => f.portrait?.curves)) {
+      const surfaces = assets.find(a => a.id === n.asset)?.surfaces
+      for (const f of n.finishes) {
+        if (!f.portrait?.curves || !surfaces) continue
+        check(surfaces[f.slot]?.used && surfaces[f.slot].uv, '独立发丝需要带 UV0 的发片')
+      }
+    }
     check(
       !n.springs ||
         (Array.isArray(n.springs) &&
@@ -300,6 +424,7 @@ function validate(shot, assets) {
     while (parent.parent) {
       parent = byId.get(parent.parent)
       check(parent && ++depth <= 64, '父子层级无效')
+      if (n.support || supports.has(n.id)) check(!parent.support, '接触对象和承托面不能嵌套在另一接触对象内')
     }
     for (const track of [n, ...Object.values(n.bones || {}), ...Object.values(n.faces || {}), ...(n.ik || [])])
       validateKeys(track)
@@ -378,6 +503,8 @@ function stageService({ store, domain, directory, ffmpeg, saveMedia, nextVideoVe
             joints: doc.skins?.[0]?.joints?.map((i) => doc.nodes[i].name) || [],
             meshes: doc.meshes?.length || 0,
             materials: (doc.materials || []).map((m, i) => m.name || '材质 ' + (i + 1)),
+            surfaces: inspectSurfaces(doc),
+            character: characterReport(doc),
             shapes: [...new Set((doc.meshes || []).flatMap((m) => m.extras?.targetNames || []))],
             motionOnly: !doc.meshes?.length && !!doc.animations?.length,
           }
@@ -447,8 +574,19 @@ function stageService({ store, domain, directory, ffmpeg, saveMedia, nextVideoVe
     check(job && job.episode_id === eid, '找不到母版任务')
     const item = job.result_json.items.find((item) => item.master?.id === key)
     const target = job.payload_json.targets.find((t) => t.id === item.segment_id)
-    check(target && item.master.count === frameCount(target, job.payload_json.settings), '母版镜头不匹配')
+    check(target && item.master.count === masterCount(target, job.payload_json.settings), '母版镜头不匹配')
     return { job, item, target }
+  }
+  function previousMasters(eid, segment, snapshot) {
+    const matches = []
+    for (const job of store.list('job', eid).reverse()) {
+      if (job.job_type !== 'STAGE_RENDER' || job.status !== 'DONE' || job.episode_id !== eid ||
+          job.payload_json?.operation || job.payload_json?.locks?.[segment]?.shotHash !== snapshot.shotHash) continue
+      const master = job.result_json?.items?.find(item => item.segment_id === segment)?.master
+      if (master?.layout === 'cinema41' && Number.isInteger(master.first)) matches.push(master)
+      if (matches.length === 8) break
+    }
+    return matches
   }
   function followUp(eid, key, type, data) {
     const { job, item, target } = sourceItem(eid, key)
@@ -461,7 +599,16 @@ function stageService({ store, domain, directory, ffmpeg, saveMedia, nextVideoVe
     )
     const { version, ratio, settings, locks } = job.payload_json
     const operation = { master: key, type }
-    if (type === 'grade') {
+    if (type === 'grade' && data.layer !== undefined) {
+      check(item.master.layout === 'cinema41' && ['ViewLayer','Spatial','Temporal','Composite'].includes(data.layer))
+      if (data.refineTransmission !== undefined) {
+        check(typeof data.refineTransmission === 'boolean' && data.layer === 'Composite')
+        operation.refineTransmission = data.refineTransmission
+      }
+      check((operation.refineTransmission && data.frame === undefined) ||
+        (Number.isInteger(data.frame) && data.frame >= 0 && data.frame < item.master.count))
+      Object.assign(operation,{layer:data.layer,frame:data.frame})
+    } else if (type === 'grade') {
       check(
         typeof data.object === 'string' && idOk(data.object) && item.master.passes.includes('matte'),
         '请选择遮罩对象',
@@ -477,7 +624,7 @@ function stageService({ store, domain, directory, ffmpeg, saveMedia, nextVideoVe
         frame: data.frame,
       })
     }
-    const device = item.device === 'OPTIX' && process.platform !== 'win32' ? 'remote' : 'local'
+    const device = type === 'grade' ? 'auto' : item.device === 'OPTIX' && process.platform !== 'win32' ? 'remote' : 'local'
     return enqueue(
       store.put(
         'job',
@@ -595,6 +742,8 @@ function stageService({ store, domain, directory, ffmpeg, saveMedia, nextVideoVe
               }
               repair = { only, source: source.master }
             }
+            const lock = locks[target.id]
+            const engineVersion = renderer.resolveVersion?.(lock?.executor?.version, settings, shot) ?? renderer.version
             const snapshot = await masters.freeze(
               shot,
               files,
@@ -602,19 +751,23 @@ function stageService({ store, domain, directory, ffmpeg, saveMedia, nextVideoVe
               ratio,
               settings,
               version,
-              { id: renderer.id, version: renderer.version },
+              { id: renderer.id, version: engineVersion },
               signal,
             )
-            const lock = locks[target.id]
             check(!lock || snapshot.fingerprint === lock.fingerprint, '场景、素材或执行端版本已变化，请重新拍摄')
             if (!lock) {
               locks[target.id] = snapshot
               update({ payload_json: job.payload_json })
             }
             const backend = await renderer.preflight(context)
-            if (settings.master)
-              check(backend.available > Math.max(256 * 1024 ** 2, estimateBytes(settings, ratio, 1)), '母版空间不足')
-            result = await renderer.render({ ...context, snapshot, backend, repair })
+            if (settings.master) {
+              const count = repair ? repair.only.length : frameCount(target, settings)
+              const estimate = repair ? { ...settings, masterRange: undefined } : settings
+              check(backend.available > Math.max(256 * 1024 ** 2, estimateBytes(estimate, ratio, count)), '母版空间不足')
+            }
+            const previous = !repair && backend.machine && settings.masterLayout === 'cinema41' &&
+              !Number.isInteger(settings.frame) ? previousMasters(eid, target.id, snapshot) : []
+            result = await renderer.render({ ...context, snapshot, backend, repair, previous })
             if (repair) {
               update({ result_json: { items: [], repaired: repair.only.length } })
               return
@@ -622,6 +775,7 @@ function stageService({ store, domain, directory, ffmpeg, saveMedia, nextVideoVe
           }
           signal.throwIfAborted()
           const { bytes, still, resolution, device, master, duration } = result
+          const mezzanine = result.prores && await saveMedia(result.prores, '.mov', 'video/quicktime')
           const media = await saveMedia(bytes, still ? '.png' : '.mp4', still ? 'image/png' : 'video/mp4')
           signal.throwIfAborted()
           store.transaction(() => {
@@ -629,6 +783,7 @@ function stageService({ store, domain, directory, ffmpeg, saveMedia, nextVideoVe
             const item = {
               segment_id: segment.id,
               output_url: media.url,
+              prores_url: mezzanine?.url,
               device,
               resolution,
               master,
@@ -643,8 +798,10 @@ function stageService({ store, domain, directory, ffmpeg, saveMedia, nextVideoVe
                   project_id: episode.project_id,
                   segment_id: segment.id,
                   version_no: nextVideoVersion(segment.id),
-                  model_name: operation?.type === 'grade' ? '三维演播厅 · 母版调色' : '三维演播厅 · ' + renderer.name,
+                  model_name: operation?.refineTransmission ? '三维演播厅 · 透射降噪'
+                    : operation?.type === 'grade' ? '三维演播厅 · 母版调色' : '三维演播厅 · ' + renderer.name,
                   stage_master: master,
+                  stage_prores: mezzanine?.url,
                   stage_render_stats: result.stats,
                   stage_grade: operation?.type === 'grade' ? operation : undefined,
                   stage_rate: settings.rate || '30',
@@ -711,12 +868,14 @@ function stageService({ store, domain, directory, ffmpeg, saveMedia, nextVideoVe
         notify(job.id, 'DONE')
       } catch (e) {
         if (!closing) {
+          const offline = e.code === 'STAGE_GPU_UNAVAILABLE'
+          const paused = offline || e.code === 'ENOSPC' || /空间不足|No space left|insufficient disk space|disk full/i.test(e.message)
           update({
-            status: control.signal.aborted ? 'CANCELLED' : 'FAILED',
+            status: control.signal.aborted ? 'CANCELLED' : paused ? 'PAUSED' : 'FAILED',
             error_message: e.message,
-            message: control.signal.aborted ? '已取消' : '渲染中断',
+            message: control.signal.aborted ? '已取消' : offline ? 'RTX 4080 不可用，已暂停' : paused ? '空间不足，已暂停' : '渲染中断',
           })
-          if (!control.signal.aborted) notify(job.id, 'FAILED', e.message)
+          if (!control.signal.aborted) notify(job.id, paused ? 'PAUSED' : 'FAILED', e.message)
         }
       } finally {
         if (controllers.get(job.id) === control) controllers.delete(job.id)
@@ -724,10 +883,43 @@ function stageService({ store, domain, directory, ffmpeg, saveMedia, nextVideoVe
     })
     return job
   }
+  async function corneaCopy(pid, assetId, options) {
+    domain.require(pid, 'project')
+    const source = assets(pid).find(a => a.id === assetId && a.type === 'model' && !a.motionOnly)
+    check(source, '找不到角色模型')
+    const name = path.basename(source.url)
+    check(mediaName(name) && source.url === '/media/' + name && name.endsWith('.glb'), '模型地址无效')
+    check(source.size <= 256 * 1024 ** 2, '角色模型超过 256 MB')
+    const { corneaVariant } = require('./cornea.mjs')
+    const bytes = await fs.readFile(path.join(mediaDir, name))
+    let variant
+    try {
+      variant = await corneaVariant(bytes, options)
+    } catch (err) {
+      throw failure('眼部建模失败 · ' + err.message.slice(0, 100))
+    }
+    const url = new URL('http://localhost/')
+    url.searchParams.set('name', path.parse(source.name).name + ' · 光学眼.glb')
+    url.searchParams.set('source', 'cornea:' + source.sha)
+    return upload(require('node:stream').Readable.from([variant]), url, pid)
+  }
   function route(method, parts, data) {
     const [, , section, id, , action, jobId, op] = parts
+    if (section === 'projects' && method === 'POST' && jobId === 'cornea' && !op)
+      return corneaCopy(id, action, data)
     if (section === 'projects' && method === 'GET') {
       domain.require(id, 'project')
+      if (action && jobId === 'character') {
+        const model = assets(id).find(a => a.id === action && a.type === 'model')
+        check(model && !model.motionOnly, '找不到角色模型')
+        const name = path.basename(model.url)
+        check(mediaName(name) && model.url === '/media/' + name && name.endsWith('.glb'), '模型地址无效')
+        const file = path.join(mediaDir, name)
+        return inspect(file, model.size).then(doc => {
+          const report = characterReport(doc)
+          return { report, ...proposeLook(report, model.sha) }
+        })
+      }
       return { items: assets(id) }
     }
     const episode = domain.require(id, 'episode'),
@@ -800,12 +992,16 @@ function stageService({ store, domain, directory, ffmpeg, saveMedia, nextVideoVe
         samples: data.samples === undefined ? renderProfiles[profile]?.samples : data.samples,
         frame: data.render === 'frame' ? data.frame : undefined,
         sampling: data.sampling,
+        lightSampling: data.lightSampling,
+        filmFilter: data.filmFilter,
+        sceneVersion: data.sceneVersion, masterLayout: data.masterLayout, temporalMode: data.temporalMode,
+        master: !!data.masterLayout, outputRange: data.outputRange, masterRange: data.masterRange, indirectClamp: data.indirectClamp, prores: data.prores, rate: data.rate,
         temporal: data.temporal === undefined ? data.sampling === 'neural' : data.temporal,
       }
       if (rendering) {
         check(data.render !== 'frame' || Number.isInteger(data.frame))
         checkSettings({ ...options, height: 1080, device: 'auto' }, [domain.require(data.segmentId, 'segment')])
-        check(!options.temporal || !data.shot?.blur, '时域降噪需要关闭运动模糊')
+        check(!(options.temporal || usesHdr(options.filmFilter)) || !data.shot?.blur, '时域降噪需要关闭运动模糊')
       }
       const saved = save(episode, {
         revision: data.revision,
@@ -817,7 +1013,7 @@ function stageService({ store, domain, directory, ffmpeg, saveMedia, nextVideoVe
             revision: saved.revision,
             segmentIds: [data.segmentId],
             ...options,
-            adopt: true,
+            adopt: !options.outputRange,
           })
         : null
       return { revision: saved.revision, job }
@@ -837,8 +1033,8 @@ function stageService({ store, domain, directory, ffmpeg, saveMedia, nextVideoVe
           }
           return { cancelled: !!control }
         }
-        check(op === 'resume' && !controllers.has(jobId) && ['CANCELLED', 'FAILED'].includes(job.status))
-        return enqueue(store.put('job', { ...job, status: 'PENDING', message: '等待续渲' }, id))
+        check(op === 'resume' && !controllers.has(jobId) && ['CANCELLED', 'FAILED', 'PAUSED'].includes(job.status))
+        return enqueue(store.put('job', { ...job, status: 'PENDING', message: '等待续渲', error_message:'' }, id))
       }
       if (data.revision !== doc.revision) throw failure('请先保存最新工程', 409)
       const ids = data.segmentIds
@@ -857,6 +1053,7 @@ function stageService({ store, domain, directory, ffmpeg, saveMedia, nextVideoVe
         height = 1080,
         profile = 'standard',
         sampling = 'profile',
+        filmFilter = 'default',
         temporal = sampling === 'neural',
         samples = renderProfiles[profile]?.samples,
         device = 'auto',
@@ -879,6 +1076,12 @@ function stageService({ store, domain, directory, ffmpeg, saveMedia, nextVideoVe
         height,
         profile,
         sampling,
+        filmFilter,
+        sceneVersion: data.sceneVersion ?? executor(backend).capabilities.sceneVersion,
+        masterLayout: data.masterLayout ?? (master && filmFilter === 'transport' ? 'cinema41' : undefined),
+        temporalMode: data.temporalMode, outputRange: data.outputRange, masterRange: data.masterRange,
+        prores: data.prores, indirectClamp: data.indirectClamp,
+        lightSampling: data.lightSampling,
         temporal,
         samples,
         device,
@@ -886,6 +1089,11 @@ function stageService({ store, domain, directory, ffmpeg, saveMedia, nextVideoVe
         adopt,
       }
       checkSettings(settings, targets)
+      check(!settings.outputRange || !adopt, '帧区间仅保存为候选')
+      if (usesHdr(filmFilter)) {
+        check(targets.every(t => !doc.shots[t.id].blur), 'HDR 需关闭运动模糊')
+        if (master) settings.passes = [...new Set([...passes,'geometry','motion','light'])]
+      }
       if (temporal && master) settings.passes = [...new Set([...passes, 'geometry', 'motion'])]
       const ratio = domain.require(episode.project_id, 'project').aspect_ratio
       check(
@@ -943,8 +1151,17 @@ function stageService({ store, domain, directory, ffmpeg, saveMedia, nextVideoVe
       await pipeline(require('tar').c({ cwd: mediaDir, portable: true, noMtime: true }, [...files.keys()]), res)
     },
     resume() {
-      for (const j of store.list('job').reverse())
-        if (j.job_type === 'STAGE_RENDER' && ['PENDING', 'RUNNING'].includes(j.status)) enqueue(j)
+      // Progress updates continually change updated_at. Restore the active
+      // render first, followed by pending submissions (including retries).
+      const jobs = store.list('job')
+        .filter(j => j.job_type === 'STAGE_RENDER' && ['PENDING', 'RUNNING'].includes(j.status))
+        .sort((a, b) => Number(b.status === 'RUNNING') - Number(a.status === 'RUNNING')
+          || a.updated_at.localeCompare(b.updated_at))
+      for (const [i, job] of jobs.entries()) {
+        if (i && job.status === 'RUNNING') {
+          enqueue(store.put('job', { ...job, status: 'PENDING', message: '等待续渲' }, job.episode_id))
+        } else enqueue(job)
+      }
     },
     async close() {
       closing = true

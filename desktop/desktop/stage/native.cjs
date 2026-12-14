@@ -1,4 +1,4 @@
-const { spawn } = require('node:child_process')
+const { execFile, spawn } = require('node:child_process')
 const { randomUUID } = require('node:crypto')
 const path = require('node:path')
 
@@ -21,7 +21,19 @@ function nativeRenderer() {
     residentLights = 0,
     pending,
     idle,
+    supported,
+    accelerated = false,
+    reading = false,
     closed = false
+  function hardwareAvailable() {
+    return (supported ??= new Promise((resolve) => {
+      if (!mac && process.platform !== 'win32') return resolve(false)
+      const probe = execFile(helper, ['--probe'], { windowsHide: true, timeout: 5000 }, (err, result) => {
+        resolve(!err && result.trim() === 'stage-rt-v4')
+      })
+      probe.stdin?.end()
+    }))
+  }
   function stop(worker) {
     if (!worker || child !== worker) return
     child = token = null
@@ -30,9 +42,10 @@ function nativeRenderer() {
     pending = null
     worker.kill()
   }
-  function launch() {
+  function launch(hardware) {
+    accelerated = hardware
     const diagnostic = !mac && process.env?.FRAMEMARK_STAGE_GPU_DIAGNOSTICS === '1'
-    const args = []
+    const args = hardware ? ['--rt'] : []
     if (diagnostic) args.push('--dred')
     const worker = spawn(helper, args, { windowsHide: true, stdio: ['pipe', 'pipe', diagnostic ? 'inherit' : 'ignore'] })
     child = worker
@@ -54,24 +67,41 @@ function nativeRenderer() {
     })
   }
   async function trace(req, res) {
+    if (req.method === 'GET') {
+      const hardware = await hardwareAvailable()
+      res.writeHead(200, { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' })
+      return res.end(JSON.stringify({ hardware }))
+    }
+    const hardware = req.headers['x-stage-ray'] === 'hardware'
     const size = Number(req.headers['content-length'])
     if (
       req.headers['content-type'] !== 'application/octet-stream' ||
       !Number.isInteger(size) ||
       size < 128 ||
-      size > 16 * 1024 * 1024 ||
+      size > (hardware ? 160 : 16) * 1024 * 1024 ||
       size % 16
     )
       throw failure(400)
-    const chunks = []
+    if (closed || (!mac && process.platform !== 'win32') || (hardware && !(await hardwareAvailable()))) throw failure()
+    if (pending || reading) throw failure(429)
+    // Limit a workspace to one incoming scene. Read directly into the framed
+    // packet instead of concatenating a second copy of large geometry buffers.
+    const packet = Buffer.allocUnsafe(size + 4)
+    packet.writeUInt32LE(size)
+    const scene = packet.subarray(4)
     let count = 0
-    for await (const chunk of req) {
-      count += chunk.length
-      if (count > size) throw failure(400)
-      chunks.push(chunk)
+    reading = true
+    try {
+      for await (const chunk of req) {
+        if (count + chunk.length > size) throw failure(400)
+        chunk.copy(scene, count)
+        count += chunk.length
+      }
+    } finally {
+      reading = false
     }
     if (count !== size) throw failure(400)
-    const scene = Buffer.concat(chunks, size)
+    const format = scene.readFloatLE(124)
     const budget = req.headers['x-stage-budget']
     const gi = budget === 'restir-gi'
     const tree = gi || budget === 'light-tree'
@@ -80,7 +110,7 @@ function nativeRenderer() {
     const [mode, w, h, spp, triangles, lights] = Array.from({ length: 6 }, (_, i) => scene.readFloatLE(i * 4))
     if (
       ![mode, w, h, spp, triangles, lights].every(Number.isInteger) ||
-      ![0, 1].includes(mode) ||
+      (mode !== 0 && mode !== 1 && !(mode === 2 && hardware && spp === 1)) ||
       w < 1 ||
       h < 1 ||
       w > 1280 ||
@@ -93,12 +123,12 @@ function nativeRenderer() {
         (lights < 0 ||
           lights > limit ||
           triangles < 0 ||
-          triangles > 120000 ||
-          size !== 128 + 48 * lights + 128 * triangles))
+          (hardware && triangles > 0
+            ? triangles > 4000000 || ![2, 3].includes(format) || size < 128 + 48 * lights + 160
+            : triangles > 120000 || size !== 128 + 48 * lights + 128 * triangles)))
     )
       throw failure(400)
-    if (closed || (!mac && process.platform !== 'win32')) throw failure()
-    if (pending) throw failure(429)
+    if (closed) throw failure()
     // Opt in per request. Fixed-budget clients and the live/probe wire
     // formats stay unchanged, including their resident geometry tokens.
     if (size === 128 && residentLights > limit) throw failure(400)
@@ -116,22 +146,24 @@ function nativeRenderer() {
         throw failure(400)
       scene.writeFloatLE(gi ? 6 : tree ? 5 : restir ? 4 : 3, 0)
     }
-    const update = scene.readFloatLE(116)
-    if ((size === 128 || !triangles || update) && (!token || token !== req.headers['x-stage-scene'])) throw failure(409)
-    if (!child) launch()
+    const update = hardware ? format === 3 : scene.readFloatLE(116)
+    if (
+      (size === 128 || !triangles || update) &&
+      (accelerated !== hardware || !token || token !== req.headers['x-stage-scene'])
+    )
+      throw failure(409)
+    if (child && accelerated !== hardware) stop(child)
+    if (!child) launch(hardware)
     if (size > 128) {
       token = randomUUID()
       residentLights = lights
     }
-    const prefix = Buffer.alloc(4)
-    prefix.writeUInt32LE(size)
     clearTimeout(idle)
     // The first ReSTIR request also compiles a separate GPU pipeline.
     idle = setTimeout(stop, restir ? 45000 : 12000, child)
     const bytes = await new Promise((resolve, reject) => {
       pending = { resolve, reject, bytes: Buffer.allocUnsafe(w * h * 16), offset: 0 }
-      child.stdin.write(prefix)
-      child.stdin.write(scene)
+      child.stdin.write(packet)
     })
     res.writeHead(200, {
       'Content-Type': 'application/octet-stream',
@@ -139,7 +171,7 @@ function nativeRenderer() {
       'Cache-Control': 'no-store',
       'X-Stage-Scene': token,
       ...(budget ? { 'X-Stage-Budget': budget } : {}),
-      'X-Stage-GPU': mac ? 'Metal' : 'D3D12',
+      'X-Stage-GPU': hardware ? (mac ? 'Metal RT' : 'DXR 1.1') : mac ? 'Metal' : 'D3D12',
     })
     res.end(bytes)
   }

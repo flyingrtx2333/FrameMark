@@ -12,6 +12,11 @@ const selected = ref(''),
   material = ref(-1),
   ev = ref(0),
   tint = ref('#ffffff')
+const layer = ref('Composite')
+const refineTransmission = ref(false)
+const refine = computed(() => layer.value === 'Composite' && refineTransmission.value &&
+  manifest.value?.auxiliary?.includes('Filtered.Trans.R'))
+const offset = computed(() => original.value || !output.value ? props.master.offset || 0 : 0)
 const frame = ref(1),
   working = ref(false),
   message = ref(''),
@@ -27,12 +32,15 @@ const sequence = computed(
   () => '/api/story/episodes/' + props.episodeId + '/stage3d/masters/' + props.master.id + '/archive',
 )
 const current = computed(() => Math.max(1, Math.min(props.master.count, Math.round(Number(frame.value) || 1))))
+const usage = computed(() => manifest.value?.frames[current.value - 1]?.sampleUsage)
+const pixels = computed(() => manifest.value?.resolution[0] * manifest.value?.resolution[1])
+const percent = (part, total) => (100 * part / total).toFixed(1) + '%'
 const file = computed(() => '/media/' + props.master.id + '-' + frameLabel(current.value - 1) + '.exr')
-const size = computed(() => manifest.value?.frames.reduce((s, f) => s + f.bytes, 0) || props.master.bytes)
+const size = computed(() => manifest.value?.frames.reduce((s, f) => s + f.bytes + (f.aux?.bytes || 0), 0) || props.master.bytes)
 let timer,
   disposed = false
 function position() {
-  if (player.value) player.value.currentTime = (current.value - 1) / rate.value
+  if (player.value) player.value.currentTime = (current.value - 1 + offset.value) / rate.value
 }
 function go() {
   frame.value = current.value
@@ -46,7 +54,7 @@ async function load() {
 }
 async function open() {
   emit('open')
-  frame.value = Math.min(props.master.count, Math.max(1, 1 + Math.floor((props.time || 0) * rate.value + 0.0001)))
+  frame.value = Math.min(props.master.count, Math.max(1, 1 - (props.master.offset || 0) + Math.floor((props.time || 0) * rate.value + 0.0001)))
   viewing.value = true
   original.value = true
   panel.value.showModal()
@@ -66,9 +74,14 @@ async function run(action, preview = false) {
     const job = await api.processMaster(
       props.episodeId,
       props.master.id,
-      action,
+      action === 'layer' ? 'grade' : action,
       action === 'repair'
         ? {}
+        : action === 'layer' ? {
+            layer: layer.value,
+            frame: preview ? current.value - 1 : undefined,
+            refineTransmission: refine.value || undefined,
+          }
         : {
             object: selected.value,
             material: material.value < 0 ? undefined : material.value,
@@ -131,14 +144,27 @@ onBeforeUnmount(() => {
           controls
           preload="metadata"
           @loadedmetadata="position"
-          @timeupdate="frame = Math.min(master.count, Math.floor($event.target.currentTime * rate + 0.0001) + 1)"
+          @timeupdate="frame = Math.max(1,Math.min(master.count, Math.floor($event.target.currentTime * rate + 0.0001) + 1 - offset))"
         ></video>
       </div>
       <div class="master-actions">
-        <button v-if="output" type="button" @click="original = !original">{{ original ? '看调色' : '看原片' }}</button>
+        <button v-if="output" type="button" @click="original = !original">{{ original ? '看结果' : '看原片' }}</button>
         <label
           >帧 <input type="number" min="1" :max="master.count" step="1" v-model.number="frame" @change="go"
         /></label>
+        <template v-if="master.layout === 'cinema41'">
+          <span>源帧 {{ current + (manifest?.snapshot?.settings?.frame ?? master.first) }}</span>
+          <select v-model="layer" aria-label="母版图层">
+            <option value="ViewLayer">原始</option><option value="Spatial">空间降噪</option>
+            <option value="Temporal">时域重建</option><option value="Composite">最终合成</option>
+          </select>
+          <label v-if="layer === 'Composite' && manifest?.auxiliary?.includes('Filtered.Trans.R')">
+            <input v-model="refineTransmission" type="checkbox" />透射降噪
+          </label>
+          <button type="button" :disabled="working" @click="run('layer',true)">{{ refine ? '预览当前帧' : '查看图层' }}</button>
+          <button v-if="refine && master.count > 1" type="button" :disabled="working" @click="run('layer')">生成区间候选</button>
+          <a :href="'/media/'+master.id+'-a-'+frameLabel(current-1)+'.exr'" download>辅助 EXR</a>
+        </template>
         <a :href="file" download>单帧 EXR</a><a :href="sequence" download>完整序列</a>
         <a :href="'/media/' + master.id + '.json'" download>清单</a>
         <button :disabled="working" type="button" @click="run('repair')">校验修复</button>
@@ -148,6 +174,23 @@ onBeforeUnmount(() => {
           {{ manifest.resolution.join(' × ') }} · {{ manifest.color }} · {{ manifest.view }} · {{ manifest.device }} ·
           {{ manifest.blender }} <br />合成{{ master.passes.map((k) => ' · ' + passes[k]).join('') }}
         </div>
+        <details v-if="usage" class="master-samples">
+          <summary>本帧采样 · 平均 {{ (usage.samples / pixels).toFixed(1) }} · {{ percent(usage.capped, pixels) }} 像素达到上限 {{ usage.maximum }}</summary>
+          <table aria-label="本帧采样量最高的对象">
+            <thead>
+              <tr><th>主要可见对象</th><th>画面占比</th><th>采样占比</th><th>平均采样</th><th>达上限像素</th></tr>
+            </thead>
+            <tbody>
+              <tr v-for="o in usage.objects" :key="o.id">
+                <th scope="row">{{ manifest.objects[o.id]?.name || o.id }}</th>
+                <td>{{ percent(o.pixels, pixels) }}</td>
+                <td>{{ percent(o.samples, usage.samples) }}</td>
+                <td>{{ (o.samples / o.pixels).toFixed(1) }}</td>
+                <td>{{ percent(o.capped, o.pixels) }}</td>
+              </tr>
+            </tbody>
+          </table>
+        </details>
         <fieldset v-if="objects.length" :disabled="working">
           <legend>局部调色</legend>
           <label

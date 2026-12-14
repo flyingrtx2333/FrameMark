@@ -114,11 +114,22 @@ export function performer(gltf, library = new Map()) {
   }
   const original = new Map(rest.map(([o, , q]) => [o, q]))
   let springs
-  return (n, frame) => {
+  return (n, frame, performance) => {
     if (n.springs?.length) {
       springs ??= springSolver(root, names, n.springs)
       springs(n, frame, sample)
     } else sample(n, frame)
+    // The same optional additive take is sampled in the editor and in GLB.
+    if (performance) {
+      for (const [name, rotation] of performance.joints) names.get(name)?.quaternion.multiply(rotation)
+      for (const [o] of rest) {
+        if (!o.morphTargetInfluences) continue
+        for (const [name, weight] of performance.faces) {
+          const index = o.morphTargetDictionary?.[name]
+          if (index != null) o.morphTargetInfluences[index] = Math.max(o.morphTargetInfluences[index], weight)
+        }
+      }
+    }
     // Corrective shapes use the joint rotation after IK and secondary motion.
     for (const driver of n.drivers || []) {
       const joint = names.get(driver.bone)

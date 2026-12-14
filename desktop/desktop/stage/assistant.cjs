@@ -1,8 +1,11 @@
 const { object3d, blankShot, kinds, upsertKey, frames, textureSlots } = require('./timeline.mjs')
 const { randomUUID } = require('node:crypto')
+const { createLightRig } = require('./lighting.mjs')
+const { remapDirection } = require('./direction-schema.mjs')
+const { proposeLook, characterReport, characterRevision } = require('./character.mjs')
 
 const fields =
-  '在三维空间搭景、调光、角色表演、运镜、渲染。shot=镜号，text=修改摘要，edits=[{op:add|change|key|remove|world|cut,id:对象编号,kind:新增类型,frame:关键帧或切机位的帧号,values:具体变更字段}]。render 可填 frame 或 shot，frame 为预览帧序号。不需要修改时 edits 可空。渲染另可指定 profile、samples、sampling、temporal。'
+  '在三维空间搭景、调光、角色表演、运镜、渲染。shot=镜号，text=修改摘要，edits=[{op:add|change|key|remove|world|cut|lighting|character|resetCharacter,id:对象编号,kind:新增类型,frame:关键帧或切机位的帧号,values:具体变更字段}]。render 可填 frame 或 shot，frame 为预览帧序号。不需要修改时 edits 可空。渲染另可指定 profile、samples、sampling、filmFilter、temporal。'
 function contextFor(store, episode, labels, selected, open) {
   const stage = store.get('stage-' + episode.id)
   const assets = store.list('stage-asset', episode.project_id)
@@ -28,6 +31,10 @@ function contextFor(store, episode, labels, selected, open) {
             id,
             kind,
             ...Object.fromEntries(visible),
+            eyeLight: node.eyeLight,
+            bounceLight: node.bounceLight,
+            lightRig: node.lightRig && { ...node.lightRig, path: node.lightRig.path?.length },
+            characterLook: node.characterLook?.slots.slice(0, 32).map(({ role, locked }) => ({ role, locked })),
             keys: node.keys?.slice(0, 12),
             bones: Object.keys(node.bones || {}).slice(0, 60),
             faces: Object.keys(node.faces || {}).slice(0, 60),
@@ -56,11 +63,27 @@ function contextFor(store, episode, labels, selected, open) {
   }
 }
 const guidance =
-  '渲染默认 standard。profile 可填 draft、standard、cinema，默认各 4、12、64 采样。samples 上限 1 至 1024。sampling 默认 profile，预算有限且至少 16 采样时可用 efficient，按像素收敛情况提前结束。uniform 按固定采样数做质量对照。关闭运动模糊的动态整镜可选 sampling=neural，自动启用时域处理，结合自适应采样和前后帧双向光照重建，建议 32 采样起。其余策略可在关闭运动模糊的整镜使用 temporal=true 减少闪烁。重建只应用于视频，EXR 保留原始光照。' +
+  '双人机位 direction.racks 可用 [{f:0,focus:"primary"},{f:45,focus:"partner"}]，焦点 primary/partner/both，按 30Hz 刻度升序。启用景深需 aperture 大于零。direction.enabled=false 暂停并保留设置。' +
+  '模型 direction={target:"注视对象编号",head:0.4,blink:true,listen:true,cues:[{f:45,target:"对象编号",mood:"smile",vowel:"a"}]}。按时间升序，每条为完整状态。表情 neutral/smile/surprise/doubt/squint，口型 a/i/u/e/o 或空。摄影机 direction={target:"模型编号",mode:"single",damping:0.5}，仅跟焦用 focus，双人用 pair 并给 partner。面光 direction={target:"模型编号",role:"fill",amount:0.7}，role 可为 key/fill/rim。关闭用 null。' +
+  '4080 节点的影视分层可试用 sampling=varianceGpu，标准及以上质量、至少 32 采样。GPU 累积独立样本，保护重复出现的高频纹理，相邻帧只复用通过运动及遮挡检查的方差。' +
+  '新建灯组可选 softEyes=true 扩大眼神灯。光学眼近景可选 sampling=eyes，限 guided、非 draft、至少 24 采样。建议上限 96，眼区追加采样，未找到可见角膜时按全图上限渲染。' +
+  '材质槽电影皮肤使用 style=skin、weight=.28、portrait={scatter:1.65,pores:.18,warmth:.25,specular:.36,zones:.68}，散射尺度单位毫米，zones 调曲率分区，complexion 调肤色细节。电影发束使用 style=hair、weight=.76、portrait={flow:90,strands:.38,second:.085,shift:7}，方向和次高光偏移单位度。pigment 压低深发色的手绘亮纹，rounding 控制发束细分圆润度，和 complexion 均为 0–1，默认关闭。同一组的头饰模型可加 hairGuard:true 限制独立发丝外扩。头饰原点在头部中心时可给独立发丝加 fit:4，压发上限为发束跨度的 4%。有 UV0 的发片近景可在 portrait 中加 curves:7800、lift:1.05、taper:.8、sway:.55 生成独立发丝。curves 为根数上限，lift 为蓬松度百分比，taper 调发梢渐隐，sway 调动态惯性，后两项范围 0–1。保留已有粗糙度与法线贴图。' +
+  '影视分层的 sampling=variance 为实验性分区补算，非 draft 且至少 32 采样。两批独立初采估计亮度和反射方差，按剩余预算补算。适合对照检查局部反射，留意纹理损失和多次渲染开销。' +
+  '复杂遮挡、暗部反弹光可选 sampling=indirect，限 guided 或 transport、非 draft、至少 16 采样。检查 lightSamplingStats 中的暗部和间接光区域平均采样、全图达到上限的比例。' +
+  '移动承托面用 support.anchor 和 support.pin 分别指定主体和承托面的局部 XYZ 米坐标，按承托面局部 Y 轴查询实际接触高度。普通面光用 hideTransmission 隐藏玻璃后灯面，reflectionGain 设镜面贡献 0 到 1，均独立于漫反射。旧值 indirectOnly 为真时两项均关闭。' +
+  '接触阴影用主体 support={target:"承托面编号",reach:0.08,gap:0,shareLight:true}。target 可为 plane、box、model、terrain。reach 为最大竖直校正米数，gap 为间隙米数，可选局部接触点 anchor。共享受光让主体限定照明也照到承托面。局部体积光在 group 上设 air={distance:18,falloff:0.5,anisotropy:0.3,color:"#cfdeed"}，s 为椭球直径，distance 是中心衰减距离米数。清除用 null。' +
+  '电影灯组用 edits=[{op:"lighting",id:"主体节点编号",frame:0,values:{preset:"soft",side:"auto",offset:[0,0,0],span:1,follow:false}}]。soft 柔光、edge 冷暖逆光、night 夜景人像，side 可选 auto/left/right，offset 是主体局部锚点，span 是受光区域宽度米。stops 调整整组亮度，fillStops 额外调整补光，均为 -4 至 4 EV。已有灯组按单灯 change，面光 spread 1 到 180 度、roundLight 椭圆、lightMode 为 full 照明、reflection 仅反射或 flag 负补光板。scope 选 scene 全场、subject 仅主体、branch 主体所在组。bounce 可加下方柔补。面光 receiver 指定直射对象或组，excludeReceiver:true 时排除它。' +
+  '角色材质自动识别用 edits=[{op:"character",id:"模型节点编号"}]，保留待确认槽、手工调整和锁定。恢复用 op:"resetCharacter"。' +
+  '轻量 HDR 审片用 filmFilter=guided，关闭运动模糊，视频可选 temporalMode=linear 和 prores=true。保留发光与天空，单次引导降噪，不输出 EXR。' +
+  '影视交付可设 filmFilter=transport，灯光采样 lightSampling 默认 tree，测试常规分布可用 classic。视频可选 temporalMode=linear、masterLayout=cinema41、prores=true、rate="24"，outputRange 为输出帧区间 [起始帧,结束帧)，从0开始，区间仅存候选。关闭运动模糊及旧时域。离线渲染 filmFilter 默认 default 标准降噪。细线、灯带、霓虹招牌和星空可选 detail 分层降噪，保留直接可见的发光和背景。raw 关闭空间降噪，适用于高采样和后期合成。' +
+  '渲染默认 standard。profile 可填 draft、standard、cinema、feature（电影精制），默认各 4、12、64、192 采样。samples 上限 1 至 1024。sampling 默认 profile，预算有限且至少 16 采样时可用 efficient，按像素收敛情况提前结束。uniform 按固定采样数做质量对照。关闭运动模糊的动态整镜可选 sampling=neural，自动启用时域处理，结合自适应采样和前后帧双向光照重建，建议 32 采样起。其余策略可在关闭运动模糊的整镜使用 temporal=true 减少闪烁。重建只应用于视频，EXR 保留原始光照。' +
   '在三维演播厅内拍摄、调整物体或渲染用 stage3d。一个镜头的编辑和渲染合并为一项。右手系，Y 向上，位置 p、旋转 r、缩放 s 和注视点 target 均为三元数组，米、度，30帧/秒，首帧0。相机 lens 焦距毫米、focus 焦点米、aperture 光圈、track 瞄准对象 id、offset 跟踪点、follow 跟随。focusTarget 独立对焦对象 id，focusOffset 为对象局部对焦点。清空 focusTarget 后，manualFocus 为真时使用手动焦点，否则随瞄准点对焦。灯光 power 强度。颜色 color 为十六进制井号加六位。world 调整 sky、ambient、fog、fogHeight（雾层高度米）、skyYaw（环境旋转度）、skyEV（独立背景曝光）、haze、bloom、exposure、blur（运动模糊）、shutter（快门角 1 至 360 度）。烟雾 turbulence 控制湍流频率。对象类型 ' +
   Object.keys(kinds).join('、') +
   '。world 的 indirect、contact、reflections 只影响屏幕空间预览，volume 为体积密度 0 至 1，volumeRange 为体积范围米。地形 terrain 可调 seed、relief、frequency、steps。树林 forest、街区 city 可选静态模型 scatterAsset，count 控制数量，extent 控制范围，height 控制高度。water 用 waves 和 speed。rain、snow 用 count、extent、height、speed、size。' +
-  '材质贴图用资产编号 map、normal、roughMap、metalMap、occlusionMap、emissionMap。layers 末项输出底色，每项 {op:noise|marble|checker|ramp|mix|multiply,from:色值,to:色值,scale:整数1至48,seed:整数,amount:0至1}，混合和叠底另填前序节点下标 a 和 b。原模型材质槽 finishes=[{slot:从0计的材质下标,style:skin|hair|cloth|collision,weight:0.5,simulate:false,pin:0.12}]。springs=[{bone:根骨名,length:3,stiffness:0.28,damping:0.22,gravity:4,wind:1}]。drivers=[{bone:骨名,shape:形变名,angle:90,weight:1}]。' +
+  '面光 size 是宽，areaHeight 是高，单位米，省略高度则为正方形。聚光 spotRadius 为半径米，penumbra 为边缘柔化 0 到 1。相机散景 blades 为 0 或 3 到 16，bladeAngle 为正负 180 度内，bokehRatio 为 0.25 到 4。' +
+  '独立整张 UV0 的虹膜槽可用 {slot:2,style:"optics",iris:{tint:"#e8a5a0",pupil:0.235,lift:0.56,curve:0.72,fibres:0.49},optics:{coat:0.6,coatRough:0.105,roughness:0.54,metallic:0,ior:1.35}}。pupil 取 0.1 至 0.6，其他强度 0 至 1。独立眼部高光贴片可用 {slot:8,style:"optics",glint:0.16} 控制可见度。槽号按实际资产填写，脸部图集和混合槽不要套用。' +
+  '实体表面或覆盖材质可加 optics 对象，原模型按槽用 finishes=[{slot:下标,style:optics,optics:参数对象}]。optics 只填要覆盖的项，coat 清漆、coatRough 漆面粗糙度、anisotropy 各向异性、transmission 透射均为 0 到 1，anisoAngle 为拉丝角度，ior 内部折射率、outsideIOR 外部折射率均为 1 到 2.5，absorptionColor 为十六进制透光色，absorptionDistance 为对应路径长度米，0 关闭吸收。玻璃用透射并保持不透明度 1。' +
+  '材质贴图用资产编号 map、normal、roughMap、metalMap、occlusionMap、emissionMap、microNormal、heightMap、coatRoughMap、absorptionMap。contactMap 白色表示接触外部介质，黑色表示空气。液体与容器接触面只建一次。scratchMap 白色为刻痕，scratches 控制强度 0 至 1。layers 末项输出底色，每项 {op:noise|marble|checker|ramp|mix|multiply,from:色值,to:色值,scale:整数1至48,seed:整数,amount:0至1}，混合和叠底另填前序节点下标 a 和 b。原模型材质槽 finishes=[{slot:从0计的材质下标,style:skin|hair|cloth|collision,weight:0.5,simulate:false,pin:0.12}]。springs=[{bone:根骨名,length:3,stiffness:0.28,damping:0.22,gravity:4,wind:1}]。drivers=[{bone:骨名,shape:形变名,angle:90,weight:1}]。' +
   '模型 asset 用实际资产编号。motionOnly 资产只用于 actions[].asset。actions=[{clip:动作名,start:起帧,end:止帧,speed:倍速,loop:布尔值}]。key 写入指定 frame，values 只填插值参数。要整体改动已有关键帧轨道时 change 的 values.keys 可替换为完整有序数组，每项含 f 和插值参数。空镜头初始对象为 cam、sun、floor。'
 const editable = new Set([
   'name',
@@ -81,6 +104,23 @@ const editable = new Set([
   'shake',
   'power',
   'angle',
+  'spotRadius',
+  'penumbra',
+  'areaHeight',
+  'lightMode',
+  'receiver',
+  'hideTransmission',
+  'reflectionGain',
+  'excludeReceiver',
+  'support',
+  'direction',
+  'air',
+  'roundLight',
+  'spread',
+  'blades',
+  'bladeAngle',
+  'bokehRatio',
+  'optics',
   'color',
   'size',
   'metal',
@@ -91,10 +131,12 @@ const editable = new Set([
   'asset',
   'parent',
   ...textureSlots,
+  'indirectOnly','normalStrength','microStrength','displacement','subdivision','scratches','rise',
   'skin',
   'repeat',
   'layers',
   'finishes',
+  'hairGuard',
   'springs',
   'drivers',
   'scatterAsset',
@@ -138,7 +180,29 @@ const world = new Set([
   'exposure',
   'wear',
 ])
-function plan(stage, target, raw) {
+// Older workspaces carry only the material names. Read the GLB header on
+// demand for the requested models, without rewriting the original asset.
+async function planForStore(store, pid, stage, target, raw) {
+  const assets = store.list('stage-asset', pid)
+  if (Array.isArray(raw.edits) && raw.edits.length <= 300) {
+    const models = new Map(stage?.shots[target.id]?.nodes.map(n => [n.id, n.asset]))
+    for (const edit of raw.edits) {
+      const swap = edit?.op === 'change' && edit.values?.asset
+      if (swap || (edit?.op === 'add' && edit.values?.asset)) models.set(edit.id, edit.values.asset)
+      if (edit?.op !== 'character' && !swap) continue
+      const asset = assets.find(a => a.id === models.get(edit.id) && a.type === 'model')
+      if (!asset || asset.character) continue
+      const path = require('node:path')
+      const name = path.basename(asset.url)
+      if (!require('../workspace-archive.cjs').mediaName(name) || asset.url !== '/media/' + name || !name.endsWith('.glb')) continue
+      const doc = await require('./glb.cjs').inspect(path.join(store.directory, 'media', name), asset.size)
+      asset.character = characterReport(doc)
+    }
+  }
+  return plan(stage, target, raw, assets)
+}
+
+function plan(stage, target, raw, assets = []) {
   const shot = structuredClone(stage?.shots[target.id] || blankShot())
   const check = (v, message) => {
     if (!v) throw Object.assign(Error(message), { status: 422 })
@@ -146,6 +210,17 @@ function plan(stage, target, raw) {
   const edits = raw.edits || []
   check(Array.isArray(edits) && edits.length <= 300 && (edits.length || raw.render), '请指定编辑或渲染操作')
   for (const { op, id, kind, frame, values = {} } of edits) {
+    if (op === 'lighting') {
+      const tick = frame ?? 0
+      check(Number.isInteger(tick) && tick >= 0 && tick < frames(target), '帧号超出镜头范围')
+      check(Object.keys(values).every((k) => ['preset', 'side', 'offset', 'span', 'follow', 'stops', 'fillStops', 'scope', 'bounce', 'softEyes'].includes(k)), '灯组参数无效')
+      try {
+        shot.nodes.push(...createLightRig(shot, id, tick, values))
+      } catch (error) {
+        check(false, error.message)
+      }
+      continue
+    }
     check(
       Object.keys(values).every((k) => (op === 'world' ? world : editable).has(k)),
       '存在不支持的三维属性',
@@ -161,13 +236,48 @@ function plan(stage, target, raw) {
     }
     const node = shot.nodes.find((n) => n.id === id)
     check(node && !node.locked, '找不到可编辑对象 ' + id)
+    if (op === 'character' || op === 'resetCharacter') {
+      check(node.kind === 'model' && !node.color, '请选择保留原材质的模型')
+      if (op === 'resetCharacter') delete node.characterLook
+      else {
+        const asset = assets.find(a => a.id === node.asset)
+        check(asset?.character, '请先在材质检查器中识别该模型')
+        node.characterLook = proposeLook(asset.character, asset.sha, node.characterLook).look
+      }
+      continue
+    }
     if (op === 'change') {
+      if (node.kind === 'model' && values.asset && values.asset !== node.asset) {
+        if (node.characterLook) {
+          const next = assets.find(a => a.id === values.asset)
+          const previous = assets.find(a => a.id === node.asset)
+          check(next?.character, '请先识别新模型的材质')
+          const revision = characterRevision(node, previous, next, next.character)
+          check(!revision.unmatched.length && !revision.skipped, '材质或动作不匹配，请在检查器中更换模型')
+          Object.assign(node, revision.patch)
+        }
+        for (const rig of shot.nodes)
+          if (rig.track === node.id && rig.lightRig?.path) delete rig.lightRig.path
+      }
       Object.assign(node, values)
       continue
     }
     if (op === 'remove') {
       shot.nodes = shot.nodes.filter((n) => n !== node)
-      for (const n of shot.nodes) if (n.focusTarget === id) delete n.focusTarget
+      for (const n of shot.nodes) {
+        if (n.focusTarget === id) delete n.focusTarget
+        remapDirection(n, key => key === id ? undefined : key)
+        if (n.receiver === id) {
+          delete n.receiver
+          delete n.excludeReceiver
+        }
+        if (n.support?.target === id) delete n.support
+        if (n.lightRig && n.track === id) {
+          delete n.track
+          delete n.follow
+          delete n.lightRig.path
+        }
+      }
       continue
     }
     check(Number.isInteger(frame) && frame >= 0 && frame < frames(target), '帧号超出镜头范围')
@@ -184,7 +294,11 @@ function plan(stage, target, raw) {
     profile: raw.profile,
     samples: raw.samples,
     sampling: raw.sampling,
+    lightSampling: raw.lightSampling,
+    filmFilter: raw.filmFilter,
+    sceneVersion: raw.sceneVersion, masterLayout: raw.masterLayout, temporalMode: raw.temporalMode,
+    outputRange: raw.outputRange, masterRange: raw.masterRange, indirectClamp: raw.indirectClamp, prores: raw.prores, rate: raw.rate,
     temporal: raw.temporal,
   }
 }
-module.exports = { fields, contextFor, guidance, plan }
+module.exports = { fields, contextFor, guidance, plan, planForStore }

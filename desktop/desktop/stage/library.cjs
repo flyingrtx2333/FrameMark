@@ -32,6 +32,7 @@ function library({ store, domain, mediaDir, check }) {
     for (const n of nodes) {
       delete n.castId
       for (const k of fields) if (n[k]) refs.push([n, k])
+      for (const finish of n.finishes || []) for (const k of textureSlots) if (finish[k]) refs.push([finish,k])
       for (const act of n.actions || []) if (act.asset) refs.push([act, 'asset'])
     }
     const needed = new Set(prefab ? refs.map(([n, k]) => n[k]) : [item.id])

@@ -1,5 +1,20 @@
 import { noise } from './world.mjs'
 
+// Sparse overrides. An untouched input keeps the imported material's value
+// and texture connection. Values are in metres and degrees in the editor.
+export const opticsFields = {
+  roughness: ['粗糙度', 0, 1, 0.01, 0.5],
+  metallic: ['金属度', 0, 1, 0.01, 0],
+  coat: ['清漆', 0, 1, 0.01, 0],
+  coatRough: ['漆面粗糙度', 0, 1, 0.01, 0.1],
+  anisotropy: ['各向异性', 0, 1, 0.01, 0],
+  anisoAngle: ['拉丝角度 °', -360, 360, 1, 0],
+  transmission: ['透射', 0, 1, 0.01, 0],
+  ior: ['折射率', 1, 2.5, 0.001, 1.5],
+  outsideIOR: ['外部介质折射率', 1, 2.5, 0.001, 1],
+  absorptionDistance: ['吸收距离 m', 0, 1000, 0.01, 0],
+}
+
 // Earlier nodes are valid inputs. The last node supplies base colour.
 // Bake one tile so interactive preview and the offline renderer see the same graph.
 export const operators = {

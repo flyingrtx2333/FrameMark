@@ -28,20 +28,22 @@ const u32 = (n) => {
   b.writeUInt32LE(n)
   return b
 }
-function binary(doc, bin) {
+function binaryHeader(doc, length) {
   const raw = Buffer.from(JSON.stringify(doc))
   const json = Buffer.concat([raw, Buffer.alloc((4 - (raw.length % 4)) % 4, 32)])
   return Buffer.concat([
     Buffer.from('glTF'),
     u32(2),
-    u32(json.length + bin.length + 28),
+    u32(json.length + length + 28),
     u32(json.length),
     Buffer.from('JSON'),
     json,
-    u32(bin.length),
+    u32(length),
     Buffer.from('BIN\0'),
-    bin,
   ])
+}
+function binary(doc, bin) {
+  return Buffer.concat([binaryHeader(doc, bin.length), bin])
 }
 
 // Import only needs the scene description. Avoid reading up to a gigabyte
@@ -68,4 +70,4 @@ async function inspect(file, size) {
   }
 }
 
-module.exports = { inspect, parseAsset, binary }
+module.exports = { inspect, parseAsset, binary, binaryHeader }

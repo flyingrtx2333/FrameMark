@@ -129,6 +129,32 @@ export function geometryStream(renderer, invalidate, issue) {
     tracked.set(part, page)
     return true
   }
+  // A paused ray camera needs the backs of objects and off-camera reflectors
+  // too. Read each original page once without evicting the raster LOD cache.
+  async function raySources(roots, signal) {
+    if (!tracked.size) return { source: null, proxy: false }
+    const needed = new Set()
+    for (const root of roots)
+      root.traverseVisible((mesh) => {
+        const page = tracked.get(mesh)
+        if (page) needed.add(page)
+      })
+    const pages = [...needed]
+    const bytes = pages.reduce((sum, p) => sum + p.meta.bytes, 0)
+    if (bytes > 160 * 1024 * 1024 || pages.reduce((sum, p) => sum + p.meta.indices, 0) > 12000000)
+      return { source: (part) => tracked.get(part)?.coarse, proxy: true }
+    const loaded = new Map()
+    let next = 0
+    const load = async () => {
+      while (next < pages.length) {
+        signal.throwIfAborted()
+        const page = pages[next++]
+        loaded.set(page, page.full.geometry || (await read(page.full, signal)))
+      }
+    }
+    await Promise.all(Array.from({ length: Math.min(pages.length, 4) }, load))
+    return { source: (mesh) => loaded.get(tracked.get(mesh)), proxy: false }
+  }
   function drop(level) {
     if (!level.geometry) return
     level.geometry.dispose()
@@ -336,6 +362,7 @@ export function geometryStream(renderer, invalidate, issue) {
     clear,
     intersections,
     proxy: (part) => tracked.get(part)?.coarse,
+    raySources,
     isPreview: (part) => pages.has(part.geometry),
     occlusion,
     stats() {

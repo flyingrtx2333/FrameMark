@@ -15,6 +15,8 @@ const tracks = computed(() =>
       n.keys?.length ||
       n.actions?.length ||
       n.ik?.length ||
+      n.direction?.cues?.length ||
+      n.direction?.racks?.length ||
       Object.keys(n.bones || {}).length ||
       Object.keys(n.faces || {}).length ||
       n.kind === 'camera',
@@ -23,6 +25,9 @@ const tracks = computed(() =>
 const rows = computed(() =>
   tracks.value.flatMap((n) => [
     { label: n.name, id: n.id, track: n },
+    ...(n.direction?.cues?.length ? [{ label: '表演 · ' + n.name, id: n.id, track: { keys: n.direction.cues } }] : []),
+    ...(n.direction?.racks?.length && n.direction.mode === 'pair'
+      ? [{ label: '移焦 · ' + n.name, id: n.id, track: { keys: n.direction.racks } }] : []),
     ...Object.entries(n.bones || {}).map(([label, track]) => ({ label, id: n.id, track })),
     ...Object.entries(n.faces || {}).map(([label, track]) => ({ label, id: n.id, track })),
     ...(n.ik || []).map((track) => ({ label: track.tip + ' · IK', id: n.id, track })),

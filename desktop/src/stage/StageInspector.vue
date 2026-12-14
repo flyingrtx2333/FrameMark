@@ -1,10 +1,17 @@
 <script setup>
 import { computed, ref, watch } from 'vue'
 import { faceCapture } from '../../desktop/stage/capture.mjs'
+import OpticalEyes from './OpticalEyes.vue'
 import SurfaceSlots from './SurfaceSlots.vue'
+import CharacterLook from './CharacterLook.vue'
+import SurfaceDetail from './SurfaceDetail.vue'
+import SurfaceOptics from './SurfaceOptics.vue'
 import MaterialNodes from './MaterialNodes.vue'
+import StageLighting from './StageLighting.vue'
+import StageDirection from './StageDirection.vue'
+import StageContact from './StageContact.vue'
 import { fieldLimits, generators } from '../../desktop/stage/world.mjs'
-import { at, kinds, upsertKey } from '../../desktop/stage/timeline.mjs'
+import { at, kinds, opticalControls, upsertKey } from '../../desktop/stage/timeline.mjs'
 
 const props = defineProps([
   'node',
@@ -20,7 +27,7 @@ const props = defineProps([
   'pin',
   'liveFocus',
 ])
-const emit = defineEmits(['issue', 'edit', 'key', 'change', 'camera', 'capture', 'bones', 'pin', 'focus'])
+const emit = defineEmits(['issue', 'edit', 'key', 'change', 'camera', 'capture', 'bones', 'pin', 'focus', 'restoreMap', 'previewLook', 'opticalEyes', 'swapModel', 'lighting', 'inspectEyes'])
 const captureRate = ref(60)
 const captureFile = ref()
 async function captureFaces(event) {
@@ -143,14 +150,15 @@ const numbers = computed(() =>
     ['aperture', '光圈 ƒ', 0, 64, 0.1],
     ['power', '强度', 0, 100000, 0.1],
     ['angle', '锥角', 1, 180, 1],
-    ['size', '大小', 0.0001, 100, 0.01],
+    ['size', props.node?.kind === 'area' ? '宽度 m' : '大小', 0.0001, 100, 0.01],
     ['metal', '金属度', 0, 1, 0.01],
     ['rough', '粗糙度', 0, 1, 0.01],
     ['glow', '自发光', 0, 100, 0.1],
     ['opacity', props.node?.kind === 'smoke' ? '密度' : '不透明度', 0, 1, props.node?.kind === 'smoke' ? 0.001 : 0.01],
     ['count', '数量', 1, props.node?.kind === 'city' ? 1024 : props.node?.kind === 'forest' ? 3000 : 20000, 1],
     ['wear', '磨损', 0, 1, 0.01],
-  ].filter(([k]) => props.node[k] != null),
+  ].filter(([k]) => props.node[k] != null && !(k === 'size' && props.node.kind === 'spot') &&
+    !(k === 'power' && props.node.lightMode === 'flag')),
 )
 function number(event, min = -1e5, max = 1e5) {
   const v = Number(event.target.value)
@@ -232,9 +240,21 @@ function override(e) {
         'metalMap',
         'occlusionMap',
         'emissionMap',
+        'coatRoughMap',
+        'microNormal',
+        'heightMap',
+        'absorptionMap',
+        'contactMap',
+        'scratchMap',
+        'normalStrength',
+        'microStrength',
+        'scratches',
+        'displacement',
+        'subdivision',
         'layers',
         'repeat',
         'skin',
+        'optics',
       ])
         delete props.node[key]
   })
@@ -294,6 +314,12 @@ const material = computed(() => props.node?.color && !['area', 'point', 'sun', '
         >
         <button class="s3-wide" @click="emit('key')">◇ 插入关键帧</button>
       </details>
+      <StageDirection :key="'direction-'+node.id" :node="node" :nodes="shot.nodes" :frame="frame"
+        @edit="emit('edit', $event)" @inspect="emit('inspectEyes')" />
+      <StageLighting :key="node.id" :node="node" :nodes="shot.nodes"
+        @place="emit('lighting', $event)" @edit="emit('edit', $event)" />
+      <StageContact :node="node" :nodes="shot.nodes" :shot="shot" :frame="frame"
+        @edit="emit('edit', $event)" @issue="emit('issue', $event)" />
       <details v-if="generators[node.kind]" open>
         <summary>{{ kinds[node.kind] }}</summary>
         <label v-if="['forest', 'city'].includes(node.kind)"
@@ -389,18 +415,7 @@ const material = computed(() => props.node?.color && !['area', 'point', 'sun', '
           <label
             >模型<select
               :value="node.asset"
-              @change="
-                emit('edit', {
-                  asset: $event.target.value,
-                  actions: [],
-                  ik: [],
-                  bones: {},
-                  faces: {},
-                  springs: [],
-                  drivers: [],
-                  finishes: [],
-                })
-              "
+              @change="emit('swapModel', $event.target.value)"
             >
               <option v-for="a in models.filter((a) => !a.motionOnly)" :key="a.id" :value="a.id">{{ a.name }}</option>
             </select></label
@@ -411,12 +426,15 @@ const material = computed(() => props.node?.color && !['area', 'point', 'sun', '
               <option v-for="c in cast" :key="c.id" :value="c.id">{{ c.extracted_name }}</option>
             </select></label
           >
+          <label>发丝避让<input type="checkbox" v-model="node.hairGuard" @change="emit('change', '发丝避让')" /></label>
           <label>平滑曲面<input type="checkbox" v-model="node.smooth" @change="emit('change', '平滑')" /></label>
           <label>覆盖材质<input type="checkbox" :checked="!!node.color" @change="override" /></label>
         </template>
-        <label v-if="node.color"
+        <label v-if="node.color && node.lightMode !== 'flag'"
           >颜色<input type="color" v-model="node.color" @change="emit('change', '颜色')"
         /></label>
+        <label v-if="node.kind === 'smoke'">上升 m/s<input type="number" min="0" max="100" step=".01" :value="node.rise ?? 0"
+          @change="apply('上升速度', () => (node.rise = number($event, 0, 100)))" /></label>
         <label v-if="node.kind === 'smoke'">
           湍流频率
           <input
@@ -442,6 +460,27 @@ const material = computed(() => props.node?.color && !['area', 'point', 'sun', '
             "
           />
         </label>
+        <label v-if="node.kind === 'camera'">
+          光圈叶片
+          <select :value="node.blades ?? 0" @change="emit('edit', { blades: Number($event.target.value) })">
+            <option :value="0">圆形</option>
+            <option v-for="i in 14" :key="i" :value="i + 2">{{ i + 2 }}</option>
+          </select>
+        </label>
+        <label v-for="([label, min, max, step, fallback], key) in opticalControls[node.kind]" :key="key"
+          v-show="key !== 'spread' || node.lightMode !== 'flag'">
+          {{ label }}
+          <input
+            type="number"
+            :min="min"
+            :max="max"
+            :step="step"
+            :placeholder="String(fallback ?? pose.size)"
+            :value="node[key] ?? ''"
+            :disabled="key === 'bladeAngle' && !node.blades"
+            @change="emit('edit', { [key]: $event.target.value === '' ? undefined : number($event, min, max) })"
+          />
+        </label>
         <template v-if="material">
           <label
             v-for="[k, title] in [
@@ -451,6 +490,8 @@ const material = computed(() => props.node?.color && !['area', 'point', 'sun', '
               ['metalMap', '金属贴图'],
               ['occlusionMap', '遮蔽贴图'],
               ['emissionMap', '发光贴图'],
+              ['coatRoughMap', '漆面粗糙度'], ['microNormal','微法线'], ['heightMap','高度'], ['absorptionMap','吸收'],
+              ['contactMap', '介质接触遮罩'], ['scratchMap', '划痕遮罩'],
             ]"
             :key="k"
             >{{ title
@@ -479,10 +520,29 @@ const material = computed(() => props.node?.color && !['area', 'point', 'sun', '
           /></label>
         </template>
       </details>
+      <details v-if="material && !['smoke', 'particles', 'forest', 'city', 'snow', 'rain'].includes(node.kind)">
+        <summary>光学材质</summary>
+        <SurfaceDetail :node="node" @change="emit('change', $event)" />
+        <SurfaceOptics :value="node.optics" @change="emit('edit', { optics: $event })" />
+      </details>
+      <CharacterLook
+        v-if="node.kind === 'model' && !node.color && asset"
+        :node="node"
+        :asset="asset"
+        :report="info[node.asset]?.character || asset.character"
+        @preview="emit('previewLook', $event)"
+        @edit="emit('edit', $event)"
+      />
+      <OpticalEyes v-if="node.kind === 'model' && !node.color && asset?.joints?.length && asset.materials?.length && !asset.source?.startsWith('cornea:')"
+        :key="node.asset" :asset="asset" :locked="node.locked" @create="emit('opticalEyes', $event)" />
       <SurfaceSlots
         v-if="node.kind === 'model' && !node.color"
         :node="node"
+        :maps="maps"
         :materials="info[node.asset]?.materials || asset?.materials"
+        :surfaces="info[node.asset]?.surfaces || asset?.surfaces"
+        :spare-maps="info[node.asset]?.spareMaps"
+        @restore-map="emit('restoreMap', $event)"
         @change="emit('change', $event)"
       />
       <MaterialNodes
@@ -759,6 +819,16 @@ const material = computed(() => props.node?.color && !['area', 'point', 'sun', '
     </details>
     <details>
       <summary>光照预览</summary>
+      <label>光追反弹
+        <select
+          :value="shot.rayBounces ?? ''"
+          @change="apply('光追反弹', () => (shot.rayBounces = $event.target.value === '' ? undefined : Number($event.target.value)))"
+        >
+          <option value="">自动</option>
+          <option value="0">仅直接光</option>
+          <option v-for="n in 4" :key="n" :value="n">{{ n }} 次</option>
+        </select>
+      </label>
       <label
         >时序抗锯齿
         <input

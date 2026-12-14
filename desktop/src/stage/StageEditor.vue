@@ -21,9 +21,12 @@ import StoryCloseIcon from '@/components/StoryCloseIcon.vue'
 import StageTree from './StageTree.vue'
 import StageInspector from './StageInspector.vue'
 import MasterPanel from './MasterPanel.vue'
-import { rates, views, passes as passOptions, estimateBytes, frameCount } from '../../desktop/stage/delivery.mjs'
+import { rates, views, filmFilters, passes as passOptions, estimateBytes, frameCount, usesHdr } from '../../desktop/stage/delivery.mjs'
 import StageTimeline from './StageTimeline.vue'
 import { viewport } from './viewport.js'
+import { adjustLightRig } from '../../desktop/stage/lighting.mjs'
+import { remapDirection } from '../../desktop/stage/direction-schema.mjs'
+import { characterRevision, proposeLook } from '../../desktop/stage/character.mjs'
 
 const props = defineProps(['episode', 'selected', 'film'])
 const emit = defineEmits(['select', 'reload', 'step'])
@@ -40,7 +43,8 @@ const index = computed(() => shots.value.findIndex((s) => s.id === sid.value))
 const total = computed(() => frames(shots.value[index.value] || {}))
 const canvas = ref(),
   shell = ref(),
-  fileInput = ref()
+  fileInput = ref(),
+  characterFolder = ref()
 const doc = shallowRef(),
   shot = ref(),
   assets = ref([]),
@@ -87,6 +91,8 @@ const history = ref([]),
 const settings = reactive({
   height: 1080,
   profile: 'standard',
+  sampling: 'profile',
+  filmFilter: 'default',
   backend: 'cycles',
   rate: '30',
   view: 'AgX',
@@ -145,10 +151,57 @@ const hasBlur = computed(() =>
   renderShots.value.some((s) => (s.id === sid.value ? shot.value : doc.value?.shots[s.id])?.blur),
 )
 const availableSpace = ref()
+const cinema = reactive({ linear: false, prores: false, lightSampling: 'tree', clamp: 32, from: '', to: '', keepFrom: '', keepTo: '' })
+const caps = computed(() => doc.value?.backends?.find(b => b.id === settings.backend))
+const transport = computed(() => settings.filmFilter === 'transport')
+const hdr = computed(() => usesHdr(settings.filmFilter))
+function applyDrama(event) {
+  const samples = Number(event.target.value)
+  event.target.value = ''
+  if (!samples || hasBlur.value) return
+  Object.assign(settings, { height: 1080, rate: '24', profile: 'cinema', filmFilter: 'transport',
+    view: 'AgX', sampling: 'varianceGpu', samples })
+  Object.assign(cinema, { linear: true, clamp: 32, lightSampling: 'tree' })
+}
+const reviewVideo = ref(null)
+const showingPatch = ref(false)
+const samplingStats = computed(() => result.value?.stats?.lightSamplingStats)
+const reviewPatch = computed(() => samplingStats.value?.patch)
+function regionStyle({ x, y, width, height }) {
+  const [w, h] = result.value.resolution
+  return { left: x / w * 100 + '%', top: y / h * 100 + '%', width: width / w * 100 + '%', height: height / h * 100 + '%' }
+}
+const refinementBoxes = computed(() => (samplingStats.value?.regions || []).map(([x, y, right, bottom]) =>
+  regionStyle({ x, y, width: right - x, height: bottom - y })))
+watch(result, () => { showingPatch.value = false })
+function togglePatch() {
+  showingPatch.value = !showingPatch.value
+  if (showingPatch.value && reviewVideo.value) {
+    reviewVideo.value.pause()
+    reviewVideo.value.currentTime = reviewPatch.value.seconds
+  }
+}
+function checkPatchTime() {
+  if (showingPatch.value && Math.abs(reviewVideo.value.currentTime - reviewPatch.value.seconds) > .016)
+    showingPatch.value = false
+}
+const singleTake = computed(() => settings.scope !== 'frame' && renderShots.value.length === 1 && caps.value?.outputRange)
+const cinemaSettings = computed(() => {
+  const video = settings.scope !== 'frame'
+  const count = singleTake.value ? frameCount(renderShots.value[0], settings) : 0
+  const outputRange = singleTake.value && (cinema.from || cinema.to) ? [(cinema.from || 1)-1, cinema.to || count] : undefined
+  const masterRange = singleTake.value && transport.value && settings.master && (cinema.keepFrom || cinema.keepTo)
+    ? [cinema.keepFrom ? cinema.keepFrom-1 : outputRange?.[0] ?? 0, cinema.keepTo || outputRange?.[1] || count] : undefined
+  return { outputRange, masterRange, adopt: video && settings.adopt && !outputRange,
+    masterLayout: transport.value && settings.master ? 'cinema41' : undefined,
+    temporalMode: video && hdr.value && cinema.linear ? 'linear' : undefined,
+    lightSampling: hdr.value && caps.value?.lightSampling?.includes(cinema.lightSampling) ? cinema.lightSampling : undefined,
+    indirectClamp: hdr.value ? cinema.clamp : undefined, prores: video && hdr.value && cinema.prores }
+})
 const masterBudget = computed(() => {
   const passes = settings.passes.filter((k) => k !== 'motion' || !hasBlur.value)
-  const count = settings.scope === 'frame' ? 1 : renderShots.value.reduce((n, s) => n + frameCount(s, settings), 0)
-  const bytes = estimateBytes({ ...settings, passes }, props.episode.project.aspect_ratio, count)
+  const count = settings.scope === 'frame' ? 1 : renderShots.value.reduce((n, s) => n + frameCount(s, {...settings,...cinemaSettings.value}), 0)
+  const bytes = estimateBytes({ ...settings, ...cinemaSettings.value, passes }, props.episode.project.aspect_ratio, count)
   return count + ' 帧 · ' + (bytes / 2 ** 30).toFixed(2) + ' GiB'
 })
 function trackMaster(job) {
@@ -160,6 +213,15 @@ function trackMaster(job) {
 }
 watch(multiShot, (multiple) => {
   if (!multiple && settings.device === 'together') settings.device = 'auto'
+})
+watch([() => settings.profile, () => settings.samples, hdr], ([profile, samples, isHdr]) => {
+  if (settings.sampling === 'indirect' && !isHdr) settings.sampling = 'profile'
+  if (['efficient', 'indirect'].includes(settings.sampling) && (profile === 'draft' || samples < 16)) settings.sampling = 'profile'
+})
+watch([() => settings.filmFilter, () => settings.profile, () => settings.samples], ([filter, profile, samples]) => {
+  if (['variance', 'varianceGpu'].includes(settings.sampling) && (filter !== 'transport' || profile === 'draft' || samples < 32))
+    settings.sampling = 'profile'
+  if (settings.sampling === 'eyes' && (filter !== 'guided' || profile === 'draft' || samples < 24)) settings.sampling = 'profile'
 })
 watch(shelf, (open) => {
   if (open)
@@ -264,6 +326,12 @@ function status(message) {
   clearTimeout(messageTimer)
   messageTimer = setTimeout(() => (notice.value = ''), 3000)
 }
+function inspectEyes() {
+  guard(async () => {
+    const feedback = await view.inspectEyes(node.value.id)
+    if (feedback) status(feedback)
+  })
+}
 async function guard(fn) {
   try {
     error.value = ''
@@ -292,13 +360,22 @@ const resize = (event, part) => {
   window.addEventListener('pointermove', move)
   window.addEventListener('pointerup', end, { once: true })
 }
+let lookPreview
+function previewLook(value) {
+  if (!value && !lookPreview) return
+  lookPreview = value && { id: node.value.id, asset: node.value.asset, patch: clone(value) }
+  refresh()
+}
 function refresh(align = false) {
   if (!view || !shot.value) return
   loading.value = true
   streaming.value = ''
   const id = ++refreshId
   guard(async () => {
-    await view.sync(clone(shot.value), assets.value, total.value, frame.value, aspect.value, align)
+    const snapshot = clone(shot.value)
+    if (lookPreview && node.value?.id === lookPreview.id && node.value.asset === lookPreview.asset)
+      Object.assign(snapshot.nodes.find(n => n.id === lookPreview.id), lookPreview.patch)
+    await view.sync(snapshot, assets.value, total.value, frame.value, aspect.value, align)
     if (id === refreshId && !dead) view.select(selected.value)
   }).finally(() => {
     if (id === refreshId) loading.value = false
@@ -464,12 +541,50 @@ function useCamera() {
   s.cuts.sort((a, b) => a.f - b.f)
   commit('机位切换')
 }
+function placeLights(options) {
+  const subject = node.value
+  if (loading.value || !view || !subject || subject.locked) return
+  try {
+    if (subject.lightRig && options.panel) {
+      const lamp = shot.value.nodes.find(n => n.id === options.panel && n.parent === subject.id)
+      if (!lamp || lamp.locked || !(lamp.eyeLight || lamp.bounceLight)) return
+      lamp.hidden = !lamp.hidden
+      commit('切换' + lamp.name)
+      return
+    }
+    if (subject.lightRig && options.adjust) {
+      adjustLightRig(subject, shot.value.nodes, options.adjust)
+      commit('调整灯光')
+      return
+    }
+    const parts = view.lightRig(options.subject || subject.id, options)
+    const rig = parts[0]
+    if (subject.lightRig) {
+      // Rebind a saved set without replacing hand-keyed or locked lamps.
+      if (!options.capture && subject.track !== rig.track)
+        adjustLightRig(subject, shot.value.nodes, { span: rig.lightRig.span })
+      subject.track = rig.track
+      subject.offset = rig.offset
+      subject.lightRig.origin = rig.lightRig.origin
+      subject.lightRig.source = rig.lightRig.source
+      subject.lightRig.path = rig.lightRig.path
+      subject.follow = true
+      if (!subject.parent && !subject.keys?.some((k) => k.p)) subject.p = rig.p
+      commit('绑定灯组')
+    } else {
+      shot.value.nodes.push(...parts)
+      select(rig.id)
+      commit('添加灯组')
+    }
+  } catch (error) {
+    issue(error.message)
+  }
+}
 function add(kind, asset) {
   if (!kind || !shot.value) return
   const n = object3d(kind)
   n.name += ' ' + (shot.value.nodes.filter((o) => o.kind === kind).length + 1)
   if (kind === 'camera') Object.assign(n, view.capture())
-  if (kind === 'spot') n.angle = 45
   if (asset) Object.assign(n, { asset: asset.id, name: asset.name, wear: 0 })
   shot.value.nodes.push(n)
   select(n.id)
@@ -521,17 +636,36 @@ function duplicate(scattered = false) {
   if (!node.value) return
   const source = node.value
   const branch = subtree(shot.value.nodes, source.id)
+  // In-scene duplicates keep a shared floor even when it lives outside
+  // the copied group. Portable presets intentionally drop external links.
+  const supports = new Map(shot.value.nodes.filter(o => o.support).map(o => [o.id, o.support]))
+  const directions = new Map(shot.value.nodes.filter(o => o.direction).map(o => [o.id, o.direction]))
   if (scattered) scatterAmount.value = Math.max(1, Math.min(100, Math.round(scatterAmount.value) || 1))
   const points = scattered ? scatter(scatterAmount.value, Math.floor(Math.random() * 100000)) : [[0.05, 0, 0.05]]
   for (const [dx, dy, dz] of points) {
     const parts = instantiate(branch)
+    const ids = new Map(branch.map((obj,i) => [obj.id,parts[i].id]))
     const n = parts.find((o) => !o.parent)
     n.parent = source.parent
     if (source.track && !n.track) {
       n.track = source.track
       n.follow = source.follow
+      if (source.lightRig?.path) n.lightRig.path = clone(source.lightRig.path)
     }
     if (source.focusTarget && !n.focusTarget) n.focusTarget = source.focusTarget
+    if (source.receiver && !n.receiver) {
+      n.receiver = source.receiver
+      n.excludeReceiver = source.excludeReceiver
+    }
+    parts.forEach((part, i) => {
+      const direction = directions.get(branch[i].id)
+      if (direction) {
+        part.direction = clone(direction)
+        remapDirection(part, key => ids.get(key) || key)
+      }
+      const support = supports.get(branch[i].id)
+      if (support && !part.support) part.support = clone(support)
+    })
     n.name += ' · ' + (shot.value.nodes.length + 1)
     n.p[0] += dx * 10
     n.p[2] += dz * 10
@@ -569,9 +703,16 @@ function remove() {
   for (const n of items) {
     if (n.parent && !has(n.parent)) delete n.parent
     if (n.focusTarget && !has(n.focusTarget)) delete n.focusTarget
+    remapDirection(n, key => has(key) ? key : undefined)
+    if (n.receiver && !has(n.receiver)) {
+      delete n.receiver
+      delete n.excludeReceiver
+    }
+    if (n.support && !has(n.support.target)) delete n.support
     if (n.track && !has(n.track)) {
       delete n.track
       delete n.follow
+      if (n.lightRig) delete n.lightRig.path
     }
   }
   if (!has(s.camera)) s.camera = cam.id
@@ -614,13 +755,110 @@ function drop(e) {
   if (a) attach(a)
   else if (e.dataTransfer.files.length) doImport(e.dataTransfer.files)
 }
-function doImport(files) {
+function restoreMap({ slot, type }) {
+  return guard(async () => {
+    const target = node.value
+    const source = target.asset
+    const file = await view.embeddedMap(source, type)
+    const asset = await api.uploadStageAsset(pid, file)
+    if (!assets.value.some((a) => a.id === asset.id)) assets.value.push(asset)
+    if (dead || node.value !== target || target.locked || target.asset !== source || target.color) return
+    const finishes = (target.finishes ??= [])
+    const rule = finishes.find((f) => f.slot === slot) || { slot, style: 'optics' }
+    if (rule.style === 'collision') return
+    if (type === 'normal') {
+      if (rule.normal) return
+      rule.normal = asset.id
+    } else {
+      if (rule.roughMap || rule.metalMap || rule.occlusionMap) return
+      rule.roughMap = rule.metalMap = rule.occlusionMap = asset.id
+      rule.replaceMaps = true
+    }
+    if (!finishes.includes(rule)) finishes.push(rule)
+    commit('接入内嵌贴图')
+  })
+}
+function opticalEyes(options) {
+  return guard(async () => {
+    const target = node.value
+    if (!target || target.locked) return
+    const source = target.asset
+    const next = await api.stageCornea(pid, source, options)
+    if (!assets.value.some(a => a.id === next.id)) assets.value.push(next)
+    if (node.value !== target || target.locked || source !== target.asset) return status('副本已加入素材库')
+    // Slot order, joints and morph tracks survive conversion. Only the eye
+    // overrides would conflict with the new, separately bound surfaces.
+    const patch = {
+      asset: next.id,
+      finishes: (target.finishes || []).filter(f => f.slot !== options.slot && f.slot !== options.glintSlot),
+    }
+    if (target.characterLook) {
+      const { look } = proposeLook(next.character, next.sha)
+      for (const old of target.characterLook.slots) {
+        if (old.slot !== options.slot && old.slot !== options.glintSlot) look.slots[old.slot] = { ...old }
+      }
+      look.slots[options.slot].role = 'keep'
+      patch.characterLook = look
+    }
+    edit(patch)
+  })
+}
+function swapModel(id) {
+  return guard(async () => {
+    const target = node.value
+    const next = assets.value.find(a => a.id === id)
+    if (!next || target.locked || id === target.asset) return
+    const originalAsset = target.asset
+    let patch = { asset: id, actions: [], ik: [], bones: {}, faces: {}, springs: [], drivers: [], finishes: [], characterLook: undefined }
+    const notices = []
+    if (target.characterLook) {
+      const report = next.character || info.value[id]?.character || (await api.stageCharacter(pid, id)).report
+      if (node.value !== target || target.locked || target.asset !== originalAsset) return
+      const previous = assets.value.find(a => a.id === originalAsset)
+      const revision = characterRevision(target, previous, next, report)
+      patch = revision.patch
+      if (revision.unmatched.length) notices.push('未匹配材质 · ' + revision.unmatched.join('、'))
+      if (revision.skipped) notices.push('未匹配轨道 · ' + revision.skipped)
+    }
+    for (const rig of shot.value.nodes) {
+      if (rig.track !== target.id || !rig.lightRig?.path) continue
+      delete rig.lightRig.path
+      notices.push('请更新头部跟随')
+    }
+    if (notices.length) status(notices.join(' / '))
+    edit(patch)
+  })
+}
+function importCharacter(file, files) {
+  return new Promise((resolve, reject) => {
+    const worker = new Worker(new URL('./character-import.js', import.meta.url), { type: 'module' })
+    worker.onmessage = ({ data }) => {
+      worker.terminate()
+      if (data.error) reject(Error(data.error))
+      else resolve(data.result)
+    }
+    worker.onerror = () => {
+      worker.terminate()
+      reject(Error('角色转换失败'))
+    }
+    worker.postMessage({ file, files })
+  })
+}
+function doImport(input, folder = false) {
+  const files = [...input]
   return guard(async () => {
     libraryId.value = ''
     shelf.value = true
-    for (const file of files) {
+    const characters = files.filter(f => /\.(pmx|pmd|glb)$/i.test(f.name))
+    if (folder && !characters.length) throw Error('未找到 PMX、PMD 或 GLB')
+    const models = folder ? characters : files
+    const origin = sid.value
+    for (const file of models) {
+      if (dead || sid.value !== origin) return
       status('导入 ' + file.name)
-      const asset = await api.uploadStageAsset(pid, file)
+      const bundle = /\.(pmx|pmd)$/i.test(file.name) || (folder && /\.glb$/i.test(file.name))
+      const asset = await api.uploadStageAsset(pid, bundle ? await importCharacter(file, files) : file)
+      if (dead || sid.value !== origin) return
       if (!assets.value.some((a) => a.id === asset.id)) assets.value.push(asset)
       if (asset.type !== 'texture') attach(asset)
     }
@@ -744,6 +982,7 @@ function submit() {
     if (!ids.length || ids.some((id) => !doc.value.shots[id])) throw Error('所选镜头还未全部搭景')
     const job = await api.renderStage(eid, {
       ...data,
+      ...cinemaSettings.value,
       frame: scope === 'frame' ? frame.value : undefined,
       segmentIds: ids,
       revision: doc.value.revision,
@@ -996,7 +1235,11 @@ onBeforeUnmount(() => {
               <option v-for="c in cameras" :key="c.id" :value="c.id">{{ c.name }}</option>
             </select>
             <button @click="guides = !guides" :class="{ active: guides }">安全框</button>
-            <button @click="prefs.native = !prefs.native" :class="{ active: prefs.native }">光追审片</button>
+            <select v-model="prefs.native" aria-label="机位渲染">
+              <option :value="false">常规预览</option>
+              <option :value="true">光追审片</option>
+              <option value="live">连续光追</option>
+            </select>
           </template>
           <span class="s3-flex"></span>
           <button :class="{ active: showStats }" @click="showStats = !showStats">性能</button>
@@ -1021,12 +1264,22 @@ onBeforeUnmount(() => {
                 ? '载入 ' + streaming
                 : labels.get(sid) + '　' + (cameras.find((c) => c.id === cameraAt(shot, frame))?.name || '')
             }}
-            <template v-if="stats?.native?.spp && !playing"> · {{ stats.native.gpu }} · {{ stats.native.spp }} spp</template>
+            <template v-if="stats?.refractive"> · 透射材质 · 常规预览</template>
+            <template v-else-if="stats?.native?.live"> · {{ stats.native.gpu }} · {{ stats.native.live.w }}×{{ stats.native.live.h }}</template>
+            <template v-else-if="stats?.native?.spp && !playing"> · {{ stats.native.gpu }} · {{ stats.native.spp }} spp</template>
+            <template v-else-if="playing && prefs.mode === 'camera' && prefs.native === 'live'"> · 常规预览</template>
           </div>
           <div class="s3-hud s3-stats" v-if="showStats && stats && !loading">
             <template v-if="playing && stats.fps">{{ stats.fps }} fps · </template>
+            <template v-if="stats.native?.live">{{ stats.native.live.ms }} ms · </template>
             <template v-if="playing || skipped">跳帧 {{ skipped }} · </template>
-            <template v-if="stats.native?.spp">光追 {{ stats.native.faces }} 面</template>
+            <template v-if="stats.native?.spp">
+              光追 {{ stats.native.faces.toLocaleString() }} 面
+              <template v-if="stats.native.unique && stats.native.unique < stats.native.faces"> · 独立 {{ stats.native.unique.toLocaleString() }} 面</template>
+              <template v-if="stats.native.maps"> · {{ stats.native.maps }} 张贴图</template>
+              <template v-if="stats.native.environment"> · HDR</template>
+              <template v-if="stats.native.proxy"> · 代理</template>
+            </template>
             <template v-else>{{ stats.calls }} 次绘制 · {{ (stats.triangles / 10000).toFixed(1) }} 万面</template>
             <template v-if="stats.native?.probes"> · {{ stats.native.gpu }} · {{ stats.native.probes }} 探针</template>
             <template v-if="stats.pages.total"> · 分区 {{ stats.pages.used }}/{{ stats.pages.total }}</template>
@@ -1086,7 +1339,7 @@ onBeforeUnmount(() => {
               <option value="texture">材质</option>
               <option value="environment">环境</option></select
             ><span class="s3-flex"></span><button :disabled="!node" @click="storePrefab">存为预制件</button
-            ><button @click="fileInput.click()">＋ 导入</button><button @click="shelf = false">收起</button>
+            ><button @click="fileInput.click()">＋ 导入</button><button @click="characterFolder.click()">角色文件夹</button><button @click="shelf = false">收起</button>
           </div>
           <div class="s3-cards">
             <div v-for="a in shelfAssets" :key="a.id" class="s3-card">
@@ -1141,6 +1394,12 @@ onBeforeUnmount(() => {
         @key="addKey"
         @camera="useCamera"
         @capture="edit(view.capture())"
+        @lighting="placeLights"
+        @inspect-eyes="inspectEyes"
+        @optical-eyes="opticalEyes"
+        @restore-map="restoreMap"
+        @preview-look="previewLook"
+        @swap-model="swapModel"
         @focus="view.fit(node.id)"
       />
     </div>
@@ -1167,12 +1426,14 @@ onBeforeUnmount(() => {
       @preview="view.preview(shot, frame)"
     />
     <audio v-for="track in audio" :key="track.id" :src="track.url" ref="monitors" preload="metadata"></audio>
+    <input hidden multiple webkitdirectory ref="characterFolder" type="file"
+      @change="doImport($event.target.files, true); $event.target.value = ''" />
     <input
       hidden
       multiple
       ref="fileInput"
       type="file"
-      accept=".glb,.gltf,.fbx,.obj,.bvh,.hdr,.png,.jpg,.jpeg,.webp"
+      accept=".glb,.gltf,.pmx,.pmd,.fbx,.obj,.bvh,.hdr,.png,.jpg,.jpeg,.webp"
       @change="
         doImport([...$event.target.files]);
         $event.target.value = ''
@@ -1180,10 +1441,21 @@ onBeforeUnmount(() => {
     />
     <div v-if="dialog || result" class="s3-shade" @pointerdown.self="result ? (result = null) : (dialog = '')">
       <section v-if="result" class="s3-player">
-        <img v-if="result.output_url.endsWith('.png')" :src="result.output_url" alt="渲染结果" />
-        <video v-else controls autoplay :src="result.output_url"></video>
+        <div class="s3-review-frame">
+          <img v-if="result.output_url.endsWith('.png')" :src="result.output_url" alt="渲染结果" />
+          <video v-else ref="reviewVideo" controls autoplay :src="result.output_url"
+            @play="showingPatch = false" @seeked="checkPatchTime"></video>
+          <template v-if="showingPatch && reviewPatch">
+            <span v-for="(box, i) in refinementBoxes" :key="i" class="s3-review-region" :style="box"></span>
+            <span class="s3-review-patch" :style="regionStyle(reviewPatch)"></span>
+          </template>
+        </div>
         <div class="s3-row">
           <a :href="result.output_url" download>下载</a>
+          <button v-if="reviewPatch" :aria-pressed="showingPatch" @click="togglePatch">
+            {{ showingPatch ? '隐藏标记' : samplingStats.lightVariance != null ? '定位高方差区' : '定位暗部' }}
+          </button>
+          <a v-if="result.prores_url" :href="result.prores_url" download>ProRes 422 HQ</a>
           <MasterPanel
             v-if="result.master"
             :episode-id="eid"
@@ -1216,7 +1488,8 @@ onBeforeUnmount(() => {
             </select>
           </div>
           <label
-            >设备<select v-model="settings.device">
+            >设备<span v-if="caps?.requiredGpu" :title="caps.requiredGpu">RTX 4080 · OptiX</span>
+            <select v-else v-model="settings.device">
               <option value="auto">自动</option>
               <option value="local">本机</option>
               <option value="remote">远程 · 4080</option>
@@ -1230,6 +1503,14 @@ onBeforeUnmount(() => {
               <option :value="2160">4K</option>
             </select></label
           >
+          <label v-if="caps?.direction && caps?.sampling?.includes('varianceGpu')">小剧场
+            <select :disabled="hasBlur" @change="applyDrama">
+              <option value="">{{ hasBlur ? '需关闭运动模糊' : '应用出片预设' }}</option>
+              <option value="32">连续审片 · 32</option>
+              <option value="64">正式动画 · 64</option>
+              <option value="96">特写精制 · 96</option>
+            </select>
+          </label>
           <label
             >渲染质量
             <select v-model="settings.profile" @change="settings.samples = renderProfiles[settings.profile].samples">
@@ -1252,15 +1533,67 @@ onBeforeUnmount(() => {
             </select></label
           >
           <label>采样上限<input v-model.number="settings.samples" type="number" min="1" max="1024" /></label>
+          <label>
+            成像滤镜
+            <select v-model="settings.filmFilter">
+              <option v-for="(label, key) in filmFilters" :key="key" :value="key"
+                :disabled="usesHdr(key) && (!caps?.filmFilters?.includes(key) || hasBlur || (key === 'guided' && settings.master))">{{ label }}</option>
+            </select>
+          </label>
+          <label>
+            采样策略
+            <select v-model="settings.sampling">
+              <option value="profile">跟随质量</option>
+              <option value="efficient" :disabled="settings.samples < 16 || settings.profile === 'draft'">
+                高效自适应
+              </option>
+              <option v-if="hdr && caps?.sampling?.includes('indirect')" value="indirect"
+                :disabled="settings.samples < 16 || settings.profile === 'draft'">
+                间接光自适应
+              </option>
+              <option v-if="settings.filmFilter === 'guided' && caps?.sampling?.includes('eyes')" value="eyes"
+                :disabled="settings.samples < 24 || settings.profile === 'draft'">眼区精采</option>
+              <option v-if="transport && caps?.sampling?.includes('variance')" value="variance"
+                :disabled="settings.samples < 32 || settings.profile === 'draft'">
+                方差分区补算（实验）
+              </option>
+              <option v-if="transport && caps?.sampling?.includes('varianceGpu')" value="varianceGpu"
+                :disabled="settings.samples < 32 || settings.profile === 'draft'">
+                GPU 方差补算（实验）
+              </option>
+              <option value="uniform">固定采样</option>
+            </select>
+          </label>
           <label
             >交付<select v-model="settings.master">
               <option :value="false">审片</option>
-              <option :value="true">审片 + 多层 EXR</option>
+              <option :value="true" :disabled="settings.filmFilter === 'guided'">审片 + 多层 EXR</option>
             </select></label
           >
+          <template v-if="hdr">
+            <label v-if="caps?.lightSampling?.includes('classic')">灯光采样<select v-model="cinema.lightSampling">
+              <option value="tree">光源树</option>
+              <option value="classic">常规分布（实验）</option>
+            </select></label>
+            <label>间接光限幅<select v-model="cinema.clamp"><option v-for="n in [32,16,8]" :key="n" :value="n">{{ n }}</option></select></label>
+            <template v-if="settings.scope !== 'frame'">
+              <label v-if="caps?.temporalModes?.includes('linear')">线性时域 · 实验<input type="checkbox" v-model="cinema.linear" /></label>
+              <label v-if="caps?.prores">ProRes 422 HQ<input type="checkbox" v-model="cinema.prores" /></label>
+            </template>
+          </template>
+          <template v-if="singleTake">
+            <label>起始帧<input type="number" min="1" placeholder="1" v-model.number="cinema.from" /></label>
+            <label>结束帧<input type="number" min="1" :placeholder="frameCount(renderShots[0],settings)" v-model.number="cinema.to" /></label>
+            <template v-if="transport && settings.master">
+              <label>母版首帧<input type="number" min="1" v-model.number="cinema.keepFrom" /></label>
+              <label>母版末帧<input type="number" min="1" v-model.number="cinema.keepTo" /></label>
+            </template>
+          </template>
           <section class="s3-passes" v-if="settings.master">
+            <strong v-if="transport">41 通道 + 辅助 EXR</strong>
             <label v-for="(title, k) of passOptions" :key="k">
-              <input v-if="k === 'motion' && hasBlur" type="checkbox" disabled />
+              <input v-if="transport && k !== 'matte'" type="checkbox" checked disabled />
+              <input v-else-if="k === 'motion' && hasBlur" type="checkbox" disabled />
               <input v-else type="checkbox" :value="k" v-model="settings.passes" />
               {{ title }}
             </label>
@@ -1268,8 +1601,8 @@ onBeforeUnmount(() => {
             <small>未压缩估算　{{ masterBudget }}</small>
             <small v-if="availableSpace != null">本机可用　{{ (availableSpace / 2 ** 30).toFixed(1) }} GiB</small>
           </section>
-          <label v-if="settings.scope !== 'frame'">渲染后采用<input type="checkbox" v-model="settings.adopt" /></label>
-          <button class="s3-wide s3-accent" @click="submit">开始渲染</button>
+          <label v-if="settings.scope !== 'frame' && !cinemaSettings.outputRange">渲染后采用<input type="checkbox" v-model="settings.adopt" /></label>
+          <button class="s3-wide s3-accent" :disabled="hasBlur && hdr" @click="submit">开始渲染</button>
         </template>
         <template v-if="dialog === 'jobs'">
           <p v-if="!jobs.length">暂无任务</p>
@@ -1285,6 +1618,14 @@ onBeforeUnmount(() => {
                 }}{{ j.payload_json.targets.map((t) => labels.get(t.id)).join('、') }} ·
                 {{ j.payload_json.settings.height }}p ·
                 {{ renderProfiles[j.payload_json.settings.profile || 'standard'].name }} ·
+                <template v-if="j.payload_json.settings.filmFilter && j.payload_json.settings.filmFilter !== 'default'">
+                  {{ filmFilters[j.payload_json.settings.filmFilter] }} ·
+                </template>
+                <template v-if="j.payload_json.settings.temporalMode === 'linear'">线性时域 · </template>
+                <template v-if="j.payload_json.settings.lightSampling === 'classic'">常规灯光采样 · </template>
+                <template v-if="j.payload_json.settings.outputRange">
+                  {{ j.payload_json.settings.outputRange[0] + 1 }}–{{ j.payload_json.settings.outputRange[1] }} 帧 ·
+                </template>
                 {{ j.payload_json.settings.samples }} 采样 · {{ rates[j.payload_json.settings.rate || '30'] }} fps{{
                   j.payload_json.settings.master ? ' · EXR' : ''
                 }}</strong
@@ -1293,14 +1634,20 @@ onBeforeUnmount(() => {
             <div class="s3-row" v-if="['RUNNING', 'PENDING'].includes(j.status)">
               <progress :value="j.progress" max="100"></progress><button @click="jobAction(j, 'cancel')">取消</button>
             </div>
-            <template v-if="j.status === 'FAILED' || j.status === 'CANCELLED'"
+            <template v-if="['FAILED', 'CANCELLED', 'PAUSED'].includes(j.status)"
               ><p>{{ j.error_message }}</p>
               <button @click="jobAction(j, 'resume')">续渲</button></template
             >
-            <div v-for="item in j.result_json?.items" :key="item.output_url" class="s3-row">
+            <div v-for="item in j.result_json?.items" :key="item.output_url" class="s3-row s3-result">
               <button @click="result = item">
                 {{ labels.get(item.segment_id) }} · {{ item.adopted ? '已采用' : '预览' }}
               </button>
+              <span v-if="item.stats?.meanSamples">平均 {{ item.stats.meanSamples }} 采样</span>
+              <span v-if="item.stats?.restoredFrames">光追复用 {{ item.stats.restoredFrames }} 帧（含引导）</span>
+              <span v-if="item.stats?.medianIntervalSeconds">出帧间隔 {{ item.stats.medianIntervalSeconds }} 秒</span>
+              <span v-if="item.stats?.p95IntervalSeconds">间隔 P95 {{ item.stats.p95IntervalSeconds }} 秒</span>
+              <span v-else-if="item.stats?.p95Seconds">单帧 P95 {{ item.stats.p95Seconds }} 秒</span>
+              <a v-if="item.prores_url" :href="item.prores_url" download>ProRes HQ</a>
               <MasterPanel
                 v-if="item.master"
                 :episode-id="eid"
@@ -1308,6 +1655,74 @@ onBeforeUnmount(() => {
                 :proxy="item.output_url"
                 @task="trackMaster"
               />
+              <details v-if="item.stats?.cycles || item.stats?.sceneReadyMs != null || item.stats?.lightSamplingStats" class="s3-timing">
+                <summary>{{ item.stats.lightSamplingStats ? '采样与耗时' : '耗时明细' }}</summary>
+                <div v-if="item.stats.lightSamplingStats">
+                  达到 {{ item.stats.lightSamplingStats.ceiling }} 采样的像素 {{ item.stats.lightSamplingStats.cappedPercent }}%
+                  <template v-if="item.stats.lightSamplingStats.darkSamples != null"> · 暗部平均 {{ item.stats.lightSamplingStats.darkSamples }}</template>
+                  <template v-if="item.stats.lightSamplingStats.bounceSamples != null"> · 漫反射间接光区平均 {{ item.stats.lightSamplingStats.bounceSamples }}</template>
+                </div>
+                <div v-if="item.stats.lightSamplingStats?.lightVariance != null">
+                  补算 {{ item.stats.lightSamplingStats.refinedPercent }}%
+                  <template v-if="item.stats.lightSamplingStats.faceTiles != null"> · 人脸增补 {{ item.stats.lightSamplingStats.faceTiles }} 块</template>
+                  · 初采亮度方差 {{ item.stats.lightSamplingStats.lightVariance.toExponential(2) }}
+                  · 反射方差 {{ item.stats.lightSamplingStats.glossyVariance.toExponential(2) }}
+                </div>
+                <div v-if="item.stats.lightSamplingStats?.device">
+                  GPU 累积 {{ item.stats.lightSamplingStats.accumulateSeconds }} 秒
+                  · 纹理保护 {{ item.stats.lightSamplingStats.protectedPercent }}%
+                  <template v-if="item.stats.lightSamplingStats.historyFrames"> · 方差匹配 {{ item.stats.lightSamplingStats.matchedPercent }}%</template>
+                </div>
+                <div v-if="item.stats.probeMs != null">
+                  节点预检 {{ (item.stats.probeMs / 1000).toFixed(2) }} 秒
+                  <template v-if="item.stats.probeAttempts > 1"> · 重试 {{ item.stats.probeAttempts - 1 }} 次</template>
+                </div>
+                <div v-if="item.stats.sceneReadyMs != null">
+                  场景就绪 {{ (item.stats.sceneReadyMs / 1000).toFixed(2) }} 秒 · 素材复用 {{ item.stats.cachedAssets }} · 上传 {{ item.stats.uploadedAssets }}
+                </div>
+                <div v-if="item.stats.rigBytes">
+                  素材上传 {{ (item.stats.uploadedAssetBytes / 1048576).toFixed(2) }} MiB · 模型烘焙包 {{ (item.stats.rigBytes / 1024).toFixed(1) }} KiB
+                </div>
+                <div v-if="item.stats.contactSubjects">
+                  接触校正 {{ item.stats.contactAdjusted }} / {{ item.stats.contactSamples }} ·
+                  竖直 {{ item.stats.contactMinMm }} 至 {{ item.stats.contactMaxMm }} mm
+                  <template v-if="item.stats.contactLateralMm"> · 水平最大 {{ item.stats.contactLateralMm }} mm</template>
+                  · {{ item.stats.contactMs }} ms
+                </div>
+                <div v-if="item.stats.restoredFrames || item.stats.invalidPasses">
+                  光追实算 {{ item.stats.tracedFrames }} 帧 · 复用校验 {{ item.stats.passRestoreSeconds }} 秒
+                  <template v-if="item.stats.invalidPasses"> · 缓存失效 {{ item.stats.invalidPasses }} 帧</template>
+                </div>
+                <template v-if="item.stats.cycles">
+                  <div>Blender · {{ item.stats.cycles.count }} 帧 · 首帧 {{ item.stats.cycles.firstSeconds }} 秒</div>
+                  <div>{{ item.stats.cycles.count > 1 ? '预热后中位数' : '本帧' }} · {{ item.stats.cycles.totalSeconds }} 秒</div>
+                  <div>场景准备 {{ item.stats.cycles.syncSeconds }} 秒 · 路径采样 {{ item.stats.cycles.samplingSeconds }} 秒</div>
+                  <div>节点合成 {{ item.stats.cycles.compositorSeconds }} 秒 · 原图写盘 {{ item.stats.cycles.saveSeconds }} 秒</div>
+                </template>
+                <div v-if="item.stats.hairCurves">
+                  独立发丝 {{ item.stats.hairCurves.toLocaleString() }} 根
+                  <template v-if="item.stats.hairLagPercent != null"> · 惯性平移峰值 {{ item.stats.hairLagPercent }}%</template>
+                </div>
+                <div v-if="item.stats.linearSeconds != null">
+                  线性时域中位数 {{ item.stats.linearSeconds }} 秒
+                  <template v-if="item.stats.linearGpuFrames"> · GPU {{ item.stats.linearGpuFrames }} 帧</template>
+                  <template v-if="item.stats.linearCpuFrames"> · CPU {{ item.stats.linearCpuFrames }} 帧</template>
+                </div>
+                <div v-if="item.stats.waitSeconds">累计等待 · 合成 {{ item.stats.waitSeconds.composition }} 秒 · 归档 {{ item.stats.waitSeconds.archive }} 秒</div>
+                <div v-if="item.stats.archiveWriteSeconds != null">
+                  母版读写 {{ item.stats.archiveWriteSeconds }} 秒 · 校验 {{ item.stats.archiveCheckSeconds }} 秒
+                  <template v-if="item.stats.zipWorkers"> · {{ item.stats.zipBackend || 'ZIP' }} {{ item.stats.zipWorkers }} 线程</template>
+                </div>
+                <div v-if="item.stats.pairsBeforeEncode != null && item.master">
+                  编码前母版就绪 {{ item.stats.pairsBeforeEncode }} / {{ item.master.count }} 对
+                </div>
+                <div v-if="item.stats.matchedFiles">本机母版复用 {{ item.stats.matchedFiles }} 个文件</div>
+                <div v-if="item.stats.receiveMs != null">
+                  <template v-if="item.stats.encodeMs != null">编码 {{ (item.stats.encodeMs / 1000).toFixed(1) }} 秒 · </template>
+                  {{ item.stats.pairsBeforeEncode != null ? '收尾回传' : '回传' }} {{ (item.stats.receiveMs / 1000).toFixed(1) }} 秒
+                  <template v-if="item.stats.publishMs != null"> · 母版校验与入库 {{ (item.stats.publishMs / 1000).toFixed(1) }} 秒</template>
+                </div>
+              </details>
             </div>
           </article>
         </template>

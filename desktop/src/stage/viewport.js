@@ -1,13 +1,16 @@
 import * as T from 'three'
+import { irisMaps, irisSize } from '../../desktop/stage/iris.mjs'
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js'
 import { TransformControls } from 'three/addons/controls/TransformControls.js'
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js'
 import { HDRLoader } from 'three/addons/loaders/HDRLoader.js'
 import { clone } from 'three/addons/utils/SkeletonUtils.js'
 import { RectAreaLightUniformsLib } from 'three/addons/lights/RectAreaLightUniformsLib.js'
+import { captureHeadPath, createLightRig, measureLightAnchor } from '../../desktop/stage/lighting.mjs'
 import {
   at,
   evaluate,
+  motionSet,
   cameraAt,
   physics,
   scatter,
@@ -17,10 +20,13 @@ import {
   textureSlots,
 } from '../../desktop/stage/timeline.mjs'
 import { tile, tileSize } from '../../desktop/stage/material.mjs'
+import { inspectSurfaces, spareMaps } from '../../desktop/stage/finish.mjs'
+import { characterFinishes, characterReport, activeSlot } from '../../desktop/stage/character.mjs'
 import { buildField } from './field.js'
 import { instancePages } from './pages.js'
 import { generators, fieldKey } from '../../desktop/stage/world.mjs'
 import { performer } from '../../desktop/stage/pose.mjs'
+import { makeDirector, directionSubjects } from '../../desktop/stage/direction.mjs'
 import { lensPreview } from './lens.js'
 import { planarPreview } from './planar.js'
 import { sunBounce } from './bounce.js'
@@ -43,38 +49,74 @@ const solids = new Set(['box', 'sphere', 'cylinder', 'torus', 'plane'])
 // Only rigid, opaque, untextured primitives can share this material. Any
 // animated material stays independently editable, as do transparent sort keys.
 function solidKey(n) {
-  if (!solids.has(n.kind) || n.opacity < 1 || n.skin || n.layers?.length || textureSlots.some((k) => n[k])) return
+  if (
+    !solids.has(n.kind) ||
+    n.opacity < 1 ||
+    n.skin ||
+    n.optics?.transmission ||
+    n.layers?.length ||
+    textureSlots.some((k) => n[k])
+  )
+    return
   if (n.keys?.some((key) => ['opacity', 'color', 'glow', 'rough', 'metal'].some((k) => key[k] != null))) return
-  return JSON.stringify([n.kind, n.color, n.glow || 0, n.rough ?? 0.55, n.metal || 0])
+  return JSON.stringify([n.kind, n.color, n.glow || 0, n.rough ?? 0.55, n.metal || 0, n.optics])
 }
 
-// Evaluate just the animated nodes and the complete ancestry of their
-// targets. Sync and interactive edits still refresh the full scene.
-function motionSet(nodes, records) {
-  const byId = new Map(nodes.map((n) => [n.id, n]))
-  const animated = new Set()
-  function include(id) {
-    const n = byId.get(id)
-    if (!n || animated.has(id)) return
-    animated.add(id)
-    include(n.parent)
-    include(n.track)
-    include(n.focusTarget)
+function applyEyeLayers(mat, finish, own) {
+  if (finish.glint != null) {
+    mat.opacity *= finish.glint
+    mat.transparent = true
+    mat.depthWrite = false
+    mat.alphaTest = 0
+    mat.visible = mat.opacity > 0
   }
-  for (const n of nodes) {
-    if (
-      n.keys?.length ||
-      n.physics === 'dynamic' ||
-      n.shake ||
-      n.wind ||
-      n.track ||
-      n.focusTarget ||
-      records.get(n.id)?.pose
-    )
-      include(n.id)
+  if (!finish.iris) return
+  const { colour, normal } = irisMaps(finish.iris)
+  const texture = (bytes, space) => {
+    const map = new T.DataTexture(bytes, irisSize, irisSize)
+    map.colorSpace = space
+    map.magFilter = T.LinearFilter
+    map.minFilter = T.LinearMipmapLinearFilter
+    map.generateMipmaps = map.needsUpdate = true
+    own.push(map)
+    return map
   }
-  return { nodes: nodes.filter((n) => animated.has(n.id)) }
+  mat.map = mat.emissiveMap = texture(colour, T.SRGBColorSpace)
+  mat.color.setScalar(1)
+  mat.emissive.setScalar(finish.iris.lift)
+  mat.emissiveIntensity = 1
+  mat.clearcoatNormalMap = texture(normal, T.NoColorSpace)
+  mat.clearcoatNormalScale.set(1, 1)
+  mat.clearcoat = 1
+  mat.clearcoatRoughness = .09
+  mat.clearcoatMap = mat.clearcoatRoughnessMap = null
 }
+
+function applyOptics(mat, options) {
+  if (!options) return
+  for (const [key, property, map] of [
+    ['roughness', 'roughness', 'roughnessMap'],
+    ['metallic', 'metalness', 'metalnessMap'],
+    ['coat', 'clearcoat', 'clearcoatMap'],
+    ['coatRough', 'clearcoatRoughness', 'clearcoatRoughnessMap'],
+    ['transmission', 'transmission', 'transmissionMap'],
+    ['anisotropy', 'anisotropy', 'anisotropyMap'],
+    ['ior', 'ior'],
+  ]) {
+    if (options[key] == null) continue
+    mat[property] = options[key]
+    if (map) mat[map] = null
+  }
+  if (options.anisoAngle != null) mat.anisotropyRotation = rad(options.anisoAngle)
+  // Screen-space refraction uses a proxy thickness. Cycles traces the
+  // actual distance between entry and exit surfaces for the final frame.
+  if (options.transmission && !mat.thickness) mat.thickness = 1
+  if (options.absorptionDistance != null) {
+    mat.attenuationDistance = options.absorptionDistance || Infinity
+    mat.attenuationColor.set(options.absorptionColor || '#ffffff')
+  }
+}
+
 function disposeTree(tree) {
   tree.traverse((o) => {
     o.geometry?.dispose()
@@ -111,12 +153,18 @@ function shapeKey(n, models, textures) {
     n.actions?.map((c) => models.has(c.asset)),
     n.layers,
     n.repeat,
+    n.normalStrength,
+    n.scratches,
+    n.displacement,
+    n.finishes?.map((s) => textureSlots.map((k) => !!s[k] && textures.has(s[k]))),
     n.skin,
+    n.optics,
     n.finishes,
+    n.characterLook,
     n.count,
     n.seed,
     n.actions,
-    !!(n.ik || n.bones || n.faces || n.drivers?.length),
+    !!(n.direction || n.ik || n.bones || n.faces || n.drivers?.length),
     n.springs?.length ? [n.springs, n.keys, n.bones, n.ik, n.p, n.r, n.s] : null,
   ])
 }
@@ -162,8 +210,8 @@ export function viewport(canvas, events) {
   const bounce = sunBounce(renderer)
   const levels = detailLevels(invalidateDetail)
   const geometry = geometryStream(renderer, invalidate, events.issue)
-  const native = nativeLighting(renderer, invalidate, events.issue, geometry.proxy)
   const virtual = virtualTextures(renderer, invalidate)
+  const native = nativeLighting(renderer, invalidate, events.issue, geometry, virtual.originalMap)
   const pages = instancePages()
   RectAreaLightUniformsLib.init()
   const scene = new T.Scene(),
@@ -207,6 +255,7 @@ export function viewport(canvas, events) {
     gizmo = 'translate',
     showGrid = true,
     nativePreview = false,
+    hasTransmission = false,
     shapesMove = false,
     lampsMove = false,
     movingRoots = new Set(),
@@ -220,7 +269,7 @@ export function viewport(canvas, events) {
   const solidGeometry = new Map()
   let instancesDirty = false,
     movingInstances = false,
-    motion
+    motion, direct, directedActors
   function clearBatches() {
     geometry.clear()
     for (const { instanced, parts } of batches) {
@@ -244,7 +293,7 @@ export function viewport(canvas, events) {
       if (!modelRoot || pose) continue
       modelRoot.traverseVisible((mesh) => {
         if (geometry.track(mesh)) {
-          if (n.color || n.finishes?.length) return
+          if (n.color || n.finishes?.length || n.characterLook) return
           const layout = Object.entries(mesh.geometry.attributes).map(([key, a]) => [
             key, a.itemSize, a.normalized, a.array.constructor.name,
           ])
@@ -259,7 +308,8 @@ export function viewport(canvas, events) {
           mesh.isInstancedMesh ||
           mesh.morphTargetInfluences ||
           Array.isArray(mesh.material) ||
-          mesh.material.transparent
+          mesh.material.transparent ||
+          mesh.material.transmission > 0
         )
           return
         const key = mesh.geometry.uuid + mesh.material.uuid
@@ -375,7 +425,13 @@ export function viewport(canvas, events) {
       return
     }
     const patch = {}
-    if (gizmo === 'translate') patch.p = o.position.toArray()
+    if (gizmo === 'translate') {
+      patch.p = o.position.toArray()
+      if (primary?.lightRig && primary.follow) {
+        const base = at(shot.nodes.find((n) => n.id === primary.id), frame).p
+        patch.p = patch.p.map((v, i) => v - primary.p[i] + base[i])
+      }
+    }
     if (gizmo === 'scale') patch.s = o.scale.toArray().map((n) => Math.max(0.0001, n))
     if (gizmo === 'rotate') {
       if (primary?.target)
@@ -584,7 +640,7 @@ export function viewport(canvas, events) {
     gizmo = opts.gizmo
     showGrid = opts.grid
     preview = opts.preview
-    nativePreview = !!opts.native
+    nativePreview = opts.native
     snap = opts.snap
     orbit.enabled = mode !== 'camera' && !drag
     orbit.enableRotate = mode === 'perspective'
@@ -608,7 +664,7 @@ export function viewport(canvas, events) {
     invalidate()
   }
   function surface(n, own) {
-    const Shader = n.skin ? T.MeshPhysicalMaterial : T.MeshStandardMaterial
+    const Shader = n.skin || n.optics ? T.MeshPhysicalMaterial : T.MeshStandardMaterial
     const mat = new Shader({
       color: n.color,
       metalness: n.metal || 0,
@@ -619,15 +675,30 @@ export function viewport(canvas, events) {
       opacity: n.opacity ?? 1,
       side: T.DoubleSide,
     })
+    if (mat.isMeshPhysicalMaterial) mat.clearcoatRoughness = 0.1
+    applyOptics(mat, n.optics)
+    applyMaps(mat, n, own)
+    if (n.skin) {
+      mat.sheen = n.skin
+      mat.sheenColor.set(n.color)
+    }
+    return mat
+  }
+  function applyMaps(mat, n, own) {
     const channel = {
       map: 'map',
       normal: 'normalMap',
+      microNormal: 'normalMap',
       roughMap: 'roughnessMap',
       metalMap: 'metalnessMap',
       occlusionMap: 'aoMap',
       emissionMap: 'emissiveMap',
+      coatRoughMap: 'clearcoatRoughnessMap',
+      heightMap: 'bumpMap',
+      scratchMap: n.heightMap ? null : 'bumpMap',
     }
     for (const key of textureSlots) {
+      if (!channel[key]) continue
       let texture
       if (key === 'map' && n.layers?.length) {
         texture = new T.DataTexture(tile(n.layers), tileSize, tileSize)
@@ -636,23 +707,43 @@ export function viewport(canvas, events) {
         texture.generateMipmaps = true
       } else if (n[key]) texture = textures.get(n[key])?.clone()
       if (!texture) continue
-      if (key === 'map' || key === 'emissionMap') texture.colorSpace = T.SRGBColorSpace
+      if (n.slot != null) texture.flipY = false
+      texture.colorSpace = key === 'map' || key === 'emissionMap' ? T.SRGBColorSpace : T.NoColorSpace
       texture.wrapS = texture.wrapT = T.RepeatWrapping
       texture.repeat.setScalar(n.repeat ?? 1)
       texture.needsUpdate = true
-      mat[channel[key]] = texture
+      if (key === 'microNormal' && mat.normalMap) {
+        // Sample in UV0 independently of an imported normal's KHR_texture_transform.
+        mat.stageMicro = { texture, repeat: n.repeat ?? 1, strength: n.microStrength ?? 0.3 }
+        mat.defines.STAGE_MICRO = 1
+      } else mat[channel[key]] = texture
+      if (n.replaceMaps) {
+        if (key === 'roughMap') mat.roughness = 1
+        if (key === 'metalMap') mat.metalness = 1
+        if (key === 'coatRoughMap') mat.clearcoatRoughness = 1
+      }
+      if (key === 'scratchMap') mat.bumpScale = -(n.scratches ?? 0.15) * 0.000029
+      if (key === 'heightMap') mat.bumpScale = n.displacement ?? .0001
+      if (key === 'normal') mat.normalScale?.setScalar(n.normalStrength ?? 1)
+      if (key === 'microNormal' && !mat.stageMicro) mat.normalScale.setScalar(n.microStrength ?? 0.3)
       own.push(texture)
     }
-    if (n.skin) {
-      mat.sheen = n.skin
-      mat.sheenColor.set(n.color)
-    }
-    return mat
   }
   const fogHeight = { value: 0 }
   // Use view-space vertex positions after skinning and instancing. Keep the
   // original Three fog for existing shots and share one uniform across meshes.
   function atmosphericFog(shader, target) {
+    if (this.stageMicro) {
+      const { texture, repeat, strength } = this.stageMicro
+      shader.uniforms.stageMicroMap = { value: texture }
+      shader.uniforms.stageMicroScale = { value: new T.Vector2(repeat, strength) }
+      shader.vertexShader = 'varying vec2 stageMicroUv;\n' + shader.vertexShader.replace(
+        '#include <uv_vertex>', '#include <uv_vertex>\nstageMicroUv = uv;')
+      const normals = T.ShaderChunk.normal_fragment_maps.replace('mapN.xy *= normalScale;',
+        'mapN.xy += (texture2D(stageMicroMap, stageMicroUv * stageMicroScale.x).xy * 2.0 - 1.0) * stageMicroScale.y;\nmapN.xy *= normalScale;')
+      shader.fragmentShader = 'uniform sampler2D stageMicroMap; uniform vec2 stageMicroScale; varying vec2 stageMicroUv;\n' +
+        shader.fragmentShader.replace('#include <normal_fragment_maps>', normals)
+    }
     bounce.patch(shader)
     native.patch(shader)
     if (target === renderer) virtual.patch(this, shader)
@@ -698,28 +789,68 @@ export function viewport(canvas, events) {
         own.push(material)
       }
       const localMaterials = new Map()
+      const finishes = n.characterLook ? characterFinishes(n) : n.finishes
       root.traverse((v) => {
         if (v.isMesh) {
           v.castShadow = v.receiveShadow = true
           if (material) v.material = material
-          else if (n.finishes?.length) {
+          else if (finishes?.length) {
             const source = v.material
             const slot = gltf.parser.associations.get(source)?.materials
-            const finish = n.finishes.find((s) => s.slot === slot)
-            if (source.isMeshStandardMaterial && finish && finish.style !== 'collision') {
+            const finish = finishes.find((s) => s.slot === slot)
+            const look = n.characterLook?.slots[slot]
+            if ((source.isMeshStandardMaterial || (source.isMeshBasicMaterial && (finish?.iris || (look && activeSlot(look))))) &&
+                finish && finish.style !== 'collision') {
               if (!localMaterials.has(source)) {
                 const mat = source.isMeshPhysicalMaterial ? source.clone() : new T.MeshPhysicalMaterial()
-                if (!source.isMeshPhysicalMaterial) {
+                if (source.isMeshBasicMaterial) {
+                  mat.color.copy(source.color)
+                  for (const k of ['map','alphaMap','side','alphaTest','transparent','opacity','depthWrite','vertexColors'])
+                    mat[k] = source[k]
+                } else if (!source.isMeshPhysicalMaterial) {
                   const defines = mat.defines
                   T.MeshStandardMaterial.prototype.copy.call(mat, source)
                   mat.defines = defines
                 }
-                if (finish.style === 'hair') mat.anisotropy = finish.weight
-                else {
+                if (look && activeSlot(look)) {
+                  if (look.emission) {
+                    if (mat.emissiveMap && Math.max(...mat.color.toArray()) < .005) {
+                      mat.map ??= mat.emissiveMap
+                      mat.color.setScalar(1)
+                    }
+                    mat.emissiveIntensity = 0
+                    mat.emissiveMap = null
+                  }
+                  if (look.flipY && mat.normalMap) mat.normalScale.y *= -1
+                  if (look.role === 'eye' && look.iris && mat.map && (!mat.emissiveIntensity || !mat.emissive.getHex())) {
+                    mat.emissiveMap = mat.map
+                    mat.emissive.setScalar(look.iris)
+                    mat.emissiveIntensity = 1
+                  }
+                  if (look.alpha !== 'source') {
+                    mat.transparent = look.alpha === 'BLEND'
+                    mat.alphaTest = look.alpha === 'MASK' ? .5 : 0
+                    mat.depthWrite = !mat.transparent
+                    if (look.alpha === 'OPAQUE') mat.opacity = 1
+                  }
+                }
+                if (finish.style === 'hair') {
+                  mat.anisotropy = finish.weight
+                  mat.anisotropyRotation = Math.PI / 2
+                } else if (finish.style !== 'optics') {
+                  if (finish.style === 'skin' && finish.portrait) {
+                    const { warmth, specular } = finish.portrait
+                    mat.color.multiply(new T.Color(1 + .07 * warmth, 1 - .18 * warmth, 1 - .23 * warmth))
+                    mat.specularIntensity = Math.min(1, 2 * specular)
+                  }
                   mat.sheen = finish.weight
-                  mat.sheenColor.copy(source.color)
+                  mat.sheenColor.copy(mat.color)
                   mat.sheenRoughness = finish.style === 'skin' ? 0.48 : 0.8
                 }
+                applyEyeLayers(mat, finish, own)
+                applyOptics(mat, finish.optics)
+                if (finish.style === 'hair' && finish.portrait) mat.anisotropyRotation = rad(finish.portrait.flow)
+                applyMaps(mat, finish, own)
                 own.push(mat)
                 localMaterials.set(source, mat)
               }
@@ -730,7 +861,7 @@ export function viewport(canvas, events) {
         }
         if (v.isLight) v.visible = false
       })
-      if (n.actions?.length || n.ik || n.bones || n.faces || n.drivers?.length || n.springs?.length)
+      if (n.direction || n.actions?.length || n.ik || n.bones || n.faces || n.drivers?.length || n.springs?.length)
         pose = performer({ ...gltf, scene: root }, models)
     } else if (Object.hasOwn(generators, n.kind)) {
       material = surface(n, own)
@@ -788,13 +919,14 @@ export function viewport(canvas, events) {
     scene.add(o)
   }
   function prepareMotion() {
-    motion = motionSet(shot.nodes, records)
+    motion = motionSet(shot, records)
+    direct = makeDirector(shot, models, sim, ratio)
     const movers = new Set(motion.nodes.map((n) => records.get(n.id).o))
     movingRoots = new Set()
     shapesMove = lampsMove = false
     for (const n of motion.nodes) {
       const { o, pose } = records.get(n.id)
-      if (!pose && !n.keys?.length && n.physics !== 'dynamic' && !n.wind && !n.track) continue
+      if (!pose && !n.direction && !n.keys?.length && n.physics !== 'dynamic' && !n.wind && !n.track) continue
       if (o.isLight) lampsMove = true
       else if (!o.isCamera) {
         movingRoots.add(o)
@@ -819,7 +951,10 @@ export function viewport(canvas, events) {
     }
     frame = f
     if (!shot || !records.size) return
-    for (const n of evaluate(full ? shot : motion, frame, sim)) {
+    const evaluated = evaluate(full ? shot : motion, frame, sim)
+    const directed = direct?.(evaluated,frame)
+    directedActors = directed?.actors
+    for (const n of evaluated) {
       const rec = records.get(n.id)
       if (!rec) continue
       rec.n = n
@@ -839,10 +974,18 @@ export function viewport(canvas, events) {
       }
       if (o.isLight) {
         o.color.set(n.color)
-        o.intensity =
-          n.power * (o.isDirectionalLight ? 1 : o.isRectAreaLight ? 1 / Math.max(0.01, n.size * n.size) : 0.095)
-        if (o.isRectAreaLight) o.width = o.height = n.size
-        if (o.isSpotLight) o.angle = rad((n.angle || 45) / 2)
+        if (o.isRectAreaLight) {
+          o.width = n.size
+          o.height = n.areaHeight ?? n.size
+          // The raster preview cannot separate glossy rays or trace flags.
+          // Never turn either into an extra diffuse lamp.
+          o.intensity = n.lightMode === 'flag' || n.lightMode === 'reflection'
+            ? 0 : n.power / Math.max(1e-8, o.width * o.height)
+        } else o.intensity = n.power * (o.isDirectionalLight ? 1 : 0.095)
+        if (o.isSpotLight) {
+          o.angle = rad((n.angle || 45) / 2)
+          o.penumbra = n.penumbra ?? 0.15
+        }
         if (o.target) o.target.position.fromArray(n.target)
       }
       if (material?.emissive) {
@@ -858,7 +1001,7 @@ export function viewport(canvas, events) {
         material.color.set(n.color)
         material.opacity = n.opacity
       }
-      pose?.(n, f)
+      pose?.(n, f, directed?.actors.get(n.id)?.performance)
     }
     if (full || movingInstances) instancesDirty = true
     if (full || motion.nodes.length || shot.cuts?.length) renderer.shadowMap.needsUpdate = true
@@ -871,6 +1014,7 @@ export function viewport(canvas, events) {
     const { signal } = loading
     const needed = new Set([data.environment])
     const originals = new Set()
+    for (const actor of directionSubjects(data)) originals.add(actor.asset)
     const hidden = new Set(data.nodes.filter((n) => n.hidden).map((n) => n.id))
     for (const id of hidden) for (const n of data.nodes) if (n.parent === id) hidden.add(n.id)
     for (const n of data.nodes) {
@@ -880,6 +1024,7 @@ export function viewport(canvas, events) {
       for (const action of n.actions || []) originals.add(action.asset)
       for (const id of [
         ...textureSlots.map((k) => n[k]),
+        ...(n.finishes || []).flatMap((finish) => textureSlots.map((k) => finish[k])),
         n.asset,
         n.scatterAsset,
         ...(n.actions || []).map((c) => c.asset),
@@ -1017,6 +1162,15 @@ export function viewport(canvas, events) {
     if (rebuild || changeProbes) native.configure(scene, !!shot.probeGI)
     prepareMotion()
     seek(f, true)
+    // Native preview only traces opaque surfaces. Keep glass visible in
+    // the camera monitor by using the refractive viewport for these sets.
+    hasTransmission = false
+    scene.traverseVisible((o) => {
+      if (!hasTransmission && o.isMesh)
+        hasTransmission = Array.isArray(o.material)
+          ? o.material.some((m) => m?.transmission > 0)
+          : o.material?.transmission > 0
+    })
     if (alignOnLoad) align()
     if (!rebuild) return
     const info = {}
@@ -1031,6 +1185,9 @@ export function viewport(canvas, events) {
         faces: [...face],
         joints,
         materials: (gltf.parser.json.materials || []).map((m, i) => m.name || '材质 ' + (i + 1)),
+        surfaces: inspectSurfaces(gltf.parser.json),
+        character: characterReport(gltf.parser.json),
+        spareMaps: spareMaps(gltf.parser.json),
         clips: gltf.animations.map((a) => a.name),
       }
     }
@@ -1083,18 +1240,21 @@ export function viewport(canvas, events) {
     const views = single ? [] : [[viewCam, h * dpr]]
     if (single || preview) views.push([camera, height * dpr])
     for (const [cam] of views) cam.updateWorldMatrix(true, false)
-    const monitor = single && nativePreview && !playing && !drag
+    const refractive = single && !!nativePreview && hasTransmission
+    const monitor = single && !!nativePreview && !drag && !hasTransmission
     if (native.update({
-      scene, records, camera, shot, quality, frame, playing, monitor, shapesMove, lampsMove, movingRoots, focus: active.n.focus,
+      scene, records, camera, shot, quality, frame, playing, monitor, shapesMove, lampsMove, movingRoots, optics: active.n,
+      keepScene: single && !!nativePreview && !hasTransmission,
+      continuous: monitor && nativePreview === 'live',
     })) {
-      lens.cancel()
       renderer.setScissorTest(false)
       renderer.setViewport(0, 0, w, h)
       renderer.setClearColor(0x090c10)
       renderer.clear()
       renderer.setViewport((w - width) / 2, (h - height) / 2, width, height)
-      native.present()
-      events.stats?.({ fps: 0, calls: 1, triangles: 1, native: native.stats(), pages: pages.stats() })
+      native.present(lens)
+      const traced = native.stats()
+      events.stats?.({ fps: traced.live?.fps || 0, calls: 1, triangles: 1, native: traced, pages: pages.stats() })
       return
     }
     if (native.partial()) return
@@ -1166,7 +1326,16 @@ export function viewport(canvas, events) {
     }
     previousDraw = now
     const { calls, triangles } = renderer.info.render
-    events.stats?.({ fps, calls, triangles, native: native.stats(), pages: pages.stats(), geometry: geometry.stats(), tiles: virtual.stats() })
+    events.stats?.({
+      fps,
+      calls,
+      triangles,
+      refractive,
+      native: native.stats(),
+      pages: pages.stats(),
+      geometry: geometry.stats(),
+      tiles: virtual.stats(),
+    })
   }
   function dispose() {
     dead = true
@@ -1208,11 +1377,71 @@ export function viewport(canvas, events) {
   }
   return {
     sync,
+    async inspectEyes(id) {
+      const camera = records.get(id)
+      const d = camera?.n.direction
+      if (!d || !directedActors) return '等待机位更新'
+      const generation = epoch, tick = frame
+      scene.updateMatrixWorld(true)
+      const eye = camera.o.getWorldPosition(new T.Vector3())
+      const roots = [...records.values()].filter(rec => !rec.n.parent && !rec.marker).map(rec => rec.o)
+      const issues = []
+      for (const target of d.mode === 'pair' ? [d.target, d.partner] : [d.target]) {
+        const actor = directedActors.get(target)
+        if (!actor) return '主体不可见'
+        const name = records.get(target).n.name
+        const ndc = actor.point.clone().project(camera.o)
+        if (Math.max(Math.abs(ndc.x),Math.abs(ndc.y),Math.abs(ndc.z)) > 1) {
+          issues.push(name + ' 出框')
+          continue
+        }
+        const aim = actor.point.clone().sub(eye)
+        const ray = new T.Raycaster(eye,aim.clone().normalize(),camera.o.near,aim.length())
+        ray.layers.enable(31)
+        const hits = await geometry.intersections(ray, roots)
+        if (!hits || dead || generation !== epoch || tick !== frame) return
+        for (const hit of hits) {
+          if (!hit.object.isMesh) continue
+          const material = hit.object.material
+          const surface = Array.isArray(material) ? material[hit.face?.materialIndex] : material
+          if (surface?.transmission > .1 || surface?.opacity < .5) continue
+          let owner, visible = true
+          for (let o = hit.object; o; o = o.parent) {
+            visible &&= o.visible
+            owner ||= o.userData.stageId
+          }
+          if (!visible || !owner || owner === target || records.get(owner)?.marker) continue
+          issues.push(name + ' 可能被遮挡 · ' + records.get(owner)?.n.name)
+          break
+        }
+      }
+      return issues.join(' / ') || '主体中心视线通畅'
+    },
+    async embeddedMap(id, type) {
+      const parser = models.get(id)?.parser
+      const image = parser && parser.json.images?.[spareMaps(parser.json)[type]]
+      if (!image) throw Error('未找到内嵌贴图')
+      const bytes = await parser.getDependency('bufferView', image.bufferView)
+      const ext = image.mimeType === 'image/png' ? '.png' : '.jpg'
+      return new File([bytes], type + '-' + id.slice(0, 8) + ext, { type: image.mimeType })
+    },
     seek,
     thumbnail,
     preview: previewKeys,
     align,
     fit,
+    lightRig(id, options) {
+      const actor = records.get(id)?.o
+      const anchor = options.offset ? options : measureLightAnchor(actor)
+      if (!anchor) throw Error('请选择手动锚点')
+      const parts = createLightRig(shot, id, frame, { ...anchor, ...options }, sim)
+      if (options.capture || (options.follow && ['eyes', 'head'].includes(anchor.source)
+          && shot.nodes.some(n => n.id === id && n.kind === 'model'))) {
+        const model = shot.nodes.find((n) => n.id === id)
+        parts[0].lightRig.path = captureHeadPath(model, models, anchor, total)
+      }
+      return parts
+    },
     configure,
     select,
     dispose,
