@@ -1,0 +1,165 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://framemark.local/schemas/stage/shot.v2.schema.json",
+  "title": "FrameMark Stage3D Baked Shot Spec (sceneVersion 2)",
+  "description": "Engine-agnostic baked scene exchange contract produced by desktop/desktop/stage/bake.mjs and consumed by desktop/desktop/stage/engine.py.",
+  "oneOf": [
+    {
+      "title": "Asset Conversion Mode",
+      "type": "object",
+      "required": ["convert"],
+      "properties": {
+        "convert": { "type": "string", "minLength": 1 }
+      },
+      "additionalProperties": false
+    },
+    {
+      "title": "Baked Render Shot Mode",
+      "type": "object",
+      "required": [
+        "sceneVersion",
+        "space",
+        "time",
+        "dependencies",
+        "shot",
+        "resolution",
+        "start",
+        "end",
+        "device",
+        "samples",
+        "profile",
+        "motion",
+        "cameras"
+      ],
+      "properties": {
+        "sceneVersion": { "const": 2 },
+        "space": {
+          "type": "object",
+          "required": ["units", "up", "handedness", "rotation", "lens", "color"],
+          "properties": {
+            "units": { "const": "m" },
+            "up": { "const": "Y" },
+            "handedness": { "const": "right" },
+            "rotation": { "const": "xyzw" },
+            "lens": { "const": "mm" },
+            "color": { "const": "sRGB" }
+          }
+        },
+        "time": {
+          "type": "object",
+          "required": ["ticksPerSecond", "rate", "first", "last", "ticksPerFrame"],
+          "properties": {
+            "ticksPerSecond": { "type": "number", "exclusiveMinimum": 0 },
+            "rate": { "type": "string", "minLength": 1 },
+            "first": { "type": "integer", "minimum": 0 },
+            "last": { "type": "integer", "minimum": 0 },
+            "ticksPerFrame": { "type": "number", "exclusiveMinimum": 0 }
+          }
+        },
+        "dependencies": {
+          "type": "object",
+          "additionalProperties": {
+            "type": "object",
+            "properties": {
+              "id": { "type": "string" },
+              "sha256": { "type": ["string", "null"] }
+            }
+          }
+        },
+        "shot": {
+          "type": "object",
+          "required": ["nodes"],
+          "properties": {
+            "nodes": {
+              "type": "array",
+              "items": {
+                "type": "object",
+                "required": ["id", "kind"],
+                "properties": {
+                  "id": { "type": "string", "minLength": 1 },
+                  "kind": { "type": "string", "minLength": 1 }
+                }
+              }
+            },
+            "sky": { "type": "string" },
+            "haze": { "type": "string" },
+            "environment": { "type": ["string", "null"] },
+            "blur": { "type": ["boolean", "number"] }
+          }
+        },
+        "delivery": {
+          "type": ["object", "null"],
+          "properties": {
+            "rate": { "type": "string" },
+            "still": { "type": "boolean" },
+            "master": { "type": ["boolean", "string"] },
+            "sampling": { "type": "string" },
+            "linkRigs": { "type": "boolean" }
+          }
+        },
+        "resolution": {
+          "type": "array",
+          "prefixItems": [
+            { "type": "integer", "minimum": 1 },
+            { "type": "integer", "minimum": 1 }
+          ],
+          "minItems": 2,
+          "maxItems": 2
+        },
+        "preroll": { "type": "boolean" },
+        "stillFrame": { "type": "integer", "minimum": 0 },
+        "start": { "type": "integer", "minimum": 0 },
+        "end": { "type": "integer", "minimum": 0 },
+        "device": { "type": "string", "minLength": 1 },
+        "samples": { "type": "integer", "minimum": 1 },
+        "profile": { "type": "string", "enum": ["draft", "standard", "cinema", "feature"] },
+        "motion": {
+          "type": "object",
+          "additionalProperties": {
+            "type": "array",
+            "minItems": 1,
+            "items": {
+              "type": "object",
+              "required": ["p", "q"],
+              "properties": {
+                "p": { "type": "array", "minItems": 3, "maxItems": 3 },
+                "s": { "type": "array", "minItems": 3, "maxItems": 3 },
+                "q": { "type": "array", "minItems": 4, "maxItems": 4 }
+              }
+            }
+          }
+        },
+        "cameras": {
+          "type": "array",
+          "minItems": 1,
+          "items": { "type": "string", "minLength": 1 }
+        },
+        "tiles": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": ["size", "pixels"],
+            "properties": {
+              "size": { "type": "integer", "minimum": 1 },
+              "pixels": { "type": "string", "minLength": 1 }
+            }
+          }
+        },
+        "rigSources": {
+          "type": "object",
+          "additionalProperties": {
+            "type": "object",
+            "required": ["source", "header", "bytes", "sha256"],
+            "properties": {
+              "source": { "type": "string", "minLength": 1 },
+              "header": { "type": "integer", "minimum": 0 },
+              "bytes": { "type": "integer", "minimum": 0 },
+              "sha256": { "type": "string", "pattern": "^[a-f0-9]{64}$" }
+            }
+          }
+        },
+        "faceRegions": { "type": "array" }
+      }
+    }
+  ]
+}

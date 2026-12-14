@@ -1,0 +1,35 @@
+{
+  "defaultMaxLines": 500,
+  "agentsMdMaxBytes": {
+    "../AGENTS.md": 4000,
+    "AGENTS.md": 4500
+  },
+  "lineBudgets": {
+    "src/views/StudioView.vue": 7764,
+    "desktop/server.cjs": 2452,
+    "desktop/creative-agent.cjs": 1848,
+    "src/views/QuickHomeView.vue": 1799,
+    "src/stage/StageEditor.vue": 1741,
+    "desktop/stage/engine.py": 1581,
+    "src/stage/viewport.js": 1457,
+    "desktop/stage/service.cjs": 1175,
+    "desktop/stage/transport.py": 1055,
+    "src/stage/StageInspector.vue": 881,
+    "src/components/CreativeAgent.vue": 826,
+    "src/views/CharacterLibraryView.vue": 783,
+    "desktop/film.cjs": 745,
+    "desktop/stage/portrait.py": 698,
+    "src/api/story.js": 696,
+    "src/components/StoryPromptEditor.vue": 669,
+    "desktop/domain.cjs": 648,
+    "src/components/FilmTimelineTracks.vue": 593,
+    "src/views/SceneLibraryView.vue": 580,
+    "src/stage/native.js": 578,
+    "desktop/stage/neural.py": 553,
+    "scripts/stage-amber.mjs": 529
+  },
+  "agentRegexBudgets": {
+    "desktop/creative-agent.cjs": 3,
+    "desktop/creative-agent/tools.cjs": 2
+  }
+}
