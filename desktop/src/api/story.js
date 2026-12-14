@@ -1,3 +1,5 @@
+import { unpackEpisode } from '../../desktop/episode-transfer.mjs'
+
 function currentTenantId() {
   return localStorage.getItem('tenant_id') || import.meta.env.VITE_STORY_DEV_TENANT_ID || '1'
 }
@@ -451,9 +453,10 @@ export const storyApi = {
   }),
   bootstrap: () => request('/api/story/bootstrap'),
   projects: (keyword = '') => request(`/api/story/projects?${new URLSearchParams({ keyword })}`),
+  projectCards: (keyword = '') => request(`/api/story/projects?${new URLSearchParams({ keyword, view: 'cards' })}`),
   projectNavigation: () => request('/api/story/projects?navigation_only=true'),
   project: (projectId) => request(`/api/story/projects/${projectId}`),
-  episode: (episodeId) => request(`/api/story/episodes/${episodeId}`),
+  episode: (episodeId) => request(`/api/story/episodes/${episodeId}?compact=true`).then(unpackEpisode),
   shotVideoState: (episodeId) => request(`/api/story/episodes/${episodeId}/shot-video-state`),
   createProject: (payload) => request('/api/story/projects', { method: 'POST', body: JSON.stringify(payload) }),
   createComicProject: (payload) => request('/api/story/comic-projects', { method: 'POST', body: JSON.stringify(payload) }),
@@ -472,7 +475,7 @@ export const storyApi = {
     request(`/api/story/episodes/${episodeId}/scripts/storyboard`, { method: 'POST', body: JSON.stringify(payload) }),
   reviewScriptCast: (episodeId, payload) =>
     request(`/api/story/episodes/${episodeId}/scripts/cast`, { method: 'POST', body: JSON.stringify(payload) }),
-  characters: ({ latestOnly = false } = {}) => request(`/api/story/characters?${new URLSearchParams({ latest_only: latestOnly })}`),
+  characters: ({ latestOnly = false } = {}) => request(`/api/story/characters?${new URLSearchParams({ latest_only: latestOnly, project_names_only: true })}`),
   createCharacter: (payload) => request('/api/story/characters', { method: 'POST', body: JSON.stringify(payload) }),
   updateCharacter: (characterId, payload) =>
     request(`/api/story/characters/${characterId}`, { method: 'PATCH', body: JSON.stringify(payload) }),
@@ -527,7 +530,7 @@ export const storyApi = {
     request(`/api/story/styles/${styleId}`, { method: 'PATCH', body: JSON.stringify(payload) }),
   generateStyle: (styleId) => request(`/api/story/styles/${styleId}/generate`, { method: 'POST' }),
   lockStyle: (styleId) => request(`/api/story/styles/${styleId}/lock`, { method: 'POST' }),
-  sceneLibrary: (keyword = '') => request(`/api/story/scene-library?${new URLSearchParams({ keyword })}`),
+  sceneLibrary: (keyword = '') => request(`/api/story/scene-library?${new URLSearchParams({ keyword, project_names_only: true })}`),
   createLibraryScene: (payload) => request('/api/story/scene-library', { method: 'POST', body: JSON.stringify(payload) }),
   updateLibraryScene: (sceneId, payload) =>
     request(`/api/story/scene-library/${sceneId}`, { method: 'PATCH', body: JSON.stringify(payload) }),

@@ -2,6 +2,7 @@ import { createApp } from 'vue'
 
 import App from './App.vue'
 import router from './router.js'
+import './composables/previewVisibility.js'
 import './theme.js'
 import './styles.css'
 

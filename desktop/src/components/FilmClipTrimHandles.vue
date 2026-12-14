@@ -12,7 +12,7 @@ const props = defineProps({
   track: Object,
   disabled: Boolean,
   snapping: Boolean,
-  snapPoints: { type: Array, default: () => [] },
+  snapPoints: { type: Function, required: true },
 })
 const emit = defineEmits(['start', 'preview', 'finish', 'snap'])
 const dragging = ref(false)
@@ -83,7 +83,7 @@ function keydown(event) {
 function begin(edge) {
   if (props.disabled || gesture || !(props.sourceDuration > 0)) return false
   gesture = { clip: { ...props.clip }, edge, limit: props.sourceDuration, fps: props.fps,
-    points: props.snapPoints.filter(point => !(point.kind === 'video' && point.id === props.clip.id)) }
+    points: props.snapPoints().filter(point => !(point.kind === 'video' && point.id === props.clip.id)) }
   emit('start', props.clip)
   return true
 }

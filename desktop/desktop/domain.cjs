@@ -32,24 +32,27 @@ class Domain {
     return removeShotReferenceIds(text, id => shotReferenceKinds.has(this.store.kindOf(id)))
   }
   require(id, kind) {
-    const value = this.store.get(id)
-    if (!value || (kind && !this.store.list(kind).some(item=>item.id===id))) throw Object.assign(new Error('内容不存在或已删除'),{status:404})
+    const value = this.store.get(id, kind)
+    if (!value) throw Object.assign(new Error('内容不存在或已删除'),{status:404})
     return value
   }
-  project(id) {
-    const project = this.require(id,'project')
-    const episodes = this.store.list('episode',id).map(item => ({item, shots:this.store.list('segment',item.id)}))
-    project.episodes = episodes.map(({item, shots}) => {
-      let planned = 0, produced = 0
-      for (const shot of shots) {
-        const seconds = Number(shot.duration_seconds || 0)
-        planned += seconds
-        const video = this.store.get(shot.current_video_id)
-        if (video?.output_url && (['SUCCEEDED','STALE'].includes(video.status)
-          || video.credential_mode === 'LOCAL_COMPSHARE' && String(video.usage_json?.provider_status).toLowerCase() === 'succeeded')) produced += seconds
-      }
-      return {...item, segment_count:shots.length, planned_duration_seconds:planned, produced_design_seconds:produced}
+  projects(keyword, view) {
+    const projects = this.store.list('project').filter(item => !keyword || item.title.includes(keyword))
+    if (view === 'navigation') return projects.map(({id, title}) => ({id, title}))
+    if (view === 'cards') return projects.map(project => {
+      const {id, title, summary, genre, pinned, status, created_at, updated_at,
+        target_duration_seconds, cover_url, cover_video_url} = project
+      const episodes = this.store.list('episode', id).sort((a, b) => a.episode_no - b.episode_no)
+      const card = {id, title, summary, genre, pinned, status, created_at, updated_at,
+        target_duration_seconds, cover_url, cover_video_url, episode_count:episodes.length,
+        first_episode_id:episodes[0]?.id,
+        segment_count:episodes.reduce((total, item) => total + this.store.count('segment', item.id), 0)}
+      this.resolveProjectCover(card, episodes.map(item => ({item})))
+      return card
     })
+    return projects.map(project => this.projectDetails(project))
+  }
+  resolveProjectCover(project, episodes) {
     if (!project.cover_url && !project.cover_video_url) {
       const latestPoster = episodes
         .map(({ item }) => this.store.list('cover', item.id).findLast(cover => cover.url))
@@ -59,7 +62,7 @@ class Domain {
     }
     if (!project.cover_url && !project.cover_video_url) {
       const shots = episodes.sort((a,b) => a.item.episode_no - b.item.episode_no)
-        .flatMap(({shots}) => shots.sort((a,b) => a.segment_index - b.segment_index))
+        .flatMap(({item, shots}) => (shots ?? this.store.list('segment', item.id)).sort((a,b) => a.segment_index - b.segment_index))
       let pending = false
       let video = null
       for (const shot of shots) {
@@ -74,11 +77,31 @@ class Domain {
         pending,
       }
     }
-    project.cast = this.store.list('cast',id).map(item=>this.cast(item))
-    project.styles = project.active_style_version_id ? [this.store.get(project.active_style_version_id)].filter(Boolean).map(version=>({...version,style_name:this.store.get(version.style_id)?.name,style_description:this.store.get(version.style_id)?.description})) : []
-    const generatedVideos = this.store.list('video').filter(video =>
-      video.project_id === id
-      && !video.copied_from_video_id
+  }
+  project(id) {
+    return this.projectDetails(this.require(id,'project'))
+  }
+  projectDetails(project) {
+    const id = project.id
+    const episodes = this.store.list('episode',id).map(item => ({item, shots:this.store.list('segment',item.id)}))
+    project.episodes = episodes.map(({item, shots}) => {
+      let planned = 0, produced = 0
+      for (const shot of shots) {
+        const seconds = Number(shot.duration_seconds || 0)
+        planned += seconds
+        const video = this.store.get(shot.current_video_id)
+        if (video?.output_url && (['SUCCEEDED','STALE'].includes(video.status)
+          || video.credential_mode === 'LOCAL_COMPSHARE' && String(video.usage_json?.provider_status).toLowerCase() === 'succeeded')) produced += seconds
+      }
+      return {...item, segment_count:shots.length, planned_duration_seconds:planned, produced_design_seconds:produced}
+    })
+    this.resolveProjectCover(project, episodes)
+    project.cast = this.projectCast(id)
+    const version = this.store.get(project.active_style_version_id)
+    const style = version && this.store.get(version.style_id)
+    project.styles = version ? [{...version, style_name:style?.name, style_description:style?.description}] : []
+    const generatedVideos = this.store.projectVideos(id).filter(video =>
+      !video.copied_from_video_id
       && !video.upscale
       && !video.edit
       && video.model_name !== '本机导入'
@@ -90,6 +113,9 @@ class Domain {
       duration_seconds: Math.round(generatedVideos.reduce((sum, video) => sum + (Number(video.duration_seconds) || 0), 0) * 10) / 10,
     }
     return project
+  }
+  projectCast(id) {
+    return this.store.list('cast', id).map(item => this.cast(item))
   }
   cast(value) {
     const version = value.character_version_id && this.store.get(value.character_version_id)
@@ -105,22 +131,34 @@ class Domain {
     })
     return {...value,...(version?{...version,id:value.id,character_version_id:version.id,extracted_name:value.extracted_name,description:value.description || version.description,library_name:character?.name,resolution_status:'MATCHED'}:{resolution_status:'UNRESOLVED'}),looks}
   }
-  excludedShotCharacters(value) {
-    return value.excluded_character_ids ?? this.store.get('workbench-'+value.episode_id)?.data?.shotAssets?.[value.id]?.excludedCharacters ?? []
+  excludedShotCharacters(value, context) {
+    if (value.excluded_character_ids != null) return value.excluded_character_ids
+    const assets = context ? context.shotAssets : this.store.get('workbench-'+value.episode_id)?.data?.shotAssets
+    return assets?.[value.id]?.excludedCharacters ?? []
   }
-  shotCharacterIds(value, source, cast) {
-    const excluded = this.excludedShotCharacters(value)
+  shotCharacterIds(value, source, cast, context) {
+    const excluded = this.excludedShotCharacters(value, context)
     return typeof source === 'string'
       ? shotPromptCharacterIds(source,value,cast,excluded)
       : (value.character_ids || []).filter(id=>value.manual_character_ids?.includes(id) || !excluded.includes(id))
   }
-  segment(value, source) {
-    const allCast = this.store.list('cast',value.project_id).map(item=>{
-      const cast = this.cast(item)
-      const look = cast.looks.find(item=>item.id===value.character_look_ids?.[cast.id])
-      if (!look) return cast
-      return {...cast,character_version_id:look.character_version_id || null,face_media_id:look.face_media_id || null,
-        description:look.description,look_name:look.name,face_url:look.face_url,full_body_url:look.full_body_url,half_body_url:look.half_body_url,contact_sheet_url:look.contact_sheet_url,ark_asset_id:null,ark_asset_ids:[]}
+  shotCast(cast, value) {
+    const look = cast.looks.find(item=>item.id===value.character_look_ids?.[cast.id])
+    if (!look) return cast
+    return {...cast,character_version_id:look.character_version_id || null,face_media_id:look.face_media_id || null,
+      description:look.description,look_name:look.name,face_url:look.face_url,full_body_url:look.full_body_url,half_body_url:look.half_body_url,contact_sheet_url:look.contact_sheet_url,ark_asset_id:null,ark_asset_ids:[]}
+  }
+  segment(value, source, context) {
+    const allCast = context?.cast ?? this.projectCast(value.project_id)
+    const characters = this.shotCharacterIds(value, source, allCast, context).flatMap(id => {
+      const base = context ? context.castById.get(id) : allCast.find(item => item.id === id)
+      if (!base) return []
+      const cast = this.shotCast(base, value)
+      // Only use the single figure extracted from this exact sheet, never another look's portrait.
+      const sheet = cast.face_media_id && this.store.get(cast.face_media_id)
+      const portrait = sheet?.url && sheet.url === cast.face_url && sheet.full_body_url
+      return [{...cast,...(portrait ? {video_identity_url:portrait} : {}),
+        link_source:value.manual_character_ids?.includes(id) ? 'MANUAL' : 'SCRIPT'}]
     })
     const videos = this.store.list('video',value.id)
     const scene = value.scene_version_id && this.store.get(value.scene_version_id)
@@ -128,22 +166,23 @@ class Domain {
       && ['PENDING', 'SUBMITTING', 'QUEUED', 'RUNNING'].includes(item.status))
     const videoSettings = value.video_settings_json || value.video_settings || {}
     const reference = this.store.get(videoSettings.video_reference_asset_id || videoSettings.videoReferenceAssetId)
-    const characters = this.shotCharacterIds(value,source,allCast).flatMap(id=>{
-      const cast = allCast.find(item=>item.id===id)
-      if (!cast) return []
-      // Only use the single figure extracted from this exact sheet, never another look's portrait.
-      const sheet = cast.face_media_id && this.store.get(cast.face_media_id)
-      const portrait = sheet?.url && sheet.url === cast.face_url && sheet.full_body_url
-      return [{...cast,...(portrait ? {video_identity_url:portrait} : {}),
-        link_source:value.manual_character_ids?.includes(id) ? 'MANUAL' : 'SCRIPT'}]
-    })
     return {...value,video_prompt:this.cleanShotPrompt(value.video_prompt),description:this.cleanShotPrompt(value.description),
       characters,scene:scene?{...scene,name:this.store.get(scene.scene_id)?.name}:null,video:videos.find(item=>item.id===value.current_video_id)||null,
       pending_local_video:activeVideo, draft_video_reference:reference?{...reference,media_asset_id:reference.id}:null}
   }
   episode(id) {
     const episode = this.require(id,'episode'), project = this.project(episode.project_id)
-    return {...episode,project,cast:project.cast,styles:project.styles,segments:this.store.list('segment',id).sort((a,b)=>a.segment_index-b.segment_index).map(item=>this.segment(item)),jobs:this.store.list('job',id),storyboards:[],cover_posters:this.store.list('cover',id).reverse(),generation_gate:{ready:true,reasons:[]},latest_export:this.store.list('job',id).filter(item=>item.job_type==='VIDEO_EXPORT').at(-1)||null}
+    const context = {
+      cast: project.cast,
+      castById: new Map(project.cast.map(cast => [cast.id, cast])),
+      shotAssets: this.store.get('workbench-' + id)?.data?.shotAssets,
+    }
+    const segments = this.store.list('segment', id).sort((a,b) => a.segment_index - b.segment_index)
+      .map(item => this.segment(item, undefined, context))
+    const jobs = this.store.list('job', id)
+    return {...episode, project, cast:project.cast, styles:project.styles, segments, jobs, storyboards:[],
+      cover_posters:this.store.list('cover', id).reverse(), generation_gate:{ready:true, reasons:[]},
+      latest_export:jobs.findLast(item=>item.job_type==='VIDEO_EXPORT') || null}
   }
   bindEpisodeCover(episodeId, mediaId, { title, frameTime } = {}) {
     const episode = this.require(episodeId, 'episode')
@@ -162,8 +201,29 @@ class Domain {
       ...(Number.isFinite(frameTime) ? { frame_time_seconds: frameTime } : {}),
     }, episodeId)
   }
-  library(kind) {
-    return this.store.list(kind).map(item=>({...item,versions:this.store.list(kind+'-version',item.id),projects:this.store.list(kind==='character'?'cast':'segment').filter(value=>kind==='character'?this.store.get(value.character_version_id)?.character_id===item.id:this.store.get(value.scene_version_id)?.scene_id===item.id).map(value=>this.store.get(value.project_id)).filter(Boolean)}))
+  library(kind, compact = false) {
+    const items = this.store.list(kind).map(item => ({
+      ...item, versions:this.store.list(kind + '-version', item.id), projects:[],
+    }))
+    if (kind === 'style' || !items.length) return items
+
+    const byVersion = new Map()
+    for (const item of items) {
+      for (const version of item.versions) byVersion.set(version.id, item)
+    }
+    const projects = new Map()
+    const links = this.store.list(kind === 'character' ? 'cast' : 'segment')
+    for (const link of links) {
+      const item = byVersion.get(kind === 'character' ? link.character_version_id : link.scene_version_id)
+      if (!item) continue
+      if (!projects.has(link.project_id)) {
+        const project = this.store.get(link.project_id, 'project')
+        projects.set(link.project_id, compact && project ? {id:project.id, title:project.title} : project)
+      }
+      const project = projects.get(link.project_id)
+      if (project && (!compact || !item.projects.includes(project))) item.projects.push(project)
+    }
+    return items
   }
   createProject(body, initialize) {
     return this.store.transaction(()=>{
@@ -186,7 +246,9 @@ class Domain {
   }
   createEpisode(projectId,title) {
     this.require(projectId,'project')
-    const episode=this.store.put('episode',{project_id:projectId,title:title||`第${this.store.list('episode',projectId).length+1}集`,episode_no:this.store.list('episode',projectId).length+1,script:'',status:'DRAFT'},projectId)
+    const number = this.store.count('episode', projectId) + 1
+    const episode = this.store.put('episode', {project_id:projectId, title:title || `第${number}集`,
+      episode_no:number, script:'', status:'DRAFT'}, projectId)
     return this.episode(episode.id)
   }
   saveProjectAspectRatio(projectId, ratio, previousRatio) {

@@ -4,6 +4,7 @@ const fsp = require('node:fs/promises')
 const path = require('node:path')
 const { createHash, randomUUID } = require('node:crypto')
 const { Store } = require('./store.cjs')
+const { packEpisode } = require('./episode-transfer.mjs')
 const archives = require('./workspace-archive.cjs')
 const { Domain, snake, requireText, characterReferenceUrl } = require('./domain.cjs')
 const { libraryId, readProductionRules, normalizeProductionRules, applicableRules, appendProductionRules } = require('./production-rules.cjs')
@@ -2429,7 +2430,8 @@ async function startServer({directory,staticDirectory,vault,port=0,ffmpeg,checkU
           return domain.episode(created.id)
         })
       }
-      return store.list('project').filter(item=>!url.searchParams.get('keyword')||item.title.includes(url.searchParams.get('keyword'))).map(item=>domain.project(item.id))
+      const view = url.searchParams.get('navigation_only') === 'true' ? 'navigation' : url.searchParams.get('view')
+      return domain.projects(url.searchParams.get('keyword'), view)
     }
     if(parts[2]==='projects'){
       const id=parts[3],project=domain.require(id,'project'),suffix=parts[4]
@@ -2445,7 +2447,7 @@ async function startServer({directory,staticDirectory,vault,port=0,ffmpeg,checkU
       if(suffix==='cast'){
         const castId=parts[5]
         if(!castId){
-          if(method==='GET')return domain.project(id).cast
+          if(method==='GET')return domain.projectCast(id)
           const name=data.name||data.extractedName||data.castName||'新角色'
           const existing=store.list('cast',id).find(item=>item.extracted_name===name)
           const media=selectedCastImage(data)
@@ -2469,7 +2471,7 @@ async function startServer({directory,staticDirectory,vault,port=0,ffmpeg,checkU
         const media = kind==='scene' && data.referenceMediaId ? selectedCastImage({faceMediaId:data.referenceMediaId}) : null
         return domain.createLibrary(kind,media ? {...data,referenceUrl:media.url,imageStyle:media.image_style,sceneMethod:media.scene_method,sceneSource:media.scene_source} : data)
       }
-      const items = domain.library(kind)
+      const items = domain.library(kind, url.searchParams.get('project_names_only') === 'true')
       return kind === 'style' ? items.map(style => ({
         ...style, family: styleFamilies.get(style.preset_key),
       })) : items
@@ -2588,8 +2590,12 @@ async function startServer({directory,staticDirectory,vault,port=0,ffmpeg,checkU
       return { items, total: items.length }
     }
     if(parts[2]==='episodes'){
-      const id=parts[3],episode=domain.require(id,'episode'),suffix=parts[4]
-      if(!suffix)return domain.episode(id)
+      const id=parts[3],suffix=parts[4]
+      if (!suffix) {
+        const result = domain.episode(id)
+        return url.searchParams.get('compact') === 'true' ? packEpisode(result) : result
+      }
+      const episode=domain.require(id,'episode')
       if (suffix === 'video-upscales' && method === 'POST') return submitVideoUpscale(episode, data)
       if (suffix === 'shot-video-state' && method === 'GET') {
         return store.db.prepare(`

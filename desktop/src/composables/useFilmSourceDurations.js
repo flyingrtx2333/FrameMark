@@ -1,4 +1,5 @@
 import { reactive, watch } from 'vue'
+import { previewHidden } from './previewVisibility.js'
 import { filmSourceDuration } from '@/utils/filmTimeline.js'
 
 export function useFilmSourceDurations(sources) {
@@ -17,7 +18,7 @@ export function useFilmSourceDurations(sources) {
   }
 
   // Read one file header at a time while the short film page is open.
-  watch(sources, (urls, _, onCleanup) => {
+  watch(() => previewHidden.value ? [] : sources(), (urls, _, onCleanup) => {
     const pending = [...new Set(urls)].filter(url => !durations.has(url))
     if (!pending.length) return
     const media = document.createElement('video')

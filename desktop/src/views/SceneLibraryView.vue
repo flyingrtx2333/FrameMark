@@ -100,7 +100,7 @@ async function load({ showLoading = false } = {}) {
   try {
     const [scenesResult, projectsResult] = await Promise.allSettled([
       storyApi.sceneLibrary(keyword.value.trim()),
-      storyApi.projects(),
+      storyApi.projectNavigation(),
     ])
     if (requestId !== loadRequestId) return
     if (projectsResult.status === 'fulfilled') projects.value = projectsResult.value

@@ -118,7 +118,7 @@ async function load() {
   void storyApi.profile().then((profile) => { creatorProfile.value = profile }).catch(() => {})
   const [charactersResult, projectsResult] = await Promise.allSettled([
     storyApi.characters({ latestOnly: true }),
-    storyApi.projects(),
+    storyApi.projectNavigation(),
   ])
   if (projectsResult.status === 'fulfilled') projects.value = projectsResult.value
   if (charactersResult.status === 'fulfilled') {

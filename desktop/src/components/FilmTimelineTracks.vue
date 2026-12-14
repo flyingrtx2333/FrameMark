@@ -4,6 +4,7 @@ import { storyApi } from '@/api/story.js'
 import { planFilmTimelineMove, useFilmTimelineSelection } from '@/composables/useFilmTimelineSelection.js'
 import FilmTimelineMarkers from './FilmTimelineMarkers.vue'
 import WorkbenchIcon from './WorkbenchIcon.vue'
+import { syncFilmAudio } from '@/utils/filmPlayback.js'
 import { filmSnapPoints, snapFilmDelta } from '@/utils/filmSnapping.js'
 import { reorderFilmClipSlots, retainFilmTransitions, timelineRows } from '@/utils/filmTimeline.js'
 import { filmTracks, trackFor, mixedAudio, visibleCaptions } from '../../desktop/film-tracks.mjs'
@@ -48,13 +49,19 @@ const currentEditTime = () => roundTime(Math.max(0, Math.min(props.editPosition,
 const zoom = ref(100)
 const pixelsPerSecond = computed(() => 14 * zoom.value / 100)
 const snapping = ref(true), snapGuide = ref(null), markerEditor = ref(null)
-const markerOffset = computed(() => props.editPosition - props.position)
+const markerOffset = computed(() => Math.round((props.editPosition - props.position) * 1e6) / 1e6)
 const markers = computed(() => (props.film?.markers || []).map(marker => ({ ...marker, time: marker.time - markerOffset.value }))
   .filter(marker => marker.time >= 0))
-const snapPoints = computed(() => filmSnapPoints({ clips: props.clips, audio: audio.value, subtitles: subtitles.value,
-  markers: markers.value, position: props.position, duration: props.duration }))
+const fixedSnapPoints = computed(() => filmSnapPoints({ clips: props.clips, audio: audio.value, subtitles: subtitles.value,
+  markers: markers.value, duration: props.duration }))
+// Snapshot the playhead once at pointer-down, so it cannot follow a dragged edge.
+function snapPoints() {
+  return Number.isFinite(props.position) && props.position >= 0
+    ? [...fixedSnapPoints.value, { time: props.position, kind: 'playhead' }]
+    : fixedSnapPoints.value
+}
 function snapTime(time, bypass = false) {
-  const result = snapFilmDelta(time, [0], snapping.value && !bypass ? snapPoints.value.filter(point => point.kind !== 'playhead') : [],
+  const result = snapFilmDelta(time, [0], snapping.value && !bypass ? fixedSnapPoints.value : [],
     pixelsPerSecond.value, 0, props.duration, props.film?.fps || 30)
   snapGuide.value = result.target
   return result.delta
@@ -110,7 +117,7 @@ const { selection, boxMode, marquee, dragPlan, isSelected, start, finish, click 
   planMove: (selection, pixels, bypass) => planFilmTimelineMove({
     clips: props.clips, audio: audio.value, subtitles: subtitles.value, selection,
     delta: pixels / pixelsPerSecond.value, duration: fitDuration.value, fps: props.film?.fps || 30,
-    snapPoints: snapping.value && !bypass ? snapPoints.value.filter(point => !selection.has(`${point.kind}:${point.id}`)) : [],
+    snapPoints: snapping.value && !bypass ? snapPoints().filter(point => !selection.has(`${point.kind}:${point.id}`)) : [],
     pixelsPerSecond: pixelsPerSecond.value,
   }),
   drop: moveSelection,
@@ -359,30 +366,7 @@ async function saveEditor() {
   }
 }
 function syncAudio(force = false) {
-  for (const track of playbackAudio.value) {
-    const media = players.get(track.id)
-    if (!media || media.readyState < 1) continue
-    const elapsed = props.position - track.offset
-    if (props.output || !props.playing || props.muted || track.muted || elapsed < 0 || elapsed >= track.end - track.start) {
-      media.pause()
-      continue
-    }
-    const time = track.start + elapsed
-    const inGain = track.fadeIn ? Math.min(1, elapsed / track.fadeIn) : 1
-    const outGain = track.fadeOut ? Math.min(1, (track.end - time) / track.fadeOut) : 1
-    media.volume = Math.max(0, Math.min(1, (track.volume ?? 1) * inGain * outGain))
-    const drift = time - media.currentTime
-    let rate = 1
-    // Preserve continuous sound while the video clock settles across a cut.
-    if (force || media.paused || Math.abs(drift) > .75) {
-      if (Math.abs(drift) > .001) media.currentTime = time
-    } else if (Math.abs(drift) > .04) {
-      rate += Math.max(-.04, Math.min(.04, drift * .15))
-    }
-    media.preservesPitch = true
-    if (Math.abs(media.playbackRate - rate) > .002) media.playbackRate = rate
-    if (media.paused) media.play().catch(() => {})
-  }
+  syncFilmAudio(players, playbackAudio.value, props.position, props.playing && !props.muted && !props.output, force)
 }
 watch([playbackAudio, () => props.position, () => props.playing, () => props.muted, () => props.output, () => props.seekRevision],
   (values, previous) => syncAudio(values[5] !== previous[5]))

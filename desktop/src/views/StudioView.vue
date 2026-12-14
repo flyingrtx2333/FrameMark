@@ -22,7 +22,8 @@ import FilmExportDialog from '@/components/FilmExportDialog.vue'
 import FilmUpscaleButton from '@/components/FilmUpscaleButton.vue'
 import FilmClipPicker from '@/components/FilmClipPicker.vue'
 import { blackFilmMedia, filmMediaKey, filmShotMedia } from '@/utils/filmMedia.js'
-import WorkbenchFilmEditor from '@/components/WorkbenchFilmEditor.vue'
+import { previewHidden } from '@/composables/previewVisibility.js'
+import { filmClipClock, filmClipAt } from '@/utils/filmPlayback.js'
 import MasterPanel from '@/stage/MasterPanel.vue'
 import FilmTimelineTracks from '@/components/FilmTimelineTracks.vue'
 import FilmPreviewCaptions from '@/components/FilmPreviewCaptions.vue'
@@ -283,6 +284,7 @@ watch(() => route.params.episodeId, (id, previous) => {
   load({ showLoading: true })
 })
 
+const WorkbenchFilmEditor = defineAsyncComponent(() => import('@/components/WorkbenchFilmEditor.vue'))
 const StageEditor = defineAsyncComponent(() => import('@/stage/StageEditor.vue'))
 const studioStepKeys = new Set(['script', 'assets', 'shots', 'stage3d', 'film'])
 
@@ -499,8 +501,9 @@ async function focusScriptScene(group) {
   editor.focus()
   if (index >= 0) { editor.setSelectionRange(index, index); editor.scrollTop = Math.max(0, scriptDraft.value.slice(0, index).split('\n').length * 30 - 60) }
 }
-const videoReferenceProjectOptions = computed(() => {
-  const picker = videoReferencePicker.value
+const videoReferenceProjectOptions = computed(() => referenceProjectOptions(videoReferencePicker.value))
+const continuityFrameProjectOptions = computed(() => referenceProjectOptions(continuityFramePicker.value))
+function referenceProjectOptions(picker) {
   if (!picker) return []
   const currentProjectId = String(project.value.id || '')
   return [
@@ -510,19 +513,7 @@ const videoReferenceProjectOptions = computed(() => {
       .filter((item) => String(item.id) !== currentProjectId)
       .map((item) => ({ value: String(item.id), label: item.title })),
   ]
-})
-const continuityFrameProjectOptions = computed(() => {
-  const picker = continuityFramePicker.value
-  if (!picker) return []
-  const currentProjectId = String(project.value.id || '')
-  return [
-    { value: currentProjectId, label: `当前项目 · ${project.value.title || '未命名项目'}` },
-    { value: '__all__', label: '所有项目' },
-    ...(picker.projects || [])
-      .filter((item) => String(item.id) !== currentProjectId)
-      .map((item) => ({ value: String(item.id), label: item.title })),
-  ]
-})
+}
 const segmentTimeline = computed(() => {
   let elapsedSeconds = 0
   return Object.fromEntries(segments.value.map((segment) => {
@@ -860,7 +851,7 @@ const visibleFilmClips = computed(() => {
 })
 const currentFilmClip = computed(() => {
   const { clips } = filmTimeline.value
-  if (previewExport.value) return clips.findLast(clip => clip.start <= filmExportTime.value + .000001)
+  if (previewExport.value) return filmClipAt(clips, filmExportTime.value + .000001)
   return clips.find(clip => clip.id === filmSelectedClipId.value)
     || visibleFilmClips.value.find(clip => clip.segment?.id === selectedShotId.value)
     || visibleFilmClips.value[0] || clips[0]
@@ -1028,18 +1019,13 @@ const filmPlayheadOffset = computed(() => {
   return clip ? clip.start + Math.min(filmPlayhead.value, clip.duration) : 0
 })
 watch([activeFilmCut, filmPlayheadOffset, filmPlayback, activeStep], syncFilmSound)
-const filmTrackEditDuration = computed(() => inlineFilmEnabled.value
-  ? inlineFilmClips.value.reduce((duration, clip) => duration + filmClipDuration(clip), 0)
-  : filmTimeline.value.duration)
+const editClock = computed(() => filmClipClock(inlineFilmClips.value))
+const filmTrackEditDuration = computed(() => inlineFilmEnabled.value ? editClock.value.duration : filmTimeline.value.duration)
 const filmTrackEditPosition = computed(() => {
   const current = currentFilmClip.value
   if (!current || previewExport.value || !sceneFilter.value || wb.data.film?.clips) return filmPlayheadOffset.value
-  let time = filmPlayheadOffset.value - current.start
-  for (const clip of inlineFilmClips.value) {
-    if (clip.id === current.id) break
-    time += filmClipDuration(clip)
-  }
-  return time
+  const start = editClock.value.offsets.get(current.id) ?? editClock.value.duration
+  return start + (filmPlayheadOffset.value - current.start)
 })
 const filmActiveCaptions = computed(() => filmTrack.value?.activeCaptions || [])
 
@@ -1808,7 +1794,7 @@ async function refreshEpisodeInPlace() {
   if (episode.value?.id === id) applyEpisodePayloadInPlace(payload)
 }
 
-watch(() => activeStep.value === 'shots' && episode.value?.id, (id, _, onCleanup) => {
+watch(() => !previewHidden.value && activeStep.value === 'shots' && episode.value?.id, (id, _, onCleanup) => {
   if (!id) return
   let stopped = false
   let timer

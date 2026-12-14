@@ -1,5 +1,6 @@
 <script setup>
 import { computed, ref, useId, watch } from 'vue'
+import { previewHidden } from '@/composables/previewVisibility.js'
 import FilmLookOverlay from './FilmLookOverlay.vue'
 import { filmLookCss } from '../../desktop/film-look.mjs'
 const props = defineProps({ layer: Array, area: Object })
@@ -21,7 +22,7 @@ watch(() => JSON.stringify(props.layer?.map(item => [item.url, item.time])), () 
 </script>
 
 <template>
-  <div v-for="(edge, index) in layer || []" :key="index" class="film-dissolve-overlay" :style="{ ...style, opacity: ready[index] || !edge.url || edge.kind === 'image' ? edge.opacity : 0 }" aria-hidden="true">
+  <div v-for="(edge, index) in previewHidden ? [] : layer || []" :key="index" class="film-dissolve-overlay" :style="{ ...style, opacity: ready[index] || !edge.url || edge.kind === 'image' ? edge.opacity : 0 }" aria-hidden="true">
     <img v-if="edge.kind === 'image' && edge.url" :src="edge.url" :style="{ filter: filmLookCss(edge.look, filterId + '-' + index) }" alt="" />
     <video v-else-if="edge.url" :ref="element => players[index] = element" :src="edge.url" muted playsinline preload="auto" :style="{ filter: filmLookCss(edge.look, filterId + '-' + index), transform: edge.mirrorX ? 'scaleX(-1)' : undefined }" @loadstart="ready[index] = false" @loadeddata="seek(index)" @seeked="ready[index] = true"></video>
     <FilmLookOverlay :look="edge.look" :filter-id="filterId + '-' + index" :source-time="edge.time" :mirror-x="edge.mirrorX" :area="area ? { width: area.width, height: area.height } : undefined" />

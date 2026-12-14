@@ -7,7 +7,8 @@ import { formatCnyCredits } from '@/utils/billingUnits.js'
 import { localH3ProgressLabel } from '@/utils/videoProgress.js'
 import { localVideoThumbnailUrl } from '@/utils/videoThumbnail.js'
 import { normalizeVideoModelName, vgenvModelName, vgenvTiers } from '../../desktop/vgenv-model.mjs'
-import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
+import { computed, onMounted, ref, watch } from 'vue'
+import { useVisiblePoll } from '@/composables/previewVisibility.js'
 import { useRoute, useRouter } from 'vue-router'
 
 import { authApi, clearStorySession, storyApi, storySession } from '@/api/story.js'
@@ -30,7 +31,7 @@ const error = ref('')
 const notice = ref('')
 const previewRecord = ref(null)
 const deleteCandidate = ref(null)
-let pollTimer = null
+const { schedule: schedulePoll, stop: stopPolling } = useVisiblePoll(() => loadHistory(false, true), 5000)
 
 const pageCount = computed(() => Math.max(1, Math.ceil(total.value / pageSize)))
 const hasActiveRecords = computed(() => records.value.some((item) => isActive(item.status)))
@@ -42,7 +43,6 @@ const filters = [
 ]
 
 onMounted(load)
-onBeforeUnmount(stopPolling)
 
 async function load() {
   loading.value = true
@@ -63,6 +63,7 @@ async function load() {
 }
 
 async function loadHistory(resetPage = false, silent = false) {
+  stopPolling()
   if (resetPage) page.value = 1
   if (!silent) refreshing.value = true
   error.value = ''
@@ -117,18 +118,6 @@ function changePage(nextPage) {
   page.value = nextPage
   loadHistory()
   window.scrollTo({ top: 0, behavior: 'smooth' })
-}
-
-function schedulePoll() {
-  stopPolling()
-  pollTimer = window.setTimeout(async () => {
-    await loadHistory(false, true)
-  }, 5000)
-}
-
-function stopPolling() {
-  if (pollTimer) window.clearTimeout(pollTimer)
-  pollTimer = null
 }
 
 function openPreview(record) {

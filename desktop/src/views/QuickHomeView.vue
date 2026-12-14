@@ -1,4 +1,5 @@
 <script setup>
+import { previewHidden, useVisiblePoll } from '@/composables/previewVisibility.js'
 import WorkbenchIcon from '@/components/WorkbenchIcon.vue'
 import StoryCloseIcon from '@/components/StoryCloseIcon.vue'
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
@@ -254,11 +255,9 @@ function selectHomeStyle(id) {
 }
 const canCreate = computed(() => createForm.value.title.trim() && !creating.value)
 const canSaveProject = computed(() => editProjectForm.value.title.trim() && editProjectForm.value.genre.trim() && !savingProject.value)
-const totalSegments = computed(() => projects.value.reduce((sum, item) => sum + Number(item.segment_count || 0), 0))
-const generatedVideos = computed(() => projects.value.reduce((sum, item) => sum + Number(item.generated_video_count || 0), 0))
 
 let quickModeLoaded = false
-let quickPollTimer = null
+const { schedule: queueQuickPoll, stop: stopQuickPolling } = useVisiblePoll(refreshQuickVideo, 4000)
 
 watch(aiSettingsRevision, () => {
   quickModeLoaded = false
@@ -304,7 +303,7 @@ onMounted(async () => {
 })
 
 watch(
-  () => isAuthenticated.value && (isProjectLibrary.value ? projects.value : recentProjects.value)
+  () => !previewHidden.value && isAuthenticated.value && (isProjectLibrary.value ? projects.value : recentProjects.value)
     .some(project => project.auto_cover?.pending),
   (pending, _, onCleanup) => {
     if (!pending) return
@@ -314,7 +313,7 @@ watch(
       try {
         if (loading.value || projectLoading.value) return
         const search = appliedProjectSearch.value
-        const updated = await storyApi.projects(search)
+        const updated = await storyApi.projectCards(search)
         if (!stopped && !projectLoading.value && appliedProjectSearch.value === search) projects.value = updated
       } catch {
         // A transient refresh failure can be retried while a cover is pending.
@@ -389,7 +388,7 @@ async function load() {
   try {
     const [profile, projectList] = await Promise.all([
       authApi.me(),
-      storyApi.projects().catch(() => []),
+      storyApi.projectCards().catch(() => []),
     ])
     user.value = profile
     projects.value = projectList
@@ -637,22 +636,19 @@ function mergeQuickConversationVideo(video) {
   }
 }
 
-function stopQuickPolling() {
-  if (quickPollTimer) window.clearTimeout(quickPollTimer)
-  quickPollTimer = null
-}
-
 function scheduleQuickPolling() {
-  stopQuickPolling()
-  if (!quickVideoActive.value || !quickVideo.value?.id) return
-  quickPollTimer = window.setTimeout(refreshQuickVideo, 4000)
+  if (isAuthenticated.value && quickVideoActive.value && quickVideo.value?.id) queueQuickPoll()
+  else stopQuickPolling()
 }
 
 async function refreshQuickVideo() {
-  if (!quickVideo.value?.id) return
+  const id = quickVideo.value?.id
+  if (!id) return
   try {
     const previousStatus = String(quickVideo.value.status || '')
-    quickVideo.value = await storyApi.quickVideo(quickVideo.value.id)
+    const current = await storyApi.quickVideo(id)
+    if (!isAuthenticated.value || quickVideo.value?.id !== id) return
+    quickVideo.value = current
     mergeQuickConversationVideo(quickVideo.value)
     if (String(quickVideo.value.status || '') !== previousStatus) {
       window.dispatchEvent(new CustomEvent('story:quick-videos-updated'))
@@ -1043,10 +1039,8 @@ async function selectProjectResource(project) {
   resourcePickerLoading.value = true
   error.value = ''
   try {
-    const [detail, episode] = await Promise.all([
-      storyApi.project(project.id),
-      project.first_episode_id ? storyApi.episode(project.first_episode_id) : Promise.resolve(null),
-    ])
+    const episode = project.first_episode_id ? await storyApi.episode(project.first_episode_id) : null
+    const detail = episode?.project ?? await storyApi.project(project.id)
     creativeSourceProject.value = { ...project, detail, episode }
     if (detail?.active_style_version_id) creativeStyleOverride.value = null
     closeResourcePicker()
@@ -1153,7 +1147,7 @@ async function loadProjects() {
   projectError.value = ''
   try {
     const search = isProjectLibrary.value ? keyword.value.trim() : ''
-    projects.value = await storyApi.projects(search)
+    projects.value = await storyApi.projectCards(search)
     appliedProjectSearch.value = search
     failedProjectMedia.value = new Set()
   } catch (requestError) {

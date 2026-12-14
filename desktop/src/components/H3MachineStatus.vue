@@ -1,16 +1,16 @@
 <script setup>
 import { onBeforeUnmount, onMounted, ref } from 'vue'
+import { useVisiblePoll } from '@/composables/previewVisibility.js'
 
 const machines = ref([])
 const starting = ref(false)
 const startError = ref('')
 const roles = { single: '编码及生成', encode: '编码', render: '生成' }
-let timer
+const { schedule, stop } = useVisiblePoll(refresh, 5000)
 let active = true
 let refreshId = 0
 
 async function refresh() {
-  clearTimeout(timer)
   if (!active || starting.value) return
   const id = ++refreshId
   try {
@@ -21,13 +21,13 @@ async function refresh() {
   } catch {
     if (active && id === refreshId) machines.value = machines.value.map(machine => ({ ...machine, online: false }))
   } finally {
-    if (active && id === refreshId && machines.value.length) timer = window.setTimeout(refresh, 5000)
+    if (active && id === refreshId && machines.value.length) schedule()
   }
 }
 
 async function startService() {
   if (starting.value) return
-  clearTimeout(timer)
+  stop()
   refreshId++
   starting.value = true
   startError.value = ''
@@ -41,14 +41,13 @@ async function startService() {
     startError.value = error.message
   } finally {
     starting.value = false
-    await refresh()
+    schedule(0)
   }
 }
 
-onMounted(refresh)
+onMounted(() => schedule(0))
 onBeforeUnmount(() => {
   active = false
-  window.clearTimeout(timer)
 })
 </script>
 

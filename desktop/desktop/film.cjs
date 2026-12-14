@@ -59,7 +59,7 @@ function streamEncoding(videoLine, audioLine) {
   }
 }
 
-function probeMedia(executable,filename,withEncoding = false){
+function readMediaHeader(executable,filename){
   return new Promise((resolve,reject)=>{
     const child=spawn(executable,['-hide_banner','-i',filename],{windowsHide:true})
     let metadata=''
@@ -77,10 +77,39 @@ function probeMedia(executable,filename,withEncoding = false){
         .find(parts=>parts.length===2&&parts.every(value=>Number.isInteger(value)&&value>0)) || [0,0]
       const fpsField=videoLine.split(',').map(field=>field.trim()).find(field=>field.endsWith(' fps'))
       const fps=Number(fpsField?.slice(0,-4))
-      resolve({hasAudio:Boolean(audioLine),...(withEncoding ? streamEncoding(videoLine, audioLine) : {}),duration:Number.isFinite(duration)?Math.round(duration*1000)/1000:0,
+      const copyable=videoLine.includes('Video: h264 ') && videoLine.includes('yuv420p(')
+        && !metadata.includes('displaymatrix') && (!videoLine.includes('SAR ') || videoLine.includes('SAR 1:1 '))
+      resolve({copyable,encoding:streamEncoding(videoLine,audioLine),hasAudio:Boolean(audioLine),duration:Number.isFinite(duration)?Math.round(duration*1000)/1000:0,
         width:dimensions[0],height:dimensions[1],fps:Number.isFinite(fps)&&fps>0?fps:null})
     })
   })
+}
+
+// Share one FFmpeg read across the inspector, export preview and actual export.
+// Keep metadata in memory only. The same path can be replaced or edited in place.
+const mediaHeaders = new Map()
+async function probeMedia(executable,filename,withEncoding = false,checkCopy = false){
+  const {dev,ino,size,mtimeNs,ctimeNs} = await fs.stat(filename,{bigint:true}).catch(cause=>{
+    mediaHeaders.delete(filename)
+    throw new Error('无法读取素材文件，请检查文件是否存在',{cause})
+  })
+  const version = [executable,dev,ino,size,mtimeNs,ctimeNs].join('|')
+  let entry = mediaHeaders.get(filename)
+  mediaHeaders.delete(filename)
+  if (entry?.version !== version) {
+    entry = {version,pending:readMediaHeader(executable,filename)}
+  }
+  mediaHeaders.set(filename,entry)
+  if (mediaHeaders.size > 512) mediaHeaders.delete(mediaHeaders.keys().next().value)
+  let info
+  try {
+    info = await entry.pending
+    const {copyable,encoding,...base} = info
+    return {...base,...(checkCopy ? {copyable} : {}),...(withEncoding ? encoding : {})}
+  } finally {
+    const valid = (info?.width && info.height) || (info?.hasAudio && info.duration)
+    if (!valid && mediaHeaders.get(filename) === entry) mediaHeaders.delete(filename)
+  }
 }
 function hasAudio(executable,filename){return probeMedia(executable,filename).then(info=>info.hasAudio)}
 const filmEncoding = { format:'MP4', codec:'H.264', fps:30, crf:20, subtitleCrf:17, audio:'AAC', sampleRate:48000 }

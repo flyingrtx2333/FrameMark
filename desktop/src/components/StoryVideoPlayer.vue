@@ -1,5 +1,6 @@
 <script setup>
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, useId, watch } from 'vue'
+import { previewHidden } from '@/composables/previewVisibility.js'
 import FilmLookOverlay from './FilmLookOverlay.vue'
 import FilmDissolveOverlay from './FilmDissolveOverlay.vue'
 import { filmLookCss } from '../../desktop/film-look.mjs'
@@ -96,6 +97,7 @@ function startBlankClock() {
 }
 function pause() {
   stopBlankClock()
+  stopTrackingFrames()
   playing.value = false
   video.value?.pause()
 }
@@ -109,6 +111,7 @@ async function toggle() {
   else await play()
 }
 async function play() {
+  if (previewHidden.value) return
   if (clipEnded || currentTime.value >= clip.value?.end) {
     clipEnded = false
     if (clip.value) seek(clip.value.start)
@@ -199,7 +202,7 @@ function setPlayer(slot, media) {
 }
 function prepareNextVideo() {
   const slot = 1 - activeSlot.value
-  const next = props.nextVideo
+  const next = previewHidden.value ? null : props.nextVideo
   sources.value[slot] = next?.src || ''
   const media = players[slot]
   if (!next?.src || !media || media.readyState < 1 || media.currentSrc !== media.src
@@ -212,6 +215,7 @@ function prepareNextVideo() {
 }
 function onPlay(slot) {
   if (slot !== activeSlot.value) return
+  if (previewHidden.value) { pause(); return }
   playing.value = true
   failed.value = false
   trackNextFrame()
@@ -228,6 +232,14 @@ function onError(slot) {
   emit('error')
 }
 watch(() => props.nextVideo, prepareNextVideo, { immediate: true, flush: 'post' })
+watch(previewHidden, hidden => {
+  if (hidden) {
+    continuing = false
+    pause()
+  }
+  // Drop the standby decoder, keeping the current frame and playhead intact.
+  prepareNextVideo()
+}, { flush: 'sync' })
 function mute() { muted.value = !muted.value }
 watch([muted, () => clip.value?.muted, () => clip.value?.volume], ([isMuted, clipMuted, volume]) => {
   if (!video.value) return
@@ -296,7 +308,7 @@ function keyboard(event) {
   if (event.key === 'ArrowLeft') { event.preventDefault(); seekControl(controlTime.value - 5) }
 }
 function mediaEnded() {
-  if (blank.value || clipEnded) return
+  if (previewHidden.value || blank.value || clipEnded) return
   if (clip.value?.end > duration.value + .001) {
     tailBlank.value = true
     currentTime.value = duration.value
@@ -352,7 +364,7 @@ defineExpose({ seek, play, playing, pause })
       <video v-if="source" :ref="media => setPlayer(slot, media)" :src="source" :poster="slot === activeSlot ? poster : undefined"
         :class="{ 'story-video-player__standby': slot !== activeSlot || blank }" :aria-hidden="slot !== activeSlot || blank"
         :style="slot === activeSlot ? motionStyle : undefined" :muted="slot !== activeSlot || muted || Boolean(clip?.muted)"
-        playsinline :preload="nextVideo || timeline ? 'auto' : 'metadata'" @click="toggle" @loadedmetadata="loadMetadata(slot)"
+        playsinline :preload="!previewHidden && (nextVideo || timeline) ? 'auto' : 'metadata'" @click="toggle" @loadedmetadata="loadMetadata(slot)"
         @timeupdate="slot === activeSlot && updateTime()" @loadeddata="slot === activeSlot && reportFrame()"
         @seeked="slot === activeSlot && reportFrame()" @play="onPlay(slot)" @pause="onPause(slot)"
         @ended="slot === activeSlot && mediaEnded()" @error="onError(slot)"></video>

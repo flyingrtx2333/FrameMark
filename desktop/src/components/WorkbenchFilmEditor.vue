@@ -1,5 +1,7 @@
 <script setup>
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, useId, watch } from 'vue'
+import { filmClipAt, filmClipClock, syncFilmAudio } from '@/utils/filmPlayback.js'
+import { previewHidden } from '@/composables/previewVisibility.js'
 import WorkbenchOverlay from './WorkbenchOverlay.vue'
 import WorkbenchIcon from './WorkbenchIcon.vue'
 import FilmLookFields from './FilmLookFields.vue'
@@ -33,7 +35,8 @@ const ratio=ref(props.wb.data.film?.ratio || props.episode.project.aspect_ratio)
 const imported=ref([]),referencedExports=ref([]),exports=ref([]),drafts=ref([]),exportScope=ref('episode'),loading=ref(false),uploading=ref(false),uploadInput=ref(null),error=ref('')
 const videoPlayers=new Map(),transitionAudio=ref(null),monitor=ref(null),audioPlayers=new Map(),monitorSize=ref({width:640,height:360}),playing=ref(false),position=ref(0),saving=ref(false),zoom=ref(1),snapping=ref(true),dragIndex=ref(-1),undoStack=ref([]),redoStack=ref([]),restoreCandidate=ref(null)
 const speedInput=ref(null),retiming=ref(false)
-const total=computed(()=>clips.value.reduce((sum,item)=>sum+duration(item),0))
+const clock = computed(() => filmClipClock(clips.value))
+const total = computed(() => clock.value.duration)
 const projectMedia=computed(()=>filmShotMedia(props.episode.segments, props.wb.shotLabel))
 const allMedia=computed(()=>[...projectMedia.value,...imported.value.map(item=>({...item,mediaId:item.id})),...referencedExports.value,...exports.value])
 function placeholder(clip){
@@ -49,7 +52,7 @@ const currentText=computed(()=>selectedKind.value==='text'?texts.value.find(item
 const currentAudio=computed(()=>selectedKind.value==='audio'?audio.value.find(item=>item.id===selected.value):null)
 const media=computed(()=>{const values=mediaScope.value==='history'?exports.value:mediaScope.value==='mine'?imported.value:[...projectMedia.value,...imported.value];return values.filter(item=>(mediaType.value==='all'||item.kind===mediaType.value)&&(!search.value||item.name?.includes(search.value)))})
 const audioMedia=computed(()=>imported.value.filter(item=>item.kind==='audio'))
-const offsetOf=clip=>{let value=0;for(const item of clips.value){if(item.id===clip.id)break;value+=duration(item)}return value}
+const offsetOf = clip => clock.value.offsets.get(clip.id) ?? total.value
 const clipTime=computed(()=>selectedClip.value?Math.max(0,position.value-offsetOf(selectedClip.value)):0)
 const cuts=computed(()=>{
   let time=0, pixels=0
@@ -70,7 +73,11 @@ const activeCut=computed(()=>{
 const previewVideos=computed(()=>{
   const index=clips.value.indexOf(selectedClip.value)
   if(index<0)return []
-  return clips.value.slice(Math.max(0,index-1),index+2).filter(clip=>source(clip)?.kind==='video'&&source(clip)?.url)
+  const nearby = previewHidden.value ? [selectedClip.value] : clips.value.slice(Math.max(0,index-1),index+2)
+  return nearby.filter(clip => {
+    const media = source(clip)
+    return media?.kind === 'video' && media.url
+  })
 })
 const videoDurations=ref({})
 const blankTail=computed(()=>selectedClip.value?.planned && clipTime.value*(selectedClip.value.speed||1)+selectedClip.value.start >= (videoDurations.value[selectedClip.value.id] ?? Infinity))
@@ -251,10 +258,44 @@ function drop(index){
 function startResize(event,clip,edge){event.preventDefault();event.stopPropagation();checkpoint();resizeGesture={x:event.clientX,clip,edge,start:clip.start,end:clip.end};window.addEventListener('pointermove',resize);window.addEventListener('pointerup',finishResize,{once:true})}
 function resize(event){if(!resizeGesture)return;const {clip,edge,start,end,x}=resizeGesture,delta=(event.clientX-x)/(20*zoom.value)*(clip.speed||1),limit=clip.planned||clip.kind==='image'||clip.kind==='color'?900:Number(source(clip)?.duration||900);if(edge==='start')clip.start=Math.max(0,Math.min(end-.04,start+delta));else clip.end=Math.max(start+.04,Math.min(limit,end+delta));syncPlayback(true)}
 function finishResize(){resizeGesture=null;window.removeEventListener('pointermove',resize);changed()}
-function seekTimeline(value,force=true){const time=Math.max(0,Math.min(total.value,Number(value)||0));position.value=time;let offset=0;for(const clip of clips.value){if(time<offset+duration(clip)||clip===clips.value.at(-1)){activeClipId.value=clip.id;if(selectedKind.value==='clip')selected.value=clip.id;break}offset+=duration(clip)}syncPlayback(force)}
+function seekTimeline(value, force = true) {
+  position.value = Math.max(0, Math.min(total.value, Number(value) || 0))
+  const clip = filmClipAt(clock.value.entries, position.value)?.clip
+  if (clip) {
+    activeClipId.value = clip.id
+    if (selectedKind.value === 'clip') selected.value = clip.id
+  }
+  syncPlayback(force)
+}
 function seek(event){const clip=selectedClip.value;if(clip)seekTimeline(offsetOf(clip)+(Number(event.target.value)-clip.start)/(clip.speed||1))}
 function applyAudio(){syncPlayback()}
-function syncPlayback(force=false){const clip=selectedClip.value,video=videoPlayers.get(clip?.id);for(const element of videoPlayers.values())if(element!==video&&!element.paused)element.pause();syncTransitionSound(force);if(clip&&video&&video.readyState>=1){const target=Math.min(video.duration,clip.end-.01,clip.start+clipTime.value*(clip.speed||1));if(force||Math.abs(video.currentTime-target)>.25)video.currentTime=Math.max(0,target);video.volume=clip.muted?0:clip.volume??1;video.preservesPitch=true;video.playbackRate=clip.speed||1;if(playing.value&&!blankTail.value&&video.paused)video.play().catch(reason=>{error.value=reason.message;playing.value=false});else if(!playing.value||blankTail.value)video.pause()}for(const track of playbackAudio.value){const element=audioPlayers.get(track.id);if(!element||element.readyState<1)continue;const local=position.value-track.offset,active=local>=0&&local<track.end-track.start,fadeIn=track.fadeIn?Math.min(1,Math.max(0,local/track.fadeIn)):1,fadeOut=track.fadeOut?Math.min(1,Math.max(0,(track.end-track.start-local)/track.fadeOut)):1;element.volume=track.muted?0:track.volume*fadeIn*fadeOut;if(active){if(force||Math.abs(element.currentTime-(track.start+local))>.25)element.currentTime=track.start+local;if(playing.value&&element.paused)element.play().catch(()=>{});else if(!playing.value)element.pause()}else element.pause()}}
+function syncPlayback(force = false) {
+  const clip = selectedClip.value
+  const video = videoPlayers.get(clip?.id)
+  for (const element of videoPlayers.values()) {
+    if (element !== video && !element.paused) element.pause()
+  }
+  syncTransitionSound(force)
+  if (clip && video?.readyState >= 1) {
+    const speed = clip.speed || 1
+    const target = Math.min(video.duration, clip.end - .01, clip.start + clipTime.value * speed)
+    if (force || Math.abs(video.currentTime - target) > .25) video.currentTime = Math.max(0, target)
+    const volume = clip.muted ? 0 : clip.volume ?? 1
+    if (video.volume !== volume) video.volume = volume
+    if (!video.preservesPitch) video.preservesPitch = true
+    if (video.playbackRate !== speed) video.playbackRate = speed
+    if (!playing.value || blankTail.value) {
+      if (!video.paused) video.pause()
+    } else if (video.paused) {
+      video.play().catch(reason => {
+        if (reason.name === 'AbortError') return
+        error.value = reason.message
+        pausePlayback()
+      })
+    }
+  }
+  syncFilmAudio(audioPlayers, playbackAudio.value, position.value, playing.value, force)
+}
 function syncTransitionSound(force){syncFilmWhipSound(transitionAudio.value,activeCut.value,position.value,playing.value,force)}
 function loaded(clip,element){
   videoDurations.value[clip.id]=element.duration
@@ -262,7 +303,22 @@ function loaded(clip,element){
   else element.currentTime=clip.start
 }
 function tick(now){if(!playing.value)return;if(previousTime)seekTimeline(position.value+(now-previousTime)/1000,false);previousTime=now;if(position.value>=total.value){playing.value=false;syncPlayback();previousTime=0;return}animation=requestAnimationFrame(tick)}
-function play(){if(!clips.value.length)return;playing.value=!playing.value;if(playing.value){if(position.value>=total.value)seekTimeline(0);previousTime=0;animation=requestAnimationFrame(tick)}else{cancelAnimationFrame(animation);previousTime=0}syncPlayback(true)}
+function pausePlayback(force=false){
+  playing.value=false
+  cancelAnimationFrame(animation)
+  previousTime=0
+  syncPlayback(force)
+}
+watch(previewHidden, hidden => { if(hidden && playing.value) pausePlayback() }, {flush:'sync'})
+function play(){
+  if(playing.value)return pausePlayback(true)
+  if(!clips.value.length || previewHidden.value)return
+  if(position.value>=total.value)seekTimeline(0)
+  playing.value=true
+  previousTime=0
+  animation=requestAnimationFrame(tick)
+  syncPlayback(true)
+}
 function editTime(event){const pieces=event.target.value.split(':').map(Number);if(pieces.length!==4||pieces.some(value=>!Number.isFinite(value)||value<0)){error.value='时间格式为 时:分:秒:帧';return}seekTimeline(pieces[0]*3600+pieces[1]*60+pieces[2]+pieces[3]/fps.value)}
 async function refreshLibrary(){loading.value=true;try{imported.value=(await storyApi.workbenchFilmAssets(props.episode.id)).items||[];if(clips.value.some(clip=>clip.exportId))referencedExports.value=(await storyApi.workbenchFilmExports(props.episode.id,'project')).items||[];if(mediaScope.value==='history'){exports.value=(await storyApi.workbenchFilmExports(props.episode.id,exportScope.value)).items||[];drafts.value=(await storyApi.workbenchHistory(props.episode.id,'film')).items||[]}}catch(reason){error.value=reason.message}finally{loading.value=false}}
 async function importFiles(event){uploading.value=true;try{for(const file of event.target.files)imported.value.unshift(await storyApi.uploadWorkbenchFilmAsset(props.episode.id,file));mediaScope.value='mine';tab.value='media'}catch(reason){error.value=reason.message}finally{uploading.value=false;event.target.value=''}}
@@ -273,7 +329,7 @@ function setTransform(key,value){const transform=ensureTransform();if(!transform
 function toggleKeyframe(key){const transform=ensureTransform();if(!transform)return;checkpoint();if(transform.keyframes[key])delete transform.keyframes[key];else transform.keyframes[key]=[{time:Math.round(clipTime.value*fps.value)/fps.value,value:visualTransform.value[key]}];changed()}
 function selectText(item){selected.value=item.id;selectedKind.value='text';seekTimeline(Math.max(item.start,Math.min(position.value,item.end)))}
 function setCover(){checkpoint();cover.value=position.value;changed()}
-async function close(){playing.value=false;cancelAnimationFrame(animation);syncPlayback();clearTimeout(timer);await save();if(!error.value)emit('close')}
+async function close(){pausePlayback();clearTimeout(timer);await save();if(!error.value)emit('close')}
 async function exportFilm() {
   if (playing.value) play()
   clearTimeout(timer)

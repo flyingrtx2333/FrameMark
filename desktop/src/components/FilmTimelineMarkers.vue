@@ -4,7 +4,7 @@ import { snapFilmDelta } from '@/utils/filmSnapping.js'
 
 const props = defineProps({
   markers: Array, duration: Number, pixelsPerSecond: Number, fps: Number,
-  track: Object, snapPoints: Array, snapping: Boolean, disabled: Boolean, selected: String,
+  track: Object, snapPoints: Function, snapping: Boolean, disabled: Boolean, selected: String,
 })
 const emit = defineEmits(['select', 'change', 'snap'])
 const preview = ref(null)
@@ -65,7 +65,7 @@ function start(event, marker) {
   skipClick = false
   gesture = { marker: { ...marker }, element: event.currentTarget, pointerId: event.pointerId,
     x: event.clientX, x0: event.clientX, scroll: props.track?.scrollLeft || 0, scale: props.pixelsPerSecond,
-    points: props.snapPoints.filter(point => !(point.kind === 'marker' && point.id === marker.id)), moved: false, alt: event.altKey }
+    points: props.snapPoints().filter(point => !(point.kind === 'marker' && point.id === marker.id)), moved: false, alt: event.altKey }
   event.currentTarget.setPointerCapture(event.pointerId)
   window.addEventListener('pointermove', move)
   window.addEventListener('pointerup', finish)

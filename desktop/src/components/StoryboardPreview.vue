@@ -1,5 +1,6 @@
 <script setup>
-import { computed, onBeforeUnmount, ref } from 'vue'
+import { computed, onBeforeUnmount, ref, watch } from 'vue'
+import { previewHidden } from '@/composables/previewVisibility.js'
 import { storyApi } from '@/api/story.js'
 import { useDialogFocus } from '@/composables/useDialogFocus.js'
 import StoryCloseIcon from '@/components/StoryCloseIcon.vue'
@@ -69,6 +70,7 @@ function pause() {
   cancelAnimationFrame(animation)
   audio.value?.pause()
 }
+watch(previewHidden, hidden => { if (hidden) pause() }, { flush: 'sync' })
 
 function seek(value) {
   position.value = Math.min(duration.value, Math.max(0, value))
@@ -84,6 +86,7 @@ function tick(now) {
 }
 
 function togglePlayback() {
+  if (previewHidden.value) return
   if (playing.value) { pause(); return }
   if (position.value >= duration.value) seek(0)
   startedAt = performance.now() - position.value * 1000
