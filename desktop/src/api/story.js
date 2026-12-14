@@ -640,8 +640,16 @@ export const storyApi = {
   updateSegmentVideoSettings: (segmentId, payload) =>
     request(`/api/story/segments/${segmentId}/video-settings`, { method: 'PATCH', body: JSON.stringify(payload) }),
   segmentVideoHistory: (segmentId) => request(`/api/story/segments/${segmentId}/videos`),
+  saveVideoNote: (segmentId, videoId, note) =>
+    request(`/api/story/segments/${segmentId}/videos/${videoId}/note`, {
+      method: 'PUT', body: JSON.stringify({ note }),
+    }),
   selectSegmentVideo: (segmentId, videoId) =>
     request(`/api/story/segments/${segmentId}/videos/${videoId}/current`, { method: 'PUT' }),
+  interpolateSegmentVideo: (segmentId, videoId, fps, historyOnly) =>
+    request(`/api/story/segments/${segmentId}/videos/${videoId}/interpolate`, {
+      method: 'POST', body: JSON.stringify({ fps, historyOnly }),
+    }),
   submitVideoUpscale: (episodeId, payload) => request(`/api/story/episodes/${episodeId}/video-upscales`, {
     method: 'POST', body: JSON.stringify(payload),
   }),

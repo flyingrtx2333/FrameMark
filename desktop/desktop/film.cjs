@@ -14,10 +14,12 @@ const {transitionWindows,renderTransitions,addTransitionAudio}=require('./film-t
 const {bypassedFilmShotIds,isFilmClipIncluded}=require('./film-shot-participation.mjs')
 const {filmLookFilters}=require('./film-look.mjs')
 const {mixedAudio,visibleCaptions,stackCaptions}=require('./film-tracks.mjs')
+const {rifeRates}=require('./film-target.mjs')
+const {interpolateClip}=require('./film-rife.cjs')
 const children=new Set()
 const exec=promisify(execFile)
 
-function run(executable,args,onTime,cwd,frames) {
+function run(executable,args,onTime,cwd,frames,onLog) {
   return new Promise((resolve,reject)=>{
     const child=spawn(executable,args,{cwd,windowsHide:true})
     children.add(child)
@@ -32,6 +34,7 @@ function run(executable,args,onTime,cwd,frames) {
     child.stderr.on('data',chunk=>{
       const text=chunk.toString('utf8')
       tail=(tail+text).slice(-8000)
+      onLog?.(text)
       if(onTime){
         const matches=[...text.matchAll(/time=(\d+):(\d+):(\d+(?:\.\d+)?)/g)]
         const last=matches.at(-1)
@@ -62,7 +65,9 @@ function probeMedia(executable,filename,withEncoding = false){
     let metadata=''
     child.stderr.on('data',chunk=>{metadata=(metadata+chunk).slice(-20000)})
     child.once('error',reject)
-    child.once('exit',()=>{
+    // -i without an output normally exits with status 1. Wait for stderr to drain.
+    child.once('close',(_code,signal)=>{
+      if (signal) return reject(new Error('读取素材参数已中断'))
       const match=metadata.match(/Duration:\s*(\d+):(\d+):(\d+(?:\.\d+)?)/)
       const duration=match?(Number(match[1])*3600+Number(match[2])*60+Number(match[3])):0
       const streams = metadata.split('\n').filter(line => line.trimStart().startsWith('Stream #'))
@@ -589,6 +594,28 @@ async function muteVideo({ bytes, directory, ffmpeg }) {
 async function videoTailFrame({filename,output,ffmpeg}) {
   await run(ffmpeg,['-y','-nostdin','-sseof','-0.2','-i',filename,'-map','0:v:0','-an','-update','1','-q:v','2',output])
 }
+function rifeInput(result,fps) {
+  return result.video ? ['-i',result.video] : ['-framerate',String(fps),'-start_number','1','-i',result.sequence]
+}
+// A take is the full source. Trim, speed, captions and audio mixing belong to the timeline.
+async function renderRifeTake({filename,output,fps,ffmpeg,onTime,remote,info}) {
+  const probe=info || await probeMedia(ffmpeg,filename,true)
+  const {width,height,duration,transfer}=probe
+  if (!width || !height || !duration || !probe.fps) throw new Error('无法读取原视频参数')
+  if (!rifeRates.includes(fps) || fps<=probe.fps) throw new Error('请选择高于源帧率的补帧档位')
+  const item={input:filename,probe,start:0,actualDuration:duration,effectiveEnd:duration,speed:1,length:duration}
+  const result=await interpolateClip({item,fps,directory:path.dirname(output),ffmpeg,run,remote,
+    progress:value=>onTime?.(.9*value)})
+  const color=transfer ? ['-colorspace','bt709','-color_trc',transfer,'-color_primaries','bt709','-color_range','tv'] : []
+  const encoder=result.video ? ['-c:v','copy'] : ['-c:v','libx264','-crf','15','-preset','fast','-pix_fmt','yuv420p',...color]
+  await run(ffmpeg,['-nostdin',...rifeInput(result,fps),'-i',filename,'-map','0:v:0','-map','1:a?',...encoder,
+    '-c:a','copy','-movflags','+faststart',output],time=>onTime?.(.9+.1*time/duration))
+  const rendered=await probeMedia(ffmpeg,output,true)
+  if (rendered.fps!==fps || rendered.width!==width || rendered.height!==height || rendered.hasAudio!==probe.hasAudio
+    || Math.abs(rendered.duration-duration)>.01+.5/fps) throw new Error('补帧版与原片参数不符')
+  return {width,height,duration:rendered.duration,sourceFps:probe.fps,fps,cuts:result.cuts,frames:result.frames,
+    device:remote?'remote':'local',...(remote && {host:remote.host,gpu:result.gpu})}
+}
 // Local candidate from an existing shot. Preserve its source dimensions, cadence and audio.
 async function renderPostTake({filename,output,post,lightCut,ffmpeg,onTime}) {
   const info=await probeMedia(ffmpeg,filename,true)
@@ -650,4 +677,4 @@ async function editVideoClip({ filename, mode, startSeconds, endSeconds, totalDu
     await fs.rm(temporary, { recursive: true, force: true })
   }
 }
-module.exports={renderPostTake,exportFilm,previewFilmExport,exportStoryboardPreview,recognizeFilmSubtitles,burnFilmSubtitles,saveSubtitles,extractAudio,referenceVideo,editVideoClip,probeMedia,videoThumbnail,shotReviewFrames,shotCutFrames,shotStill,videoTailFrame,muteVideo,cancelAll:()=>{for(const child of children)child.kill()}}
+module.exports={renderRifeTake,renderPostTake,exportFilm,previewFilmExport,exportStoryboardPreview,recognizeFilmSubtitles,burnFilmSubtitles,saveSubtitles,extractAudio,referenceVideo,editVideoClip,probeMedia,videoThumbnail,shotReviewFrames,shotCutFrames,shotStill,videoTailFrame,muteVideo,cancelAll:()=>{for(const child of children)child.kill()}}

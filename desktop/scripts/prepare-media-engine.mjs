@@ -1,3 +1,4 @@
+import {prepareRife} from './prepare-rife.mjs'
 import fs from 'node:fs/promises'
 import {createWriteStream} from 'node:fs'
 import path from 'node:path'
@@ -27,4 +28,5 @@ for(const suffix of ['README','LICENSE']){
   else{const response=await fetch(`${base}/${platform}-${arch}.${suffix}`);if(!response.ok)throw Error('Missing media engine license');await fs.writeFile(path.join(directory,'ffmpeg.'+suffix),await response.text())}
 }
 await fs.writeFile(path.join(directory,'ffmpeg-source.txt'),`Unmodified standalone FFmpeg binary supplied by ffmpeg-static ${pkg.version}, release ${tag}.\nBinary, build recipes and corresponding source information: https://github.com/eugeneware/ffmpeg-static/releases/tag/${tag}\nFFmpeg source: https://ffmpeg.org/download.html\n`)
+await prepareRife(directory,platform)
 console.log(`Prepared ${target}/${arch} media engine`)

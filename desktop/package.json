@@ -99,6 +99,7 @@
         "to": ".",
         "filter": [
           "ffmpeg*",
+          "rife/**/*",
           "stage-trace",
           "stage-trace.exe",
           "stage-reconstruct.dylib"

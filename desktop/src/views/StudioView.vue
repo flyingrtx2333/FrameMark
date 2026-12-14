@@ -28,6 +28,7 @@ import FilmTimelineTracks from '@/components/FilmTimelineTracks.vue'
 import FilmPreviewCaptions from '@/components/FilmPreviewCaptions.vue'
 import FilmTimelineRuler from '@/components/FilmTimelineRuler.vue'
 import FilmSourceInfo from '@/components/FilmSourceInfo.vue'
+import VideoVersionDetails from '@/components/VideoVersionDetails.vue'
 import FilmClipTrimHandles from '@/components/FilmClipTrimHandles.vue'
 import { filmClipTrim } from '@/utils/filmClipTrim.js'
 import FilmLookFields from '@/components/FilmLookFields.vue'
@@ -164,6 +165,7 @@ const customReferenceDragSegmentId = ref('')
 const videoHistory = ref(null)
 const videoHistoryLoading = ref(false)
 const videoHistoryPlayer = ref(null)
+const videoHistoryList = ref(null)
 const videoEdit = ref(null)
 const videoUpscaleTarget = ref(null)
 const videoEditTrack = ref(null)
@@ -862,6 +864,89 @@ const currentFilmClip = computed(() => {
   return clips.find(clip => clip.id === filmSelectedClipId.value)
     || visibleFilmClips.value.find(clip => clip.segment?.id === selectedShotId.value)
     || visibleFilmClips.value[0] || clips[0]
+})
+const filmShotVideoId = computed(() => {
+  const clip = currentFilmClip.value
+  if (!clip?.videoUrl || clip.mediaId || clip.exportId || clip.videoUrl !== clip.segment?.video?.output_url) return ''
+  return clip.segment.video.id
+})
+const rifeTask = shallowRef(null)
+const startingRife = ref(false)
+const rifeBusy = computed(() => startingRife.value || !!rifeTask.value)
+
+async function syncRifeVideos(task) {
+  const payload = await storyApi.episode(task.episode_id)
+  if (rifeTask.value?.id !== task.id) return
+  const current = currentFilmClip.value
+  const updated = payload.segments.find(shot => shot.id === current?.segmentId)
+  const resume = activeStep.value === 'film' && filmShotVideoId.value && updated?.video?.id !== filmShotVideoId.value
+  const position = filmPlayheadOffset.value
+  const playing = filmPlayer.value?.playing
+  applyEpisodePayloadInPlace(payload)
+  if (resume && currentFilmClip.value?.id === current.id) await seekFilmPreview(position,playing)
+}
+
+async function followRife(task) {
+  const id = task.id
+  rifeTask.value = task
+  try {
+    while (['PENDING','RUNNING'].includes(task.status)) {
+      await new Promise(resolve => window.setTimeout(resolve,1500))
+      if (rifeTask.value?.id !== id) return
+      const next = await storyApi.job(id)
+      if (rifeTask.value?.id !== id) return
+      rifeTask.value = next
+      if (next.completed_count > (task.completed_count || 0) || next.status === 'DONE') await syncRifeVideos(next)
+      task = next
+    }
+    if (rifeTask.value?.id !== id) return
+    if (task.status !== 'DONE') throw new Error(task.error_message || '补帧失败')
+    const {results,failures,skipped,adopted,fps,version} = task.result_json
+    if (results) {
+      const count = results.filter(item => item.adopted).length
+      notice.value = [`已采用 ${count} 镜 · ${fps} FPS`, skipped && `跳过 ${skipped} 镜`,
+        results.length > count && `${results.length-count} 镜已存入历史`].filter(Boolean).join('，')
+      if (failures.length) {
+        const labels = failures.map(item => segments.value.find(shot => shot.id === item.segmentId)).filter(Boolean).map(shot => wb.shotLabel(shot))
+        error.value = `${labels.join('、') || failures.length+' 镜'} 补帧失败，${failures[0].error}`
+      }
+    } else {
+      const shot = segments.value.find(item => item.id === task.payload_json.targets[0].segmentId)
+      const name = shot ? `镜头 ${wb.shotLabel(shot)}` : '分镜'
+      notice.value = adopted ? `${name} 已采用 ${fps} FPS · V${version}` : `${name} ${fps} FPS · V${version} 已存入历史`
+    }
+    await refreshRifeHistory(task)
+  } catch (reason) {
+    if (rifeTask.value?.id === id) showRifeError(task.payload_json.targets,reason)
+  } finally {
+    if (rifeTask.value?.id === id) rifeTask.value = null
+  }
+}
+function showRifeError(targets,reason) {
+  const history = videoHistory.value
+  if (history && targets.some(target => target.segmentId === history.segment.id)) {
+    history.upscaleStatus = { message: reason.message, failed: true }
+  } else error.value = reason.message
+}
+async function startRife(targets,fps) {
+  const id = episode.value?.id
+  if (!id || !targets.length || rifeBusy.value) return
+  startingRife.value = true
+  error.value = ''
+  try {
+    const task = await storyApi.interpolateSegmentVideo(targets[0].segmentId,targets[0].videoId,fps,targets[0].historyOnly)
+    if (episode.value?.id === id) void followRife(task)
+  } catch (reason) {
+    if (episode.value?.id === id) showRifeError(targets,reason)
+  } finally {
+    startingRife.value = false
+  }
+}
+watch(() => episode.value?.id, (id, _, cleanup) => {
+  cleanup(() => { rifeTask.value = null })
+  const task = episode.value?.jobs?.find(item => item.job_type === 'VIDEO_EDIT'
+    && item.payload_json?.mode === 'RIFE' && ['PENDING','RUNNING'].includes(item.status))
+  if (task) void followRife(task)
 })
 const nextFilmVideo = computed(() => {
   if (previewExport.value) return null
@@ -4436,6 +4521,32 @@ function previewVideoVersion(video) {
   initializeVideoEdit(video)
 }
 
+function interpolateHistoryVideo(fps) {
+  const history = videoHistory.value
+  if (!history?.preview || rifeBusy.value) return
+  history.upscaleStatus = null
+  void startRife([{ segmentId: history.segment.id, videoId: history.preview.id, historyOnly: !history.preview.is_current }],fps)
+}
+
+async function refreshRifeHistory(task) {
+  const history = videoHistory.value
+  if (!history?.preview) return
+  const source = task.payload_json.targets.find(target => target.segmentId === history.segment.id)
+  if (!source) return
+  const items = await storyApi.segmentVideoHistory(source.segmentId)
+  if (videoHistory.value !== history) return
+  history.items = items
+  const result = task.result_json.results?.find(item => item.segmentId === source.segmentId) || task.result_json
+  const take = items.find(item => item.id === result.video_id)
+  if (history.mode === 'history' && history.preview.id === source.videoId && take) {
+    previewVideoVersion(take)
+    await nextTick()
+    if (videoHistory.value === history) videoHistoryList.value?.querySelector('article.active')?.scrollIntoView({block:'nearest'})
+  } else {
+    history.preview = items.find(item => item.id === history.preview.id) || history.preview
+  }
+}
+
 function onVideoEditTimeUpdate(event) {
   const edit = videoEdit.value
   if (!edit) return
@@ -7127,6 +7238,7 @@ onBeforeUnmount(() => {
 
                 <aside v-if="segmentSettings[segment.id]" class="shot-video-column">
                   <div v-if="!segment.pending_local_video && videoHasPlayableOutput(segment.video)" class="shot-video-preview">
+                    <FilmSourceInfo :url="segment.video.output_url" />
                     <StoryVideoPlayer :key="segment.video.id" class="shot-video-player" :src="segment.video.output_url" :poster="segmentVideoPoster(segment.video, segment) || undefined" film compact track-frames @frame="(media, time) => drawFilmstripFrame(segment, media, time)">
                       <div class="wb-video-tools" role="group" aria-label="分镜视频操作">
                         <button v-if="videoUpscaleTargets(segment.video).length" type="button"
@@ -7705,6 +7817,11 @@ onBeforeUnmount(() => {
             <h2 id="video-history-title">{{ videoHistory.mode==='history' ? '历史记录' : '播放与剪辑' }}</h2>
           </div>
           <div class="video-history-upscale-actions">
+            <FilmSourceInfo v-if="videoHasPlayableOutput(videoHistory.preview)" compact
+              :url="videoHistory.preview.output_url" :video-id="videoHistory.preview.id" :history-only="!videoHistory.preview.is_current"
+              :disabled="rifeBusy || videoEdit?.saving || Boolean(batchUpscaling) || videoUpscaleTarget !== null || exportRunning"
+              :progress="rifeTask?.current_video_id === videoHistory.preview.id ? rifeTask.clip_progress : undefined"
+              @pause="videoHistoryPlayer?.pause()" @interpolate="interpolateHistoryVideo" />
             <button v-for="target in videoUpscaleTargets(videoHistory.preview)" :key="target" class="video-history-upscale"
               type="button" :disabled="videoUpscaleTarget !== null" @click="submitVideoUpscale(target)">
               {{ videoUpscaleTarget === target ? `${target}P 超分中…` : `超分到 ${target}P` }}
@@ -7770,10 +7887,10 @@ onBeforeUnmount(() => {
             </div>
             <p v-if="videoEdit.error" class="video-edit-error">{{ videoEdit.error }}</p>
           </section>
-          <div class="video-history-list">
+          <div ref="videoHistoryList" class="video-history-list">
             <article v-for="video in videoHistory.items" :key="video.id" :class="{ active: videoHistory.preview?.id === video.id, current: video.is_current }">
               <button class="video-history-thumb" type="button" @click="previewVideoVersion(video)"><img v-if="segmentVideoPoster(video, videoHistory.segment)" :src="segmentVideoPoster(video, videoHistory.segment)" alt="" /><span v-else>{{ statusLabel(video.status) }}</span></button>
-              <div><strong>第 {{ video.version_no }} 版 <i v-if="video.edit?.mode === 'POST'">后期版 · 源 V{{ video.edit.source_version }}</i><i v-else-if="video.edit">剪辑版</i><i v-else-if="video.upscale">超分版</i></strong><span>{{ video.resolution?.toUpperCase() }} · {{ video.duration_seconds }} 秒 · {{ formatVideoTime(video.created_at) }}</span><em v-if="video.prompt_outdated">与当前提示词不同</em></div>
+              <VideoVersionDetails :video="video" :time="formatVideoTime(video.created_at)" />
               <button class="video-history-select" :disabled="!videoHasPlayableOutput(video) || selectingVideoId === video.id || (video.is_current && video.status === 'SUCCEEDED')" type="button" @click="selectVideoVersion(video)">{{ video.is_current && video.status === 'SUCCEEDED' ? '当前使用' : (selectingVideoId === video.id ? '切换中' : '设为当前') }}</button>
             </article>
           </div>

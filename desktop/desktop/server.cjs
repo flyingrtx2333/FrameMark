@@ -13,6 +13,7 @@ const { createLocalH3, localConfig, validateConfig, isLocal, model: h3Model, mod
 const { createCloudH3, providerFor, cloudProviderForModel, videoPlan } = require('./cloud-h3.cjs')
 const { defaultVgenvTier, vgenvTiers, vgenvModelName, vgenvTierForModel } = require('./vgenv-model.mjs')
 const { appendVideoStyle } = require('./video-style.mjs')
+const { rifeRates } = require('./film-target.mjs')
 const { createMinimaxContextIr, normalizeBaseUrl: normalizeMinimaxBaseUrl, DEFAULT_MINIMAX_BASE_URL } = require('./minimax-context-ir.cjs')
 const { validateH3Prompt, validateH3Input, removeRetentionAnalysis, comicH3Prompt, h3RewriteRequest, h3ActionGuidance, h3RewriteResult, referenceFields, textFields } = require('./h3-prompt.cjs')
 const { creativeScriptRequest, castExtractionRequest, parseCreativeScript, projectTitleGuidance, parseProjectTitle } = require('./creative-script.cjs')
@@ -70,7 +71,7 @@ async function startServer({directory,staticDirectory,vault,port=0,ffmpeg,checkU
   }
   const rulesFor = (stage, prompt, segment) => applicableRules(readProductionRules(store).rules, stage, prompt, segment)
   const h3 = createLocalH3()
-  const upscaleController = new AbortController()
+  const mediaController = new AbortController()
   const speechController = new AbortController()
   async function readCloudAsset(url, kind, maxBytes) {
     const asset = h3Asset(url, kind)
@@ -181,6 +182,106 @@ async function startServer({directory,staticDirectory,vault,port=0,ffmpeg,checkU
     if (![768, 1080].includes(targetHeight)) throw failure('请选择 768P 或 1080P', 422)
     return shotVideoFile(segment,videoId)
   }
+  async function saveShotTake({segment,source,output,duration,edit,adopt=false,review=false}) {
+    const media = await saveMedia(await fsp.readFile(output),'.mp4','video/mp4')
+    const tail = await saveVideoTail(media.url)
+    if (closing) return
+    return store.transaction(()=>{
+      const latest = domain.require(segment.id,'segment')
+      if (latest.episode_id!==segment.episode_id || store.get(source.id)?.output_url!==source.output_url) throw failure('原镜头视频已变更',409)
+      // A later manual version choice takes precedence over a background render.
+      const adopted = adopt && latest.current_video_id===source.id
+      const saved = store.put('video',{
+        segment_id:segment.id,episode_id:segment.episode_id,project_id:segment.project_id,
+        status:'SUCCEEDED',output_url:media.url,last_frame_url:tail,version_no:nextVideoVersion(segment.id),
+        duration_seconds:source.duration_seconds,actual_duration_seconds:duration,
+        prompt:source.prompt,source_prompt:source.source_prompt,model_name:source.model_name,
+        reference_assets_json:source.reference_assets_json,
+        aspect_ratio:source.aspect_ratio,resolution:source.resolution,billing_mode:'LOCAL',
+        candidate_only:!adopted,comparison_video_id:source.id,
+        ...(review ? {appearance_review:{verdict:'pending'}} : {}),
+        edit:{source_video_id:source.id,source_version:source.version_no,...edit},
+      },segment.id)
+      if (adopted) domain.saveSegment(segment.id,{currentVideoId:saved.id})
+      return {saved,adopted}
+    })
+  }
+  function rifeRemote() {
+    const config = settings()
+    if (config.rifeDevice !== 'remote') return null
+    if (!validUpscaleHost(config.rifeHost)) throw failure('请在 AI 接口中设置补帧 SSH 主机',422)
+    return {host:config.rifeHost,signal:mediaController.signal}
+  }
+  async function renderShotRife({segmentId,videoId,historyOnly},fps,remote,onTime) {
+    const segment = domain.require(segmentId,'segment')
+    if (!historyOnly && segment.current_video_id!==videoId) return {skipped:true}
+    const {source,file} = shotVideoFile(segment,videoId)
+    const film = require('./film.cjs')
+    const info = await film.probeMedia(ffmpeg,file,true)
+    if (info.fps>=fps) return {skipped:true}
+    const temp = await fsp.mkdtemp(path.join(directory,'rife-'))
+    try {
+      const output = path.join(temp,'output.mp4')
+      const rendered = await film.renderRifeTake({filename:file,output,fps,ffmpeg,info,onTime,remote})
+      if (closing) return
+      const take = await saveShotTake({segment,source,output,duration:rendered.duration,adopt:!historyOnly,
+        edit:{mode:'RIFE',model:'RIFE 4.6',...rendered}})
+      if (!take) return
+      const {saved,adopted} = take
+      return {segmentId,video_id:saved.id,output_url:saved.output_url,version:saved.version_no,adopted,...rendered}
+    } finally {
+      await fsp.rm(temp,{recursive:true,force:true})
+    }
+  }
+  function submitShotRife(episodeId,{targets,fps},historyOnly=false) {
+    if (!rifeRates.includes(fps)) throw failure('补帧仅支持 48 或 60 FPS',422)
+    if (!Array.isArray(targets) || !targets.length) throw failure('请选择需要补帧的分镜',422)
+    const unique = new Map()
+    for (const target of targets) {
+      const segment = domain.require(target?.segmentId,'segment')
+      if (segment.episode_id!==episodeId) throw failure('镜头不在当前剧集中',422)
+      if (historyOnly) shotVideoFile(segment,target.videoId)
+      else if (!target.videoId || segment.current_video_id!==target.videoId) throw failure('分镜已切换版本，请刷新后重试',409)
+      unique.set(segment.id,{segmentId:segment.id,videoId:target.videoId,...(historyOnly ? {historyOnly:true} : {})})
+    }
+    const items = [...unique.values()]
+    const active = store.list('job',episodeId).find(item=>item.job_type==='VIDEO_EDIT'
+      && item.payload_json?.mode==='RIFE' && ['PENDING','RUNNING'].includes(item.status))
+    if (active) {
+      if (active.payload_json.fps===fps && JSON.stringify(active.payload_json.targets)===JSON.stringify(items)) return active
+      throw failure('本集正在补帧',409)
+    }
+    const remote = rifeRemote()
+    const total = items.length
+    return job(episodeId,'VIDEO_EDIT',async (_current,update)=>{
+      const results = [], failures = []
+      let skipped = 0
+      for (const [index,item] of items.entries()) {
+        if (closing) return
+        let last = -1
+        const onTime = fraction=>{
+          const percent = Math.min(99,Math.round(fraction*100))
+          if (percent<=last) return
+          last = percent
+          update({progress:Math.floor((100*index+percent)/total),clip_progress:percent,
+            current_segment_id:item.segmentId,current_video_id:item.videoId,
+            message:`补帧至 ${fps} FPS · ${index+1}/${total} · ${remote?.host || '本机'}`})
+        }
+        onTime(0)
+        try {
+          const result = await renderShotRife(item,fps,remote,onTime)
+          if (closing) return
+          if (result.skipped) skipped++
+          else results.push(result)
+        } catch (error) {
+          failures.push({segmentId:item.segmentId,error:error.message})
+        }
+        update({completed_count:index+1,failed_count:failures.length,skipped_count:skipped})
+      }
+      if (!results.length && failures.length) throw failure(failures[0].error)
+      return total===1 && results.length ? results[0] : {results,failures,skipped,fps}
+    },{mode:'RIFE',targets:items,fps,device:remote?'remote':'local',host:remote?.host})
+  }
   function submitShotPost(segment, videoId, data) {
     const { source, file } = shotVideoFile(segment,videoId)
     const manual = readPost(data.post)
@@ -225,7 +326,7 @@ async function startServer({directory,staticDirectory,vault,port=0,ffmpeg,checkU
     try {
       const output = path.join(temp, 'output.mp4')
       const host = settings().upscaleHost || defaultUpscaleHost
-      const result = await upscaleVideo({ host, model: settings().upscaleModel, source: file, output, targetHeight, onProgress: update, signal: upscaleController.signal })
+      const result = await upscaleVideo({ host, model: settings().upscaleModel, source: file, output, targetHeight, onProgress: update, signal: mediaController.signal })
       if (closing) return
       const media = await saveMedia(await fsp.readFile(output), '.mp4', 'video/mp4')
       return store.transaction(() => {
@@ -2912,6 +3013,17 @@ async function startServer({directory,staticDirectory,vault,port=0,ffmpeg,checkU
       }
       if(suffix==='merge'){const items=store.list('segment',segment.episode_id).sort((a,b)=>a.segment_index-b.segment_index),index=items.findIndex(item=>item.id===id),other=items[index+(data.direction==='previous'?-1:1)];if(!other)throw failure('没有可合并的相邻镜头');domain.saveSegment(other.id,{videoPrompt:[other.video_prompt,segment.video_prompt].join('\n'),durationSeconds:Math.min(15,other.duration_seconds+segment.duration_seconds)});store.delete(id);return domain.episode(segment.episode_id)}
       if(suffix==='videos'){
+        if(parts[6]==='note'&&method==='PUT'){
+          const video=domain.require(parts[5],'video')
+          if(video.segment_id!==id)throw failure('视频不属于该镜头',422)
+          if(typeof data.note!=='string'||data.note.length>200)throw failure('备注限 200 字',422)
+          // Keep notes separate so editing one never changes video order or generation state.
+          const noteId='video-note:'+video.id
+          const note=data.note.trim()
+          if(note)store.put('video-note',{id:noteId,video_id:video.id,note},id)
+          else store.delete(noteId)
+          return {note}
+        }
         if(parts[6]==='current'&&method==='PUT'){
           const video=domain.require(parts[5],'video')
           if(video.segment_id!==id)throw failure('视频不属于该镜头',422)
@@ -2920,6 +3032,7 @@ async function startServer({directory,staticDirectory,vault,port=0,ffmpeg,checkU
           return {...video,is_current:true}
         }
         if(parts[6]==='post'&&method==='POST')return submitShotPost(segment,parts[5],data)
+        if(parts[6]==='interpolate'&&method==='POST')return submitShotRife(segment.episode_id,{targets:[{segmentId:id,videoId:parts[5]}],fps:data.fps},data.historyOnly===true)
         if(parts[6]==='upscale'&&method==='POST'){
           const { targetHeight = 1080 } = data
           const input = videoUpscaleInput(segment, parts[5], targetHeight)
@@ -2980,7 +3093,10 @@ async function startServer({directory,staticDirectory,vault,port=0,ffmpeg,checkU
             return {video_id:editedVideo.id,output_url:editedVideo.output_url,duration_seconds:editedVideo.duration_seconds}
           })
         }
-        if(method==='GET')return store.list('video',id).map(item=>({...item,is_current:segment.current_video_id===item.id}))
+        if(method==='GET'){
+          const notes=new Map(store.list('video-note',id).map(item=>[item.video_id,item.note]))
+          return store.list('video',id).map(item=>({...item,version_note:notes.get(item.id)||'',is_current:segment.current_video_id===item.id}))
+        }
         if(method==='POST')return generateVideo(id,data)
       }
       if(suffix==='video-prompt-preview'&&method==='POST')return prepareVideoPrompt(segment,data)
@@ -3282,6 +3398,6 @@ async function startServer({directory,staticDirectory,vault,port=0,ffmpeg,checkU
   }
   stage.resume()
   filmProduction.resume()
-  return {origin,store,domain,close:async()=>{closing=true;const drained=filmProduction.close();upscaleController.abort();speechController.abort();comfyImage.closeTunnels();cloudH3.close();h3.close();require('./film.cjs').cancelAll();await stage.close();await drained;return new Promise(resolve=>server.close(()=>{store.close();resolve()}))}}
+  return {origin,store,domain,close:async()=>{closing=true;const drained=filmProduction.close();mediaController.abort();speechController.abort();comfyImage.closeTunnels();cloudH3.close();h3.close();require('./film.cjs').cancelAll();await stage.close();await drained;return new Promise(resolve=>server.close(()=>{store.close();resolve()}))}}
 }
 module.exports={startServer}
