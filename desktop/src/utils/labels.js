@@ -1,3 +1,5 @@
+import { vgenvResolutions, vgenvUpscaleSource } from '../../desktop/vgenv-model.mjs'
+
 const STATUS_LABELS = {
   DRAFT: '草稿',
   ANALYZED: '已分析',
@@ -58,6 +60,19 @@ export function videoModelIcon(model) {
 
 export function videoModelOption(model) {
   return { value: model.model_name, label: model.display_name || model.model_name, logo: videoModelLogo(model), icon: videoModelIcon(model) }
+}
+
+export function videoResolutionOptions(model) {
+  const enabled = model?.resolutions || []
+  const vgenv = model?.provider_key === 'vgenv'
+  return (vgenv ? vgenvResolutions() : enabled).map(value => {
+    const label = value.toUpperCase()
+    const source = vgenv && vgenvUpscaleSource(value)
+    if (!source) return { value, label }
+    const disabled = !enabled.includes(value)
+    const detail = disabled ? '需切换档位' : source.toUpperCase() + ' ×2'
+    return { value, label, disabled, menuLabel: label + ' · ' + detail }
+  })
 }
 
 const ROLE_LABELS = {

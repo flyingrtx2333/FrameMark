@@ -2,10 +2,11 @@
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, useId, watch } from 'vue'
 import { previewHidden } from '@/composables/previewVisibility.js'
 import FilmLookOverlay from './FilmLookOverlay.vue'
+import FilmShotPrompt from './FilmShotPrompt.vue'
 import FilmDissolveOverlay from './FilmDissolveOverlay.vue'
 import { filmLookCss } from '../../desktop/film-look.mjs'
 import WorkbenchIcon from './WorkbenchIcon.vue'
-const props = defineProps({ src: String, still: String, poster: String, label: { type: String, default: '视频预览' }, film: Boolean, clipNavigation: Boolean, compact: Boolean, trackFrames: Boolean, timeline: Object, motion: Object, mirrorX: Boolean, look: Object, dissolve: Array, nextVideo: Object, placeholderAspect: { type: String, default: '16:9' } })
+const props = defineProps({ src: String, still: String, shotPlaceholder: Object, poster: String, label: { type: String, default: '视频预览' }, film: Boolean, clipNavigation: Boolean, compact: Boolean, trackFrames: Boolean, timeline: Object, motion: Object, mirrorX: Boolean, look: Object, dissolve: Array, nextVideo: Object, placeholderAspect: { type: String, default: '16:9' } })
 const emit = defineEmits(['timeupdate', 'ended', 'error', 'frame', 'seek', 'playback', 'metadata', 'previous', 'next'])
 const filterId = useId()
 const root = ref(null)
@@ -327,7 +328,8 @@ function finish() {
   reportFrame()
   emit('ended')
 }
-watch([() => props.src, () => clip.value?.id], () => {
+watch([() => props.src, () => clip.value?.id], ([src,id], [previousSrc,previousId]) => {
+  const switchProxy = id && id === previousId && [src,previousSrc].some(url => url?.startsWith('/api/story/preview-proxies/'))
   stopTrackingFrames()
   stopBlankClock()
   tailBlank.value = false
@@ -338,11 +340,11 @@ watch([() => props.src, () => clip.value?.id], () => {
   else sources.value[activeSlot.value] = props.src
   video.value = players[activeSlot.value]
   if (previous !== video.value) previous?.pause()
-  pendingSeek = null
+  pendingSeek = switchProxy ? currentTime.value : null
   clipEnded = false
   if (!continuing) { video.value?.pause(); playing.value = false }
   continuing = false
-  currentTime.value = clip.value?.start || 0
+  currentTime.value = pendingSeek ?? clip.value?.start ?? 0
   duration.value = 0
   failed.value = false
   menu.value = false
@@ -369,10 +371,11 @@ defineExpose({ seek, play, playing, pause })
         @seeked="slot === activeSlot && reportFrame()" @play="onPlay(slot)" @pause="onPause(slot)"
         @ended="slot === activeSlot && mediaEnded()" @error="onError(slot)"></video>
     </template>
-    <div v-if="blank" ref="blankSurface" class="story-video-player__blank" :style="{ aspectRatio: placeholderRatio }" :aria-label="still ? '图片片段' : '空白片段'" @click="toggle">
+    <div v-if="blank" ref="blankSurface" class="story-video-player__blank" :style="{ aspectRatio: placeholderRatio }" :aria-label="still ? '图片片段' : shotPlaceholder?.name || '空白片段'" @click="toggle">
       <img v-if="still" :src="still" alt="" :style="{ ...motionStyle, width: videoArea?.width + 'px', height: videoArea?.height + 'px' }" />
+      <FilmShotPrompt v-else-if="shotPlaceholder?.prompt" :key="clip.id" :placeholder="shotPlaceholder" />
     </div>
-    <FilmLookOverlay v-if="look" :look="look" :area="videoArea" :filter-id="filterId" :source-time="currentTime" :mirror-x="mirrorX" />
+    <FilmLookOverlay :source="src || still" v-if="look" :look="look" :area="videoArea" :filter-id="filterId" :source-time="currentTime" :mirror-x="mirrorX" />
     <FilmDissolveOverlay :layer="dissolve" :area="videoArea" />
     <i v-if="veilStyle" class="film-transition-veil" :style="veilStyle" aria-hidden="true"></i>
     <slot :video-area="videoArea" />

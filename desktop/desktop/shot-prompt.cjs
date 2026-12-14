@@ -52,6 +52,8 @@ const conciseShotGuidance = [
   '视频提示词只写精简的剧情画面与必要声音：按发生顺序用简短自然句直接写人物动作、神态、关键道具/画面文字、原台词和同期声。',
   shotAppearanceGuidance,
   '分镜正文里的素材引用写成 @角色名、@分镜图 或 @分镜图2 等已有标记。素材库编号只填到工具的对应字段，角色名后只写画面动作。对白和画内指定文字照录。',
+  '只把素材表中可用的准确名称写成 @引用。给同阵营的不同发言者各用一个稳定身份，以服饰明暗、位置和视线明确说话人与受话人。背景群演写可见特征。换景别后重新指明谁面向谁，画外听者不参与对口型。按台词所需时间安排同步动作。',
+  '真人实拍按参考中的真实面孔重建。用侧光下细碎发丝、肤色起伏、布料随动作受力等可见细节表现质地。连续运镜写出前景遮挡与背景视差，时长紧时把准备动作放在切点或遮挡中，拍清接触和结果。',
   '从观众上一刻正在看的人或物起拍。选择本镜真正改变局势的一下，写出观众如何发现它，以及它对人物造成的可见后果。用目光、声音、动作或遮挡带出新的信息，落幅给下一镜留下具体人物、视线或动势。日常一问一答、静候等节拍可守住一个构图；指定连续镜头时可让前后景或演员走位完成揭示。',
   '群戏先选叙事视点，再按动作分配前、中、后景与朝向。可以贴着一个人看，让其余人暂时在画外；观众需要弄清合围、散开或共同目标时，再用能读出距离与出路的构图。惊变要留出揭晓时机，关键反应要看得见。按给定时长取舍过程，优先留下引发变化的一下和它造成的结果。左右关系和视线在换机位后应接得上。',
   '群体关系要能从距离和动作变化看出来。谁先发现变化，谁挡住或让出了位置，谁最后才反应，按剧情取舍。短镜只给改变局面的人单独动作。除非剧情需要列队，按人物各自离事件的远近和反应先后安排站位。',
@@ -110,7 +112,10 @@ function shotPromptDialogue(source, cast, additionalSpeakers = []) {
     const text = line.trim().replace(/^对白\s*[：:]\s*(?=[^：:]{1,32}[：:])/u,'')
     const body = text.startsWith('@') ? text.slice(1).trimStart() : text
     const speaker = body.split('：', 1)[0].split(':', 1)[0].split('（', 1)[0].split('(', 1)[0].trim()
-    if (speakers.has(speaker) || speaker.split(/[、，,]/).every(name => speakers.has(name.trim()))) {
+    // A standard 角色（表演）：「原话」 line may predate the cast record.
+    const cue = body.slice(speaker.length).trimStart()
+    const namedCue = speaker && (cue.startsWith('（') || cue.startsWith('(')) && quotedShotText(cue).length === 1
+    if (namedCue || speakers.has(speaker) || speaker.split(/[、，,]/).every(name => speakers.has(name.trim()))) {
       let rest = body.slice(speaker.length).trimStart()
       if (rest.startsWith('（') || rest.startsWith('(')) {
         const end = rest.indexOf(rest[0] === '（' ? '）' : ')')
@@ -150,4 +155,4 @@ function applyShotAliases(source, aliases, explicitOnly = false) {
   return source.split(quoteParts).map((part,index)=>index % 2 ? part : part.replace(pattern,name=>aliases.get(name.replace(/^@/,'')))).join('')
 }
 
-module.exports = { removeShotReferenceIds, quotedShotText, shotPromptDialogue, readStoredShotDialogue, shotPromptMentionedCharacterIds, shotPromptCharacterIds, applyShotAliases, namesFor, characterNameIndex, shotAppearanceGuidance, conciseShotGuidance, storyboardFieldsGuidance, formatStoryboardPrompt }
+module.exports = { removeShotReferenceIds, withoutQuotes, quotedShotText, shotPromptDialogue, readStoredShotDialogue, shotPromptMentionedCharacterIds, shotPromptCharacterIds, applyShotAliases, namesFor, characterNameIndex, shotAppearanceGuidance, conciseShotGuidance, storyboardFieldsGuidance, formatStoryboardPrompt }

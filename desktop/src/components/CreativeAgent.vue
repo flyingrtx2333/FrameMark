@@ -1,6 +1,7 @@
 <script setup>
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
+import { useVisiblePoll } from '@/composables/previewVisibility.js'
 import { storyApi } from '@/api/story.js'
 import { openAiSettings } from '@/composables/aiSettings.js'
 import {
@@ -13,6 +14,7 @@ import FrameLibraryGrid from '@/components/FrameLibraryGrid.vue'
 import StorySelect from '@/components/StorySelect.vue'
 import WorkbenchIcon from '@/components/WorkbenchIcon.vue'
 import WorkbenchOverlay from '@/components/WorkbenchOverlay.vue'
+import AgentReply from './AgentReply.vue'
 import CreativeAgentTaskCard from './CreativeAgentTaskCard.vue'
 import { vFloatingDrag } from '@/utils/floatingDrag.js'
 
@@ -478,21 +480,25 @@ watch(() => context.value?.shotLayout, async (layout, before) => {
   } catch { /* The next refresh can recover from a transient request failure. */ }
 })
 watch(() => creativeAgentAttachments.value.length, count => { if (count && creativeAgentOpen.value) void nextTick(() => composer.value?.focus()) })
-watch([hasPending, () => chat.value?.id], ([pending, id], _, onCleanup) => {
-  if (!pending || !id) return
-  let stopped = false
-  let timer
-  async function poll() {
-    try {
-      if (busy.value) return
-      const previous = chat.value
-      const updated = await storyApi.agentChat(id)
-      if (!stopped && !busy.value && chat.value === previous) applyChat(updated, { notify: true })
-    } catch { /* Transient failures can be retried while a generation is active. */ }
-    finally { if (!stopped) timer = window.setTimeout(poll, 1700) }
+let pollStamp = ''
+const { schedule: scheduleChat, stop: stopChat } = useVisiblePoll(async () => {
+  const previous = chat.value
+  if (!previous || !hasPending.value) return
+  try {
+    if (busy.value) return
+    const result = await storyApi.pollAgentChat(previous.id, pollStamp)
+    if (busy.value || chat.value !== previous || !hasPending.value) return
+    if (result.chat) applyChat(result.chat, { notify: true })
+    pollStamp = result.stamp
+  } catch { /* Retry while a job is active. */ }
+  finally {
+    if (hasPending.value && chat.value?.id === previous.id) scheduleChat()
   }
-  timer = window.setTimeout(poll, 1400)
-  onCleanup(() => { stopped = true; window.clearTimeout(timer) })
+}, 1700)
+watch([hasPending, () => chat.value?.id], ([pending, id]) => {
+  pollStamp = ''
+  stopChat()
+  if (pending && id) scheduleChat(1400)
 })
 
 async function upload(filesOrPreviews) {
@@ -660,7 +666,13 @@ function openResult(action) {
           <details v-if="message.role === 'user' && message.text?.length > 550" class="agent-transcript-long-message">
             <summary>{{ message.text.slice(0, 96) }}…</summary><p>{{ message.text }}</p>
           </details>
+          <AgentReply v-else-if="message.role === 'assistant' && message.text" :text="message.text" />
           <p v-else-if="message.text">{{ message.text }}</p>
+          <div v-if="message.choices?.length && message.id === chat.messages.at(-1)?.id && !optimistic"
+            class="agent-reply-options">
+            <button v-for="(choice, i) in message.choices" :key="choice" type="button" :class="{ primary:i === 0 }"
+              :disabled="busy || uploading" @click="sendText(choice, [], context || { episodeId:chat.episodeId }, true)">{{ choice }}</button>
+          </div>
           <div v-if="message.images?.length" class="creative-agent-message-images" :class="{ 'is-multi': message.images.length > 1 }">
             <button v-for="(image, index) in message.images" :key="image.url + index" class="creative-agent-message-image" type="button"
               :aria-label="`查看${image.label || '图片'}`" @click="preview = image">

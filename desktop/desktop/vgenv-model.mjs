@@ -2,11 +2,21 @@ export const vgenvModelName = 'vgenv-base'
 export const defaultVgenvTier = 'fast'
 export const vgenvTiers = [
   { value: 'swift', label: '极速' },
-  { value: 'fast', label: '快速' },
-  { value: 'standard', label: '标准' },
+  { value: 'fast', label: '快速', supportsUpscale: true },
+  { value: 'standard', label: '标准', supportsUpscale: true },
   { value: 'enhanced', label: '增强' },
-  { value: 'quality', label: '高质量' },
+  { value: 'quality', label: '高质量', supportsUpscale: true },
 ]
+
+// Keep the requested output on the shot. Only the vgenv wire format separates
+// the generation resolution and the optional 2x pass.
+const upscaleSources = new Map([['1k', '480p'], ['2k', '768p']])
+export const vgenvUpscaleSource = resolution => upscaleSources.get(resolution)
+export function vgenvResolutions(tier = defaultVgenvTier) {
+  const native = [...upscaleSources.values()]
+  return vgenvTiers.find(item => item.value === tier)?.supportsUpscale
+    ? [...native, ...upscaleSources.keys()] : native
+}
 
 export function vgenvTierForModel(name) {
   if (name === vgenvModelName) return defaultVgenvTier

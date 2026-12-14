@@ -1,24 +1,11 @@
-const { characterReferenceUrl } = require('./character-reference.mjs')
+const { characterReferenceUrl, characterLookOptions } = require('./character-reference.mjs')
 const { readStoryboardJson } = require('./storyboard.cjs')
-
-// A take can use a different costume from the project default. Compare the
-// actual single-person inputs where possible, including their small details.
-function optionsFor(person) {
-  const distinct = new Map()
-  for (const look of person.looks || []) {
-    const url = look.full_body_url || characterReferenceUrl(look)
-    if (url && !distinct.has(url)) distinct.set(url,{url,lookId:look.id,name:look.name,description:look.description})
-  }
-  const url = person.video_identity_url || person.full_body_url || characterReferenceUrl(person)
-  if (url && !distinct.has(url)) distinct.set(url,{url,lookId:null,name:'当前定装',description:person.description})
-  return [...distinct.values()]
-}
 
 async function selectShotLooks({shot,cast,source,instruction,previous,next,writeDirection,signal}) {
   const choices = []
   for (const person of cast) {
     if (person.role_type==='EXTRA' || shot.character_look_ids?.[person.id] || !person.looks?.length) continue
-    const options = optionsFor(person)
+    const options = characterLookOptions(person)
     if (!options.length || (options.length===1 && (person.video_identity_url || characterReferenceUrl(person)))) continue
     let best
     // The vision service accepts at most twelve images. Retain the previous
@@ -50,7 +37,7 @@ function withShotLooks(shot,choices,cast) {
   for (const choice of choices) {
     const person = cast.find(item=>item.id===choice.castId)
     if (!person || (ids[person.id] && ids[person.id]!==choice.lookId)
-      || !optionsFor(person).some(item=>item.lookId===choice.lookId && item.url===choice.url)) {
+      || !characterLookOptions(person).some(item=>item.lookId===choice.lookId && item.url===choice.url)) {
       throw Object.assign(new Error(choice.name+' 的定装已更改，请重新核对'),{status:409})
     }
     if (choice.lookId) ids[person.id]=choice.lookId

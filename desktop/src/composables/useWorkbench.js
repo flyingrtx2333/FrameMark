@@ -44,13 +44,15 @@ export function useWorkbench(context) {
   const episodeId = () => context.episode().id
   const projectId = () => context.episode().project.id
   let saveQueue = Promise.resolve()
-  async function persist(next = state.data) {
+  async function persist(next = state.data, {filmOnly = false} = {}) {
     if (!state.ready) throw new Error('工作台数据尚未加载，请重试')
-    const target = episodeId(), snapshot = JSON.parse(JSON.stringify(next))
+    const target = episodeId(), snapshot = JSON.parse(JSON.stringify(filmOnly ? next.film : next))
     state.data = next
     const operation = saveQueue.catch(() => {}).then(async () => {
       if (episodeId() !== target) throw new Error('已切换剧集，请返回原剧集完成保存')
-      const result = await storyApi.saveWorkbench(target, { revision: state.revision, data: snapshot })
+      const result = filmOnly
+        ? await storyApi.saveFilm(target, state.revision, snapshot)
+        : await storyApi.saveWorkbench(target, { revision: state.revision, data: snapshot })
       if (episodeId() !== target) throw new Error('原剧集已保存，请返回查看')
       state.revision = Math.max(state.revision,result.revision)
       return result
@@ -71,14 +73,25 @@ export function useWorkbench(context) {
   }
   async function downloadAsset() { await guard(async () => { const url=state.assetMedia?.url || state.asset?.face_url || state.asset?.url || state.asset?.selectedScene?.reference_url; if(!url)return; const blob=await storyApi.workbenchImageSource(episodeId(),url),local=URL.createObjectURL(blob),link=document.createElement('a');link.href=local;link.download=`${state.assetName||'素材'}.png`;link.click();setTimeout(()=>URL.revokeObjectURL(local),1000) }) }
   async function saveRevision(scope, label) { return storyApi.saveWorkbenchRevision(episodeId(), {scope,label}) }
+  let historyRequest = 0
   async function openHistory(scope = 'shots') {
+    const request = ++historyRequest
     state.historyScope = scope; state.modal = 'history'; state.menu = ''; state.history = []; state.historyPreview = null; state.historyLoading = true
-    try { state.history = (await storyApi.workbenchHistory(episodeId(), scope)).items || [] } catch (error) { state.error = error.message }
-    finally { state.historyLoading = false }
+    try {
+      const result = await storyApi.workbenchHistory(episodeId(), scope)
+      if (request === historyRequest) state.history = result.items || []
+    } catch (error) { if (request === historyRequest) state.error = error.message }
+    finally { if (request === historyRequest) state.historyLoading = false }
   }
   async function previewHistory(item) {
-    if (state.historyScope === 'script') state.historyPreview = { ...item, script: item.content }
-    else state.historyPreview = await storyApi.workbenchRevision(episodeId(), item.id)
+    const request = ++historyRequest
+    state.historyPreview = null
+    state.error = ''
+    try {
+      const detail = await storyApi.workbenchRevision(episodeId(), item.id)
+      if (request !== historyRequest) return
+      state.historyPreview = state.historyScope === 'script' ? {...detail, script:detail.content} : detail
+    } catch (error) { if (request === historyRequest) state.error = error.message }
   }
   function restoreHistory(item) {
     ask('恢复历史版本', item.scene_layout ? '仅恢复分场和镜号，保留当前镜头内容和剪辑。' : '将当前内容替换为所选版本？当前分镜会先保存到历史版本。', async () => {

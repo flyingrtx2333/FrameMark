@@ -1,6 +1,11 @@
+import { activePost, readPost } from '../../desktop/film-post.mjs'
 import { filmTracks, trackFor } from '../../desktop/film-tracks.mjs'
 
 export const filmSpeedPresets = [.25, .5, .75, 1, 1.25, 1.5, 2, 3, 4]
+
+export function filmPostClipIds(clips) {
+  return new Set(clips.filter(clip => activePost(readPost(clip.look?.post))).map(clip => clip.id))
+}
 
 export function filmSourceDuration(segment) {
   return Number(segment.video?.actual_duration_seconds || segment.video?.duration_seconds || segment.duration_seconds || 5)

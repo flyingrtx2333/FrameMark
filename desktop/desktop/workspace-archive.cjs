@@ -256,4 +256,38 @@ async function restore(directory, req, apply) {
     await fs.rm(dir, { recursive: true, force: true })
   }
 }
-module.exports = { download, restore, mediaName }
+// Legacy clients still use JSON. A separate read transaction keeps the snapshot
+// consistent across awaits without holding the application's write connection.
+async function downloadJson(directory, response) {
+  const { DatabaseSync } = require('node:sqlite')
+  const { createReadStream } = require('node:fs')
+  async function* chunks() {
+    const db = new DatabaseSync(path.join(directory,'story.sqlite'), {readOnly:true})
+    try {
+      db.exec('BEGIN')
+      yield '{"format":"framemark-desktop","version":1,"createdAt":' + JSON.stringify(new Date()) + ',"documents":['
+      let separator = ''
+      for (const {kind,parent,body} of db.prepare('SELECT kind,parent,body FROM documents').iterate()) {
+        yield separator + '{"kind":' + JSON.stringify(kind) + ',"parent":' + JSON.stringify(parent) + ',"body":' + body + '}'
+        separator = ','
+      }
+      yield '],"media":['
+      separator = ''
+      for (const {url} of db.prepare("SELECT json_extract(body,'$.url') AS url FROM documents WHERE kind='media' ORDER BY updated DESC").iterate()) {
+        const name = path.basename(url)
+        if (!mediaName(name)) throw invalid()
+        yield separator + '{"name":' + JSON.stringify(name) + ',"content":"'
+        yield* createReadStream(path.join(directory,'media',name), {encoding:'base64'})
+        yield '"}'
+        separator = ','
+      }
+      yield ']}'
+    } finally {
+      db.close()
+    }
+  }
+  response.setHeader('Content-Type','application/json; charset=utf-8')
+  response.setHeader('Cache-Control','no-store')
+  await pipeline(chunks(), response)
+}
+module.exports = { download, downloadJson, restore, mediaName }

@@ -1,6 +1,28 @@
 import { onScopeDispose, shallowRef, watch } from 'vue'
 
 // A visible window can lose focus while the user watches a preview on another screen.
+export const onBattery = shallowRef(false)
+export const lowBattery = shallowRef(false)
+let battery, disposed = false
+function refreshBattery() {
+  lowBattery.value = !!(onBattery.value && battery && !battery.charging && battery.level <= .2)
+}
+watch(onBattery, refreshBattery)
+navigator.getBattery?.().then(value => {
+  if (disposed) return
+  battery = value
+  battery.addEventListener('levelchange',refreshBattery)
+  battery.addEventListener('chargingchange',refreshBattery)
+  refreshBattery()
+}).catch(() => {})
+if (import.meta.hot) import.meta.hot.dispose(() => {
+  disposed = true
+  battery?.removeEventListener('levelchange',refreshBattery)
+  battery?.removeEventListener('chargingchange',refreshBattery)
+})
+function syncPower(event) { onBattery.value = event.detail === true }
+window.addEventListener('framemark-power', syncPower)
+if (import.meta.hot) import.meta.hot.dispose(() => window.removeEventListener('framemark-power', syncPower))
 export const previewHidden = shallowRef(document.hidden)
 
 function syncVisibility() {
@@ -22,7 +44,7 @@ export function useVisiblePoll(refresh, interval) {
     window.clearTimeout(timer)
     queued = false
   }
-  function schedule(delay = interval) {
+  function schedule(delay = onBattery.value ? interval * 2 : interval) {
     if (disposed) return
     stop()
     queued = true

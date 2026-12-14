@@ -2,10 +2,10 @@
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, useId, watch } from 'vue'
 import { promptMentionParts } from '../../desktop/prompt-mentions.mjs'
 import StoryCloseIcon from '@/components/StoryCloseIcon.vue'
-import { shotImageMentionRange } from '../../desktop/shot-image-mention.mjs'
+import { hasShotImageMention, shotImageMentionNameFor, shotImageMentionRange } from '../../desktop/shot-image-mention.mjs'
 
 const props = defineProps({ modelValue: { type: String, default: '' }, references: { type: Array, default: () => [] }, placeholder: String, label: { type: String, default: '分镜脚本' }, disabled: Boolean })
-const emit = defineEmits(['update:modelValue', 'reference', 'unlink'])
+const emit = defineEmits(['update:modelValue', 'reference', 'unlink', 'paste-images'])
 const editor = ref(null)
 const query = ref(null)
 const selected = ref(0)
@@ -414,10 +414,43 @@ function replaceSelection(text) {
   refreshQuery()
 }
 
-function pasteText(event) {
-  const text = event.clipboardData?.getData('text/plain')
-  if (!text) return
-  replaceSelection(text)
+function paste(event) {
+  const data = event.clipboardData
+  if (!data || props.disabled) return
+  // Clipboard files must be captured synchronously. Some apps also include an image URL as text.
+  const files = Array.from(data.files || [])
+  if (!files.length) {
+    for (const item of data.items || []) {
+      const file = item.kind === 'file' && item.getAsFile()
+      if (file) files.push(file)
+    }
+  }
+  if (!files.length) {
+    const text = data.getData('text/plain')
+    if (text) replaceSelection(text)
+    return
+  }
+  let offset = selectionOffsets()?.start ?? lastInput.length
+  let snapshot = lastInput
+  query.value = null
+  // If editing continued during upload, let the parent use its normal reference placement.
+  function insert(number, text) {
+    if (!editor.value || document.activeElement !== editor.value || composing || text !== snapshot || lastInput !== snapshot) return false
+    const token = `@${shotImageMentionNameFor(number)} `
+    const next = text.slice(0, offset) + token + text.slice(offset)
+    if (!hasShotImageMention(next, number)) return false
+    updateValue(next, offset)
+    snapshot = next
+    offset += token.length
+    nextTick(() => {
+      if (editor.value && document.activeElement === editor.value && !composing && lastInput === next) {
+        render(next)
+        restoreCaret(offset)
+      }
+    })
+    return true
+  }
+  emit('paste-images', { files, insert })
 }
 
 function copyPrompt(event) {
@@ -610,7 +643,7 @@ onBeforeUnmount(() => {
     <div ref="editor" class="story-prompt-editor__input" role="textbox" :aria-label="label" aria-multiline="true" :aria-disabled="disabled" :contenteditable="!disabled" :tabindex="disabled ? -1 : 0" :data-placeholder="placeholder" spellcheck="false"
       aria-autocomplete="list" :aria-controls="visibleChoices ? choicesId : undefined" :aria-activedescendant="visibleChoices ? choiceId(selected) : undefined"
       @focus="focused = true" @blur="blur" @beforeinput="beforeInput" @input="input" @keydown="keydown" @keyup="event => { if (!['ArrowDown','ArrowUp','Enter','Escape'].includes(event.key)) refreshQuery() }"
-      @pointerdown="hidePreview" @click="onEditorClick" @paste.prevent="pasteText" @copy="copyPrompt"
+      @pointerdown="hidePreview" @click="onEditorClick" @paste.prevent="paste" @copy="copyPrompt"
       @dragstart="beginMentionDrag" @dragend="endMentionDrag" @dragover="hoverMentionDrop" @dragleave="leaveMentionDrop" @drop="drop"
       @compositionstart="composing = true" @compositionend="endComposition"></div>
     <i v-if="dropCaret" class="story-prompt-drop-caret" :style="dropCaret" aria-hidden="true"></i>

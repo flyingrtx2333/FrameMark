@@ -1,5 +1,5 @@
 const { setTimeout: delay } = require('node:timers/promises')
-const { defaultVgenvTier, vgenvModelName, vgenvTiers, normalizeVideoModelName } = require('./vgenv-model.mjs')
+const { defaultVgenvTier, vgenvModelName, vgenvTiers, vgenvResolutions, vgenvUpscaleSource, normalizeVideoModelName } = require('./vgenv-model.mjs')
 
 const specs = {
   compshare: {
@@ -35,7 +35,7 @@ const specs = {
     query: '/v3/videos/',
     model: {
       model_name: vgenvModelName, display_name: 'vgenv · MiniMax H3 Base', provider_key: 'vgenv',
-      resolutions: ['480p', '768p'],
+      resolutions: vgenvResolutions(),
       duration_seconds: Array.from({ length: 12 }, (_, i) => i + 4),
       aspect_ratios: ['16:9', '9:16', '1:1', '21:9', '4:3', '3:4', '3:2', '2:3'],
       supports_audio: true, supports_first_last_frame: true, supports_video_reference: true,
@@ -70,7 +70,7 @@ function compshareError(result, key) {
   return `优云${code ? `错误 ${code}` : '拒绝请求'}${msg ? `：${msg}` : ''}${requestId}`
 }
 
-function videoPlan(providerKey, { prompt, resolution, duration, ratio, images, videos, audio, first, last, seed, generateAudio, tier }) {
+function videoPlan(providerKey, { prompt, resolution, duration, ratio, images, videos, audio, first, last, seed, generateAudio, tier, combatEnhancement, motionSpeed }) {
   const { model } = providerFor(providerKey)
   if (!model.resolutions.includes(resolution) || !model.duration_seconds.includes(duration) || !model.aspect_ratios.includes(ratio)) {
     throw inputError('所选云模型不支持当前清晰度、时长或画幅')
@@ -86,7 +86,14 @@ function videoPlan(providerKey, { prompt, resolution, duration, ratio, images, v
   if (audio.length && !images.length && !videos.length) throw inputError('请为参考音频配一张参考图')
   if (providerKey === 'vgenv') {
     tier ??= defaultVgenvTier
+    if (combatEnhancement != null && typeof combatEnhancement !== 'boolean') throw inputError('武打增强开关无效')
+    if (combatEnhancement) {
+      if (tier === 'swift') throw inputError('vgenv 极速档不支持武打增强，请切换档位')
+      motionSpeed ??= 3
+      if (!Number.isInteger(motionSpeed) || motionSpeed < -10 || motionSpeed > 10) throw inputError('动作速度须为 -10 至 10 的整数')
+    }
     if (!vgenvTiers.some(option => option.value === tier)) throw inputError('请选择有效的 vgenv 视频档位')
+    if (!vgenvResolutions(tier).includes(resolution)) throw inputError('vgenv 1K、2K 请选择快速、标准或高质量档')
     if (promptLength < 5) throw inputError('vgenv 视频提示词至少需要 5 个字符')
     if (videos.length > 1 || audio.length > 2) throw inputError('vgenv 最多支持 1 个参考视频和 2 段参考音频')
     if (seed != null && (!Number.isSafeInteger(seed) || seed < 0 || seed > 281474976710654)) throw inputError('vgenv 随机种子超出支持范围')
@@ -104,7 +111,8 @@ function videoPlan(providerKey, { prompt, resolution, duration, ratio, images, v
     else if (images.length) workflow = duration > 10 ? 'minimax_h3_lightx2v_v5_15s' : 'minimax_h3_lightx2v_v5'
     else workflow = 'minimax_h3_lightx2v_no_pic'
   }
-  return { prompt, resolution, duration, ratio, images, videos, audio, first, last, seed, generateAudio, workflow, tier }
+  return { prompt, resolution, duration, ratio, images, videos, audio, first, last, seed, generateAudio, workflow, tier,
+    ...(providerKey === 'vgenv' && combatEnhancement && { combatEnhancement, motionSpeed }) }
 }
 
 function createCloudH3(fetchRequest, readAsset) {
@@ -173,6 +181,16 @@ function createCloudH3(fetchRequest, readAsset) {
   }
 
   async function prepare(providerKey, plan, key) {
+    if (providerKey === 'vgenv' && plan.combatEnhancement) {
+      const catalog = await request('vgenv', key, '/v3/models')
+      const models = catalog.data ?? catalog.models
+      const base = Array.isArray(models) && models.find(item => (item.id ?? item.model) === 'base')
+      // The quote below checks the exact combination of inputs and live availability.
+      if (Array.isArray(base?.configurations) && !base.configurations.some(config =>
+        config.tier === plan.tier && config.combat_enhancement === true)) {
+        throw inputError('当前 vgenv 档位不支持武打增强，请切换档位或关闭增强')
+      }
+    }
     let encodedBytes = 0
     async function media(url, kind) {
       if (kind === 'audio' && /^https:\/\/[^\s]+$/i.test(url)) {
@@ -209,8 +227,11 @@ function createCloudH3(fetchRequest, readAsset) {
         resolution: plan.resolution.toUpperCase(), use_context_ir: true, mute_audio: plan.generateAudio === false }
     } else if (providerKey === 'vgenv') {
       const item = url => ({ type: 'image_url', image_url: { url } })
+      const source = vgenvUpscaleSource(plan.resolution)
       payload = { model: 'base', tier: plan.tier ?? defaultVgenvTier, prompt: plan.prompt, duration: plan.duration,
-        resolution: plan.resolution, aspect_ratio: plan.ratio, prompt_optimization: { mode: 'enhance' } }
+        resolution: source || plan.resolution, ...(source && { upscale: '2x' }),
+        aspect_ratio: plan.ratio, prompt_optimization: { mode: 'enhance' },
+        ...(plan.combatEnhancement && { combat_enhancement: true, motion_speed: plan.motionSpeed }) }
       if (plan.seed != null) payload.seed = plan.seed
       if (first) payload.frame_images = [
         { ...item(first), frame_type: 'first_frame' },

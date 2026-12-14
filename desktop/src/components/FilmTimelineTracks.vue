@@ -1,4 +1,7 @@
 <script setup>
+import FilmCaptionFields from './FilmCaptionFields.vue'
+import { captionPresets, captionPreview, captionsAt, captionStyle } from '../../desktop/film-captions.mjs'
+import { defaultFilmEdge, defaultFilmFps, filmTargetEdge, filmResolutions, filmFrameRates } from '../../desktop/film-target.mjs'
 import { computed, nextTick, onBeforeUnmount, ref, watch } from 'vue'
 import { storyApi } from '@/api/story.js'
 import { planFilmTimelineMove, useFilmTimelineSelection } from '@/composables/useFilmTimelineSelection.js'
@@ -7,7 +10,7 @@ import WorkbenchIcon from './WorkbenchIcon.vue'
 import { syncFilmAudio } from '@/utils/filmPlayback.js'
 import { filmSnapPoints, snapFilmDelta } from '@/utils/filmSnapping.js'
 import { reorderFilmClipSlots, retainFilmTransitions, timelineRows } from '@/utils/filmTimeline.js'
-import { filmTracks, trackFor, mixedAudio, visibleCaptions } from '../../desktop/film-tracks.mjs'
+import { filmTracks, trackFor, mixedAudio } from '../../desktop/film-tracks.mjs'
 
 const props = defineProps({
   episodeId: String,
@@ -36,8 +39,29 @@ const audio = computed(() => props.film?.audio || [])
 const subtitles = computed(() => props.film?.subtitles ?? inheritedSubtitles.value)
 const subtitleFollowSpeed = computed(() => props.film?.subtitleFollowSpeed !== false)
 const playbackAudio = computed(() => mixedAudio(props.film))
-const visibleSubtitles = computed(() => visibleCaptions(props.film, subtitles.value))
-const activeCaptions = computed(() => visibleSubtitles.value.filter(cue => props.position >= cue.start && props.position < cue.end))
+const trackEditor = ref(null)
+const scanning = ref(false)
+const captionEdit = computed(()=>trackEditor.value?.kind==='subtitle' ? trackEditor.value : null)
+const editedCues = computed(()=>{
+  const list=filmTracks(props.film,'subtitle')
+  return subtitles.value.filter(c=>trackFor(list,c).id===captionEdit.value?.id)
+})
+const activeLyric = computed(()=>editedCues.value.find(c=>c.start<=props.position && props.position<c.end))
+function flipLyric() {
+  const edit=captionEdit.value
+  if(!edit || !activeLyric.value) return
+  const key=activeLyric.value.id
+  const flips={...edit.flipCues}
+  if(flips[key]) delete flips[key]
+  else flips[key]=true
+  edit.flipCues=Object.keys(flips).length ? flips : null
+}
+function moveCaption(point) {
+  const edit=captionEdit.value
+  if(edit && !scanning.value) Object.assign(edit,{style:{...captionStyle(edit.style),...point},flipCues:null})
+}
+const visibleSubtitles = computed(() => captionPreview(props.film,subtitles.value,captionEdit.value))
+const activeCaptions = computed(() => captionsAt(visibleSubtitles.value,props.position,props.playing ? null : captionEdit.value,props.film?.ratio))
 const layerEnd = computed(() => Math.max(0, ...audio.value.map(item => item.offset + item.end - item.start), ...subtitles.value.map(item => item.end)))
 const trackExtent = computed(() => Math.max(props.duration, layerEnd.value))
 const fitDuration = computed(() => Math.min(900, Math.max(props.editDuration, layerEnd.value)))
@@ -48,6 +72,29 @@ const currentEditTime = () => roundTime(Math.max(0, Math.min(props.editPosition,
 
 const zoom = ref(100)
 const pixelsPerSecond = computed(() => 14 * zoom.value / 100)
+// Keep every button for keyboard navigation and box selection. Only mount the
+// expensive content of the visible range and a small margin on either side.
+const viewport = ref({left:0, right:1600})
+watch(scrollContainer, (track, _, cleanup) => {
+  if (!track) return
+  const measure = () => {
+    const origin = parseFloat(getComputedStyle(track).getPropertyValue('--timeline-origin')) || 0
+    const left = track.scrollLeft - origin
+    viewport.value = {left:left - 320, right:left + track.clientWidth + 320}
+  }
+  const observer = new ResizeObserver(measure)
+  observer.observe(track)
+  track.addEventListener('scroll', measure, {passive:true})
+  measure()
+  cleanup(() => {
+    observer.disconnect()
+    track.removeEventListener('scroll', measure)
+  })
+})
+function inWindow(start, length) {
+  const px = pixelsPerSecond.value
+  return start * px <= viewport.value.right && (start + length) * px >= viewport.value.left
+}
 const snapping = ref(true), snapGuide = ref(null), markerEditor = ref(null)
 const markerOffset = computed(() => Math.round((props.editPosition - props.position) * 1e6) / 1e6)
 const markers = computed(() => (props.film?.markers || []).map(marker => ({ ...marker, time: marker.time - markerOffset.value }))
@@ -62,7 +109,7 @@ function snapPoints() {
 }
 function snapTime(time, bypass = false) {
   const result = snapFilmDelta(time, [0], snapping.value && !bypass ? fixedSnapPoints.value : [],
-    pixelsPerSecond.value, 0, props.duration, props.film?.fps || 30)
+    pixelsPerSecond.value, 0, props.duration, props.film?.fps || defaultFilmFps)
   snapGuide.value = result.target
   return result.delta
 }
@@ -87,11 +134,21 @@ async function saveMarker(marker, remove = false) {
   }
 }
 async function addMarker() {
-  const time = Math.max(0, Math.min(props.duration, Math.round(props.position * (props.film?.fps || 30)) / (props.film?.fps || 30)))
-  const existing = markers.value.find(marker => Math.abs(marker.time - time) < .5 / (props.film?.fps || 30))
+  const time = Math.max(0, Math.min(props.duration, Math.round(props.position * (props.film?.fps || defaultFilmFps)) / (props.film?.fps || defaultFilmFps)))
+  const existing = markers.value.find(marker => Math.abs(marker.time - time) < .5 / (props.film?.fps || defaultFilmFps))
   if (existing) { selectMarker(existing); return }
   await saveMarker({ id: crypto.randomUUID(), time, label: `标记 ${(props.film?.markers?.length || 0) + 1}` })
 }
+async function setTarget(field, event) {
+  const select = event.target
+  const value = Number(select.value)
+  select.value = field === 'fps' ? props.film?.fps ?? defaultFilmFps : filmTargetEdge(props.film?.targetShortEdge)
+  await props.save(draft => {
+    draft[field] = value
+    if (field === 'targetShortEdge' && value === defaultFilmEdge) draft.fps = defaultFilmFps
+  })
+}
+
 function timelineKey(event) {
   if (event.target.closest('input, textarea, select, [contenteditable="true"]') || event.metaKey || event.ctrlKey || event.altKey || event.repeat) return
   if (['Backspace', 'Delete'].includes(event.key) && !event.shiftKey && canDeleteSelection.value) {
@@ -116,7 +173,7 @@ const { selection, boxMode, marquee, dragPlan, isSelected, start, finish, click 
   canMove: () => props.editable && props.movable && !props.trimming,
   planMove: (selection, pixels, bypass) => planFilmTimelineMove({
     clips: props.clips, audio: audio.value, subtitles: subtitles.value, selection,
-    delta: pixels / pixelsPerSecond.value, duration: fitDuration.value, fps: props.film?.fps || 30,
+    delta: pixels / pixelsPerSecond.value, duration: fitDuration.value, fps: props.film?.fps || defaultFilmFps,
     snapPoints: snapping.value && !bypass ? snapPoints().filter(point => !selection.has(`${point.kind}:${point.id}`)) : [],
     pixelsPerSecond: pixelsPerSecond.value,
   }),
@@ -246,7 +303,6 @@ watch([() => props.episodeId, () => audio.value.map(item => item.mediaId).join('
   }
 }, { immediate: true })
 
-const trackEditor = ref(null)
 const uploadTrack = ref('')
 const trackList = kind => filmTracks(props.film, kind)
 const tracks = computed(() => timelineRows(props.film, audio.value, subtitles.value))
@@ -265,7 +321,7 @@ async function addTrack(kind) {
 }
 function editTrack(track) {
   clearSelection()
-  trackEditor.value = { kind: track.kind, id: track.id, name: track.name, volume: track.volume ?? 1 }
+  trackEditor.value = { kind: track.kind, id: track.id, name: track.name, volume: track.volume ?? 1, style:track.style, flipCues:track.flipCues }
 }
 async function updateTrack(track, patch) {
   const { kind, id } = track
@@ -275,8 +331,9 @@ async function updateTrack(track, patch) {
   if (await props.save(film => { film[kind + 'Tracks'] = updated })) clearSelection()
 }
 function saveTrack() {
-  const { name, kind, volume } = trackEditor.value
-  if (name.trim()) return updateTrack(trackEditor.value, { name: name.trim(), ...(kind === 'audio' ? { volume } : {}) })
+  if (scanning.value) return
+  const { name, kind, volume, style, flipCues } = trackEditor.value
+  if (name.trim()) return updateTrack(trackEditor.value, { name: name.trim(), ...(kind === 'audio' ? { volume } : {style,flipCues}) })
 }
 function addItem(track) {
   if (track.kind === 'subtitle') return addSubtitle(track.id)
@@ -305,6 +362,17 @@ function addSubtitle(trackId) {
   editor.value = { kind: 'subtitle', adding: true, item: { trackId, id: crypto.randomUUID(), start, end: roundTime(Math.min(fitDuration.value, start + 2.5)), text: '' } }
   error.value = ''
 }
+function addLocation() {
+  const existing = trackList('subtitle').find(t => t.role === 'location')
+  const track = existing || {id:crypto.randomUUID(), role:'location', name:'场景题字', style:{...captionPresets.location.style}}
+  addSubtitle(track.id)
+  if (!editor.value) return
+  const item = editor.value.item
+  const clip = props.clips.findLast(c => c.start <= item.start && item.start < c.start + c.duration)
+  item.end = roundTime(Math.min(fitDuration.value, item.start + 3.5, clip ? clip.start + clip.duration : Infinity))
+  editor.value.location = true
+  if (!existing) editor.value.newTrack = track
+}
 async function uploadAudio(event) {
   const file = event.target.files?.[0]
   event.target.value = ''
@@ -329,7 +397,7 @@ async function uploadAudio(event) {
 }
 async function saveEditor() {
   if (!editor.value || !props.editable) return
-  const { kind, item } = editor.value
+  const { kind, item, newTrack } = editor.value
   const isAudio = kind === 'audio'
   const cues = subtitles.value.map(cue => ({ ...cue }))
   const value = { ...item }
@@ -357,6 +425,7 @@ async function saveEditor() {
   }
   error.value = ''
   if (await props.save(film => {
+    if (newTrack) film.subtitleTracks = [...filmTracks(film,'subtitle'), newTrack]
     const key = isAudio ? 'audio' : 'subtitles'
     const list = (isAudio ? film.audio || [] : cues).filter(item => item.id !== value.id)
     film[key] = [...list, value]
@@ -365,8 +434,19 @@ async function saveEditor() {
     emit('seek', isAudio ? value.offset : value.start)
   }
 }
+// Keep the next audio cues warm without decoding every clip in the episode.
+const playbackSecond = computed(() => Math.floor(props.position))
+const nearbyAudio = computed(() => {
+  const second = playbackSecond.value
+  return playbackAudio.value.filter(item => !item.muted && item.offset <= second + 5 &&
+    item.offset + item.end - item.start >= second - 1)
+})
+watch(nearbyAudio, items => {
+  const ids = new Set(items.map(item => item.id))
+  for (const [id,player] of players) if (!ids.has(id)) player.pause()
+})
 function syncAudio(force = false) {
-  syncFilmAudio(players, playbackAudio.value, props.position, props.playing && !props.muted && !props.output, force)
+  syncFilmAudio(players, nearbyAudio.value, props.position, props.playing && !props.muted && !props.output, force)
 }
 watch([playbackAudio, () => props.position, () => props.playing, () => props.muted, () => props.output, () => props.seekRevision],
   (values, previous) => syncAudio(values[5] !== previous[5]))
@@ -396,21 +476,24 @@ async function focusItem(kind, item) {
   element?.scrollIntoView({ block: 'nearest', inline: 'nearest' })
 }
 
-defineExpose({ scrollContainer, activeCaptions, readSubtitles, selectAdjacent, selectVideo: item => focusItem('video', item), selectionKind, deleteLabel, canDeleteSelection, deleteSelection, clearSelection })
+defineExpose({ scrollContainer, activeCaptions, captionEdit, moveCaption, readSubtitles, selectAdjacent, selectVideo: item => focusItem('video', item), selectionKind, deleteLabel, canDeleteSelection, deleteSelection, clearSelection })
 </script>
 
 <template>
   <form v-if="trackEditor" class="film-track-editor film-inline-fields" @submit.prevent="saveTrack">
     <label>轨道名称 <input v-model="trackEditor.name" type="text" required maxlength="32" /></label>
     <label v-if="trackEditor.kind === 'audio'">整轨音量 <input v-model.number="trackEditor.volume" type="range" min="0" max="1" step=".01" /> {{ Math.round(trackEditor.volume * 100) }}%</label>
-    <button type="submit" :disabled="!editable || !trackEditor.name.trim()">保存</button>
+    <FilmCaptionFields v-if="captionEdit" :key="captionEdit.id" :track="captionEdit" :cues="editedCues" :clips="clips" :ratio="film?.ratio"
+      @change="Object.assign(trackEditor,$event)" @busy="scanning=$event" />
+    <button v-if="captionEdit?.style?.vertical && activeLyric" type="button" :disabled="scanning" @click="flipLyric">本句换边</button>
+    <button type="submit" :disabled="!editable || scanning || !trackEditor.name.trim()">保存</button>
     <button v-if="trackList(trackEditor.kind).length > 1 && !tracks.find(row => row.kind === trackEditor.kind && row.id === trackEditor.id)?.layout.bars.length"
       type="button" :disabled="!editable" @click="updateTrack(trackEditor, null)">删除空轨</button>
     <button type="button" @click="trackEditor = null">取消</button>
   </form>
   <form v-if="editor" class="film-track-editor film-inline-fields" @submit.prevent="saveEditor()">
-    <strong>{{ editor.kind === 'audio' ? audioName(editor.item) : '字幕片段' }}</strong>
-    <label v-if="trackList(editor.kind).length > 1">轨道
+    <strong>{{ editor.kind === 'audio' ? audioName(editor.item) : editor.location ? '场景题字' : '字幕片段' }}</strong>
+    <label v-if="!editor.location && trackList(editor.kind).length > 1">轨道
       <select v-model="editor.item.trackId"><option v-for="row in trackList(editor.kind)" :key="row.id" :value="row.id">{{ row.name }}</option></select>
     </label>
     <template v-if="editor.kind === 'audio'">
@@ -421,7 +504,7 @@ defineExpose({ scrollContainer, activeCaptions, readSubtitles, selectAdjacent, s
       <label><input v-model="editor.item.muted" type="checkbox" /> 静音</label>
     </template>
     <template v-else>
-      <label class="film-track-caption-input">字幕 <textarea v-model="editor.item.text" rows="2" maxlength="500" required /></label>
+      <label class="film-track-caption-input">{{ editor.location ? '地点' : '字幕' }} <textarea v-model="editor.item.text" rows="2" maxlength="500" required /></label>
       <label>开始（秒）<input v-model.number="editor.item.start" type="number" min="0" :max="fitDuration" step=".001" required /></label>
       <label>结束（秒）<input v-model.number="editor.item.end" type="number" min=".01" :max="fitDuration" step=".001" required /></label>
     </template>
@@ -442,6 +525,7 @@ defineExpose({ scrollContainer, activeCaptions, readSubtitles, selectAdjacent, s
     <button type="button" :disabled="!editable || trimming" aria-label="添加标记" title="添加标记 (M)" @click="addMarker"><WorkbenchIcon name="plus" />标记</button>
     <button type="button" :disabled="!editable || trimming" aria-label="添加音轨" @click="addTrack('audio')"><WorkbenchIcon name="plus" />音轨</button>
     <button type="button" :disabled="!editable || trimming" aria-label="添加字幕轨" @click="addTrack('subtitle')"><WorkbenchIcon name="plus" />字幕轨</button>
+    <button type="button" :disabled="!editable || trimming" @click="addLocation"><WorkbenchIcon name="plus" />场景题字</button>
     <button type="button" :aria-pressed="snapping" title="吸附，按住 Alt 临时关闭" @click="snapping = !snapping; snapGuide = null">吸附</button>
     <button class="film-subtitle-follow" type="button" role="switch" :aria-checked="subtitleFollowSpeed"
       :disabled="!editable || trimming" @click="toggleSubtitleFollowSpeed">
@@ -452,15 +536,24 @@ defineExpose({ scrollContainer, activeCaptions, readSubtitles, selectAdjacent, s
         @input="setZoom($event.target.valueAsNumber)" />
       <output>{{ zoom }}%</output>
     </label>
+    <div class="film-target" role="group" aria-label="短片目标">
+      目标
+      <select aria-label="目标分辨率" :value="filmTargetEdge(film?.targetShortEdge)" :disabled="!editable || trimming" @change="setTarget('targetShortEdge', $event)">
+        <option v-for="(label, edge) in filmResolutions" :key="edge" :value="edge">{{ label }}</option>
+      </select>
+      <select aria-label="目标帧率" :value="film?.fps ?? defaultFilmFps" :disabled="!editable || trimming" @change="setTarget('fps', $event)">
+        <option v-for="rate in filmFrameRates" :key="rate" :value="rate">{{ rate }} fps</option>
+      </select>
+    </div>
   </div>
   <div ref="scrollContainer" class="episode-production-track has-film-tracks" :class="{ 'film-box-mode': boxMode }"
     :style="{ '--timeline-second': `${pixelsPerSecond}px`, '--film-drag-x': `${(dragPlan?.delta || 0) * pixelsPerSecond}px` }"
     tabindex="0" aria-label="剪辑时间轴" @keydown="timelineKey"
     @pointerdown="start" @lostpointercapture="finish" @click.capture="click" @dragstart.prevent>
-    <FilmTimelineMarkers :markers="markers" :duration="duration" :pixels-per-second="pixelsPerSecond" :fps="film?.fps || 30"
+    <FilmTimelineMarkers :markers="markers" :duration="duration" :pixels-per-second="pixelsPerSecond" :fps="film?.fps || defaultFilmFps"
       :track="scrollContainer" :snap-points="snapPoints" :snapping="snapping" :disabled="!editable || trimming" :selected="markerEditor?.id"
       @select="selectMarker" @change="saveMarker" @snap="snapGuide = $event" />
-    <slot :is-selected="isSelected" :pixels-per-second="pixelsPerSecond" :video-shifts="videoShifts"
+    <slot :in-window="inWindow" :is-selected="isSelected" :pixels-per-second="pixelsPerSecond" :video-shifts="videoShifts"
       :snapping="snapping" :snap-points="snapPoints" :snap-time="snapTime" :track-extent="trackExtent" :set-snap-guide="value => snapGuide = value" />
     <i v-if="(dragPlan?.snapTarget ?? snapGuide) != null" class="film-snap-guide"
       :style="{ '--timeline-offset': dragPlan?.snapTarget ?? snapGuide }" aria-hidden="true"></i>
@@ -478,17 +571,22 @@ defineExpose({ scrollContainer, activeCaptions, readSubtitles, selectAdjacent, s
             @click="addItem(track)"><WorkbenchIcon name="plus" /></button>
         </div>
         <button v-for="bar in track.layout.bars" :key="bar.item.id" type="button" class="film-layer-bar"
+          :aria-label="track.kind === 'audio' ? audioName(bar.item) : bar.item.text"
           :data-film-kind="track.kind" :data-film-id="bar.item.id" :data-film-selected="isSelected(track.kind, bar.item.id)"
           :style="{ '--layer-start': bar.start, '--layer-length': bar.length, '--layer-row': bar.row }"
           :class="{ 'is-muted': track.disabled || bar.item.muted, 'is-short': bar.length * pixelsPerSecond < 60, 'is-subtitle-linked': track.kind === 'subtitle' && subtitleFollowSpeed }" :aria-pressed="isSelected(track.kind, bar.item.id)"
           :title="track.kind === 'audio' ? audioName(bar.item) : `${bar.item.text} · ${subtitleFollowSpeed ? '跟随片段变速' : '独立计时'}`"
-          @click="selectItem(track.kind, bar.item, bar.start)"><WorkbenchIcon v-if="track.kind === 'subtitle' && bar.length * pixelsPerSecond > 76"
-            :name="subtitleFollowSpeed ? 'link' : 'unlink'" />{{ track.kind === 'audio' ? audioName(bar.item) : bar.item.text }}</button>
+          @click="selectItem(track.kind, bar.item, bar.start)">
+          <template v-if="inWindow(bar.start, bar.length)">
+            <WorkbenchIcon v-if="track.kind === 'subtitle' && bar.length * pixelsPerSecond > 76"
+            :name="subtitleFollowSpeed ? 'link' : 'unlink'" />{{ track.kind === 'audio' ? audioName(bar.item) : bar.item.text }}
+          </template>
+        </button>
       </div>
     </div>
     <div v-if="marquee" class="film-timeline-marquee" :style="marquee" aria-hidden="true"></div>
   </div>
   <input ref="uploadInput" type="file" hidden accept="audio/*,.wav,.mp3,.m4a,.aac,.flac,.ogg,.opus" @change="uploadAudio" />
-  <audio v-for="item in audio" :key="item.id" :ref="element => element ? players.set(item.id, element) : players.delete(item.id)"
+  <audio v-for="item in nearbyAudio" :key="item.id" :ref="element => element ? players.set(item.id, element) : players.delete(item.id)"
     :src="assetById.get(item.mediaId)?.url" preload="auto" @loadedmetadata="syncAudio()"></audio>
 </template>

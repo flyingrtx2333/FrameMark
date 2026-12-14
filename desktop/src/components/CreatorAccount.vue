@@ -131,7 +131,7 @@ watch(() => route.fullPath, closeMenu)
         <nav class="library-account-menu__links" aria-label="本机功能">
           <button type="button" role="menuitem" @click="openProfile()">本机总览</button>
           <button type="button" role="menuitem" @click="openAccountAiSettings">AI 接口</button>
-          <button type="button" role="menuitem" @click="openProfile({ section: 'storage' })">本地数据</button>
+          <button type="button" role="menuitem" @click="openProfile({ section: 'storage' })">存储管理中心</button>
           <button type="button" role="menuitem" @click="openProfile({ section: 'settings' })">个人设置</button>
         </nav>
       </div>

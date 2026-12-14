@@ -182,7 +182,7 @@ class Domain {
     const jobs = this.store.list('job', id)
     return {...episode, project, cast:project.cast, styles:project.styles, segments, jobs, storyboards:[],
       cover_posters:this.store.list('cover', id).reverse(), generation_gate:{ready:true, reasons:[]},
-      latest_export:jobs.findLast(item=>item.job_type==='VIDEO_EXPORT') || null}
+      latest_export:jobs.findLast(item=>item.job_type==='VIDEO_EXPORT' && (!item.payload_json?.export_range || ['PENDING','RUNNING'].includes(item.status))) || null}
   }
   bindEpisodeCover(episodeId, mediaId, { title, frameTime } = {}) {
     const episode = this.require(episodeId, 'episode')
@@ -428,34 +428,73 @@ class Domain {
           || previous.segments.some((shot, i) => shot.id !== expectedIds[i])) {
         throw Object.assign(new Error('分镜已变化，请重新确认插入位置'),{status:409})
       }
-      const anchor = this.require(afterSegmentId,'segment')
       if (!Array.isArray(drafts) || !drafts.length || previous.segments.length+drafts.length>200
         || drafts.some(item=>!Number.isInteger(item?.duration) || item.duration<1 || item.duration>30)) {
         throw Object.assign(new Error('新增分镜数量或时长无效'),{status:422})
       }
-      const cast = this.store.list('cast',previous.project_id)
-      this.store.put('revision',{episode_id:episodeId,scope:'shots',content:previous.script,snapshot:previous,
-        label:'插入分镜前',include_shots:true,workbench:this.store.get('workbench-'+episodeId)},episodeId)
-      const ids = drafts.map(({text,duration,speakers},index)=>{
-        text = requireText(this.cleanShotPrompt(text),'分镜提示词',4000)
-        const shot = {
-          episode_id:episodeId,project_id:previous.project_id,segment_index:anchorIndex+index+2,
-          scene_key:anchor.scene_key,scene_order:anchor.scene_order,location:anchor.location,
-          time_of_day:anchor.time_of_day,scene_version_id:anchor.scene_version_id,status:'DRAFT',
-          duration_seconds:duration,video_prompt:text,description:text,
-          dialogue:shotPromptDialogue(text,cast,speakers).map(({speaker,line})=>`${speaker}：${line}`).join('\n'),
-        }
-        shot.character_ids = shotPromptCharacterIds(text,shot,cast,[])
-        shot.character_look_ids = Object.fromEntries(Object.entries(anchor.character_look_ids || {})
-          .filter(([id])=>shot.character_ids.includes(id)))
-        return this.store.put('segment',shot,episodeId).id
-      })
-      for (const [index,shot] of previous.segments.entries()) {
-        if (index <= anchorIndex) continue
-        this.store.put('segment',{...this.require(shot.id,'segment'),segment_index:index+1+ids.length},episodeId)
-      }
+      this.snapshotShots(previous, '插入分镜前')
+      const ids = this.insertShotRows(previous, anchorIndex, drafts)
       this.insertFilmClips(episodeId, ids)
       return ids
+    })
+  }
+  snapshotShots(previous, label) {
+    this.store.put('revision', { episode_id:previous.id, scope:'shots', content:previous.script,
+      snapshot:previous, label, include_shots:true, workbench:this.store.get('workbench-'+previous.id) }, previous.id)
+  }
+  // Caller owns the transaction, revision and timeline policy.
+  insertShotRows(previous, anchorIndex, drafts) {
+    const episodeId = previous.id
+    const anchor = previous.segments[anchorIndex]
+    const cast = this.store.list('cast',previous.project_id)
+    const ids = drafts.map(({text,duration,speakers},index)=>{
+      text = requireText(this.cleanShotPrompt(text),'分镜提示词',4000)
+      const shot = {
+        episode_id:episodeId,project_id:previous.project_id,segment_index:anchorIndex+index+2,
+        scene_key:anchor.scene_key,scene_order:anchor.scene_order,location:anchor.location,
+        time_of_day:anchor.time_of_day,scene_version_id:anchor.scene_version_id,status:'DRAFT',
+        duration_seconds:duration,video_prompt:text,description:text,
+        dialogue:shotPromptDialogue(text,cast,speakers).map(({speaker,line})=>`${speaker}：${line}`).join('\n'),
+      }
+      shot.character_ids = shotPromptCharacterIds(text,shot,cast,[])
+      shot.character_look_ids = Object.fromEntries(Object.entries(anchor.character_look_ids || {})
+        .filter(([id])=>shot.character_ids.includes(id)))
+      return this.store.put('segment',shot,episodeId).id
+    })
+    for (const [index,shot] of previous.segments.entries()) {
+      if (index <= anchorIndex) continue
+      this.store.put('segment',{...this.require(shot.id,'segment'),segment_index:index+1+ids.length},episodeId)
+    }
+    return ids
+  }
+  reviseScene({ episodeId, drafts, existing, layoutBefore, scriptBefore }, nextScript) {
+    return this.store.transaction(() => {
+      const previous = this.episode(episodeId)
+      if (shotLayout(previous.segments) !== layoutBefore || (previous.script || '') !== scriptBefore) {
+        throw Object.assign(new Error('剧本或分镜已变更，请重新预览整场'), { status:409 })
+      }
+      this.snapshotShots(previous, '更新整场分镜前')
+      for (const { id, text, duration } of drafts.slice(0, existing)) {
+        const shot = this.require(id, 'segment')
+        this.saveSegment(id, { durationSeconds:duration, videoPrompt:text, description:text,
+          dialogue:shotPromptDialogue(text, previous.cast, readStoredShotDialogue(shot.dialogue).map(row => row.speaker))
+            .map(({speaker,line}) => speaker + '：' + line).join('\n') })
+      }
+      const anchorIndex = previous.segments.findIndex(item => item.id === drafts[existing - 1].id)
+      const insertedIds = drafts.length > existing ? this.insertShotRows(previous, anchorIndex, drafts.slice(existing)) : []
+      // Keep saved cuts unchanged. Mark new shots as known so reopening won't ripple existing edits.
+      const workbench = this.store.get('workbench-' + episodeId)
+      const film = workbench?.data?.film
+      if (insertedIds.length && Array.isArray(film?.clips)) {
+        for (const id of insertedIds) {
+          this.store.put('segment', { ...this.require(id, 'segment'), film_bypassed:true }, episodeId)
+        }
+        const storyboardIds = [...(film.storyboardIds || previous.segments.map(item => item.id)), ...insertedIds]
+        this.store.put('workbench', { ...workbench, revision:workbench.revision + 1,
+          data:{ ...workbench.data, film:{ ...film, storyboardIds } } }, episodeId)
+      }
+      if (nextScript) this.saveScript(episodeId, { content:nextScript })
+      return insertedIds
     })
   }
   applySceneLayout(episodeId, after, before) {

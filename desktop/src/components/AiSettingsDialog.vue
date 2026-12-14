@@ -223,9 +223,16 @@ onMounted(loadInitialSettings)
               <option v-for="model in config.upscaleModels" :key="model" :value="model">{{ model }}</option>
             </select>
           </label>
-          <h2 class="desktop-upscale-heading">字幕识别</h2>
-          <label>单机 SSH 主机<input v-model.trim="config.speechHost" placeholder="SSH 主机名" /></label>
-          <label>识别模型<input value="Whisper medium (GPU)" readonly /></label>
+          <h2 class="desktop-upscale-heading">视频补帧</h2>
+          <label>补帧设备
+            <select v-model="config.rifeDevice" :disabled="Boolean(action)">
+              <option value="local">本机</option>
+              <option value="remote">远程机器 · Windows SSH</option>
+            </select>
+          </label>
+          <label v-if="config.rifeDevice === 'remote'">补帧 SSH 主机
+            <input v-model.trim="config.rifeHost" required placeholder="SSH 主机名" />
+          </label>
         </section>
         <section aria-labelledby="settings-text-image-heading">
           <h2 id="settings-text-image-heading">文本与视觉</h2>

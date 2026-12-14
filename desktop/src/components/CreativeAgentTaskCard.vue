@@ -22,7 +22,7 @@ const stageNames = {
 const icons = {
   post_shot:'sparkles', inspect_shot_appearance:'play',
   create_story: 'file', import_script: 'import', apply_script: 'file', storyboard: 'batch',
-  regroup_shots: 'batch', insert_shots: 'batch', replace_storyboard: 'batch', rewrite_shot_prompts: 'batch', apply_shot_prompt: 'edit', polish_prompt: 'sparkles', create_project: 'plus',
+  revise_scene: 'batch', regroup_shots: 'batch', insert_shots: 'batch', replace_storyboard: 'batch', rewrite_shot_prompts: 'batch', apply_shot_prompt: 'edit', polish_prompt: 'sparkles', create_project: 'plus',
   comic: 'image', quick_video: 'play', video: 'play', produce_film: 'play', upscale_video: 'sparkles', character: 'image', create_character: 'image',
   cast: 'batch', shot_image: 'image', image: 'image', scene: 'image', add_shot_image: 'image',
 }
@@ -62,14 +62,17 @@ const currentStage = computed(() => {
   if (props.action.phase?.includes('分镜') || props.action.phase?.includes('画格')) return 1
   return 0
 })
+function durationLabel(seconds, before) {
+  return before && before !== seconds ? `${before} → ${seconds} 秒` : `${seconds} 秒`
+}
 const meta = computed(() => [
   props.action.modelName,
   ...(props.action.selectedLooks || []).map(({name,look})=>name+' · '+look),
   props.action.sourceVersion ? 'V' + props.action.sourceVersion + (props.action.postVersion ? ' → V' + props.action.postVersion : '') : '',
   props.action.lightCut && `蓝光转场 · ${props.action.lightCut.startFrame}–${props.action.lightCut.endFrame - 1} 帧`,
   props.action.aspectRatio,
-  props.action.resolution,
-  props.action.targetDuration ? `${props.action.targetDuration} 秒` : '',
+  props.action.resolution?.toUpperCase(),
+  props.action.targetDuration ? durationLabel(props.action.targetDuration, props.action.durationBefore) : '',
   props.action.continuity && `衔接 ${props.action.continuity.number}${props.action.continuity.version ? ' · V' + props.action.continuity.version : ''} · ${props.action.continuity.mode === 'first' ? '沿用末帧' : props.action.continuity.mode === 'reference' ? '画面参考' : '切镜'}`,
   props.action.inputCount ? `${props.action.inputCount} ${tool.value === 'comic' ? '页漫画' : '个参考素材'}` : '',
 ].filter(Boolean))
@@ -167,6 +170,7 @@ async function copyPrompt() {
     </div>
     <details v-else-if="script" class="agent-task-script">
       <summary><WorkbenchIcon name="file" />剧本正文 <small>{{ script.length.toLocaleString('zh-CN') }} 字</small></summary>
+      <p v-if="action.scriptStart">替换自「{{ action.scriptStart }}」{{ action.scriptUntil ? '至「' + action.scriptUntil + '」前' : '至剧本末尾' }}</p>
       <p tabindex="0">{{ script }}</p>
     </details>
     <details v-else-if="action.text && !proposed && action.retryToken && !shots.length" class="agent-task-script">
@@ -187,10 +191,10 @@ async function copyPrompt() {
               <WorkbenchIcon v-else name="image" />
             </span>
             <span class="agent-task-shot-content">
-              <strong>镜头 {{ shot.number || index + 1 }}</strong>
+              <strong>镜头 {{ shot.number || index + 1 }}<small v-if="shot.added" class="agent-shot-new">新增</small></strong>
               <span>{{ shot.text }}</span>
             </span>
-            <small v-if="shot.seconds">{{ Number(shot.seconds) }} 秒</small>
+            <small v-if="shot.seconds">{{ durationLabel(shot.seconds, shot.durationBefore) }}</small>
           </button>
         </li>
       </ol>

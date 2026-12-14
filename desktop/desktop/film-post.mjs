@@ -1,3 +1,4 @@
+import { hasGrade, readGrade } from './film-grade.mjs'
 // Post controls are per clip. Positions are fractions of the displayed frame after mirroring.
 // Keys use original media seconds, so trimming, splitting and retiming keep the same focus.
 export const postPresets = [
@@ -24,10 +25,10 @@ export function readPost(value) {
       points.set(p.t, { t:p.t, x:clamp(p.x), y:clamp(p.y) })
     }
   }
-  return {...controls, points:[...points.values()].sort((a,b) => a.t-b.t)}
+  return {...controls, ...(value.grade && {grade:readGrade(value.grade)}), points:[...points.values()].sort((a,b) => a.t-b.t)}
 }
 export function activePost(post) {
-  return !!post && postControls.some(([key]) => key !== 'radius' && key !== 'protect' && post[key])
+  return !!post && (hasGrade(post.grade) || postControls.some(([key]) => key !== 'radius' && key !== 'protect' && post[key]))
 }
 const smooth = t => t*t*(3-2*t)
 export function focusAt(points, seconds) {

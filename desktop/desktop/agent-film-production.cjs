@@ -209,16 +209,29 @@ function createFilmProduction({ store, domain, planTake, submitTake, reviewTake,
           if (row.pickup) attempt.pickupMode = true
           const capture = row.pickup ? {...shot,pickup:true,independent_opening:true,scene:null,scene_key:'',scene_order:null,frame_url:null,shot_images:[],video:null,
             video_settings_json:{},video_settings:{},location:row.arrival.description,video_prompt:row.pickup.prompt,description:row.pickup.prompt,duration_seconds:row.pickup.seconds} : shot
-          if (!attempt.plan) {
-            update((previous ? '根据实拍问题重新调优 ' : '正在调优镜头 ') + row.number)
-            attempt.plan = await readEvidence(() => planTake(snapshot,capture,spec,previous,signal))
-            current(row)
-            update('已定稿镜头 ' + row.number)
+          // A rejected input has never reached the provider. Replan it once under
+          // the same idempotency key without consuming a filmed retake.
+          while (!attempt.videoId) {
+            if (!attempt.plan) {
+              const revision = attempt.inputRevision
+              update((revision ? '正在修正生成前检查问题 ' : previous ? '根据实拍问题重新调优 ' : '正在调优镜头 ') + row.number)
+              const brief = revision ? {...spec,instruction:[spec.instruction,'上一稿生成前检查未通过，保留剧情及原对白，修正以下具体问题：'+revision].join('\n')} : spec
+              attempt.plan = await readEvidence(() => planTake(snapshot,capture,brief,previous,signal))
+              current(row)
+            }
+            update('正在核对镜头 ' + row.number + ' 的素材、调度与对白')
+            try {
+              const video = await submitTake(snapshot,capture,spec,attempt,record.id,() => current(row),signal)
+              attempt.videoId = video.id
+              update('正在生成镜头 ' + row.number + ' · 第 ' + row.attempts.length + ' 版')
+            } catch (error) {
+              if (!error.shotRevision || attempt.inputRevision) throw error
+              current(row)
+              attempt.inputRevision = error.shotRevision
+              delete attempt.plan
+              checkpoint({})
+            }
           }
-          update('正在生成镜头 ' + row.number + ' · 第 ' + row.attempts.length + ' 版')
-          const video = await submitTake(snapshot,capture,spec,attempt,record.id,() => current(row))
-          attempt.videoId = video.id
-          checkpoint({})
         }
         let video = store.get(attempt.videoId)
         while (videoPending.has(video?.status)) {
@@ -238,7 +251,7 @@ function createFilmProduction({ store, domain, planTake, submitTake, reviewTake,
           checkpoint({})
         }
         if (!attempt.review) {
-          update('正在审看镜头 ' + row.number + ' 的画面与声音')
+          update('正在审看镜头 ' + row.number + ' 的画面与音轨状态')
           const review = await inspect(video)
           current(row)
           attempt.review = review

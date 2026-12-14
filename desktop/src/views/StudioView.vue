@@ -1,10 +1,11 @@
 <script setup>
+import VgenvCombat from '@/components/VgenvCombat.vue'
 import StoryVideoPlayer from '@/components/StoryVideoPlayer.vue'
 import StoryPromptEditor from '@/components/StoryPromptEditor.vue'
 import { recognizePromptMentions } from '../../desktop/prompt-mentions.mjs'
 import { formatShotFrameMentions, formatShotImageMention, hasShotImageMention, nextShotImageNumber, normalizeShotImageMention, removeShotImageMention,
-  shotImageMention, shotImageMentionNameFor } from '../../desktop/shot-image-mention.mjs'
-import { characterReferenceUrl } from '../../desktop/character-reference.mjs'
+  shotImageMentionNameFor } from '../../desktop/shot-image-mention.mjs'
+import { characterReferenceUrl, characterLookOptions } from '../../desktop/character-reference.mjs'
 import { bypassedFilmShotIds, filmBypassKey, isFilmClipIncluded } from '../../desktop/film-shot-participation.mjs'
 import StoryTaskStatus from '@/components/StoryTaskStatus.vue'
 import StoryCloseIcon from '@/components/StoryCloseIcon.vue'
@@ -21,28 +22,36 @@ import WorkbenchVoice from '@/components/WorkbenchVoice.vue'
 import FilmExportDialog from '@/components/FilmExportDialog.vue'
 import FilmUpscaleButton from '@/components/FilmUpscaleButton.vue'
 import FilmClipPicker from '@/components/FilmClipPicker.vue'
-import { blackFilmMedia, filmMediaKey, filmShotMedia } from '@/utils/filmMedia.js'
-import { previewHidden } from '@/composables/previewVisibility.js'
+import { blackFilmMedia, filmMediaKey, filmShotMedia, filmShotPlaceholder } from '@/utils/filmMedia.js'
 import { filmClipClock, filmClipAt } from '@/utils/filmPlayback.js'
 import MasterPanel from '@/stage/MasterPanel.vue'
 import FilmTimelineTracks from '@/components/FilmTimelineTracks.vue'
 import FilmPreviewCaptions from '@/components/FilmPreviewCaptions.vue'
 import FilmTimelineRuler from '@/components/FilmTimelineRuler.vue'
+import { filmTargetEdge, defaultFilmFps } from '../../desktop/film-target.mjs'
+import FilmQualityWarning from '@/components/FilmQualityWarning.vue'
 import FilmSourceInfo from '@/components/FilmSourceInfo.vue'
 import VideoVersionDetails from '@/components/VideoVersionDetails.vue'
+import FilmRifeButton from '@/components/FilmRifeButton.vue'
+import { useStudioRife } from '@/composables/studio/useStudioRife.js'
+import { useContinuityFramePicker } from '@/composables/studio/useContinuityFramePicker.js'
+import { useVideoReferencePicker } from '@/composables/studio/useVideoReferencePicker.js'
 import FilmClipTrimHandles from '@/components/FilmClipTrimHandles.vue'
 import { filmClipTrim } from '@/utils/filmClipTrim.js'
 import FilmLookFields from '@/components/FilmLookFields.vue'
 import FilmPostFields from '@/components/FilmPostFields.vue'
 import FilmTransitionFields from '@/components/FilmTransitionFields.vue'
-import { retainFilmTransitions, filmClipDuration, filmSpeed, filmSpeedPresets, filmTransitionFrame, filmTransitionInfo, filmDissolveLayer, isMissingShotFilmClip, storyboardFilmClips, syncFilmWhipSound, retimeFilmSubtitles } from '@/utils/filmTimeline.js'
+import { retainFilmTransitions, filmPostClipIds, filmClipDuration, filmSpeed, filmSpeedPresets, filmTransitionFrame, filmTransitionInfo, filmDissolveLayer, isMissingShotFilmClip, storyboardFilmClips, syncFilmWhipSound, retimeFilmSubtitles } from '@/utils/filmTimeline.js'
 import StoryboardPreview from '@/components/StoryboardPreview.vue'
+import { useDialogFocus } from '@/composables/useDialogFocus.js'
 import StylePickerDialog from '@/components/StylePickerDialog.vue'
 import WorkbenchProjectOptions from '@/components/WorkbenchProjectOptions.vue'
 import FrameLibraryGrid from '@/components/FrameLibraryGrid.vue'
 import { creativeAgentContext, creativeAgentTaskChat, draggedFilmstripPreview, filmstripReferenceMime as filmstripMime, openCreativeAgent } from '@/composables/creativeAgent.js'
 import { useWorkbench } from '@/composables/useWorkbench.js'
 import { useFilmSourceDurations } from '@/composables/useFilmSourceDurations.js'
+import { useFilmProxy } from '@/composables/useFilmProxy.js'
+import { previewHidden } from '@/composables/previewVisibility.js'
 import { aiSettingsRevision, openAiSettings } from '@/composables/aiSettings.js'
 import { usesArkCharacterAssets, characterImageReferenceCount } from '@/utils/videoCharacterReferences.js'
 import { formatBillingAmount } from '@/utils/billingUnits.js'
@@ -61,9 +70,9 @@ import SceneGenerationModal from '@/components/SceneGenerationModal.vue'
 import StorySelect from '@/components/StorySelect.vue'
 import WorkbenchCoverPanel from '@/components/WorkbenchCoverPanel.vue'
 import AutodlVideoInputs from '@/components/AutodlVideoInputs.vue'
-import { jobLabel, roleLabel, statusLabel, styleLabel } from '@/utils/labels.js'
+import { jobLabel, roleLabel, statusLabel, styleLabel, videoResolutionOptions } from '@/utils/labels.js'
 import VideoModelMark from '@/components/VideoModelMark.vue'
-import { normalizeVideoModelName, vgenvTiers } from '../../desktop/vgenv-model.mjs'
+import { normalizeVideoModelName, vgenvTiers, vgenvUpscaleSource } from '../../desktop/vgenv-model.mjs'
 import { appendVideoStyle } from '../../desktop/video-style.mjs'
 
 const route = useRoute()
@@ -81,6 +90,7 @@ const savingFilmstripOrder = ref(false)
 const draggingShotImage = ref(false)
 const addingFilmstripFrame = ref('')
 const savingShotImageReference = ref('')
+const pastingPromptImages = ref('')
 let filmstripDragX = 0
 let filmstripScrollFrame = 0
 const creatorProfile = ref(storyCreatorProfile())
@@ -141,6 +151,7 @@ const DEFAULT_AI_INSTRUCTION = '关闭后期字幕、标题和水印，保留画
 const aiInstruction = ref(DEFAULT_AI_INSTRUCTION)
 const aiWritingScope = ref('')
 const savingVideoModelId = ref('')
+const savingCombatId = ref('')
 const recentlyAiWritten = ref([])
 const aiPromptProposalDialog = ref(null)
 const aiPromptHistory = computed(() => Object.fromEntries((episode.value?.jobs || [])
@@ -152,14 +163,16 @@ const frameSettings = ref({})
 const frameConfirmation = ref(null)
 const videoOptions = ref({ models: [], default_model: '', default_resolution: '480p', duration_seconds: 5 })
 const videoConfirmation = ref(null)
+const confirmationUpscale = computed(() => videoConfirmation.value?.vgenvTier && vgenvUpscaleSource(videoConfirmation.value.settings.resolution))
+const confirmationTiers = computed(() => vgenvTiers.filter(tier =>
+  (!confirmationUpscale.value || tier.supportsUpscale) &&
+  (!videoConfirmation.value?.settings.combatEnhancement || tier.value !== 'swift')))
 const continuityFramePicker = ref(null)
 const continuityFrameVideo = ref(null)
-let continuityFrameSearchTimer = 0
 const videoReferencePicker = ref(null)
 const videoReferenceDialog = ref(null)
 const videoReferencePlayer = ref(null)
 const videoReferenceFileInput = ref(null)
-let videoReferenceSearchTimer = 0
 const customReferenceUploader = ref(null)
 const customReferenceFileInput = ref(null)
 const customReferenceDragSegmentId = ref('')
@@ -183,6 +196,11 @@ const addingSegmentAfterId = ref('')
 const segmentRemoval = ref(null)
 const segmentMerge = ref(null)
 const exportConfirmation = ref(null)
+const rifeComparison = ref(null)
+const lastRifeComparison = computed(() => {
+  const id = exportConfirmation.value?.focus?.id
+  return id && episode.value?.jobs?.findLast(job => job.status === 'DONE' && job.result_json?.comparison?.clipId === id)?.result_json
+})
 const exportScreen = ref(null)
 const productionPreview = ref(null)
 const productionPreviewRequestId = ref(0)
@@ -241,9 +259,6 @@ async function syncCompshareH3Mode() {
     settings.modelName = COMPSHARE_H3_MODEL.model_name
     if (!COMPSHARE_H3_MODEL.resolutions.includes(settings.resolution)) {
       settings.resolution = COMPSHARE_H3_MODEL.default_resolution
-    }
-    if (!COMPSHARE_H3_MODEL.duration_seconds.includes(Number(settings.durationSeconds))) {
-      settings.durationSeconds = 5
     }
   }
 }
@@ -520,7 +535,7 @@ const segmentTimeline = computed(() => {
     const configuredDuration = Number(segmentSettings.value[segment.id]?.durationSeconds || 0)
     const durationSeconds = configuredDuration > 0
       ? configuredDuration
-      : Number(segment.video?.duration_seconds || segment.duration_seconds || 5)
+      : Number(segment.duration_seconds || segment.video?.duration_seconds || 5)
     const startSeconds = elapsedSeconds
     elapsedSeconds += durationSeconds
     return [segment.id, {
@@ -533,7 +548,7 @@ function storyboardPromptText(segment) {
   return String(segmentDrafts.value[segment.id]?.videoPrompt ?? segment.video_prompt ?? '').trim()
 }
 function adjustShotPrompt(segment) {
-  const text = `请调优分镜 ${wb.shotLabel(segment)} 的提示词。结合项目原稿、当前剧本和已有成片，保留原对白、素材引用及原稿指定的调度。按本镜时长重新设计看不清的动作、景别和剪接，把新提示词应用到这一镜。`
+  const text = `请调优分镜 ${wb.shotLabel(segment)} 的提示词。结合项目原稿、当前剧本和已有成片，保留原对白、素材引用及原稿指定的调度。按原稿明确标出的整镜时长同步更新秒数，未标明则沿用工作台时长。按该时长重新设计看不清的动作、景别和剪接，把新提示词应用到这一镜。`
   return agentPanel.value.sendShotRequest(text, {
     episodeId: segment.episode_id, segmentId: segment.id,
     scriptDraft: scriptDraft.value, sourcePrompt: storyboardPromptText(segment),
@@ -683,22 +698,22 @@ const completedVideoDuration = computed(() => completedVideoSegments.value.reduc
   0,
 ).toFixed(1))
 const latestExport = computed(() => episode.value?.latest_export || null)
-const isSavedExport = (job) => job?.status === 'DONE' && Boolean(job.result_json?.output_url)
+const isSavedExport = (job) => !job?.payload_json?.export_range && job?.status === 'DONE' && Boolean(job.result_json?.output_url)
 const savedExport = computed(() => isSavedExport(latestExport.value)
   ? latestExport.value
   : episode.value?.jobs?.findLast(job => job.job_type === 'VIDEO_EXPORT' && isSavedExport(job)))
 const completedExport = computed(() => savedExport.value?.result_json || null)
 const canAddFilmSubtitles = computed(() => {
   const film = completedExport.value
-  return film && (!['audio', 'edited'].includes(film.subtitle_source)
-    || !film.burned_subtitle_url || film.burned_subtitle_url !== film.subtitle_url)
+  return !!film?.subtitle_url && ['audio', 'edited'].includes(film.subtitle_source)
+    && film.burned_subtitle_url !== film.subtitle_url
 })
 const addFilmSubtitlesLabel = computed(() => {
   if (subtitleBurning.value) {
     const task = activeJob.value
     return (task?.payload_json?.subtitleSourceId && ['PENDING', 'RUNNING'].includes(task.status) && task.message) || '正在添加字幕…'
   }
-  return completedExport.value?.burned_subtitle_url ? '重新生成字幕' : '添加字幕'
+  return completedExport.value?.burned_subtitle_url ? '更新字幕' : '添加字幕'
 })
 const completedExportMatchesCurrentVideos = computed(() => {
   if (!completedExport.value) return false
@@ -752,6 +767,7 @@ const quickFilmBackup = ref('')
 const quickFilmError = ref('')
 const { sourceDuration: filmSegmentDuration, recordDuration: recordFilmSourceDuration, hasSourceDuration: hasFilmSourceDuration, dimensions: filmDimensions } = useFilmSourceDurations(
   () => activeStep.value === 'film' ? completedVideoSegments.value.map(segment => segment.video.output_url) : [],
+  () => episode.value?.id,
 )
 const filmInsert = ref(null)
 const filmAssets = ref([])
@@ -807,6 +823,9 @@ const inlineFilmClips = computed(() => {
     return { ...clip, end, ...range, segment, source, videoUrl, limit }
   }).filter(clip => clip.end > clip.start)
 })
+const gradeChoices = computed(() => inlineFilmClips.value.map(c => ({
+  id:c.id, url:c.source?.url, kind:c.source?.kind, name:c.source?.name, start:c.start, end:c.end, look:c.look,
+})))
 const inlineFilmEnabled = computed(() => inlineFilmClips.value.length > 0
   && inlineFilmClips.value.length === activeFilmDraftClips.value.length)
 
@@ -837,10 +856,11 @@ const filmTimeline = computed(() => {
     : previewExport.value ? filmExportClips.value
       : filteredSegments.value.filter(segment => !bypassedFilmShots.value.has(segment.id) && videoHasPlayableOutput(segment.video))
         .map(segment => ({ id: segment.id, segment, duration: filmSegmentDuration(segment) }))
+  const ends = exportConfirmation.value?.clipEnds
   const clips = source.map((clip, index) => {
     const start = duration
-    duration += clip.duration
-    return { ...clip, id: clip.id || `export-${index}`, index, start }
+    duration = ends?.length === source.length ? ends[index] : start + clip.duration
+    return { ...clip, id: clip.id || `export-${index}`, index, start, duration:ends ? duration-start : clip.duration }
   })
   return { clips, duration }
 })
@@ -849,6 +869,7 @@ const visibleFilmClips = computed(() => {
   const visibleIds = new Set(filteredSegments.value.map(segment => segment.id))
   return filmTimeline.value.clips.filter(clip => !clip.segment || visibleIds.has(clip.segment.id))
 })
+const postClipIds = computed(() => filmPostClipIds(filmTimeline.value.clips))
 const currentFilmClip = computed(() => {
   const { clips } = filmTimeline.value
   if (previewExport.value) return filmClipAt(clips, filmExportTime.value + .000001)
@@ -856,6 +877,7 @@ const currentFilmClip = computed(() => {
     || visibleFilmClips.value.find(clip => clip.segment?.id === selectedShotId.value)
     || visibleFilmClips.value[0] || clips[0]
 })
+const currentFilmClipHasPost = computed(() => postClipIds.value.has(currentFilmClip.value?.id))
 const filmShotVideoId = computed(() => {
   const clip = currentFilmClip.value
   if (!clip?.videoUrl || clip.mediaId || clip.exportId || clip.videoUrl !== clip.segment?.video?.output_url) return ''
@@ -864,86 +886,25 @@ const filmShotVideoId = computed(() => {
 const rifeTask = shallowRef(null)
 const startingRife = ref(false)
 const rifeBusy = computed(() => startingRife.value || !!rifeTask.value)
-
-async function syncRifeVideos(task) {
-  const payload = await storyApi.episode(task.episode_id)
-  if (rifeTask.value?.id !== task.id) return
-  const current = currentFilmClip.value
-  const updated = payload.segments.find(shot => shot.id === current?.segmentId)
-  const resume = activeStep.value === 'film' && filmShotVideoId.value && updated?.video?.id !== filmShotVideoId.value
-  const position = filmPlayheadOffset.value
-  const playing = filmPlayer.value?.playing
-  applyEpisodePayloadInPlace(payload)
-  if (resume && currentFilmClip.value?.id === current.id) await seekFilmPreview(position,playing)
-}
-
-async function followRife(task) {
-  const id = task.id
-  rifeTask.value = task
-  try {
-    while (['PENDING','RUNNING'].includes(task.status)) {
-      await new Promise(resolve => window.setTimeout(resolve,1500))
-      if (rifeTask.value?.id !== id) return
-      const next = await storyApi.job(id)
-      if (rifeTask.value?.id !== id) return
-      rifeTask.value = next
-      if (next.completed_count > (task.completed_count || 0) || next.status === 'DONE') await syncRifeVideos(next)
-      task = next
-    }
-    if (rifeTask.value?.id !== id) return
-    if (task.status !== 'DONE') throw new Error(task.error_message || '补帧失败')
-    const {results,failures,skipped,adopted,fps,version} = task.result_json
-    if (results) {
-      const count = results.filter(item => item.adopted).length
-      notice.value = [`已采用 ${count} 镜 · ${fps} FPS`, skipped && `跳过 ${skipped} 镜`,
-        results.length > count && `${results.length-count} 镜已存入历史`].filter(Boolean).join('，')
-      if (failures.length) {
-        const labels = failures.map(item => segments.value.find(shot => shot.id === item.segmentId)).filter(Boolean).map(shot => wb.shotLabel(shot))
-        error.value = `${labels.join('、') || failures.length+' 镜'} 补帧失败，${failures[0].error}`
-      }
-    } else {
-      const shot = segments.value.find(item => item.id === task.payload_json.targets[0].segmentId)
-      const name = shot ? `镜头 ${wb.shotLabel(shot)}` : '分镜'
-      notice.value = adopted ? `${name} 已采用 ${fps} FPS · V${version}` : `${name} ${fps} FPS · V${version} 已存入历史`
-    }
-    await refreshRifeHistory(task)
-  } catch (reason) {
-    if (rifeTask.value?.id === id) showRifeError(task.payload_json.targets,reason)
-  } finally {
-    if (rifeTask.value?.id === id) rifeTask.value = null
-  }
-}
-function showRifeError(targets,reason) {
-  const history = videoHistory.value
-  if (history && targets.some(target => target.segmentId === history.segment.id)) {
-    history.upscaleStatus = { message: reason.message, failed: true }
-  } else error.value = reason.message
-}
-async function startRife(targets,fps) {
-  const id = episode.value?.id
-  if (!id || !targets.length || rifeBusy.value) return
-  startingRife.value = true
-  error.value = ''
-  try {
-    const task = await storyApi.interpolateSegmentVideo(targets[0].segmentId,targets[0].videoId,fps,targets[0].historyOnly)
-    if (episode.value?.id === id) void followRife(task)
-  } catch (reason) {
-    if (episode.value?.id === id) showRifeError(targets,reason)
-  } finally {
-    startingRife.value = false
-  }
-}
-watch(() => episode.value?.id, (id, _, cleanup) => {
-  cleanup(() => { rifeTask.value = null })
-  const task = episode.value?.jobs?.find(item => item.job_type === 'VIDEO_EDIT'
-    && item.payload_json?.mode === 'RIFE' && ['PENDING','RUNNING'].includes(item.status))
-  if (task) void followRife(task)
+const shotRifeProgress = computed(() => {
+  const task = rifeTask.value
+  return task && task.current_video_id === filmShotVideoId.value ? task.clip_progress : undefined
 })
+
+const currentFilmPlaceholder = computed(() => {
+  const clip = currentFilmClip.value
+  return filmShotPlaceholder(clip, clip?.segment, wb.shotLabel)
+})
+const nextPreviewClip = computed(() => filmTimeline.value.clips[(currentFilmClip.value?.index ?? -1) + 1])
+const {enabled:proxyEnabled, selected:proxySource, upcoming:proxyNext, status:proxyStatus, fallback:proxyFallback} =
+  useFilmProxy(currentFilmClip, nextPreviewClip,
+    () => activeStep.value === 'film' && inlineFilmEnabled.value && !previewExport.value && !exportConfirmation.value && !wb.filmEditor,
+    () => filmPlayback.value.playing, () => episode.value?.id)
 const nextFilmVideo = computed(() => {
   if (previewExport.value) return null
-  const next = filmTimeline.value.clips[(currentFilmClip.value?.index ?? -1) + 1]
+  const next = nextPreviewClip.value
   return next ? {
-    src: next.videoUrl || '', start: next.trimStart || 0, speed: next.speed || 1,
+    src: proxyNext.value || next.videoUrl || '', start: next.trimStart || 0, speed: next.speed || 1,
   } : null
 })
 const filmCuts = computed(() => {
@@ -1018,6 +979,25 @@ const filmPlayheadOffset = computed(() => {
   const clip = currentFilmClip.value
   return clip ? clip.start + Math.min(filmPlayhead.value, clip.duration) : 0
 })
+const { startRife } = useStudioRife({
+  episode,
+  segments,
+  activeStep,
+  currentFilmClip,
+  filmShotVideoId,
+  filmPlayheadOffset,
+  filmPlayer,
+  rifeTask,
+  startingRife,
+  rifeBusy,
+  videoHistory,
+  notice,
+  error,
+  wb,
+  applyEpisodePayloadInPlace,
+  seekFilmPreview,
+  refreshRifeHistory,
+})
 watch([activeFilmCut, filmPlayheadOffset, filmPlayback, activeStep], syncFilmSound)
 const editClock = computed(() => filmClipClock(inlineFilmClips.value))
 const filmTrackEditDuration = computed(() => inlineFilmEnabled.value ? editClock.value.duration : filmTimeline.value.duration)
@@ -1079,7 +1059,7 @@ async function previewFilmTrim(range) {
   const clip = currentFilmClip.value
   if (clip?.id !== trim.id) return
   const source = range.edge === 'start' ? range.start
-    : Math.max(range.start, range.end - (clip.speed || 1) / (wb.data.film?.fps || 30))
+    : Math.max(range.start, range.end - (clip.speed || 1) / (wb.data.film?.fps || defaultFilmFps))
   updateFilmPreview(source)
   filmPlayer.value?.seek(source)
   filmSeekRevision.value++
@@ -1093,7 +1073,7 @@ async function finishFilmTrim({ cancelled }) {
   const changed = trim.range.start !== trim.initialStart || trim.range.end !== trim.initialEnd
   if (!cancelled && changed && clip) {
     const range = filmClipTrim({ ...clip, trimStart: trim.range.start, end: trim.range.end },
-      'end', 0, clip.limit, wb.data.film?.fps || 30)
+      'end', 0, clip.limit, wb.data.film?.fps || defaultFilmFps)
     const saved = await saveQuickFilm(draft => {
       const target = draft.clips.find(item => item.id === trim.id)
       if (!target || filmSources.value.get(filmMediaKey(target))?.url !== trim.sourceUrl) throw new Error('片段素材已变化，请重新裁剪')
@@ -1113,7 +1093,7 @@ async function finishFilmTrim({ cancelled }) {
 async function seekFilmPreview(value, play = false, continuous = false) {
   const { clips, duration } = filmTimeline.value
   const position = Math.min(duration, Math.max(0, Number(value)))
-  const clip = clips.findLast(item => item.start <= position)
+  const clip = filmClipAt(clips, position)
   if (!clip) return
   if (clip.segment) scrollToSegment(clip.segment)
   filmSelectedClipId.value = clip.id
@@ -1157,6 +1137,7 @@ function advanceFilmPreview() {
 }
 watch(() => episode.value?.id, () => {
   exportConfirmation.value = null
+  rifeComparison.value = null
   filmTrim.value = null
   quickFilmLook.value = false
   quickFilmCutId.value = ''
@@ -1179,6 +1160,8 @@ function quickFilmDraft(metadataOnly = false) {
     draft.clips = baseFilmClips.value.map(clip => ({ ...clip }))
     draft.storyboardIds = segments.value.map(segment => segment.id)
     draft.ratio ||= project.value.aspect_ratio
+    draft.fps ??= defaultFilmFps
+    draft.targetShortEdge = filmTargetEdge(draft.targetShortEdge)
     draft.transitions ||= []
     draft.revision = crypto.randomUUID()
   }
@@ -1198,7 +1181,7 @@ async function saveQuickFilm(change, { metadataOnly = false, backupLabel } = {})
     const draft = quickFilmDraft(metadataOnly)
     await change(draft)
     if (episode.value?.id !== id) return false
-    await wb.persist({ ...wb.data, film: draft })
+    await wb.persist({ ...wb.data, film: draft }, {filmOnly:true})
     return episode.value?.id === id
   } catch (reason) {
     if (episode.value?.id === id) {
@@ -1502,16 +1485,12 @@ async function load({ showLoading = false } = {}) {
         .find(value => model?.resolutions?.includes(value))
         || model?.resolutions?.[0]
         || '480p'
-      const supportedDurations = supportedVideoDurations(model)
-      const requestedDuration = Number(
+      const durationSeconds = Number(
         segment.duration_seconds
         || savedSettings.durationSeconds
         || segment.video?.duration_seconds
         || 5,
       )
-      const durationSeconds = supportedDurations.includes(requestedDuration)
-        ? requestedDuration
-        : Number(supportedDurations[0] || 5)
       const defaultUsePreviousTail = index > 0
         ? (Object.prototype.hasOwnProperty.call(draftVideoSettings, 'use_previous_tail')
           ? Boolean(draftVideoSettings.use_previous_tail)
@@ -1601,6 +1580,8 @@ async function load({ showLoading = false } = {}) {
         modelName,
         resolution,
         durationSeconds,
+        combatEnhancement: savedSettings.combatEnhancement ?? draftVideoSettings.combat_enhancement ?? false,
+        motionSpeed: savedSettings.motionSpeed ?? draftVideoSettings.motion_speed ?? 3,
         generateAudio: Boolean(model?.supports_audio && (savedSettings.generateAudio ?? draftVideoSettings.generate_audio ?? true)),
         // A manually selected video frame is valid even for the first segment.
         // Only the automatic tail needs a preceding segment.
@@ -1776,6 +1757,10 @@ function applyEpisodePayloadInPlace(payload) {
   const mergedSegments = (payload.segments || []).map((segment) => {
     const existing = currentSegments.get(segment.id)
     if (!existing) return segment
+    const draft = segmentDrafts.value[segment.id]
+    if (draft && draft.videoPrompt === existing.video_prompt) draft.videoPrompt = segment.video_prompt
+    const settings = segmentSettings.value[segment.id]
+    if (settings && segment.duration_seconds > 0) settings.durationSeconds = Number(segment.duration_seconds)
     Object.assign(existing, segment)
     return existing
   })
@@ -1794,6 +1779,7 @@ async function refreshEpisodeInPlace() {
   if (episode.value?.id === id) applyEpisodePayloadInPlace(payload)
 }
 
+// Idle workspace refresh only. Active jobs keep their own progress listeners.
 watch(() => !previewHidden.value && activeStep.value === 'shots' && episode.value?.id, (id, _, onCleanup) => {
   if (!id) return
   let stopped = false
@@ -1803,15 +1789,16 @@ watch(() => !previewHidden.value && activeStep.value === 'shots' && episode.valu
       const states = await storyApi.shotVideoState(id)
       if (stopped) return
       const shots = new Map(segments.value.map(shot => [shot.id, shot]))
-      let selectionChanged = false
-      for (const { segment_id, active_id, current_id } of states) {
+      let needsRefresh = false
+      for (const { segment_id, active_id, current_id, duration_seconds } of states) {
         const shot = shots.get(segment_id)
         if (!shot) continue
         const taskId = active_id || shot.pending_local_video?.id
         if (taskId) void pollVideo(taskId, segment_id)
-        if ((shot.current_video_id || null) !== current_id) selectionChanged = true
+        if ((shot.current_video_id || null) !== current_id
+          || duration_seconds != null && Number(shot.duration_seconds) !== Number(duration_seconds)) needsRefresh = true
       }
-      if (selectionChanged) await refreshEpisodeInPlace()
+      if (needsRefresh) await refreshEpisodeInPlace()
     } catch { /* Retry on the next pass while the shot workspace is open. */ }
     finally { if (!stopped) timer = window.setTimeout(sync, 2500) }
   }
@@ -2178,6 +2165,68 @@ async function bindPromptMention(segment, reference) {
       await wb.toggleProp(segment, wb.props.find(item => item.id === reference.id))
     }
   } catch (requestError) { error.value = requestError.message }
+}
+
+const shotLooks = computed(() => {
+  const shot = currentShot.value
+  const byCharacter = {}
+  for (const character of shot?.characters || []) {
+    const base = projectCast.value.find(item => item.id === character.id)
+    if (!base?.looks?.length) continue
+    const options = characterLookOptions(base)
+    if (options.length < 2) continue
+    const lookId = shot.character_look_ids?.[character.id]
+    const url = character.video_identity_url || character.full_body_url || characterReferenceUrl(character)
+    const selected = options.find(item => item.lookId === lookId) || options.find(item => item.url === url)
+    const label = `切换${character.extracted_name}造型 · ${selected?.name || '未选择'}`
+    byCharacter[character.id] = { character, options, selected, label, index: options.indexOf(selected) + 1 }
+  }
+  return byCharacter
+})
+const lookPickerId = ref('')
+const lookPicker = computed(() => shotLooks.value[lookPickerId.value])
+const lookPanel = ref(null)
+const lookError = ref('')
+watch(() => currentShot.value?.id, () => { lookPickerId.value = '' })
+
+function openLookPicker(character) {
+  lookError.value = ''
+  lookPickerId.value = character.id
+}
+
+function closeLookPicker() {
+  if (!savingSegmentCharacterId.value) lookPickerId.value = ''
+}
+
+const lookKeydown = useDialogFocus(lookPanel, {
+  close: closeLookPicker, busy: () => Boolean(savingSegmentCharacterId.value),
+})
+
+async function selectShotLook(option) {
+  const shot = currentShot.value
+  const picker = lookPicker.value
+  if (!shot || !picker || savingSegmentCharacterId.value) return
+  if (option === picker.selected) return closeLookPicker()
+  const id = picker.character.id
+  const characterLookIds = { ...shot.character_look_ids }
+  if (option.lookId) characterLookIds[id] = option.lookId
+  else delete characterLookIds[id]
+  savingSegmentCharacterId.value = id
+  lookError.value = ''
+  try {
+    const saved = await storyApi.updateSegment(shot.id, { characterLookIds })
+    const target = segments.value.find(item => item.id === shot.id)
+    if (target) {
+      target.character_look_ids = saved.character_look_ids
+      target.characters = saved.characters
+      target.updated_at = saved.updated_at
+    }
+    lookPickerId.value = ''
+  } catch (requestError) {
+    lookError.value = requestError.message || '切换造型失败'
+  } finally {
+    savingSegmentCharacterId.value = ''
+  }
 }
 
 function openSegmentCharacterPicker(segment) {
@@ -2616,7 +2665,17 @@ function extraShotImageReferences(segment, settings = segmentSettings.value[segm
   return (segment.shot_images || []).filter(image => settings.shotImageReferenceIds?.includes(image.media_id))
 }
 
-async function setExtraShotImageReference(segment, enabled, number) {
+function addPromptImageMention(segment, number, insert) {
+  const draft = segmentDrafts.value[segment.id]
+  if (!draft) return
+  const text = number === 1 ? normalizeShotImageMention(draft.videoPrompt, wb.shotLabel(segment)) : draft.videoPrompt
+  if (hasShotImageMention(text, number)) draft.videoPrompt = text
+  else if (currentShot.value?.id !== segment.id || !insert?.(number, text)) {
+    draft.videoPrompt = [`@${shotImageMentionNameFor(number)}`, text].filter(Boolean).join('\n')
+  }
+}
+
+async function setExtraShotImageReference(segment, enabled, number, insert) {
   const settings = segmentSettings.value[segment.id]
   const image = segment.shot_images?.find(item => item.number === number)
   if (!settings || !image || shotImageBusy.value || savingShotImageReference.value) return
@@ -2653,9 +2712,7 @@ async function setExtraShotImageReference(segment, enabled, number) {
       ?? updated.video_settings_json?.shotImageReferenceIds ?? shotImageReferenceIds
     const draft = segmentDrafts.value[segment.id]
     if (draft && !enabled) draft.videoPrompt = removeShotImageMention(draft.videoPrompt, number)
-    if (draft && enabled && !hasShotImageMention(draft.videoPrompt, number)) {
-      draft.videoPrompt = [`@${shotImageMentionNameFor(number)}`, draft.videoPrompt].filter(Boolean).join('\n')
-    }
+    if (enabled) addPromptImageMention(segment, number, insert)
     notice.value = enabled ? `已引用分镜图 ${number}` : `已取消引用分镜图 ${number}`
   } catch (reason) {
     error.value = reason.message || '保存分镜图引用失败'
@@ -2664,8 +2721,8 @@ async function setExtraShotImageReference(segment, enabled, number) {
   }
 }
 
-async function setShotImageReference(segment, enabled, number = 1) {
-  if (number !== 1) return setExtraShotImageReference(segment, enabled, number)
+async function setShotImageReference(segment, enabled, number = 1, insert) {
+  if (number !== 1) return setExtraShotImageReference(segment, enabled, number, insert)
   const settings = segmentSettings.value[segment.id]
   if (!settings || !segment.frame_url || shotImageBusy.value || savingShotImageReference.value) return
   error.value = ''
@@ -2692,14 +2749,8 @@ async function setShotImageReference(segment, enabled, number = 1) {
       Object.assign(segmentSettings.value[segment.id] || settings, changes)
     }
     const draft = segmentDrafts.value[segment.id]
-    if (draft) {
-      if (enabled) {
-        const text = normalizeShotImageMention(draft.videoPrompt, wb.shotLabel(segment))
-        draft.videoPrompt = hasShotImageMention(text) ? text : [shotImageMention, text].filter(Boolean).join('\n')
-      } else {
-        draft.videoPrompt = removeShotImageMention(draft.videoPrompt)
-      }
-    }
+    if (enabled) addPromptImageMention(segment, number, insert)
+    else if (draft) draft.videoPrompt = removeShotImageMention(draft.videoPrompt)
     notice.value = enabled ? '已引用分镜图' : '已取消引用分镜图'
   } catch (requestError) {
     error.value = requestError.message || '分镜图引用设置保存失败'
@@ -2974,14 +3025,6 @@ function onModelChange(segmentId) {
   if (!model.resolutions.includes(settings.resolution)) {
     settings.resolution = model.default_resolution || model.resolutions[0]
   }
-  const supportedDurations = supportedVideoDurations(model)
-  if (!supportedDurations.includes(Number(settings.durationSeconds))) {
-    const segment = segments.value.find((item) => item.id === segmentId)
-    const scriptDuration = Number(segment?.duration_seconds || 5)
-    settings.durationSeconds = supportedDurations.includes(scriptDuration)
-      ? scriptDuration
-      : Number(supportedDurations[0] || 5)
-  }
   settings.generateAudio = Boolean(model.supports_audio)
   if (!supportsVideoReference(settings)) settings.useVideoReference = false
 }
@@ -3039,7 +3082,11 @@ async function updateSegmentDuration(segment, value) {
 }
 
 function shotDurationOptions(segment) {
-  return supportedVideoDurations(modelForSegment(segment.id)).map(value=>({value,label:`${value} 秒`}))
+  const supported = supportedVideoDurations(modelForSegment(segment.id))
+  const options = supported.map(value => ({ value, label:`${value} 秒` }))
+  const value = segmentSettings.value[segment.id]?.durationSeconds
+  if (value > 0 && !supported.includes(value)) options.unshift({ value, label:`${value} 秒`, disabled:true })
+  return options
 }
 
 async function toggleShotFilmParticipation(segment) {
@@ -3145,11 +3192,14 @@ const exportedMediaBaseName = computed(() => {
   return clean || '导出视频'
 })
 
-function exportedFilmDownloadUrl(output) {
+function exportedFilmDownloadUrl(output, label = '') {
   const url = output.output_url
   if (!url) return ''
   const separator = url.includes('?') ? '&' : '?'
-  const suffix = output.burned_subtitle_url ? '-带字幕.mp4' : '.mp4'
+  const range = output.export_range
+  const rate = label === '原剪辑' ? '-原剪辑-' + output.comparison.before_fps + 'FPS'
+    : output.interpolation ? '-RIFE-' + output.fps + 'FPS' + label : ''
+  const suffix = rate + (range ? `-选段-${range.start.toFixed(3)}-${range.end.toFixed(3)}` : '') + (output.burned_subtitle_url ? '-带字幕.mp4' : '.mp4')
   return `${url}${separator}filename=${encodeURIComponent(`${exportedMediaBaseName.value}${suffix}`)}`
 }
 
@@ -3178,7 +3228,9 @@ async function showExportPreview(film, output = null) {
   if (exportConfirmation.value || quickFilmSaving.value || filmTrim.value) return
   filmPlayer.value?.pause()
   const position = filmPlayheadOffset.value
-  exportConfirmation.value = { episodeId: episode.value.id, film, output, position, busy: false, error: '' }
+  const clip = currentFilmClip.value
+  const focus = clip && { id: clip.id, label: clip.segment ? '镜头 '+wb.shotLabel(clip.segment) : '当前片段' }
+  exportConfirmation.value = { episodeId: episode.value.id, film, output, position, focus, busy: false, error: '' }
   if (!film) return
   await nextTick()
   await seekFilmPreview(0)
@@ -3261,8 +3313,11 @@ async function pollExportJob(job, { autoDownload = false } = {}) {
     await load()
     activeStep.value = 'film'
     if (burnJob && !previewExport.value) productionPreview.value = { status: 'READY' }
-    if (autoDownload && !burnJob && completedExport.value?.output_url) {
-      window.open(exportedFilmDownloadUrl(completedExport.value), '_blank', 'noopener')
+    if (!burnJob && current.result_json?.comparison && !exportConfirmation.value) {
+      filmPlayer.value?.pause()
+      rifeComparison.value = current.result_json
+    } else if (autoDownload && !burnJob && current.result_json?.output_url) {
+      window.open(exportedFilmDownloadUrl(current.result_json), '_blank', 'noopener')
     }
   } catch (requestError) {
     if (String(route.params.episodeId) === episodeId) {
@@ -3275,7 +3330,23 @@ async function pollExportJob(job, { autoDownload = false } = {}) {
   }
 }
 
-async function confirmVideoExport() {
+async function selectExportRange() {
+  await closeExportPreview()
+  openExportConfirmation()
+}
+function saveRifeComparison(kind) {
+  const result = rifeComparison.value
+  const url = kind === 'before' ? result.comparison.before_url : kind === 'both' ? result.comparison.output_url : result.output_url
+  const label = kind === 'before' ? '原剪辑' : kind === 'both' ? '对比' : ''
+  window.open(exportedFilmDownloadUrl({...result, output_url:url},label), '_blank', 'noopener')
+}
+
+async function reviewRifeComparison(result) {
+  await closeExportPreview()
+  rifeComparison.value = result
+}
+
+async function confirmVideoExport(exportRange, interpolation = {}) {
   const state = exportConfirmation.value
   if (!state || state.busy || state.episodeId !== episode.value?.id) return
   if (state.output) {
@@ -3286,14 +3357,17 @@ async function confirmVideoExport() {
   state.error = ''
   filmPlayer.value?.pause()
   try {
-    if (wb.data.film?.revision !== state.film.revision || !state.film.revision) {
+    if (!exportRange && (wb.data.film?.revision !== state.film.revision || !state.film.revision)) {
       const saved = await saveQuickFilm(draft => Object.assign(draft, state.film))
       if (!saved) throw new Error(quickFilmError.value || '剪辑未保存')
     }
     if (exportConfirmation.value !== state) return
-    const job = await storyApi.createVideoExport(state.episodeId, state.film)
+    const job = await storyApi.createVideoExport(state.episodeId, {
+      ...state.film, ...interpolation, ...(exportRange ? {exportRange} : {}),
+    })
     if (exportConfirmation.value !== state) return
-    exportConfirmation.value = null
+    state.busy = false
+    await closeExportPreview()
     wb.filmEditor = false
     await pollExportJob(job, { autoDownload: true })
   } catch (requestError) {
@@ -3303,6 +3377,10 @@ async function confirmVideoExport() {
 }
 
 async function saveSegment(segment) {
+  if (pastingPromptImages.value === segment.id) {
+    error.value = '正在添加参考图，请稍后保存'
+    return false
+  }
   error.value = ''
   savingSegmentId.value = segment.id
   try {
@@ -3366,6 +3444,7 @@ function aiWriterSegmentContext(segment) {
     firstFrameKey: settings.firstFrameKey || '',
     lastFrameKey: settings.lastFrameKey || '',
     firstFrameUrl: settings.firstFrameUrl || '', lastFrameUrl: settings.lastFrameUrl || '',
+    combatEnhancement:settings.combatEnhancement, motionSpeed:settings.motionSpeed,
     generateAudio:settings.generateAudio, referenceAudioUrls:settings.referenceAudioUrls, seed:settings.seed,
   }
 }
@@ -3707,6 +3786,20 @@ const videoQuoteLabel = computed(() => {
   return formatBillingAmount(quote, 'reserve_amount', 'reserve_amount_credits')
 })
 
+async function saveCombat(segment, changes) {
+  if (savingCombatId.value) return
+  savingCombatId.value = segment.id
+  try {
+    const saved = await storyApi.updateSegmentVideoSettings(segment.id, changes)
+    segment.video_settings_json = saved.video_settings_json
+    if (segmentSettings.value[segment.id]) Object.assign(segmentSettings.value[segment.id], changes)
+  } catch (reason) {
+    error.value = reason.message || '武打增强设置保存失败'
+  } finally {
+    savingCombatId.value = ''
+  }
+}
+
 function videoRequestSettings(segment, settings) {
   const localH3 = modelForSegment(segment.id)?.provider_key === 'local-h3'
   return {
@@ -3714,6 +3807,8 @@ function videoRequestSettings(segment, settings) {
     resolution: settings.resolution,
     durationSeconds: Number(settings.durationSeconds),
     generateAudio: settings.generateAudio,
+    ...(modelForSegment(segment.id)?.provider_key === 'vgenv' && settings.combatEnhancement &&
+      { combatEnhancement:true, motionSpeed:settings.motionSpeed }),
     usePreviousTail: !localH3 && Boolean(settings.usePreviousTail || promptPreviousFrameReferences(segment).length),
     continuityMode: localH3 ? 'REFERENCE' : settings.continuityMode,
     previousFrameAssetIds: localH3 || usesCloudVideo(settings) ? (settings.previousFrames || []).filter(frame => frame.id && frame.url).map(frame => frame.id)
@@ -4827,11 +4922,6 @@ async function selectVideoVersion(video) {
       settings.resolution = selectedModel.resolutions?.includes(selected.resolution)
         ? selected.resolution
         : (selectedModel.default_resolution || selectedModel.resolutions?.[0] || settings.resolution)
-      const selectedDuration = Number(segment.duration_seconds || settings.durationSeconds || selected.duration_seconds || 5)
-      const supportedDurations = supportedVideoDurations(selectedModel)
-      settings.durationSeconds = supportedDurations.includes(selectedDuration)
-        ? selectedDuration
-        : Number(supportedDurations[0] || 5)
       settings.generateAudio = Boolean(selectedModel.supports_audio)
       settings.usePreviousTail = videoUsesPreviousTail(selected)
       settings.continuityMode = videoContinuityMode(selected)
@@ -5277,19 +5367,66 @@ function chooseCustomReferenceFile() {
   customReferenceFileInput.value?.click()
 }
 
+const referenceExtensions = { 'image/jpeg': 'jpg', 'image/png': 'png', 'image/webp': 'webp' }
+function referenceImageError(file) {
+  if (!Object.hasOwn(referenceExtensions, file.type)) return '请选择 JPEG、PNG 或 WebP 图片'
+  if (!file.size || file.size > 10 * 1024 * 1024) return '图片不能为空或超过 10MB'
+  return ''
+}
+
+async function pastePromptImages(segment, { files, insert }) {
+  const settings = segmentSettings.value[segment.id]
+  if (!settings || !files.length) return
+  if (pastingPromptImages.value || savingShotImageReference.value || shotImageBusy.value || savingSegmentId.value === segment.id) {
+    error.value = '正在处理分镜，请稍后粘贴'
+    return
+  }
+  error.value = files.map(referenceImageError).find(Boolean) || ''
+  if (error.value) return
+  if (settings.continuityMode === 'STRICT_FIRST_FRAME' && (settings.firstFrameUrl || settings.usePreviousTail || !supportsFrameInputs(settings))) {
+    error.value = '请先切换到参考素材模式'
+    return
+  }
+  if ((nextShotImageNumber(segment) > 1 || files.length > 1) && !usesCloudVideo(settings) && modelForSegment(segment.id)?.provider_key !== 'local-h3') {
+    error.value = '请选用支持多图参考的视频模型'
+    return
+  }
+  if (videoReferenceCount(segment) + files.length > 9) {
+    error.value = '参考图最多 9 张'
+    return
+  }
+  const target = shotImageTarget(segment, 'frame')
+  pastingPromptImages.value = segment.id
+  notice.value = ''
+  try {
+    for (const imageFile of files) {
+      if (episode.value?.id !== target.episodeId) return
+      // The media endpoint infers format from the filename. Clipboard images can be unnamed.
+      const file = new File([imageFile], `clipboard.${referenceExtensions[imageFile.type]}`, { type: imageFile.type })
+      const media = await storyApi.uploadMedia(file, 'segment_custom_reference', target.projectId)
+      if (episode.value?.id !== target.episodeId) return
+      await saveWorkbenchShotFrame(target, media.id)
+      const shot = segments.value.find(item => item.id === target.segmentId)
+      if (!shot) return
+      const image = shotImages(shot).find(item => item.url === media.url)
+      if (!image) throw new Error('未找到粘贴的分镜图')
+      if (shotImageBusy.value || savingShotImageReference.value) throw new Error('分镜图已添加，请稍后手动引用')
+      await setShotImageReference(shot, true, image.number, insert)
+      if (error.value) return
+    }
+  } catch (reason) {
+    error.value = reason.message || '粘贴图片失败'
+  } finally {
+    pastingPromptImages.value = ''
+  }
+}
+
 function setCustomReferenceFile(file) {
   const uploader = customReferenceUploader.value
   if (!uploader || !file) return
-  if (!['image/jpeg', 'image/png', 'image/webp'].includes(file.type)) {
-    uploader.error = '请选择 JPEG、PNG 或 WebP 图片'
-    return
-  }
-  if (!file.size || file.size > 10 * 1024 * 1024) {
-    uploader.error = '图片不能为空或超过 10MB'
-    return
-  }
+  uploader.error = referenceImageError(file)
+  if (uploader.error) return
   uploader.file = file
-  uploader.error = ''
   const reader = new FileReader()
   reader.addEventListener('load', () => {
     if (customReferenceUploader.value?.file === file) {
@@ -5357,462 +5494,62 @@ function openCustomReferencePreview(segment) {
   }
 }
 
-function closeVideoReferencePicker() {
-  window.clearTimeout(videoReferenceSearchTimer)
-  const localUrl = videoReferencePicker.value?.localObjectUrl
-  if (localUrl) URL.revokeObjectURL(localUrl)
-  videoReferencePicker.value = null
-}
+const {
+  closeContinuityFramePicker,
+  loadContinuityFrameVideos,
+  onContinuityFrameProjectChange,
+  queueContinuityFrameSearch,
+} = useContinuityFramePicker({ continuityFramePicker, error })
 
-function videoReferenceTimeLabel(seconds) {
-  const value = Math.max(0, Number(seconds || 0))
-  const minutes = Math.floor(value / 60)
-  const remaining = value - minutes * 60
-  return `${String(minutes).padStart(2, '0')}:${remaining.toFixed(1).padStart(4, '0')}`
-}
-
-function normalizeVideoReferenceRange(picker = videoReferencePicker.value) {
-  if (!picker) return
-  const duration = Math.max(0, Number(picker.durationSeconds || picker.selectedSource?.duration_seconds || 0))
-  let start = Math.max(0, Math.min(Number(picker.startSeconds || 0), Math.max(0, duration - 2)))
-  let end = Math.max(start + 2, Math.min(Number(picker.endSeconds || duration || start + 2), duration || start + 15))
-  if (end - start > 15) end = start + 15
-  if (duration && end > duration) {
-    end = duration
-    start = Math.max(0, end - Math.min(15, end))
-  }
-  picker.startSeconds = Number(start.toFixed(2))
-  picker.endSeconds = Number(end.toFixed(2))
-}
-
-async function openVideoReferencePicker(segment, draggedVideo = null) {
-  if (videoReferencePicker.value?.saving) return
-  if (!draggedVideo && !supportsVideoReference(segmentSettings.value[segment.id])) {
-    error.value = '视频参考当前仅支持 MiniMax H3'
-    return
-  }
-  closeVideoReferencePicker()
-  const selectedSource = draggedVideo?.source || null
-  const durationSeconds = Number(selectedSource?.duration_seconds || 0)
-  videoReferencePicker.value = {
-    segment,
-    dragged: Boolean(draggedVideo),
-    mode: draggedVideo ? 'frame' : 'clip',
-    timeSeconds: draggedVideo?.time || 0,
-    frameReady: false,
-    projects: [],
-    projectId: String(project.value?.id || ''),
-    keyword: '',
-    sources: [],
-    selectedSource,
-    durationSeconds,
-    startSeconds: 0,
-    endSeconds: Math.min(15, durationSeconds),
-    loading: !draggedVideo,
-    saving: false,
-    dragging: false,
-    error: '',
-    localObjectUrl: '',
-    previewing: false,
-    sourceLoading: false,
-    sourceRequestId: 0,
-  }
-  const picker = videoReferencePicker.value
-  if (draggedVideo) {
-    await nextTick()
-    if (videoReferencePicker.value === picker) videoReferenceDialog.value?.focus()
-    return
-  }
-  try {
-    const [projects, sources] = await Promise.all([
-      storyApi.projectNavigation(),
-      storyApi.referenceVideos(segment.id, { projectId: String(project.value?.id || '') }),
-    ])
-    if (videoReferencePicker.value !== picker) return
-    const settings = segmentSettings.value[segment.id]
-    const selectedSource = sources.find((source) => (
-      source.source_type === 'VIDEO' && source.id === settings.videoReferenceSourceVideoId
-    )) || sources.find((source) => (
-      source.source_type === 'UPLOAD' && source.id === settings.videoReferenceSourceAssetId
-    )) || sources.find((source) => source.is_default_previous) || sources[0] || null
-    Object.assign(videoReferencePicker.value, {
-      projects: Array.isArray(projects) ? projects : [],
-      sources,
-      selectedSource,
-      durationSeconds: Number(selectedSource?.duration_seconds || 0),
-      startSeconds: 0,
-      endSeconds: Math.min(15, Number(selectedSource?.duration_seconds || 0)),
-      loading: false,
-    })
-    normalizeVideoReferenceRange()
-    await nextTick()
-  } catch (requestError) {
-    if (videoReferencePicker.value !== picker) return
-    picker.loading = false
-    picker.error = requestError.message
-  }
-}
-
-async function loadVideoReferenceSources({ preserveSelection = false } = {}) {
-  const picker = videoReferencePicker.value
-  if (!picker) return
-  const requestId = ++picker.sourceRequestId
-  picker.sourceLoading = true
-  picker.error = ''
-  try {
-    const sources = await storyApi.referenceVideos(picker.segment.id, {
-      projectId: picker.projectId,
-      keyword: picker.keyword,
-    })
-    if (!videoReferencePicker.value || picker.sourceRequestId !== requestId) return
-    const current = preserveSelection ? picker.selectedSource : null
-    const selectedSource = current && sources.find((source) => (
-      source.source_type === current.source_type && source.id === current.id
-    ))
-      || sources.find((source) => source.is_default_previous)
-      || sources[0]
-      || null
-    picker.sources = sources
-    if (selectedSource !== picker.selectedSource) {
-      picker.selectedSource = selectedSource
-      picker.durationSeconds = Number(selectedSource?.duration_seconds || 0)
-      picker.startSeconds = 0
-      picker.endSeconds = Math.min(15, picker.durationSeconds)
-      normalizeVideoReferenceRange(picker)
-    }
-  } catch (requestError) {
-    if (videoReferencePicker.value && picker.sourceRequestId === requestId) picker.error = requestError.message || '读取视频失败'
-  } finally {
-    if (videoReferencePicker.value && picker.sourceRequestId === requestId) picker.sourceLoading = false
-  }
-}
-
-function closeContinuityFramePicker() {
-  window.clearTimeout(continuityFrameSearchTimer)
-  continuityFramePicker.value = null
-}
-
-async function loadContinuityFrameVideos({ preserveSelection = false } = {}) {
-  const picker = continuityFramePicker.value
-  if (!picker) return
-  const requestId = ++picker.sourceRequestId
-  picker.sourceLoading = true
-  error.value = ''
-  try {
-    const videos = await storyApi.continuityVideos(picker.segment.id, {
-      projectId: picker.projectId,
-      keyword: picker.keyword,
-    })
-    if (!continuityFramePicker.value || picker.sourceRequestId !== requestId) return
-    const current = preserveSelection ? picker.selectedVideo : null
-    const selectedVideo = current && videos.find((video) => video.id === current.id)
-      || videos.find((video) => video.id === picker.previous?.video?.id)
-      || videos[0]
-      || null
-    picker.videos = videos
-    if (selectedVideo !== picker.selectedVideo) {
-      picker.selectedVideo = selectedVideo
-      const duration = Number(selectedVideo?.duration_seconds || picker.segment.duration_seconds || 5)
-      picker.durationSeconds = duration
-      picker.timeSeconds = Math.max(0, duration - 0.04)
-    }
-  } catch (requestError) {
-    if (continuityFramePicker.value && picker.sourceRequestId === requestId) error.value = requestError.message || '读取视频失败'
-  } finally {
-    if (continuityFramePicker.value && picker.sourceRequestId === requestId) picker.sourceLoading = false
-  }
-}
-
-function onContinuityFrameProjectChange() {
-  void loadContinuityFrameVideos()
-}
-
-function queueContinuityFrameSearch() {
-  window.clearTimeout(continuityFrameSearchTimer)
-  continuityFrameSearchTimer = window.setTimeout(() => {
-    void loadContinuityFrameVideos({ preserveSelection: true })
-  }, 260)
-}
-
-function onVideoReferenceProjectChange() {
-  void loadVideoReferenceSources()
-}
-
-function queueVideoReferenceSearch() {
-  window.clearTimeout(videoReferenceSearchTimer)
-  videoReferenceSearchTimer = window.setTimeout(() => {
-    void loadVideoReferenceSources({ preserveSelection: true })
-  }, 260)
-}
-
-async function selectVideoReferenceSource(source) {
-  const picker = videoReferencePicker.value
-  if (!picker || picker.saving) return
-  if (picker.localObjectUrl) URL.revokeObjectURL(picker.localObjectUrl)
-  picker.localObjectUrl = ''
-  picker.selectedSource = source
-  picker.durationSeconds = Number(source.duration_seconds || 0)
-  picker.startSeconds = 0
-  picker.endSeconds = Math.min(15, picker.durationSeconds)
-  picker.error = ''
-  normalizeVideoReferenceRange(picker)
-  await nextTick()
-}
-
-function chooseVideoReferenceFile() {
-  videoReferenceFileInput.value?.click()
-}
-
-function setVideoReferenceFile(file) {
-  const picker = videoReferencePicker.value
-  if (!picker || picker.dragged || picker.saving || !file) return
-  if (file.type !== 'video/mp4') {
-    picker.error = '请选择 MP4 视频'
-    return
-  }
-  if (!file.size || file.size > 250 * 1024 * 1024) {
-    picker.error = '视频不能为空或超过 250MB'
-    return
-  }
-  if (picker.localObjectUrl) URL.revokeObjectURL(picker.localObjectUrl)
-  const localObjectUrl = URL.createObjectURL(file)
-  picker.localObjectUrl = localObjectUrl
-  picker.selectedSource = {
-    id: `local-${Date.now()}`,
-    source_type: 'LOCAL',
-    url: localObjectUrl,
-    label: file.name,
-    duration_seconds: 0,
-    file,
-  }
-  picker.durationSeconds = 0
-  picker.startSeconds = 0
-  picker.endSeconds = 0
-  picker.error = ''
-  picker.dragging = false
-}
-
-function onVideoReferenceFileChange(event) {
-  const file = event.target.files?.[0]
-  event.target.value = ''
-  if (file) setVideoReferenceFile(file)
-}
-
-function dropVideoReferenceFile(event) {
-  const picker = videoReferencePicker.value
-  if (!picker || picker.dragged || picker.saving) return
-  picker.dragging = false
-  const file = event.dataTransfer?.files?.[0]
-  if (file) setVideoReferenceFile(file)
-}
-
-function onVideoReferenceMetadata(event) {
-  const picker = videoReferencePicker.value
-  if (!picker) return
-  const duration = Number(event.target.duration || picker.selectedSource?.duration_seconds || 0)
-  picker.durationSeconds = duration
-  if (picker.selectedSource) picker.selectedSource.duration_seconds = duration
-  if (!picker.endSeconds) picker.endSeconds = Math.min(15, duration)
-  normalizeVideoReferenceRange(picker)
-  event.target.currentTime = picker.mode === 'frame'
-    ? Math.min(picker.timeSeconds, Math.max(0, duration - 0.001))
-    : picker.startSeconds
-}
-
-function updateVideoReferenceFrame(event) {
-  const picker = videoReferencePicker.value
-  const player = event.currentTarget
-  if (!picker?.dragged) return
-  picker.frameReady = !player.seeking && player.readyState >= 2 && Boolean(player.videoWidth)
-  if (picker.frameReady) picker.timeSeconds = player.currentTime
-}
-
-function seekVideoReferenceFrame(event) {
-  const picker = videoReferencePicker.value
-  const player = videoReferencePlayer.value
-  if (!picker || !player || player.readyState === 0) return
-  picker.timeSeconds = Number(event.target.value)
-  player.pause()
-  if (player.currentTime !== picker.timeSeconds) {
-    picker.frameReady = false
-    player.currentTime = picker.timeSeconds
-  }
-}
-
-function setVideoReferenceMode(mode) {
-  const picker = videoReferencePicker.value
-  videoReferencePlayer.value?.pause()
-  picker.previewing = false
-  picker.mode = mode
-  picker.error = ''
-}
-
-function updateVideoReferenceRange(boundary, event) {
-  const picker = videoReferencePicker.value
-  if (picker.saving) return
-  picker.previewing = false
-  if (!picker) return
-  picker[boundary] = Number(event.target.value || 0)
-  normalizeVideoReferenceRange(picker)
-  if (videoReferencePlayer.value) {
-    videoReferencePlayer.value.pause()
-    videoReferencePlayer.value.currentTime = boundary === 'startSeconds'
-      ? picker.startSeconds
-      : Math.max(picker.startSeconds, picker.endSeconds - 0.04)
-  }
-}
-
-function previewVideoReferenceClip() {
-  const picker = videoReferencePicker.value
-  const player = videoReferencePlayer.value
-  if (!picker || !player || picker.saving) return
-  player.currentTime = picker.startSeconds
-  picker.previewing = true
-  player.play().catch(() => { picker.previewing = false })
-}
-
-function onVideoReferenceTimeUpdate(event) {
-  const picker = videoReferencePicker.value
-  if (!picker) return
-  updateVideoReferenceFrame(event)
-  if (!picker.previewing) return
-  if (Number(event.target.currentTime || 0) >= picker.endSeconds) {
-    event.target.pause()
-    event.target.currentTime = picker.startSeconds
-    picker.previewing = false
-  }
-}
-
-async function confirmVideoReferenceFrame() {
-  const picker = videoReferencePicker.value
-  const player = videoReferencePlayer.value
-  if (!picker?.frameReady || picker.saving || shotImageBusy.value || !player || player.seeking) return
-  picker.saving = true
-  picker.error = ''
-  try {
-    player.pause()
-    const target = shotImageTarget(picker.segment, 'frame')
-    const canvas = document.createElement('canvas')
-    drawVideoFrame(canvas, player)
-    const image = await new Promise(resolve => canvas.toBlob(resolve, 'image/png'))
-    if (!image) throw new Error('无法读取当前视频画面')
-    const media = await storyApi.uploadMedia(new File([image], 'video-frame.png', { type: image.type }),
-      'segment_custom_reference', target.projectId)
-    await saveWorkbenchShotFrame(target, media.id)
-    const segment = segments.value.find(item => item.id === target.segmentId)
-    const settings = segmentSettings.value[target.segmentId]
-    const number = segment?.shot_images?.find(image => image.media_id === media.id)?.number ?? 1
-    if (segment && settings && currentShot.value?.id === target.segmentId) {
-      shotImageTab.value = 'frame'
-      selectedShotImageNumber.value = number
-      const supportsExtraImages = usesCloudVideo(settings) || modelForSegment(segment.id)?.provider_key === 'local-h3'
-      if (supportsExtraImages && settings.continuityMode !== 'STRICT_FIRST_FRAME') {
-        await setShotImageReference(segment, true, number)
-      }
-    }
-    if (videoReferencePicker.value === picker) closeVideoReferencePicker()
-    const addedImage = segment && (shotImages(segment).find(image => image.media_id === media.id) || { number, url: media.url, media_id: media.id })
-    if (addedImage?.url) {
-      wb.ask('提示：建议对视频抽帧洗图', '已从分镜视频抽取画面作为分镜图。视频抽帧含有压缩伪影与涂抹感，直接引用可能导致后续视频画质退化。是否立即在后台高清洗图并替换？', () => { washWorkbenchShotImage(segment, addedImage, true) })
-    }
-  } catch (requestError) {
-    picker.error = requestError.message || '保存分镜图失败'
-  } finally {
-    picker.saving = false
-  }
-}
-
-async function confirmVideoReferenceClip() {
-  const picker = videoReferencePicker.value
-  if (!picker || picker.saving || !picker.selectedSource) return
-  if (!supportsVideoReference(segmentSettings.value[picker.segment.id])) return
-  normalizeVideoReferenceRange(picker)
-  if (Math.round((picker.endSeconds - picker.startSeconds) * 100) < 200) {
-    picker.error = '参考片段至少需要 2 秒'
-    return
-  }
-  picker.saving = true
-  picker.error = ''
-  try {
-    let sourceVideoId = null
-    let sourceAssetId = null
-    if (picker.selectedSource.source_type === 'LOCAL') {
-      const uploaded = await storyApi.uploadMedia(
-        picker.selectedSource.file,
-        'segment_video_reference_source',
-        project.value.id,
-      )
-      sourceAssetId = uploaded.id
-    } else if (picker.selectedSource.source_type === 'VIDEO') {
-      sourceVideoId = picker.selectedSource.id
-    } else {
-      sourceAssetId = picker.selectedSource.id
-    }
-    const clip = await storyApi.selectReferenceVideoClip(picker.segment.id, {
-      sourceVideoId,
-      sourceAssetId,
-      startSeconds: Number(picker.startSeconds),
-      endSeconds: Number(picker.endSeconds),
-    })
-    const settings = segmentSettings.value[picker.segment.id]
-    if (!settings || videoReferencePicker.value !== picker) return
-    const changes = {
-      videoReferenceAssetId: clip.id,
-      continuityMode: 'REFERENCE',
-      useCurrentFrame: settings.continuityMode === 'REFERENCE' && settings.useCurrentFrame,
-      firstFrameKey: '', firstFrameUrl: '', lastFrameKey: '', lastFrameUrl: '',
-    }
-    await storyApi.updateSegmentVideoSettings(picker.segment.id, changes)
-    if (videoReferencePicker.value !== picker) return
-    Object.assign(settings, changes, {
-      videoReferenceUrl: clip.url,
-      videoReferenceDuration: Number(clip.duration_seconds || 0),
-      videoReferenceLabel: clip.label || '视频参考',
-      videoReferenceSourceVideoId: clip.source_video_id || '',
-      videoReferenceSourceAssetId: clip.source_asset_id || '',
-      useVideoReference: true,
-    })
-    notice.value = `分镜 ${wb.shotLabel(picker.segment)} 已采用 ${settings.videoReferenceLabel}`
-    closeVideoReferencePicker()
-  } catch (requestError) {
-    picker.error = requestError.message || '保存参考视频失败'
-  } finally {
-    picker.saving = false
-  }
-}
-
-async function clearVideoReference(segmentId) {
-  const settings = segmentSettings.value[segmentId]
-  if (!settings) return false
-  const previous = {
-    useVideoReference: settings.useVideoReference,
-    videoReferenceAssetId: settings.videoReferenceAssetId,
-    videoReferenceUrl: settings.videoReferenceUrl,
-    videoReferenceDuration: settings.videoReferenceDuration,
-    videoReferenceLabel: settings.videoReferenceLabel,
-    videoReferenceSourceVideoId: settings.videoReferenceSourceVideoId,
-    videoReferenceSourceAssetId: settings.videoReferenceSourceAssetId,
-  }
-  settings.useVideoReference = false
-  settings.videoReferenceAssetId = ''
-  settings.videoReferenceUrl = ''
-  settings.videoReferenceDuration = 0
-  settings.videoReferenceLabel = ''
-  settings.videoReferenceSourceVideoId = ''
-  settings.videoReferenceSourceAssetId = ''
-  try {
-    await storyApi.updateSegmentVideoSettings(segmentId, { videoReferenceAssetId: null })
-    return true
-  } catch (requestError) {
-    Object.assign(settings, previous)
-    error.value = requestError.message
-    return false
-  }
-}
-
-async function clearVideoReferenceAndClose(segmentId) {
-  if (await clearVideoReference(segmentId)) closeVideoReferencePicker()
-}
+const {
+  closeVideoReferencePicker,
+  videoReferenceTimeLabel,
+  normalizeVideoReferenceRange,
+  openVideoReferencePicker,
+  loadVideoReferenceSources,
+  onVideoReferenceProjectChange,
+  queueVideoReferenceSearch,
+  selectVideoReferenceSource,
+  chooseVideoReferenceFile,
+  setVideoReferenceFile,
+  onVideoReferenceFileChange,
+  dropVideoReferenceFile,
+  onVideoReferenceMetadata,
+  updateVideoReferenceFrame,
+  seekVideoReferenceFrame,
+  setVideoReferenceMode,
+  updateVideoReferenceRange,
+  previewVideoReferenceClip,
+  onVideoReferenceTimeUpdate,
+  confirmVideoReferenceFrame,
+  confirmVideoReferenceClip,
+  clearVideoReference,
+  clearVideoReferenceAndClose,
+} = useVideoReferencePicker({
+  project,
+  segments,
+  currentShot,
+  segmentSettings,
+  videoReferencePicker,
+  videoReferenceDialog,
+  videoReferencePlayer,
+  videoReferenceFileInput,
+  shotImageBusy,
+  shotImageTab,
+  selectedShotImageNumber,
+  notice,
+  error,
+  wb,
+  supportsVideoReference,
+  usesCloudVideo,
+  modelForSegment,
+  shotImageTarget,
+  saveWorkbenchShotFrame,
+  setShotImageReference,
+  shotImages,
+  washWorkbenchShotImage,
+  drawVideoFrame,
+})
 
 async function onVideoReferenceChange(segmentId) {
   const settings = segmentSettings.value[segmentId]
@@ -5900,6 +5637,8 @@ function videoInputSummary(segment) {
 }
 
 function videoGenerationBlockReason(segment) {
+  if (pastingPromptImages.value === segment.id) return '正在添加参考图'
+  if (savingCombatId.value === segment.id) return '正在保存武打设置'
   if (savingSegmentId.value === segment.id) return '正在保存提示词'
   if (savingSegmentDurationId.value === segment.id) return '正在保存分镜时长'
   if (savingVideoModelId.value === segment.id) return '正在保存视频模型'
@@ -6644,7 +6383,7 @@ async function syncAgentWorkspace(event) {
   }
   if (action?.episodeId !== episode.value?.id) return
   const id = action.episodeId
-  if (action.tool === 'storyboard' || action.tool === 'insert_shots') {
+  if (['storyboard', 'insert_shots', 'revise_scene'].includes(action.tool)) {
     const script = scriptDraft.value !== episode.value.script ? scriptDraft.value : null
     const drafts = segments.value.filter(segmentDraftChanged).map(item => [item.id, segmentDrafts.value[item.id]])
     await load()
@@ -6656,8 +6395,6 @@ async function syncAgentWorkspace(event) {
     return
   }
   const scriptBefore = episode.value.script
-  const batchPromptsBefore = action.tool === 'rewrite_shot_prompts'
-    ? new Map(segments.value.map(item => [item.id, item.video_prompt])) : null
   const segment = segments.value.find(item => item.id === action.segmentId)
   const promptBefore = segment?.video_prompt
   const framingBefore = segment?.framing
@@ -6669,12 +6406,6 @@ async function syncAgentWorkspace(event) {
     if (action.tool === 'scene' && action.reviewStatus === 'ACCEPTED') await wb.loadDocument()
     if (route.params.episodeId !== id) return
     if (action.tool === 'apply_script' && scriptDraft.value === (scriptBefore || '')) scriptDraft.value = episode.value.script
-    if (batchPromptsBefore) {
-      for (const item of segments.value) {
-        const draft = segmentDrafts.value[item.id]
-        if (draft && draft.videoPrompt === batchPromptsBefore.get(item.id)) draft.videoPrompt = item.video_prompt
-      }
-    }
     if (action.tool === 'apply_shot_prompt' && segment && segmentDrafts.value[segment.id]) {
       const draft = segmentDrafts.value[segment.id]
       if (draft.videoPrompt === promptBefore || storyboardPromptText(segment) === action.sourcePrompt) draft.videoPrompt = segment.video_prompt
@@ -6831,7 +6562,23 @@ onBeforeUnmount(() => {
           <div v-else-if="!videoOptions.models?.length" class="shot-model-notice" role="status"><span>尚未配置视频模型</span><button type="button" class="ai-settings-link" @click="openAiSettings">配置 AI 接口</button></div>
           <div v-if="!episode.generation_gate?.ready" class="shot-gate"><strong>生成帧前还需完成</strong><span v-for="reason in episode.generation_gate?.reasons" :key="reason">{{ reason }}</span></div>
 
-          <section v-if="segments.length" class="workbench-shot-stage"><aside v-if="currentShot" class="workbench-shot-assets"><h2>镜头号 {{ wb.shotLabel(currentShot) }}</h2><section><header><h3>出镜角色</h3><button type="button" aria-label="添加出镜角色" @click="openSegmentCharacterPicker(currentShot)"><WorkbenchIcon name="plus" /></button></header><article v-for="character in currentShot.characters || []" :key="character.id" class="wb-shot-character"><img v-if="character.face_url" :src="character.face_url" alt="" /><b v-else>{{ (character.extracted_name || '角').slice(0,1) }}</b><button class="wb-shot-character-name" type="button" :title="character.extracted_name" @click="openSegmentCharacterPicker(currentShot)"><span>{{ character.extracted_name }}</span><WorkbenchIcon name="chevron" /></button><button class="wb-shot-character-remove" type="button" :aria-label="`移除${character.extracted_name}`" @click="removePromptCharacterReference(currentShot, character)"><WorkbenchIcon name="trash" /></button><button class="wb-shot-character-voice" type="button" @click="wb.openVoice(character)"><WorkbenchIcon name="play" /><span>{{ wb.data.voices?.[character.id]?.name || '选择音色' }}</span></button><button v-if="wb.data.voices?.[character.id]?.url" class="wb-shot-character-audio" type="button" @click="useWorkbenchVoice(currentShot,character)">{{ wb.data.shotAssets?.[currentShot.id]?.voiceIds?.includes(character.id) ? '已引用音频' : '引用音频' }}</button></article><button v-if="!currentShot.characters?.length" type="button" @click="openSegmentCharacterPicker(currentShot)">选择角色</button></section>
+          <section v-if="segments.length" class="workbench-shot-stage"><aside v-if="currentShot" class="workbench-shot-assets"><h2>镜头号 {{ wb.shotLabel(currentShot) }}</h2><section><header><h3>出镜角色</h3><button type="button" aria-label="添加出镜角色" @click="openSegmentCharacterPicker(currentShot)"><WorkbenchIcon name="plus" /></button></header>
+            <article v-for="character in currentShot.characters || []" :key="character.id" class="wb-shot-character">
+              <img v-if="character.face_url" :src="character.face_url" alt="" />
+              <b v-else>{{ (character.extracted_name || '角').slice(0,1) }}</b>
+              <button class="wb-shot-character-name" type="button" :title="character.extracted_name" @click="openSegmentCharacterPicker(currentShot)">
+                <span>{{ character.extracted_name }}</span><WorkbenchIcon name="chevron" />
+              </button>
+              <button class="wb-shot-character-remove" type="button" :aria-label="`移除${character.extracted_name}`" @click="removePromptCharacterReference(currentShot, character)"><WorkbenchIcon name="trash" /></button>
+              <button v-if="shotLooks[character.id]" class="wb-shot-look" type="button" aria-haspopup="dialog"
+                :aria-label="shotLooks[character.id].label" :title="shotLooks[character.id].label"
+                :disabled="Boolean(savingSegmentCharacterId)" @click="openLookPicker(character)">
+                <WorkbenchIcon name="library" /><span>{{ shotLooks[character.id].selected?.name || '选择造型' }}</span><WorkbenchIcon name="chevron" />
+              </button>
+              <button class="wb-shot-character-voice" type="button" @click="wb.openVoice(character)"><WorkbenchIcon name="play" /><span>{{ wb.data.voices?.[character.id]?.name || '选择音色' }}</span></button>
+              <button v-if="wb.data.voices?.[character.id]?.url" class="wb-shot-character-audio" type="button" @click="useWorkbenchVoice(currentShot,character)">{{ wb.data.shotAssets?.[currentShot.id]?.voiceIds?.includes(character.id) ? '已引用音频' : '引用音频' }}</button>
+            </article>
+            <button v-if="!currentShot.characters?.length" type="button" @click="openSegmentCharacterPicker(currentShot)">选择角色</button></section>
             <section class="wb-shot-previz-card">
               <header>
                 <h3>{{ shotImageTabLabel }}</h3>
@@ -6945,7 +6692,7 @@ onBeforeUnmount(() => {
                         <button type="button" :disabled="jobRunning || !agentPanel || agentPanel.shortcutBusy || !storyboardPromptText(segment)" @click="adjustShotPrompt(segment)"><WorkbenchIcon name="sparkles" />调整提示词</button>
                         <button v-if="aiPromptHistory[segment.id]" type="button" @click="openAiPromptProposal(segment)">查看候选</button>
                         <button type="button" :disabled="jobRunning" @click="recognizeShotReferences(segment)" title="把正文中的本镜素材名关联为 @ 引用">智能识别</button>
-                        <button v-if="segmentDraftChanged(segment)" class="wb-prompt-save" type="button" :disabled="savingSegmentId === segment.id" @click="saveSegment(segment)">{{ savingSegmentId === segment.id ? '保存中' : '保存' }}</button>
+                        <button v-if="segmentDraftChanged(segment)" class="wb-prompt-save" type="button" :disabled="savingSegmentId === segment.id || pastingPromptImages === segment.id" @click="saveSegment(segment)">{{ savingSegmentId === segment.id ? '保存中' : '保存' }}</button>
                         <button class="wb-prompt-icon" type="button" aria-label="全屏编辑提示词" title="全屏编辑提示词" @click="wb.fullPrompt = true"><WorkbenchIcon name="expand" /></button>
                         <div class="wb-menu-wrap" data-wb-menu @keydown.esc.stop="wb.menu = ''; $event.currentTarget.querySelector('button')?.focus()">
                           <button class="wb-prompt-icon" type="button" aria-label="更多镜头操作" title="更多镜头操作" :aria-expanded="wb.menu === 'prompt-more'" @click="wb.toggleMenu('prompt-more')"><WorkbenchIcon name="more" /></button>
@@ -6966,7 +6713,7 @@ onBeforeUnmount(() => {
                           <em>{{ segment.location }}</em><em>{{ segment.time_of_day }}</em><em>{{ segment.framing }}</em><em>智能多镜头</em>
                         </span>
                       </span>
-                      <StoryPromptEditor ref="shotPromptEditor" v-model="segmentDrafts[segment.id].videoPrompt" :references="promptMentionReferences(segment)" :disabled="jobRunning" placeholder="描述画面，输入 @ 引用素材" @reference="bindPromptMention(segment, $event)" @unlink="removePromptCharacterReference(segment, $event)" />
+                      <StoryPromptEditor ref="shotPromptEditor" v-model="segmentDrafts[segment.id].videoPrompt" :references="promptMentionReferences(segment)" :disabled="jobRunning" placeholder="描述画面，输入 @ 引用素材" @paste-images="pastePromptImages(segment, $event)" @reference="bindPromptMention(segment, $event)" @unlink="removePromptCharacterReference(segment, $event)" />
                     </div>
                     <div v-if="segment.comic_dialogue?.length && shotSettingsOpen" class="shot-comic-dialogue">
                       <strong>漫画原对白</strong><p>{{ segment.dialogue }}</p>
@@ -7061,6 +6808,11 @@ onBeforeUnmount(() => {
                           <img v-if="characterReferenceUrl(character)" :src="promptCharacterUrl(segment, character)" :alt="`${character.extracted_name}角色参考图`" />
                           <b v-else class="prompt-reference-card__placeholder">{{ character.extracted_name?.slice(0, 1) || '角' }}</b>
                           <span><small>{{ promptImageReferenceToken(segment, `character:${character.id}`) }}</small><strong>{{ character.extracted_name }}</strong></span>
+                        </button>
+                        <button v-if="shotLooks[character.id]" class="prompt-look-button" type="button" aria-haspopup="dialog"
+                          :aria-label="shotLooks[character.id].label" :title="shotLooks[character.id].label"
+                          :disabled="Boolean(savingSegmentCharacterId)" @click="openLookPicker(character)">
+                          <WorkbenchIcon name="library" />{{ shotLooks[character.id].index || '–' }}/{{ shotLooks[character.id].options.length }}
                         </button>
                         <button class="prompt-reference-card__remove" :disabled="savingSegmentCharacterId === character.id" type="button" :aria-label="`移除角色${character.extracted_name}`" :title="`移除角色${character.extracted_name}`" @click="removePromptCharacterReference(segment, character)"><StoryCloseIcon /></button>
                       </article>
@@ -7167,6 +6919,9 @@ onBeforeUnmount(() => {
                       </div>
                     </div>
                     <div class="workbench-generation-controls">
+                      <VgenvCombat v-if="modelForSegment(segment.id)?.provider_key === 'vgenv'" :key="segment.id"
+                        :settings="segmentSettings[segment.id]" :swift="modelForSegment(segment.id).model_tier === 'swift'"
+                        :disabled="Boolean(savingCombatId)" @change="saveCombat(segment, $event)" />
                       <div class="wb-generation-spec">
                         <div class="wb-menu-wrap" data-wb-menu @keydown.esc.stop="wb.menu = ''; $event.currentTarget.querySelector('button')?.focus()">
                           <button class="wb-model-trigger" type="button" :disabled="Boolean(savingVideoModelId)" aria-haspopup="menu" :aria-expanded="wb.menu === 'model'" :title="modelLabel(segmentSettings[segment.id].modelName)" @click="toggleWorkbenchModelMenu">
@@ -7188,7 +6943,8 @@ onBeforeUnmount(() => {
                           </div>
                         </div>
                         <StorySelect v-model="segmentSettings[segment.id].resolution" aria-label="选择视频分辨率"
-                          :options="(modelForSegment(segment.id)?.resolutions || []).map(value => ({value,label:value.toUpperCase()}))" />
+                          :menu-min-width="modelForSegment(segment.id)?.provider_key === 'vgenv' ? 168 : 132"
+                          :options="videoResolutionOptions(modelForSegment(segment.id))" />
                         <StorySelect :model-value="segmentSettings[segment.id].durationSeconds" aria-label="视频生成时长"
                           :disabled="Boolean(savingSegmentDurationId)" :options="shotDurationOptions(segment)"
                           @update:model-value="updateSegmentDuration(segment, $event)" />
@@ -7308,7 +7064,9 @@ onBeforeUnmount(() => {
               <span>{{ completedVideoSegments.length }}/{{ segments.length }} 已完成</span>
               <FilmUpscaleButton v-if="batchUpscaleTargets.length || batchUpscaling" :height="batchUpscaleHeight"
                 :targets="batchUpscaleRows" :progress="batchUpscaling"
-                :disabled="Boolean(batchUpscaling) || subtitleBurning || exportRunning || jobRunning" @confirm="confirmBatchUpscale" />
+                :disabled="rifeBusy || Boolean(batchUpscaling) || subtitleBurning || exportRunning || jobRunning" @confirm="confirmBatchUpscale" />
+              <FilmRifeButton :clips="visibleFilmClips" :task="rifeTask" @interpolate="startRife"
+                :disabled="startingRife || !wb.ready || quickFilmSaving || Boolean(filmTrim || batchUpscaling || videoUpscaleTarget) || subtitleBurning || exportRunning || jobRunning" />
               <button type="button" :disabled="quickFilmSaving" @click="wb.filmEditor = true" aria-label="✂ 剪辑"><WorkbenchIcon name="scissors" /><span>剪辑</span></button>
               <button type="button" @click="exportWorkbenchDialogue">导出台词</button>
               <nav v-if="completedExport" class="episode-export-downloads" aria-label="成片操作">
@@ -7324,12 +7082,12 @@ onBeforeUnmount(() => {
           <p v-if="subtitleBurnError && !productionPreview" class="wb-error" role="alert">{{ subtitleBurnError }}</p>
           <div v-if="!previewExport" class="workbench-film-preview">
             <Teleport :to="exportScreen || 'body'" :disabled="!exportScreen">
-            <StoryVideoPlayer v-if="currentFilmClip" ref="filmPlayer" :src="currentFilmClip.videoUrl" :still="currentFilmClip.kind === 'image' ? currentFilmClip.source?.url : undefined" :placeholder-aspect="wb.data.film?.ratio || project.aspect_ratio" :next-video="nextFilmVideo"
-              :poster="currentFilmClip.source?.poster || undefined" :clip-navigation="!exportConfirmation"
+            <StoryVideoPlayer v-if="currentFilmClip" ref="filmPlayer" :src="proxySource || currentFilmClip.videoUrl" @error="proxyFallback" :still="currentFilmClip.kind === 'image' ? currentFilmClip.source?.url : undefined" :placeholder-aspect="wb.data.film?.ratio || project.aspect_ratio" :next-video="nextFilmVideo"
+              :shot-placeholder="currentFilmPlaceholder" :poster="currentFilmClip.source?.poster || undefined" :clip-navigation="!exportConfirmation"
               @previous="filmTrack?.selectAdjacent(-1)" @next="filmTrack?.selectAdjacent(1)"
               :timeline="{ offset: currentFilmClip.start, duration: filmTimeline.duration, clip: inlineFilmEnabled ? { id: currentFilmClip.id, start: currentFilmClip.trimStart || 0, end: currentFilmClip.end, speed: currentFilmClip.speed || 1, muted: currentFilmClip.muted, volume: currentFilmClip.volume } : undefined }" :motion="filmMotion" :mirror-x="currentFilmClip.mirrorX === true" :look="displayLook" :dissolve="filmDissolve" film
               @metadata="recordFilmSourceDuration" @timeupdate="updateFilmPreview" @playback="filmPlayback = $event" @seek="seekFilmPreview" @ended="advanceFilmPreview" v-slot="{ videoArea }">
-              <FilmPreviewCaptions :cues="filmActiveCaptions" :area="videoArea" />
+              <FilmPreviewCaptions :cues="filmActiveCaptions" :area="videoArea" :position="filmPlayheadOffset" :editing="filmPlayback.playing ? undefined : filmTrack?.captionEdit?.id" @move="filmTrack?.moveCaption($event)" />
               <div v-if="quickFilmLook === 'post' && videoArea" ref="filmFocusMonitor" class="film-post-monitor"
                 :style="{left:videoArea.left+'px',top:videoArea.top+'px',width:videoArea.width+'px',height:videoArea.height+'px'}"></div>
             </StoryVideoPlayer>
@@ -7339,12 +7097,13 @@ onBeforeUnmount(() => {
           </div>
           <section v-if="previewExport" class="episode-export-result">
             <div class="episode-export-player" :class="`ratio-${project.aspect_ratio.replace(':','-')}`"><StoryVideoPlayer ref="filmPlayer" :key="previewExport.output_url" :src="previewExport.output_url" film clip-navigation @previous="filmTrack?.selectAdjacent(-1)" @next="filmTrack?.selectAdjacent(1)" @timeupdate="filmExportTime = $event" v-slot="{ videoArea }">
-                <FilmPreviewCaptions v-if="!previewExport.burned_subtitle_url" :cues="filmActiveCaptions" :area="videoArea" />
+                <FilmPreviewCaptions v-if="!previewExport.burned_subtitle_url" :cues="filmActiveCaptions" :area="videoArea" :position="filmPlayheadOffset" :editing="filmPlayback.playing ? undefined : filmTrack?.captionEdit?.id" @move="filmTrack?.moveCaption($event)" />
               </StoryVideoPlayer></div>
             <a v-if="latestCoverPoster" class="episode-cover-latest" :href="latestCoverPoster.url" target="_blank" rel="noopener"><img :src="latestCoverPoster.url" alt="最新成片封面" /><span><small>最新封面</small><strong>{{ latestCoverPoster.title }}</strong><em v-if="latestCoverPoster.frame_time_seconds != null">{{ Number(latestCoverPoster.frame_time_seconds).toFixed(2) }} 秒画面</em></span><b>查看大图</b></a>
           </section>
           <section class="episode-production-timeline">
             <div class="film-inline-tools">
+              <button v-if="inlineFilmEnabled" type="button" :aria-pressed="proxyEnabled" :disabled="filmPlayback.playing" @click="proxyEnabled = !proxyEnabled">{{ proxyStatus }}</button>
               <button type="button" :disabled="!wb.ready || quickFilmSaving || Boolean(filmTrim)" @click="openFilmInsert"><WorkbenchIcon name="plus" />添加片段</button>
               <template v-if="inlineFilmEnabled && currentFilmClip && !missingFilmClipIds.has(currentFilmClip.id) && (!filmTrack?.selectionKind || filmTrack.selectionKind === 'video')">
                 <label class="film-inline-duration">时长 <input type="number" :value="Number(currentFilmClip.duration.toFixed(2))" min=".04" max="900" step=".01" :disabled="!wb.ready || quickFilmSaving" @change="setInlineFilmDuration($event.target.valueAsNumber, $event.target)" @keydown.enter="$event.target.blur()" /> 秒</label>
@@ -7355,11 +7114,13 @@ onBeforeUnmount(() => {
                 <button type="button" :aria-expanded="quickFilmSpeed" :disabled="!wb.ready || quickFilmSaving" @click="quickFilmSpeed = !quickFilmSpeed; quickFilmCutId = ''; quickFilmLook = false">变速 · {{ Number((currentFilmClip.speed || 1).toFixed(3)) }}×</button>
                 <button type="button" :aria-expanded="quickFilmLook === 'filter'" :disabled="!wb.ready || quickFilmSaving" @click="toggleFilmLookPanel('filter')">滤镜</button>
                 <button v-if="currentFilmClip.videoUrl || currentFilmClip.kind==='image'" type="button" :aria-expanded="quickFilmLook === 'post'"
+                  :class="{ 'film-post-applied': currentFilmClipHasPost }" :title="currentFilmClipHasPost ? '已应用后期' : undefined"
                   :disabled="!wb.ready || quickFilmSaving" @click="toggleFilmLookPanel('post')">后期</button>
                 <button v-if="currentFilmClip.videoUrl" type="button" :aria-pressed="currentFilmClip.mirrorX === true"
                   :disabled="!wb.ready || quickFilmSaving || Boolean(filmTrim)" @click="toggleInlineFilmMirror">左右镜像</button>
                 <FilmLookFields v-if="quickFilmLook === 'filter'" :look="displayLook" :clip-start="currentFilmClip.trimStart || 0" :clip-end="currentFilmClip.end" :speed="currentFilmClip.speed || 1" :disabled="quickFilmSaving" @preview="lookPreview = $event" @change="editInlineFilmLook" />
                 <FilmPostFields v-if="quickFilmLook === 'post' && (currentFilmClip.videoUrl || currentFilmClip.kind==='image')" :key="currentFilmClip.id"
+                  :clip="gradeChoices.find(c=>c.id===currentFilmClip.id)" :choices="gradeChoices"
                   :look="currentFilmClip.look" :source-time="filmSourceTime" :clip-start="currentFilmClip.trimStart || 0" :clip-end="currentFilmClip.end"
                   :speed="currentFilmClip.speed" :monitor="filmFocusMonitor" :disabled="quickFilmSaving"
                   @pause="filmPlayer?.pause()" @seek="seekFilmPreview(currentFilmClip.start + $event)"
@@ -7372,7 +7133,9 @@ onBeforeUnmount(() => {
                   <FilmTransitionFields :effect="quickFilmCut.effect" :disabled="quickFilmSaving"
                     @change="editInlineFilmCut" @preview="previewInlineFilmCut()" @remove="editInlineFilmCut(null)" />
                 </div>
-                <FilmSourceInfo :url="currentFilmClip.videoUrl" />
+                <FilmSourceInfo :url="currentFilmClip.videoUrl" :video-id="filmShotVideoId"
+                  :disabled="rifeBusy || !wb.ready || quickFilmSaving || Boolean(filmTrim || batchUpscaling || videoUpscaleTarget) || exportRunning" :progress="shotRifeProgress"
+                  @pause="filmPlayer?.pause()" @interpolate="startRife([{segmentId:currentFilmClip.segmentId,videoId:filmShotVideoId}],$event)" />
               </template>
               <button type="button" :disabled="!filmTrack?.canDeleteSelection" @click="filmTrack?.deleteSelection()">{{ filmTrack?.deleteLabel || '删除所选' }}</button>
               <button v-if="missingFilmClipIds.size" type="button" :disabled="!wb.ready || quickFilmSaving || Boolean(filmTrim)"
@@ -7384,7 +7147,7 @@ onBeforeUnmount(() => {
               :position="filmPlayheadOffset" :edit-position="filmTrackEditPosition"
               :playing="filmPlayback.playing" :muted="filmPlayback.muted" :seek-revision="filmSeekRevision"
               :editable="wb.ready && (inlineFilmEnabled || wb.data.film?.clips?.length === 0) && !quickFilmSaving" :trimming="Boolean(filmTrim)" :save="saveQuickFilm" @seek="seekFilmPreview">
-              <template #default="{ isSelected, pixelsPerSecond, videoShifts, snapping, snapPoints, snapTime, setSnapGuide, trackExtent }">
+              <template #default="{ inWindow, isSelected, pixelsPerSecond, videoShifts, snapping, snapPoints, snapTime, setSnapGuide, trackExtent }">
                 <FilmTimelineRuler :extent="trackExtent" :duration="filmTimeline.duration" :position="filmPlayheadOffset" :pixels-per-second="pixelsPerSecond"
                   :snap-time="snapTime" @snap-end="setSnapGuide(null)"
                   @seek="seekFilmRuler" @scrub-start="startFilmScrub" @scrub-end="finishFilmScrub" />
@@ -7398,17 +7161,21 @@ onBeforeUnmount(() => {
                   :class="{ ready: !!clip.source, current: currentFilmClip === clip }"
                   data-film-kind="video" :data-film-id="clip.id" :data-film-selected="isSelected('video', clip.id)"
                   :style="{ '--timeline-offset': clip.start, '--clip-duration': clip.duration, '--film-video-shift': videoShifts.get(clip.id) }" :aria-pressed="currentFilmClip === clip"
-                  :title="`${filmClipTitle(clip)} · ${formatVideoEditSecond(clip.duration)} 秒`" type="button" @click="selectFilmClip(clip)">
+                  :title="`${filmClipTitle(clip)} · ${formatVideoEditSecond(clip.duration)} 秒${postClipIds.has(clip.id) ? ' · 已应用后期' : ''}`" type="button" @click="selectFilmClip(clip)">
+                  <template v-if="currentFilmClip === clip || inWindow(clip.start, clip.duration) || videoShifts.has(clip.id)">
                   <span :class="{ 'film-black-thumb': clip.kind === 'color' }">
                     <img v-if="clip.source?.poster || clip.source?.kind === 'image'" :src="clip.source.poster || clip.source.url" :style="clip.mirrorX ? { transform: 'scaleX(-1)' } : undefined" alt="" @error="onShotPosterError" />
                     <video v-else-if="clip.videoUrl && !clip.segment" :src="clip.videoUrl" muted preload="metadata" playsinline></video>
                     <b v-else-if="clip.segment">{{ clip.videoUrl ? '▷' : '待生成' }}</b>
                   </span>
+                  <i v-if="postClipIds.has(clip.id)" class="film-post-badge" role="img" aria-label="已应用后期"></i>
+                  <FilmQualityWarning v-if="clip.videoUrl || (!clip.kind && clip.segment?.video?.output_url)" :url="clip.videoUrl || clip.segment.video.output_url" :ratio="wb.data.film?.ratio || project.aspect_ratio" :edge="wb.data.film?.targetShortEdge" :fps="wb.data.film?.fps" />
+                  </template>
                   <div><strong>{{ filmClipTitle(clip) }}</strong><em>{{ clip.speed && clip.speed !== 1 ? `${Number(Number(clip.speed).toFixed(3))}× · ` : '' }}{{ formatVideoEditSecond(clip.duration) }} 秒</em></div>
                 </button>
                 <FilmClipTrimHandles v-if="inlineFilmEnabled && currentFilmClip?.source && visibleFilmClips.includes(currentFilmClip)"
                   :key="currentFilmClip.id" :clip="currentFilmClip" :label="filmClipTitle(currentFilmClip)"
-                  :source-duration="currentFilmClip.limit" :fps="wb.data.film?.fps || 30"
+                  :source-duration="currentFilmClip.limit" :fps="wb.data.film?.fps || defaultFilmFps"
                   :pixels-per-second="pixelsPerSecond" :track="filmTrack?.scrollContainer" :disabled="!wb.ready || quickFilmSaving || videoShifts.size > 0 || Boolean(currentFilmClip.segment && currentFilmClip.videoUrl && !hasFilmSourceDuration(currentFilmClip.segment))"
                   :snapping="snapping" :snap-points="snapPoints" @snap="setSnapGuide"
                   @start="startFilmTrim" @preview="previewFilmTrim" @finish="finishFilmTrim" />
@@ -7429,7 +7196,16 @@ onBeforeUnmount(() => {
     <FilmClipPicker v-if="episode && filmInsert" :episode-id="episode.id" :anchor="filmInsert.anchor" :shots="shotMedia" :assets="filmAssets"
       :loading="filmLibraryLoading" :error="filmLibraryError" :insert="insertFilmClip" @upload="filmAssets.unshift($event)" @close="filmInsert = null" />
     <WorkbenchFilmEditor v-if="episode && wb.filmEditor" :wb="wb" :episode="episode" :read-subtitles="filmTrack?.readSubtitles" @close="wb.filmEditor = false" :previewing-export="Boolean(exportConfirmation)" @export="showExportPreview" @edit="openVideoHistory" />
-    <WorkbenchOverlay v-if="wb.fullPrompt && currentShot" title="分镜脚本" kind="fullscreen" @close="wb.fullPrompt = false"><StoryPromptEditor v-model="segmentDrafts[currentShot.id].videoPrompt" class="wb-full-prompt" label="全屏分镜脚本" :references="promptMentionReferences(currentShot)" @reference="bindPromptMention(currentShot, $event)" /><template #footer><button type="button" @click="wb.fullPrompt = false">完成</button><button class="primary" type="button" @click="saveSegment(currentShot)">保存修改</button></template></WorkbenchOverlay>
+    <WorkbenchOverlay v-if="wb.fullPrompt && currentShot" title="分镜脚本" kind="fullscreen" @close="wb.fullPrompt = false">
+      <StoryPromptEditor v-model="segmentDrafts[currentShot.id].videoPrompt" class="wb-full-prompt" label="全屏分镜脚本"
+        :references="promptMentionReferences(currentShot)" :disabled="jobRunning"
+        @paste-images="pastePromptImages(currentShot, $event)" @reference="bindPromptMention(currentShot, $event)" />
+      <template #footer>
+        <span v-if="error" role="alert" class="wb-error">{{ error }}</span>
+        <button type="button" @click="wb.fullPrompt = false">完成</button>
+        <button class="primary" type="button" :disabled="pastingPromptImages === currentShot.id || savingSegmentId === currentShot.id" @click="saveSegment(currentShot)">保存修改</button>
+      </template>
+    </WorkbenchOverlay>
     <WorkbenchOverlay v-if="libraryVideoPreview" :title="libraryVideoPreview.segment_index ? `镜头 ${libraryVideoPreview.segment_index} · V${libraryVideoPreview.version_no || 1}` : (libraryVideoPreview.label || '历史分镜视频')" width="780px" @close="libraryVideoPreview = null">
       <div class="wb-library-video-preview">
         <StoryVideoPlayer :key="libraryVideoPreview.id" :src="libraryVideoPreview.url" :poster="libraryVideoPreview.thumbnail_url || undefined" film />
@@ -7497,12 +7273,15 @@ onBeforeUnmount(() => {
         <div class="video-confirmation-body">
           <dl>
             <div><dt>模型</dt><dd>{{ modelLabel(videoConfirmation.settings.modelName) }}</dd></div>
-            <div><dt>规格</dt><dd>{{ videoConfirmation.settings.resolution.toUpperCase() }} · {{ videoConfirmation.settings.durationSeconds }} 秒</dd></div>
+            <div><dt>规格</dt><dd>{{ videoConfirmation.settings.resolution.toUpperCase() }}<template v-if="confirmationUpscale">（{{ confirmationUpscale.toUpperCase() }} ×2 超分）</template> · {{ videoConfirmation.settings.durationSeconds }} 秒</dd></div>
+            <div v-if="videoConfirmation.vgenvTier && videoConfirmation.settings.combatEnhancement">
+              <dt>武打增强</dt><dd>动作速度 {{ videoConfirmation.settings.motionSpeed }}</dd>
+            </div>
             <div v-if="videoConfirmation.vgenvTier">
               <dt>模型档位</dt>
               <dd>
                 <StorySelect v-model="videoConfirmation.vgenvTier" class="video-confirmation-tier"
-                  aria-label="模型档位" :menu-min-width="112" :options="vgenvTiers" />
+                  aria-label="模型档位" :menu-min-width="112" :options="confirmationTiers" />
               </dd>
             </div>
             <div><dt>生成方式</dt><dd>{{ videoConfirmation.textOnly ? '文生视频' : (videoConfirmation.strictFirstFrame ? (videoConfirmation.settings.lastFrameUrl ? '首尾帧生成' : '首帧生成') : (videoConfirmation.usesPreviousTail ? videoInputSummary(videoConfirmation.segment) : '参考素材生成')) }}</dd></div>
@@ -7729,8 +7508,18 @@ onBeforeUnmount(() => {
       </section>
     </div>
 
+    <WorkbenchOverlay v-if="rifeComparison" title="补帧对比" kind="rife-comparison" width="1160px" @close="rifeComparison = null">
+      <StoryVideoPlayer :src="rifeComparison.comparison.output_url" film label="补帧同步对比" />
+      <template #footer>
+        <button type="button" @click="saveRifeComparison('before')">保存原剪辑</button>
+        <button type="button" @click="saveRifeComparison('both')">保存对比</button>
+        <button type="button" class="primary" @click="saveRifeComparison('after')">保存 {{ rifeComparison.fps }} FPS</button>
+      </template>
+    </WorkbenchOverlay>
     <FilmExportDialog v-if="exportConfirmation" :episode-id="exportConfirmation.episodeId"
+      :focus="exportConfirmation.focus" :last-comparison="lastRifeComparison" @compare="reviewRifeComparison"
       :film="exportConfirmation.film" :output="exportConfirmation.output" :busy="exportConfirmation.busy"
+      :position="filmPlayheadOffset" @timing="exportConfirmation.clipEnds = $event" @seek="seekFilmPreview" @select-range="selectExportRange"
       :error="exportConfirmation.error" @close="closeExportPreview" @confirm="confirmVideoExport">
       <div ref="exportScreen" class="film-export-screen"></div>
     </FilmExportDialog>
@@ -7745,7 +7534,7 @@ onBeforeUnmount(() => {
           <div class="production-preview-player" :class="`ratio-${project.aspect_ratio.replace(':','-')}`">
             <video :key="completedExport.output_url" :src="completedExport.output_url" controls playsinline preload="metadata"></video>
           </div>
-          <div class="production-preview-meta"><strong>{{ completedExport.duration_seconds }} 秒</strong><span>{{ completedVideoSegments.length }} 个已生成分镜<span v-if="completedExport.subtitle_status === 'READY'"> · {{ completedExport.subtitle_cue_count }} 条字幕<span v-if="completedExport.subtitle_proofread_status === 'APPLIED'"> · AI 校对 {{ completedExport.subtitle_proofread_change_count || 0 }} 处</span></span><span v-else-if="completedExport.subtitle_status === 'EMPTY'"> · 未识别到对白</span><span v-else-if="completedExport.subtitle_status === 'FAILED'"> · 字幕生成失败，可重试</span></span></div>
+          <div class="production-preview-meta"><strong>{{ completedExport.duration_seconds }} 秒</strong><span>{{ completedVideoSegments.length }} 个已生成分镜<span v-if="completedExport.subtitle_status === 'READY'"> · {{ completedExport.subtitle_cue_count }} 条字幕<span v-if="completedExport.subtitle_proofread_status === 'APPLIED'"> · AI 校对 {{ completedExport.subtitle_proofread_change_count || 0 }} 处</span></span><span v-else-if="completedExport.subtitle_status === 'EMPTY'"> · 暂无字幕</span><span v-else-if="completedExport.subtitle_status === 'FAILED'"> · 字幕生成失败，可重试</span></span></div>
           <p v-if="subtitleBurnError" class="wb-error" role="alert">{{ subtitleBurnError }}</p>
           <footer class="cost-modal__actions">
             <button v-if="canAddFilmSubtitles" class="film-add-subtitles cost-modal__cancel" type="button"
@@ -7881,6 +7670,26 @@ onBeforeUnmount(() => {
             </article>
           </div>
         </div>
+      </section>
+    </div>
+
+    <div v-if="lookPicker" class="cost-modal shot-look-modal" @keydown="lookKeydown">
+      <div class="cost-modal__backdrop" aria-hidden="true" @click="closeLookPicker"></div>
+      <section ref="lookPanel" role="dialog" aria-modal="true" aria-labelledby="shot-look-title" tabindex="-1">
+        <header>
+          <h2 id="shot-look-title">{{ lookPicker.character.extracted_name }} · 选择造型</h2>
+          <button type="button" aria-label="关闭造型选择" :disabled="Boolean(savingSegmentCharacterId)" @click="closeLookPicker"><StoryCloseIcon /></button>
+        </header>
+        <div class="shot-look-options">
+          <button v-for="option in lookPicker.options" :key="option.url" type="button"
+            :aria-pressed="option === lookPicker.selected" :autofocus="option === lookPicker.selected"
+            :disabled="Boolean(savingSegmentCharacterId)" @click="selectShotLook(option)">
+            <img :src="option.url" alt="" />
+            <strong>{{ option.name }}</strong>
+            <span v-if="option === lookPicker.selected">当前</span>
+          </button>
+        </div>
+        <p v-if="lookError" role="alert" class="error">{{ lookError }}</p>
       </section>
     </div>
 

@@ -82,4 +82,32 @@ async function interpolateClip({item, fps, directory, ffmpeg, run, progress, rem
   return { sequence: path.join(directory,'frames',pattern), cuts: spans.length - 1, frames }
 }
 
-module.exports = { interpolateClip, sceneSpans }
+
+// Encode the comparison on one clock. Independent players can drop different
+// frames at 2K, making motion judder look like an interpolation artifact.
+async function compareFrames({run,ffmpeg,before,after,output,temporary,width,height,editFps,fps,duration,encoder=['-c:v','libx264','-preset','fast','-crf','17']}) {
+  const pane = Math.min(width, width > height ? 1344 : 960)
+  const h = Math.ceil(pane * height / width / 2) * 2
+  const size = Math.max(16,Math.round(pane*.022))
+  const font = process.platform === 'win32' ? 'Arial' : 'Helvetica'
+  const track = `[Script Info]
+ScriptType: v4.00+
+PlayResX: ${pane * 2}
+PlayResY: ${h + 2 * size}
+[V4+ Styles]
+Format: Name,Fontname,Fontsize,PrimaryColour,SecondaryColour,OutlineColour,BackColour,Bold,Italic,Underline,StrikeOut,ScaleX,ScaleY,Spacing,Angle,BorderStyle,Outline,Shadow,Alignment,MarginL,MarginR,MarginV,Encoding
+Style: Label,${font},${size},&H00FFFFFF,&H00FFFFFF,&H0,&H0,0,0,0,0,100,100,0,0,1,0,0,5,0,0,0,1
+[Events]
+Format: Layer,Start,End,Style,Name,MarginL,MarginR,MarginV,Effect,Text
+`
+  const labels = [editFps+' FPS', 'RIFE  /  '+fps+' FPS'].map((text,i)=>
+    `Dialogue: 0,0:00:00.00,9:00:00.00,Label,,0,0,0,,{\\pos(${(i+.5)*pane},${h+size})}${text}`)
+  await fs.writeFile(path.join(temporary,'compare.ass'),track+labels.join('\n')+'\n')
+  const video = `setpts=PTS-STARTPTS,scale=${pane}:${h},setsar=1,tpad=stop_mode=clone:stop_duration=0.1,fps=${fps}`
+  await run(ffmpeg,['-nostdin','-i',before,'-i',after,'-filter_complex',
+    `[0:v]${video}[l];[1:v]${video}[r];[l][r]hstack,pad=iw:${h+2*size}:0:0:color=0x141518,ass=compare.ass[v]`,
+    '-map','[v]','-map','1:a:0','-t',String(duration),...encoder,
+    '-pix_fmt','yuv420p','-c:a','copy','-movflags','+faststart',output],null,temporary)
+}
+
+module.exports = { interpolateClip, sceneSpans, compareFrames }

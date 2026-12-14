@@ -4,7 +4,7 @@ import FilmPostOverlay from './FilmPostOverlay.vue'
 import { activePost, readPost } from '../../desktop/film-post.mjs'
 import { filmLook, filmLookInsets } from '../../desktop/film-look.mjs'
 import { filterStrengthAt, readFilmFilter } from '../../desktop/film-filter.mjs'
-const props = defineProps({ look: Object, area: Object, filterId: String, mirrorX:Boolean, sourceTime: { type: Number, default: 0 } })
+const props = defineProps({ source:String, look: Object, area: Object, filterId: String, mirrorX:Boolean, sourceTime: { type: Number, default: 0 } })
 const post = computed(() => readPost(props.look?.post))
 const grainId = useId()
 const grade = computed(() => readFilmFilter(props.look?.filter))
@@ -28,7 +28,7 @@ const style = computed(() => props.area ? { left: `${props.area.left || 0}px`, t
     </filter></defs>
   </svg>
   <div class="film-look-overlay" :style="style" aria-hidden="true">
-    <FilmPostOverlay v-if="activePost(post) && filterId && area?.width && area?.height" :post="post" :area="area" :filter-id="filterId" :mirror-x="mirrorX" :source-time="sourceTime" />
+    <FilmPostOverlay :source="source" v-if="activePost(post) && filterId && area?.width && area?.height" :post="post" :area="area" :filter-id="filterId" :mirror-x="mirrorX" :source-time="sourceTime" />
     <i v-if="value.glow" class="film-look-glow" :style="{ opacity: value.glow * .35 }"></i>
     <i v-if="value.vignette" class="film-look-vignette" :style="{ opacity: value.vignette }"></i>
     <svg v-if="value.grain" class="film-look-grain" :style="{ opacity: value.grain * .18 }" width="100%" height="100%"><filter :id="grainId"><feTurbulence type="fractalNoise" baseFrequency=".8" numOctaves="3" stitchTiles="stitch" /></filter><rect width="100%" height="100%" :filter="`url(#${grainId})`" /></svg>

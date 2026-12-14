@@ -384,6 +384,10 @@ export const storyApi = {
     method: 'PUT', body: JSON.stringify(payload),
   }),
   stage3d: id => request(`/api/story/episodes/${id}/stage3d`),
+  stageCornea: (project, asset, options) => request(`/api/story/projects/${project}/assets-3d/${asset}/cornea`, {
+    method: 'POST', body: JSON.stringify(options),
+  }),
+  stageCharacter: (project, asset) => request(`/api/story/projects/${project}/assets-3d/${asset}/character`),
   stageLibrary: (id, project = '') => request(`/api/story/episodes/${id}/stage3d/library${project ? '/' + project : ''}`),
   copyStageAsset: (id, project, itemId) => request(`/api/story/episodes/${id}/stage3d/library/${project}`, {method:'POST',body:JSON.stringify({itemId})}),
   saveStage: (id, payload) => request(`/api/story/episodes/${id}/stage3d`, { method:'PUT', body:JSON.stringify(payload) }),
@@ -403,6 +407,7 @@ export const storyApi = {
   workbenchVoicePreview: (id, payload) => request(`/api/story/episodes/${id}/workbench/voices/preview`, { method: 'POST', body: JSON.stringify(payload) }),
   workbenchVoiceUpload: (id, file) => { const body = new FormData(); body.append('file', file); return request(`/api/story/episodes/${id}/workbench/voices/upload`, { method: 'POST', body }) },
   workbench: (episodeId) => request(`/api/story/episodes/${episodeId}/workbench`),
+  saveFilm: (episodeId, revision, film) => request(`/api/story/episodes/${episodeId}/workbench`, {method:'PATCH', body:JSON.stringify({revision, film})}),
   saveWorkbench: (episodeId, payload) => request(`/api/story/episodes/${episodeId}/workbench`, { method: 'PUT', body: JSON.stringify(payload) }),
   saveWorkbenchAppearances: (episodeId, characterId, payload) => request(`/api/story/episodes/${episodeId}/workbench/characters/${characterId}/appearances`, { method: 'PUT', body: JSON.stringify(payload) }),
   workbenchRemoveBackground: (episodeId, file) => { const form=new FormData();form.append('file',file);return request(`/api/story/episodes/${episodeId}/workbench/remove-background`,{method:'POST',body:form,responseType:'blob'}) },
@@ -410,9 +415,9 @@ export const storyApi = {
   workbenchFilmExports: (episodeId,scope='episode') => request(`/api/story/episodes/${episodeId}/workbench/film-exports?scope=${scope}`),
   uploadWorkbenchFilmAsset: (episodeId,file,kind) => { const form=new FormData();form.append('file',file);return request(`/api/story/episodes/${episodeId}/workbench/film-assets${kind ? `?kind=${kind}` : ''}`,{method:'POST',body:form}) },
   cancelWorkbenchMedia: (episodeId,jobId) => request(`/api/story/episodes/${episodeId}/workbench/media-jobs/${jobId}/cancel`,{method:'POST'}),
-  workbenchHistory: (episodeId, scope) => request(`/api/story/episodes/${episodeId}/workbench/history?${new URLSearchParams({ scope })}`),
+  workbenchHistory: (episodeId, scope) => request(`/api/story/episodes/${episodeId}/workbench/history?${new URLSearchParams({ scope, summary:true })}`),
   workbenchRevision: (episodeId, id) => request(`/api/story/episodes/${episodeId}/workbench/history/${id}`),
-  saveWorkbenchRevision: (episodeId, payload) => request(`/api/story/episodes/${episodeId}/workbench/history`, { method: 'POST', body: JSON.stringify(payload) }),
+  saveWorkbenchRevision: (episodeId, payload) => request(`/api/story/episodes/${episodeId}/workbench/history?summary=true`, { method: 'POST', body: JSON.stringify(payload) }),
   restoreWorkbenchRevision: (episodeId, id) => request(`/api/story/episodes/${episodeId}/workbench/history/${id}/restore`, { method: 'POST' }),
   previewShotImport: (episodeId, file) => { const form = new FormData(); form.append('file', file); return request(`/api/story/episodes/${episodeId}/workbench/import/preview`, { method: 'POST', body: form }) },
   importShots: (episodeId, rows) => request(`/api/story/episodes/${episodeId}/workbench/import`, { method: 'POST', body: JSON.stringify({ rows, confirmReplace: true }) }),
@@ -542,6 +547,7 @@ export const storyApi = {
   deleteSceneVersion: (versionId) => request(`/api/story/scene-versions/${versionId}`, { method: 'DELETE' }),
   generateScene: (versionId, options = {}) => request(`/api/story/scene-versions/${versionId}/generate`, { method: 'POST', body: JSON.stringify(options) }),
   lockScene: (versionId) => request(`/api/story/scene-versions/${versionId}/lock`, { method: 'POST' }),
+  previewProxy: (url,signal) => request('/api/story/media/preview-proxy', {signal,method:'POST', body:JSON.stringify({url})}),
   videoInfo: (url) => request(`/api/story/media/video-info?${new URLSearchParams({ url })}`),
   uploadMedia: (file, assetType, projectId = '') => {
     const form = new FormData()
@@ -587,6 +593,7 @@ export const storyApi = {
   agentChats: () => request('/api/story/creative-agent'),
   submitAgentTask: payload => request('/api/story/creative-agent/submissions', { method: 'POST', body: JSON.stringify(payload) }),
   createAgentChat: (context = {}) => request('/api/story/creative-agent', { method: 'POST', body: JSON.stringify(context) }),
+  pollAgentChat: (id, since) => request(`/api/story/creative-agent/${id}?${new URLSearchParams({ since })}`),
   agentChat: (id) => request(`/api/story/creative-agent/${id}`),
   sendAgentMessage: (id, payload) =>
     request(`/api/story/creative-agent/${id}/messages`, { method: 'POST', body: JSON.stringify(payload) }),
@@ -652,6 +659,10 @@ export const storyApi = {
   interpolateSegmentVideo: (segmentId, videoId, fps, historyOnly) =>
     request(`/api/story/segments/${segmentId}/videos/${videoId}/interpolate`, {
       method: 'POST', body: JSON.stringify({ fps, historyOnly }),
+    }),
+  interpolateEpisodeVideos: (episodeId, targets, fps) =>
+    request(`/api/story/episodes/${episodeId}/video-interpolations`, {
+      method: 'POST', body: JSON.stringify({ targets, fps }),
     }),
   submitVideoUpscale: (episodeId, payload) => request(`/api/story/episodes/${episodeId}/video-upscales`, {
     method: 'POST', body: JSON.stringify(payload),

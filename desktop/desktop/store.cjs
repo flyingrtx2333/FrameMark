@@ -12,6 +12,19 @@ class Store {
     this.db.exec('PRAGMA journal_mode=WAL; PRAGMA foreign_keys=ON; CREATE TABLE IF NOT EXISTS documents (id TEXT PRIMARY KEY, kind TEXT NOT NULL, parent TEXT, body TEXT NOT NULL, updated TEXT NOT NULL); CREATE INDEX IF NOT EXISTS documents_kind_parent ON documents(kind,parent);')
     this.db.exec(`CREATE INDEX IF NOT EXISTS documents_video_project
       ON documents(json_extract(body, '$.project_id'), updated DESC) WHERE kind='video'`)
+    this.db.exec(`
+      CREATE INDEX IF NOT EXISTS documents_media_url ON documents(json_extract(body,'$.url'),updated DESC) WHERE kind='media';
+      CREATE INDEX IF NOT EXISTS documents_video_history ON documents(updated DESC,json_extract(body,'$.status'))
+        WHERE kind='video' AND coalesce(json_extract(body,'$.copied_from_video_id'),'')='';
+      CREATE INDEX IF NOT EXISTS documents_revision_list ON documents(parent,updated,id,json_extract(body,'$.scope'),
+        json_extract(body,'$.label'),json_extract(body,'$.version_no'),json_extract(body,'$.created_at')) WHERE kind='revision';
+    `)
+    this.readSets = new Map()
+    this.externalVersion = this.db.prepare('PRAGMA data_version')
+    this.mediaByUrl = this.db.prepare(`SELECT body FROM documents WHERE kind='media' AND json_extract(body,'$.url')=? ORDER BY updated DESC LIMIT 1`)
+    this.history = this.db.prepare(`SELECT id,json_extract(body,'$.scope') AS scope,json_extract(body,'$.label') AS label,
+      json_extract(body,'$.version_no') AS version_no,json_extract(body,'$.created_at') AS created_at,updated AS updated_at
+      FROM documents INDEXED BY documents_revision_list WHERE kind='revision' AND parent=? ORDER BY updated`)
     this.byId = this.db.prepare('SELECT kind, body FROM documents WHERE id=?')
     this.kindById = this.db.prepare('SELECT kind FROM documents WHERE id=?')
     this.byKind = this.db.prepare('SELECT body FROM documents WHERE kind=? ORDER BY updated DESC')
@@ -20,26 +33,106 @@ class Store {
     this.videos = this.db.prepare(`SELECT body FROM documents
       WHERE kind='video' AND json_extract(body, '$.project_id')=? ORDER BY updated DESC`)
   }
+  checkExternalWrites() {
+    const {data_version} = this.externalVersion.get()
+    if (this.version !== data_version) {
+      this.version = data_version
+      this.changed()
+    }
+  }
+  poll(id, since, read) {
+    this.checkExternalWrites()
+    const previous = this.readSets.get(id)
+    if (previous && previous.stamp === since && previous.expires > Date.now()) return {stamp:since}
+    const reads = {ids:new Set([id]), lists:new Set(), stamp:randomUUID(), expires:Infinity}
+    this.reading = reads
+    try {
+      const chat = read()
+      if (chat.messages.some(message => message.actions?.some(action => action.autoStarting))) reads.expires = Date.now()+1500
+      this.readSets.set(id,reads)
+      if (this.readSets.size > 16) this.readSets.delete(this.readSets.keys().next().value)
+      return {stamp:reads.stamp,chat}
+    } finally { this.reading = null }
+  }
+  changed(kind,id,parent) {
+    for (const [key,reads] of this.readSets) {
+      if (!kind || reads.ids.has(id) || reads.lists.has(kind) || reads.lists.has(kind+':'+parent)) this.readSets.delete(key)
+    }
+    this.search?.changed(kind,id)
+  }
   get(id, kind) {
+    this.reading?.ids.add(id)
     if (typeof id !== 'string' || !id) return null
     const row = this.byId.get(id)
     return row && (!kind || row.kind === kind) ? JSON.parse(row.body) : null
   }
+  mediaForUrl(url) {
+    const row = url && this.mediaByUrl.get(url)
+    return row ? JSON.parse(row.body) : null
+  }
+  revisionList(id, scope) {
+    return this.history.all(id).filter(item => !scope || item.scope === scope)
+  }
+  videoHistory(state, offset, limit, keyword) {
+    let where = `kind='video' AND coalesce(json_extract(body,'$.copied_from_video_id'),'')=''`
+    const args = []
+    if (state === 'ACTIVE') where += ` AND json_extract(body,'$.status') IN ('PENDING','SUBMITTING','QUEUED','RUNNING')`
+    else if (state !== 'ALL') {
+      where += ` AND json_extract(body,'$.status')=?`
+      args.push(state)
+    }
+    if (keyword) {
+      this.checkExternalWrites()
+      this.search ||= require('./history-search.cjs').historySearch(this.db)
+      const filter = this.search.filter(keyword,id => this.get(id))
+      where += ' AND rowid IN (SELECT rowid FROM temp.video_text WHERE ' + filter.sql + ')'
+      args.push(...filter.args)
+    }
+    const base = ' FROM documents INDEXED BY documents_video_history WHERE ' + where
+    const total = this.db.prepare('SELECT count(*) AS total' + base).get(...args).total
+    const query = 'SELECT body' + base + ' ORDER BY updated DESC LIMIT ? OFFSET ?'
+    args.push(limit, offset)
+    const projects = new Map(), segments = new Map()
+    const lookup = (cache, id) => {
+      if (!id) return null
+      if (!cache.has(id)) cache.set(id, this.get(id))
+      return cache.get(id)
+    }
+    const items = []
+    for (const row of this.db.prepare(query).iterate(...args)) {
+      const video = JSON.parse(row.body)
+      const segment = lookup(segments, video.segment_id)
+      const title = lookup(projects, video.project_id || segment?.project_id)?.title
+      const prompt = video.prompt_snapshot || video.prompt || segment?.video_prompt || ''
+      items.push({...video, prompt_snapshot:prompt, source_type:video.segment_id ? 'SEGMENT' : 'QUICK',
+        episode_id:video.episode_id || segment?.episode_id, project_title:title, segment_index:segment?.segment_index})
+    }
+    return {items, total}
+  }
   kindOf(id) { return this.kindById.get(id)?.kind }
   list(kind, parent) {
+    if (this.reading) this.reading.lists.add(parent === undefined ? kind : kind+':'+parent)
     const rows = parent === undefined ? this.byKind.all(kind) : this.byParent.all(kind, parent)
-    return rows.map(row => JSON.parse(row.body))
+    return rows.map(row => {
+      const item = JSON.parse(row.body)
+      this.reading?.ids.add(item.id)
+      return item
+    })
   }
-  count(kind, parent) { return this.parentCount.get(kind, parent).total }
+  count(kind, parent) {
+    return parent === undefined ? this.db.prepare('SELECT count(*) AS total FROM documents WHERE kind=?').get(kind).total
+      : this.parentCount.get(kind, parent).total
+  }
   projectVideos(projectId) { return this.videos.all(projectId).map(row => JSON.parse(row.body)) }
   put(kind, body, parent = null) {
     const now = new Date().toISOString()
     const value = { ...body, id: body.id || randomUUID(), created_at: body.created_at || now, updated_at: now }
     this.db.prepare('INSERT INTO documents(id,kind,parent,body,updated) VALUES(?,?,?,?,?) ON CONFLICT(id) DO UPDATE SET kind=excluded.kind,parent=excluded.parent,body=excluded.body,updated=excluded.updated').run(value.id, kind, parent, JSON.stringify(value), now)
+    this.changed(kind,value.id,parent)
     return value
   }
-  delete(id) { this.db.prepare('DELETE FROM documents WHERE id=?').run(id) }
-  transaction(action) { this.db.exec('BEGIN IMMEDIATE'); try { const result = action(); this.db.exec('COMMIT'); return result } catch (error) { this.db.exec('ROLLBACK'); throw error } }
+  delete(id) { this.db.prepare('DELETE FROM documents WHERE id=?').run(id); this.changed() }
+  transaction(action) { this.db.exec('BEGIN IMMEDIATE'); try { const result = action(); this.db.exec('COMMIT'); return result } catch (error) { this.db.exec('ROLLBACK'); this.changed(); throw error } }
   close() { this.db.close() }
 }
 module.exports = { Store }

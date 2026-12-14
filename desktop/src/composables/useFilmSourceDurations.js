@@ -2,10 +2,14 @@ import { reactive, watch } from 'vue'
 import { previewHidden } from './previewVisibility.js'
 import { filmSourceDuration } from '@/utils/filmTimeline.js'
 
-export function useFilmSourceDurations(sources) {
+export function useFilmSourceDurations(sources, episodeId) {
   const durations = reactive(new Map())
 
   const dimensions = reactive(new Map())
+  watch(episodeId, () => {
+    durations.clear()
+    dimensions.clear()
+  }, {flush:'sync'})
 
   function recordDuration(url, seconds, width, height) {
     if (url && width && height) dimensions.set(url, { width, height })

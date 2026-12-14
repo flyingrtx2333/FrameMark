@@ -1,6 +1,6 @@
 import { shallowRef, watch } from 'vue'
 import { storyApi } from '@/api/story.js'
-import { previewHidden } from './previewVisibility.js'
+import { onBattery, previewHidden } from './previewVisibility.js'
 
 // Coalesce simultaneous requests. The desktop cache validates the file version
 // on each lookup, which a renderer cache keyed only by URL cannot do.
@@ -8,9 +8,14 @@ const pending = new Map()
 const queue = []
 let active = 0
 function pump() {
-  while (!previewHidden.value && active < 2 && queue.length) {
+  while (!previewHidden.value && active < (onBattery.value ? 1 : 2) && queue.length) {
+    const { url, resolve, reject, users } = queue.shift()
+    if (!users.size) {
+      pending.delete(url)
+      resolve(null)
+      continue
+    }
     active++
-    const { url, resolve, reject } = queue.shift()
     storyApi.videoInfo(url).finally(() => {
       pending.delete(url)
       active--
@@ -18,14 +23,21 @@ function pump() {
     }).then(resolve, reject)
   }
 }
-watch(previewHidden, hidden => { if (!hidden) pump() })
+watch([previewHidden, onBattery], pump)
 
-export function probeFilmSource(url) {
-  if (!pending.has(url)) {
-    pending.set(url, new Promise((resolve, reject) => queue.push({ url, resolve, reject })))
-    pump()
+export function probeFilmSource(url, cleanup) {
+  let entry = pending.get(url)
+  if (!entry) {
+    const users = new Set()
+    const promise = new Promise((resolve, reject) => queue.push({url, resolve, reject, users}))
+    entry = {users, promise}
+    pending.set(url, entry)
   }
-  return pending.get(url)
+  const user = Symbol()
+  entry.users.add(user)
+  cleanup?.(() => entry.users.delete(user))
+  pump()
+  return entry.promise
 }
 
 export function useFilmSourceInfo(getUrl) {
@@ -33,12 +45,13 @@ export function useFilmSourceInfo(getUrl) {
   const failed = shallowRef(false)
   watch(getUrl, async (url, _, onCleanup) => {
     let current = true
-    onCleanup(() => { current = false })
+    let release
+    onCleanup(() => { current = false; release?.() })
     info.value = null
     failed.value = false
     if (!url) return
     try {
-      const result = await probeFilmSource(url)
+      const result = await probeFilmSource(url, callback => { release = callback })
       if (current) info.value = result
     } catch {
       if (current) failed.value = true

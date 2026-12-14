@@ -1,0 +1,194 @@
+// Run directory walks and history indexing off the Electron main thread.
+const fs = require('node:fs')
+const path = require('node:path')
+const { DatabaseSync } = require('node:sqlite')
+const { parentPort, workerData } = require('node:worker_threads')
+const { directory, clean, policy } = workerData
+const {cacheFolder,entryName} = require('./film-export-cache.cjs')
+const join = path.join
+// A render task can remove its scratch directory during the scan.
+function readDirectory(dir, options) {
+  try { return fs.readdirSync(dir, options) }
+  catch (error) {
+    if (error.code === 'ENOENT') return []
+    throw error
+  }
+}
+const entries = dir => readDirectory(dir, { withFileTypes: true })
+const stat = file => fs.lstatSync(file, { throwIfNoEntry: false })
+const sizeOf = files => files.reduce((sum, file) => sum + file.size, 0)
+const day = 86400000
+
+// Only publishable cache generations are disposable. Never follow links or
+// sweep a directory recursively, even if it looks like a cache key.
+function cacheEntries() {
+  const items = []
+  for (const kind of ['thumbnails', 'stage-geometry', cacheFolder]) {
+    if (clean === 'proxy' && kind !== 'thumbnails') continue
+    const root = join(directory, kind)
+    if (!stat(root)?.isDirectory()) continue
+    for (const entry of entries(root)) {
+      if (clean === 'proxy' && !entry.name.startsWith('proxy-')) continue
+      const file = join(root, entry.name)
+      const info = stat(file)
+      if (kind === cacheFolder) {
+        if (entryName.test(entry.name) && info?.isFile() && info.nlink===1)
+          items.push({kind,files:[file],size:info.size,time:info.mtimeMs})
+      } else if (kind === 'thumbnails') {
+        if (!/^(?:[a-f0-9-]{36}\.(mp4|webm)\.jpg|proxy-[a-f0-9]{64}\.mp4)$/i.test(entry.name) || !info?.isFile() || info.nlink !== 1) continue
+        items.push({ kind, files: [file], size: info.size, time: info.mtimeMs })
+      } else {
+        if (!/^v[12]-[a-f0-9]{64}$/.test(entry.name) || !info?.isDirectory()) continue
+        const names = readDirectory(file)
+        if (!names.includes('index.json') || names.some(name => !/^(index\.json|levels\.json|proxy\.glb|\d+\.bin)$/.test(name))) continue
+        const files = names.map(name => join(file, name))
+        const stats = files.map(stat)
+        if (stats.some(s => !s?.isFile() || s.nlink !== 1)) continue
+        items.push({ kind, dir: file, files, size: sizeOf(stats), time: info.mtimeMs })
+      }
+    }
+  }
+  return items
+}
+
+function purge(items) {
+  let remaining = sizeOf(items), removed = 0, failed = 0
+  const cutoff = Date.now() - policy.days * day
+  for (const item of items.sort((a, b) => a.time - b.time)) {
+    if (clean === 'proxy' && (remaining <= 2 * 1024 ** 3 || item.time > Date.now() - 3600000)) break
+    if (clean === 'auto' && item.time > cutoff && remaining <= policy.limitMiB * 1024 ** 2) break
+    try {
+      if (!stat(join(directory, item.kind))?.isDirectory()) throw Error()
+      if (item.dir && !stat(item.dir)?.isDirectory()) throw Error()
+      for (const file of item.files) {
+        const info = stat(file)
+        if (!info?.isFile() || info.nlink !== 1) throw Error()
+        fs.unlinkSync(file)
+        removed += info.size
+        remaining -= info.size
+      }
+      if (item.dir) fs.rmdirSync(item.dir)
+    } catch { failed++ }
+  }
+  return { removed, failed, ...(clean === 'proxy' ? {overLimit:remaining > 2 * 1024 ** 3} : {}) }
+}
+
+function mediaIndex(files) {
+  const db = new DatabaseSync(join(directory, 'story.sqlite'), { readOnly: true })
+  const nodes = new Map(), projects = [], referenced = new Set(), registered = new Map()
+  // Stage masters reference a sequence ID, not individual /media/ URLs.
+  const sequences = new Map()
+  for (const name of files.keys()) {
+    const key = name.match(/^([a-f0-9-]{36})(?:-(?:a-)?\d{6}\.exr|\.json)$/i)?.[1]
+    if (!key) continue
+    if (!sequences.has(key)) sequences.set(key, [])
+    sequences.get(key).push(name)
+  }
+  const node = id => {
+    if (!nodes.has(id)) nodes.set(id, { links: new Set(), files: new Set() })
+    return nodes.get(id)
+  }
+  try {
+    db.exec('BEGIN')
+    for (const { id, kind, parent } of db.prepare('SELECT id,kind,parent FROM documents').iterate()) {
+      node(id).kind = kind
+      if (parent) node(parent).links.add(id)
+    }
+    for (const { id, kind, body } of db.prepare('SELECT id,kind,body FROM documents').iterate()) {
+      const data = JSON.parse(body), current = node(id)
+      if (kind === 'project') projects.push({ id, title: data.title })
+      if (kind === 'media' && typeof data.url === 'string') registered.set(path.basename(data.url), { id, name: data.name })
+      // Include archived cuts, library versions and nested workbench snapshots.
+      const stack = [data]
+      while (stack.length) {
+        const value = stack.pop()
+        if (typeof value === 'string') {
+          if (sequences.has(value)) {
+            for (const name of sequences.get(value)) {
+              current.files.add(name)
+              referenced.add(name)
+            }
+          }
+          if (files.has(value) && kind !== 'media') {
+            current.files.add(value)
+            referenced.add(value)
+          }
+          if (value !== id && nodes.has(value) && nodes.get(value).kind !== 'project') {
+            current.links.add(value)
+            if (nodes.get(value).kind === 'media') referenced.add(value)
+          }
+          for (const match of value.matchAll(/\/media\/([\w.-]+)/g)) {
+            const name = match[1]
+            current.files.add(name)
+            if (kind !== 'media' || value !== data.url) referenced.add(name)
+          }
+        } else if (value && typeof value === 'object') {
+          for (const child of Object.values(value)) stack.push(child)
+        }
+      }
+    }
+  } finally { db.close() }
+  const owners = new Map()
+  for (const project of projects) {
+    const seen = new Set([project.id]), names = new Set()
+    for (const id of seen) {
+      const record = nodes.get(id)
+      for (const link of record.links) seen.add(link)
+      for (const name of record.files) {
+        names.add(name)
+        const media = registered.get(name)
+        if (media) seen.add(media.id)
+      }
+    }
+    project.bytes = 0
+    project.count = 0
+    project.masters = 0
+    for (const name of names) {
+      if (!files.has(name)) continue
+      project.bytes += files.get(name)
+      if (name.endsWith('.exr')) project.masters += files.get(name)
+      project.count++
+      owners.set(name, (owners.get(name) || 0) + 1)
+    }
+  }
+  let shared = 0
+  const candidates = []
+  for (const [name, size] of files) {
+    if (owners.get(name) > 1) shared += size
+    const media = registered.get(name)
+    if (!name.startsWith('.') && !/\.(exr|json)$/i.test(name) && !owners.has(name) && !referenced.has(name) && !referenced.has(media?.id))
+      candidates.push({ name, label: media?.name || name, size, registered: Boolean(media) })
+  }
+  return { shared, projects: projects.sort((a,b) => b.bytes - a.bytes), candidates: candidates.sort((a,b) => b.size - a.size) }
+}
+
+function report(items) {
+  const disk = fs.statfsSync(directory)
+  const files = new Map()
+  const groups = { media: 0, masters: 0, database: 0, thumbnails: 0, proxies: 0, exports: 0, geometry: 0, stage: 0, other: 0 }
+  const categories = new Map([['media','media'], [cacheFolder,'exports'], ['thumbnails','thumbnails'], ['stage-geometry','geometry'], ['stage-cache','stage']])
+  let skipped = 0
+  function walk(dir, group) {
+    for (const entry of entries(dir)) {
+      const file = join(dir, entry.name)
+      const info = stat(file)
+      const category = group || (categories.get(entry.name)
+        || (/^story\.sqlite(-wal|-shm)?$/.test(entry.name) ? 'database' : 'other'))
+      if (info?.isDirectory()) walk(file, category)
+      else if (info?.isFile()) {
+        if (category === 'media' && entry.name.endsWith('.exr')) groups.masters += info.size
+        else if (category === 'thumbnails' && entry.name.startsWith('proxy-')) groups.proxies += info.size
+        else groups[category] += info.size
+        if (dir === join(directory, 'media')) files.set(entry.name, info.size)
+      } else skipped++
+    }
+  }
+  walk(directory)
+  return {
+    total: Object.values(groups).reduce((a,b) => a+b, 0), groups, skipped,
+    available: disk.bavail * disk.bsize, capacity: disk.blocks * disk.bsize,
+    cleanable: sizeOf(items), ...mediaIndex(files)
+  }
+}
+const items = cacheEntries()
+parentPort.postMessage(clean ? purge(items) : report(items))

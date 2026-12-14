@@ -1,4 +1,4 @@
-const { app, BrowserWindow, session, shell, dialog, Menu, net, nativeTheme, nativeImage, Notification } = require('electron')
+const { app, BrowserWindow, powerMonitor, session, shell, dialog, Menu, net, nativeTheme, nativeImage, Notification } = require('electron')
 const path = require('node:path')
 const fs = require('node:fs/promises')
 const { startServer } = require('./server.cjs')
@@ -154,6 +154,20 @@ async function openWindow(destination) {
   window = current
   current.webContents.setWindowOpenHandler(({ url }) => { const target=new URL(url);if(target.origin===server.origin&&target.pathname.startsWith('/media/'))current.webContents.downloadURL(url);else if (/^https?:\/\//.test(url)) shell.openExternal(url); return { action: 'deny' } })
   current.webContents.on('will-navigate', (event, url) => { if (new URL(url).origin !== server.origin) { event.preventDefault(); if (/^https?:\/\//.test(url)) shell.openExternal(url) } })
+  function publishPower() {
+    if (current.isDestroyed()) return
+    const battery = powerMonitor.isOnBatteryPower()
+    void current.webContents.executeJavaScript(
+      `window.dispatchEvent(new CustomEvent('framemark-power',{detail:${battery}}))`
+    ).catch(() => {})
+  }
+  current.webContents.on('did-finish-load', publishPower)
+  powerMonitor.on('on-battery', publishPower)
+  powerMonitor.on('on-ac', publishPower)
+  current.once('closed', () => {
+    powerMonitor.removeListener('on-battery', publishPower)
+    powerMonitor.removeListener('on-ac', publishPower)
+  })
   current.once('ready-to-show', () => current.show())
   current.on('focus', clearUnreadBadge)
   current.on('show', clearUnreadBadge)
@@ -215,6 +229,9 @@ else {
       ? () => require('./windows-updates.cjs').checkWindowsUpdate(app.getVersion(), (url, options) => net.fetch(url, options))
       : undefined
     server = await startServer({ directory, staticDirectory: path.join(__dirname, '..', 'dist'), vault, port, ffmpeg, checkUpdate,
+      performanceSnapshot: () => app.getAppMetrics().reduce((sum,proc) => ({
+        cpu:sum.cpu + proc.cpu.percentCPUUsage, memory:sum.memory + proc.memory.workingSetSize * 1024,
+      }),{cpu:0,memory:0}),
       fetchPublic: (url, options) => net.fetch(url,options), onVideoCompleted:notifyVideoCompleted, onAgentCompleted:notifyAgentCompleted })
     await fs.writeFile(path.join(directory,'server.json'),JSON.stringify({port:Number(new URL(server.origin).port)}))
     session.defaultSession.setPermissionRequestHandler((contents, permission, callback, details) => {

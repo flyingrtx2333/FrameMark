@@ -1,0 +1,343 @@
+const { shotNumbers } = require('../shot-numbers.mjs')
+const { sceneScript } = require('../agent-scene-revision.cjs')
+const { hasCutCandidate } = require('../agent-film-production.cjs')
+const {
+  activeStates,
+  recentMessageCount,
+  maxSummaryLength,
+  basePromptTokenOverhead,
+  defaultContextWindow,
+  limit,
+  estimateTokens,
+} = require('./tools.cjs')
+
+function createPresentation({ store, domain, executing, chatSummary }) {
+  function summaryContext(chat) {
+    const { text: value, throughMessageId } = chat.contextSummary || {}
+    const text = limit(value, maxSummaryLength)
+    const messageCount = text && typeof throughMessageId === 'string'
+      ? chat.messages.findIndex((message) => message.id === throughMessageId) + 1 : 0
+    return { text: messageCount ? text : '', throughMessageId, messageCount }
+  }
+
+  function assetResult(result, mediaType = 'image') {
+    const url = result?.output_url || result?.face_url || result?.reference_url || result?.url
+    const media = result?.id && store.get(result.id)
+    const item = url && (media?.url === url ? media : store.mediaForUrl(url))
+    return url ? { asset: { id: item?.id, url, mediaType } } : {}
+  }
+
+  function shotReferenceLabel(purpose, number, imageNumber, kind, name) {
+    const label = purpose === 'edit' ? '底图' : purpose === 'composition' ? '画面参考' : purpose === 'appearance' ? '质感参考' : '场景参考'
+    const source = number || name || (kind === 'attachment' ? '本轮附图' : ['previous', 'conversation'].includes(kind) ? '对话图片' : '')
+    return source ? `${label} ${source}${imageNumber == null ? '' : ` · 分镜图 ${imageNumber}`}` : `已保存的${label}`
+  }
+
+  function shotImageReply(actions, autoConfirm) {
+    const [first] = actions || []
+    if (!first || actions.some((action) => action.tool !== 'shot_image')) return ''
+    const sameTarget = actions.every((action) => action.segmentId === first.segmentId && action.attachmentId === first.attachmentId
+      && action.editReferenceId === first.editReferenceId && action.referencePurpose === first.referencePurpose && action.append === first.append)
+    const ref = first.referencePurpose && shotReferenceLabel(first.referencePurpose, first.referenceShotNumber, first.referenceImageNumber, first.referenceKind, first.referenceLabel)
+    let reply
+    if (!sameTarget) {
+      reply = `已准备好 ${actions.length} 项分镜图操作。`
+    } else if (first.referencePurpose === 'edit') {
+      reply = `将微调${ref}${first.editReferenceId ? '，按内容参考图修改' : ''}，结果${first.append ? '添加到' : '替换'}镜头 ${first.shotNumber}${first.append ? '' : '的分镜图'}。`
+    } else {
+      const operation = first.append ? `为镜头 ${first.shotNumber} 新增 ${actions.length} 张分镜图` : `重做镜头 ${first.shotNumber} 的分镜图`
+      reply = `将${operation}${ref ? `，${ref}` : ''}。`
+    }
+    return autoConfirm ? reply : reply + '请确认生成。'
+  }
+
+  function sceneImageReply(actions, autoConfirm) {
+    const [action] = actions
+    if (actions.length !== 1 || action.tool !== 'scene') return ''
+    const destination = action.shotNumber ? `接受后加入镜头 ${action.shotNumber} 的分镜图。` : ''
+    return `将生成「${action.name}」场景图。${destination}${autoConfirm ? '' : '请确认生成。'}`
+  }
+
+  function shotScope(action, layout) {
+    if (!action.segmentId || !layout) return action.scope
+    const number = layout.labels.get(action.segmentId)
+    if (!number) return [layout.title, action.shotNumber ? `原镜头 ${action.shotNumber} 已删除` : '镜头已删除'].filter(Boolean).join(' · ')
+    let reference
+    if (action.referenceShotNumber || action.referenceKind) {
+      let referenceId = action.referenceSegmentId
+      if (!referenceId && (action.referenceKind === 'shot' || action.referenceShotNumber)) {
+        const url = store.get(action.attachmentId)?.url
+        const matches = layout.segments.filter((shot) => url && (shot.frame_url === url
+          || store.get(shot.scene_version_id)?.reference_url === url))
+        if (matches.length === 1) referenceId = matches[0].id
+      }
+      const referenceNumber = layout.labels.get(referenceId)
+      reference = shotReferenceLabel(action.referencePurpose, referenceNumber, action.referenceImageNumber, action.referenceKind, action.referenceLabel)
+    }
+    return [layout.title, `镜头 ${number}`, action.tool === 'scene' ? action.name : reference].filter(Boolean).join(' · ')
+  }
+
+  function actionPreview(action, layout) {
+    const { tool, submission, status } = action
+    if (tool === 'regroup_shots') return { sceneChanges: action.layout.changes }
+    if (tool === 'produce_film') {
+      const job = action.task && store.get(action.task.id)
+      const reviewedShots = job?.production_shots?.filter((row) => row.keep || row.attempts.some((a) => a.review)).map((row) => {
+        const take = row.attempts.find((a) => a.videoId === row.accepted) || row.attempts.findLast((a) => a.review)
+        const video = store.get(row.accepted || take?.videoId)
+        return {
+          id: row.id, number: row.number, version: video?.version_no, verdict: row.keep ? 'keep' : take?.review?.verdict,
+          note: take?.review?.note, picture: take?.review?.appearance?.picture,
+        }
+      })
+      return { reviewedShots }
+    }
+    if (tool === 'replace_storyboard') {
+      const labels = shotNumbers(action.drafts)
+      return {
+        aspectRatio: action.ratio, targetDuration: action.targetSeconds,
+        shots: action.drafts.map((shot) => ({
+          id: status === 'DONE' && layout?.labels.has(shot.id) ? shot.id : undefined,
+          number: labels.get(shot.id), seconds: shot.duration_seconds, text: shot.video_prompt,
+        })),
+      }
+    }
+    if (tool === 'revise_scene') {
+      return {
+        targetDuration: action.targetSeconds, scriptText: sceneScript(action)?.replacement,
+        scriptStart: action.scriptChange?.start, scriptUntil: action.scriptChange?.until,
+        shots: action.drafts.map((draft, index) => ({
+          id: draft.id || action.result?.insertedIds?.[index - action.existing],
+          number: draft.number, seconds: draft.duration, text: draft.text, added: index >= action.existing,
+        })),
+      }
+    }
+    if (tool === 'rewrite_shot_prompts') return { shots: action.drafts }
+    const episode = action.episodeId && store.get(action.episodeId)
+    const task = action.task && store.get(action.task.id)
+    const finished = task ? ['DONE', 'SUCCEEDED'].includes(task.status) : status === 'DONE'
+    const portraits = (action.portraitJobs || task?.result_json?.portraits || []).map((item) => {
+      const child = item.id && store.get(item.id)
+      return {
+        name: item.name, status: child?.status || 'FAILED', error: child?.error_message || item.error,
+        url: child?.result_json?.face_url,
+      }
+    })
+    const anchor = tool === 'insert_shots' && layout?.labels.get(action.afterSegmentId)?.split('-')
+    const snapshots = finished && (action.splitStoryboard || ['storyboard', 'insert_shots', 'create_story', 'import_script', 'comic'].includes(tool))
+      ? layout?.segments.filter((shot) => tool !== 'insert_shots' || action.result?.insertedIds?.includes(shot.id)) : null
+    return {
+      aspectRatio: submission?.aspectRatio || (tool === 'video' ? action.ratio : undefined),
+      targetDuration: submission?.targetDurationSeconds || submission?.durationSeconds || (tool === 'video' || action.durationBefore != null ? action.duration : undefined),
+      durationBefore: action.durationBefore,
+      ...(action.continuity ? { continuity: action.continuity } : {}),
+      ...(tool === 'video' ? {
+        modelName: action.modelName, resolution: action.resolution, candidateOnly: action.candidateOnly,
+        selectedLooks: action.videoInputs?.lookChoices?.map(({ name, look }) => ({ name, look })),
+      } : {}),
+      ...(action.sourceVersion ? { sourceVersion: action.sourceVersion } : {}),
+      ...(tool === 'post_shot' ? { candidateOnly: true, lightCut: action.lightCut } : {}),
+      inputCount: submission?.pages?.length || submission?.referenceAssetIds?.length,
+      portraits: portraits.length ? portraits : undefined,
+      storyboardDraft: finished && task?.result_json?.method === 'LOCAL_PARAGRAPHS',
+      portraitCandidates: finished && !action.portraitJobs
+        ? task?.result_json?.portrait_candidates?.map(({ id, name, role, instruction }) => ({ id, name, role, outfit: Boolean(instruction) }))
+        : undefined,
+      scriptText: ['create_story', 'import_script'].includes(tool) ? episode?.script || task?.result_json?.content : undefined,
+      promptBefore: domain.cleanShotPrompt(action.promptBefore),
+      sourcePrompt: tool === 'apply_shot_prompt' ? domain.cleanShotPrompt(action.sourcePrompt) : undefined,
+      shots: snapshots?.slice(0, 120).map((shot) => ({
+        id: shot.id, number: layout.labels.get(shot.id), seconds: shot.duration_seconds,
+        text: shot.description || shot.video_prompt, image: shot.frame_url,
+      })) || (tool === 'insert_shots' && !finished ? action.drafts?.map((shot, i) => ({
+        number: anchor ? anchor[0] + '-' + (Number(anchor[1]) + i + 1) : undefined,
+        text: shot.text, seconds: shot.duration,
+      })) : undefined),
+    }
+  }
+
+  function visibleAction(action, layout) {
+    const { id, label, scope, status, error, episodeId, segmentId, tool } = action
+    if (tool === 'upscale_video') {
+      const task = store.get(action.task.id)
+      const current = layout?.labels.get(task?.current_segment_id)
+      const failures = task?.upscale_failures || []
+      return {
+        id, label, episodeId, segmentId, tool, step: segmentId ? 'shots' : 'film',
+        scope: segmentId ? shotScope(action, layout) : [layout?.title, scope].filter(Boolean).join(' · '),
+        resolution: task ? `${task.payload_json.targetHeight}P` : undefined,
+        status: task ? (activeStates.has(task.status) ? 'RUNNING' : task.status) : 'FAILED',
+        progress: task?.progress,
+        phase: [current && `镜头 ${current}`, task?.message].filter(Boolean).join(' · '),
+        error: !task ? '任务记录已移除' : task.error_message,
+        upscale: {
+          total: task?.payload_json.targets.length, completed: task?.completed_count || 0,
+          failures: failures.map((item) => ({ ...item, shot: layout?.labels.get(item.segmentId) })),
+        },
+        ...assetResult(task?.result_json, 'video'),
+      }
+    }
+    const text = tool === 'apply_shot_prompt' || (tool === 'video' && segmentId) ? domain.cleanShotPrompt(action.text) : action.text
+    const removable = tool === 'shot_image' && status === 'PROPOSED'
+    const sourceMedia = action.attachmentId ? store.get(action.attachmentId) : null
+    const editMedia = action.editReferenceId && store.get(action.editReferenceId)
+    const sceneMedia = action.sceneReferenceId && store.get(action.sceneReferenceId)
+    const sourceAlsoScene = Boolean(sceneMedia && sceneMedia.id === sourceMedia?.id)
+    const editAlsoScene = Boolean(sceneMedia && sceneMedia.id === editMedia?.id)
+    const sourceIsBase = action.referencePurpose === 'edit'
+    const coverReferenceAssets = action.destination === 'episode_cover' && status === 'PROPOSED'
+      ? action.coverReferences?.flatMap((ref) => {
+        const media = store.get(ref.id)
+        return media?.url ? [{ id: media.id, url: media.url, label: ref.label, usage: ref.usage, referenceKey: media.id }] : []
+      }) : undefined
+    const sourceLabel = [tool === 'add_shot_image' ? '原图' : sourceIsBase ? '底图' : action.referencePurpose === 'appearance' ? '质感参考' : '参考图', action.referenceLabel].filter(Boolean).join(' · ')
+    const sourceAsset = sourceMedia?.url
+      ? {
+        id: sourceMedia.id, url: sourceMedia.url, label: sourceAlsoScene ? `${sourceLabel}与场景参考` : sourceLabel,
+        referenceKey: sourceIsBase && sourceAlsoScene ? 'scene' : 'source', removable: removable && (!sourceIsBase || sourceAlsoScene),
+      }
+      : null
+    const editReferenceAsset = editMedia?.url ? { id: editMedia.id, url: editMedia.url, label: editAlsoScene ? '内容与场景参考' : '内容参考', referenceKey: 'edit', removable } : null
+    const sceneReferenceAsset = sceneMedia?.url && !sourceAlsoScene && !editAlsoScene
+      ? { id: sceneMedia.id, url: sceneMedia.url, label: '场景参考', referenceKey: 'scene', removable } : null
+    const deleted = segmentId && layout && !layout.labels.has(segmentId)
+    const anchorRemoved = tool === 'insert_shots' && layout && !layout.labels.has(action.afterSegmentId)
+    const retryToken = deleted || anchorRemoved || tool === 'regroup_shots' ? undefined : action.task?.id || action.attemptId || id
+    const reviewStatus = action.reviewStatus || null
+    const canReview = !action.submission && !action.splitStoryboard && !['stage3d', 'list_projects', 'create_project', 'add_shot_image', 'edit_subtitles', 'set_project_aspect_ratio', 'regroup_shots', 'replace_storyboard', 'apply_shot_prompt', 'rewrite_shot_prompts', 'revise_scene', 'produce_film', 'inspect_shot_appearance'].includes(tool)
+    const details = {
+      id, label, autoStarting: status === 'PROPOSED' && Date.now() - action.submittedAt < 15000, ...actionPreview(action, layout), scope: action.submission && layout?.title ? layout.title : layout ? shotScope(action, layout) : scope, text, status, error, episodeId, segmentId, tool,
+      shotNumber: layout ? layout.labels.get(segmentId) : action.shotNumber,
+      originalShotNumber: layout && layout.labels.get(segmentId) !== action.shotNumber ? action.shotNumber : undefined,
+      canReview, reviewStatus, coverId: action.coverId, destination: action.destination,
+      ...(coverReferenceAssets?.length ? { coverReferenceAssets } : {}),
+      photoResearch: action.photoResearch, splitStoryboard: action.splitStoryboard || tool === 'storyboard',
+      ...(sourceAsset ? { sourceAsset } : {}), ...(editReferenceAsset ? { editReferenceAsset } : {}),
+      ...(sceneReferenceAsset ? { sceneReferenceAsset } : {}), ...action.result,
+    }
+    if ((deleted || anchorRemoved) && status === 'PROPOSED') return { ...details, status: 'CANCELLED' }
+    const failed = (message) => ({
+      ...details, status: 'FAILED', error: message === 'fetch failed' ? '连接 AI 服务失败。' : message,
+      retryToken,
+    })
+    if (status === 'FAILED') return failed(error)
+    if (!action.task && status === 'RUNNING' && action.submission && !executing.has(id)) {
+      return { ...details, status: 'FAILED', error: '提交已中断', ...(tool !== 'quick_video' ? { retryToken } : {}) }
+    }
+    if (!action.task) {
+      return {
+        ...details,
+        ...(status === 'DONE' && reviewStatus === 'REJECTED' && retryToken ? { retryToken } : {}),
+      }
+    }
+    const task = store.get(action.task.id)
+    if (!task) return { ...details, status: 'FAILED', error: '任务记录已移除' }
+    if (activeStates.has(task.status)) return { ...details, status: 'RUNNING', progress: task.progress, phase: task.message }
+    if (task.status === 'FAILED') return { ...failed(task.error_message), ...(task.retryable === false && !(tool === 'produce_film' && hasCutCandidate(task)) ? { retryToken: undefined } : {}) }
+    if (task.status === 'CANCELLED') return { ...details, status: 'CANCELLED' }
+    const result = action.task.kind === 'video' ? task : task.result_json
+    if (!['DONE', 'SUCCEEDED'].includes(task.status)) return { ...details, status: 'FAILED', error: '任务已结束' }
+    if (details.portraits?.some((item) => activeStates.has(item.status))) return { ...details, status: 'RUNNING', phase: '正在生成角色设定图' }
+    const take = tool === 'post_shot' ? store.get(result?.video_id) : task
+    return {
+      ...details, status: 'DONE', ...assetResult(result, action.task.kind === 'video' || (tool === 'stage3d' && action.stagePlan.render === 'shot') || ['produce_film', 'edit_subtitles', 'post_shot'].includes(tool) ? 'video' : 'image'),
+      ...(result?.inspection ? { inspection: result.inspection } : {}),
+      ...(tool === 'post_shot' && take ? { postVersion: take.version_no, post: take.edit?.post } : {}),
+      ...(take?.candidate_only && take.appearance_review ? { inspection: take.appearance_review } : {}),
+      ...(task.continuity_review ? { continuityReview: task.continuity_review } : {}),
+      ...(task.payload_json?.deferred_frame_binding ? { deferredFrameBinding: true } : {}),
+      ...(reviewStatus === 'REJECTED' && retryToken ? { retryToken } : {}),
+    }
+  }
+
+  function visibleChat(chat) {
+    const layouts = new Map()
+    function layoutFor(episodeId) {
+      if (!episodeId) return null
+      if (!layouts.has(episodeId)) {
+        const episode = store.get(episodeId)
+        const segments = store.list('segment', episodeId).sort((a, b) => a.segment_index - b.segment_index)
+        layouts.set(episodeId, { segments, labels: shotNumbers(segments), title: store.get(episode?.project_id)?.title })
+      }
+      return layouts.get(episodeId)
+    }
+    const { text, throughMessageId, messageCount } = summaryContext(chat)
+    const messages = chat.messages.map((message) => {
+      if (!message.actions?.length) return message
+      const actions = message.actions.map((action) => visibleAction(action, layoutFor(action.episodeId)))
+      const currentTargets = message.actions.map((action, index) => ({ ...action, shotNumber: actions[index].shotNumber }))
+      const autoConfirm = message.confirmationMode === 'all'
+      const reply = currentTargets.every((action) => action.shotNumber)
+        && (sceneImageReply(currentTargets, autoConfirm) || shotImageReply(currentTargets, autoConfirm))
+      return { ...message, actions, text: reply || message.text }
+    })
+    const storedUsage = chat.contextUsage
+    let contextUsage
+    if (storedUsage && storedUsage.messageCount === chat.messages.length && Number.isFinite(storedUsage.usedTokens)) {
+      const maxTokens = storedUsage.maxTokens || defaultContextWindow
+      const usedTokens = Math.max(0, storedUsage.usedTokens)
+      const { inputTokens, historyCount, imageCount } = storedUsage
+      contextUsage = { usedTokens, maxTokens, source: storedUsage.source || 'estimated', inputTokens, historyCount, imageCount }
+    } else {
+      const activeMessages = chat.messages.slice(Math.max(messageCount, chat.messages.length - recentMessageCount))
+      const recentUserIds = new Set(activeMessages.filter((item) => item.role === 'user').slice(-3).map((item) => item.id))
+      const historyTokens = activeMessages.length ? estimateTokens(activeMessages.map((message) => ({
+        role: message.role, text: limit(message.text, recentUserIds.has(message.id) ? 24000 : 1600), workspace: message.workspace,
+        image: message.attachment?.name,
+        actions: message.actions?.map((action) => ({ name: action.label, status: action.status, scope: action.scope })),
+      }))) : 0
+      const summaryTokens = text ? estimateTokens(text) : 0
+      const usedTokens = (activeMessages.length || summaryTokens)
+        ? basePromptTokenOverhead + summaryTokens + historyTokens : 0
+      contextUsage = { usedTokens, maxTokens: storedUsage?.maxTokens || defaultContextWindow, source: 'estimated' }
+    }
+    return {
+      ...chat, ...chatSummary(chat), contextSummary: messageCount ? { text, throughMessageId, messageCount } : null,
+      compactableMessages: Math.max(0, chat.messages.length - recentMessageCount - messageCount),
+      contextUsage,
+      messages,
+    }
+  }
+
+  function historyFor(messages) {
+    const recentUserIds = new Set(messages.filter((item) => item.role === 'user').slice(-3).map((item) => item.id))
+    return visibleChat({ messages }).messages.map((message) => {
+      const withdrawn = message.role === 'assistant' && message.actions?.length
+        && message.actions.every((action) => action.status === 'CANCELLED' || action.reviewStatus === 'REJECTED')
+      const msgAttachments = Array.isArray(message.attachments) && message.attachments.length
+        ? message.attachments : (message.attachment ? [message.attachment] : [])
+      return {
+        role: message.role, scenePlan: message.scenePlan, choices: message.choices, text: withdrawn ? '该提议已撤销，未成为用户要求或当前工作区内容。' : limit(message.text, recentUserIds.has(message.id) ? 24000 : 1600), workspace: message.workspace,
+        ...(msgAttachments.length === 1 ? { imageId: msgAttachments[0].id, image: '用户附图' } : {}),
+        ...(msgAttachments.length > 1 ? { attachmentImageIds: msgAttachments.map((item) => item.id), image: `用户附图 ${msgAttachments.length} 张` } : {}),
+        ...(message.images?.length ? { images: message.images.map((image) => image.label).filter(Boolean) } : {}),
+        actions: message.actions?.map((action) => ({
+          actionId: action.id, name: action.label, shot: action.shotNumber,
+          formerShot: action.originalShotNumber, status: action.status, scope: action.scope,
+          ...(action.tool === 'regroup_shots' && action.status === 'DONE' ? { renumbered: action.sceneChanges.map(({ from, to }) => [from, to]) } : {}),
+          ...(action.reviewStatus ? { review: action.reviewStatus } : {}),
+          sourceVersion: action.sourceVersion, postVersion: action.postVersion, post: action.post, lightCut: action.lightCut,
+          ...(action.inspection?.picture ? { photography: action.inspection.picture } : {}),
+          text: action.status === 'CANCELLED' || action.reviewStatus === 'REJECTED' ? undefined : limit(action.text, 700),
+          baseImageId: action.sourceAsset?.id, editReferenceImageId: action.editReferenceAsset?.id, sceneReferenceImageId: action.sceneReferenceAsset?.id,
+          resultImageId: action.asset?.mediaType === 'image' ? action.asset.id : undefined,
+        })),
+      }
+    })
+  }
+
+  return {
+    summaryContext,
+    assetResult,
+    shotReferenceLabel,
+    shotImageReply,
+    sceneImageReply,
+    shotScope,
+    actionPreview,
+    visibleAction,
+    visibleChat,
+    historyFor,
+  }
+}
+
+module.exports = { createPresentation }

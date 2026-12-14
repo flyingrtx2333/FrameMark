@@ -1,0 +1,228 @@
+const fsp = require('node:fs/promises')
+const path = require('node:path')
+const archives = require('../workspace-archive.cjs')
+const { libraryId, readProductionRules, normalizeProductionRules } = require('../production-rules.cjs')
+const { localConfig, validateConfig, isLocal, modelName: h3ModelName } = require('../local-h3.cjs')
+const { providerFor, cloudProviderForModel } = require('../cloud-h3.cjs')
+const { vgenvTiers } = require('../vgenv-model.mjs')
+const { normalizeBaseUrl: normalizeMinimaxBaseUrl, DEFAULT_MINIMAX_BASE_URL } = require('../minimax-context-ir.cjs')
+const { backfillScenes } = require('../agent-scene-archive.cjs')
+const { defaultUpscaleHost, defaultUpscaleModel, upscaleModels, validUpscaleHost } = require('../video-upscale.cjs')
+const comfyImage = require('../comfy-image.cjs')
+const presets = require('../style-presets.json')
+
+function createSettingsRoutes({
+  UNHANDLED,
+  store,
+  domain,
+  directory,
+  vault,
+  settings,
+  getProfile,
+  textConnection,
+  validateTextReasoningEffort,
+  sameProvider,
+  providerKeys,
+  localVideoConfig,
+  preferredVgenvTier,
+  videoModels,
+  comicOptions,
+  h3,
+  cloudH3,
+  cloudKey,
+  ai,
+  storage,
+  scheduler,
+  frameLibrary,
+  checkUpdate,
+  performanceSnapshot,
+  failure,
+}) {
+  return async function handleSettingsRoute(method, p, data, { importMedia } = {}) {
+    if (p === '/api/auth/me' || (p === '/api/story/profile' && method === 'GET')) return getProfile()
+    if (p === '/api/story/profile' && method === 'PATCH') {
+      store.put('profile', { id: 'local-profile', ...store.get('local-profile'), ...data })
+      return getProfile()
+    }
+    if (p === '/api/local/production-rules') {
+      const current = readProductionRules(store)
+      if (method === 'GET') return current
+      if (method === 'PUT') {
+        if (data.revision !== current.revision) throw failure('规则库已更新，请重新打开后编辑', 409)
+        const rules = normalizeProductionRules(data.rules)
+        return store.put('production-rules', { id: libraryId, revision: current.revision + 1, rules })
+      }
+    }
+    if (p === '/api/local/settings') {
+      if (method === 'GET') {
+        const keys = await vault.load()
+        const maskKey = (value) => {
+          const text = String(value || '').trim()
+          if (!text) return ''
+          return text.length <= 8 ? `${text.slice(0, 2)}****${text.slice(-2)}` : `${text.slice(0, 4)}****${text.slice(-4)}`
+        }
+        return {
+          ...localConfig(settings()),
+          vgenvTier: preferredVgenvTier(),
+          vgenvTiers,
+          upscaleHost: settings().upscaleHost || defaultUpscaleHost,
+          upscaleModel: settings().upscaleModel || defaultUpscaleModel,
+          upscaleModels,
+          rifeDevice: settings().rifeDevice || 'local',
+          rifeHost: settings().rifeHost || settings().upscaleHost || defaultUpscaleHost,
+          imageBackend: settings().imageBackend || 'openai',
+          imageBaseUrl: settings().imageBaseUrl || '',
+          imageHost: settings().imageHost || comfyImage.DEFAULT_IMAGE_HOST,
+          imagePort: Number(settings().imagePort || comfyImage.DEFAULT_IMAGE_PORT),
+          comfyImageModel: settings().comfyImageModel || comfyImage.DEFAULT_COMFY_MODEL,
+          minimaxBaseUrl: settings().minimaxBaseUrl || DEFAULT_MINIMAX_BASE_URL,
+          useMinimaxIr: typeof settings().useMinimaxIr === 'boolean' ? settings().useMinimaxIr : Boolean(keys.minimaxApiKey),
+          hasApiKey: Boolean(keys.apiKey),
+          hasImageApiKey: Boolean(keys.imageApiKey),
+          hasVideoApiKey: Boolean(keys.videoApiKey),
+          hasCompshareApiKey: Boolean(keys.compshareApiKey),
+          hasAutodlApiKey: Boolean(keys.autodlApiKey),
+          hasVgenvApiKey: Boolean(keys.vgenvApiKey),
+          hasMinimaxApiKey: Boolean(keys.minimaxApiKey),
+          maskedKeys: {
+            text: maskKey(keys.apiKey),
+            image: maskKey(keys.imageApiKey),
+            video: maskKey(keys.videoApiKey),
+            compshare: maskKey(keys.compshareApiKey),
+            autodl: maskKey(keys.autodlApiKey),
+            vgenv: maskKey(keys.vgenvApiKey),
+            minimax: maskKey(keys.minimaxApiKey),
+          },
+        }
+      }
+      if (method === 'PUT') {
+        const allowed = ['baseUrl', 'textModel', 'imageBackend', 'imageBaseUrl', 'imageModel', 'comicVisionModel', 'comicEditModel', 'imageHost', 'imagePort', 'comfyImageModel', 'videoBaseUrl', 'videoModel', 'videoBackend', 'h3RenderHost', 'h3RenderPort', 'h3EncodeHost', 'h3EncodePort', 'h3RestartScript', 'upscaleHost', 'rifeHost', 'rifeDevice', 'minimaxBaseUrl']
+        for (const field of ['baseUrl', 'imageBaseUrl', 'videoBaseUrl']) {
+          if (data[field]) {
+            try { require('../ai.cjs').endpoint(data[field], '') } catch (error) { throw failure(error.message, 422) }
+          }
+        }
+        if (data.minimaxBaseUrl) {
+          try { normalizeMinimaxBaseUrl(data.minimaxBaseUrl) } catch (error) { throw failure(error.message, 422) }
+        }
+        const next = localConfig({ ...settings(), ...Object.fromEntries(allowed.filter((key) => key in data).map((key) => [key, String(data[key] ?? '').trim()])) })
+        if ('upscaleModel' in data) {
+          if (!upscaleModels.includes(data.upscaleModel)) throw failure('请选择有效的超分模型', 422)
+          next.upscaleModel = data.upscaleModel
+        }
+        if ('vgenvTier' in data) {
+          if (!vgenvTiers.some((option) => option.value === data.vgenvTier)) throw failure('请选择有效的 vgenv 视频档位', 422)
+          next.vgenvTier = data.vgenvTier
+        }
+        if ('useMinimaxIr' in data) next.useMinimaxIr = Boolean(data.useMinimaxIr)
+        next.imageBackend = next.imageBackend === 'comfyui' ? 'comfyui' : 'openai'
+        if (next.imageHost && !validUpscaleHost(next.imageHost)) throw failure('请输入有效的图像 SSH 主机名', 422)
+        if (next.imagePort != null && next.imagePort !== '') {
+          const portNum = Number(next.imagePort)
+          if (!Number.isInteger(portNum) || portNum < 1 || portNum > 65535) throw failure('请输入有效的图像 ComfyUI 端口', 422)
+          next.imagePort = portNum
+        }
+        const sameTextModel = next.baseUrl === settings().baseUrl && next.textModel === settings().textModel
+        next.textReasoningEffort = validateTextReasoningEffort(data.textReasoningEffort ?? (sameTextModel ? next.textReasoningEffort : '') ?? '')
+        try { validateConfig(next) } catch (error) { throw failure(error.message, 422) }
+        if (!['local', 'remote'].includes(next.rifeDevice ?? 'local')) throw failure('请选择补帧设备', 422)
+        if (next.rifeDevice === 'remote' && !validUpscaleHost(next.rifeHost)) throw failure('请输入有效的补帧 SSH 主机名', 422)
+        if (next.upscaleHost && !validUpscaleHost(next.upscaleHost)) throw failure('请输入有效的超分 SSH 主机名', 422)
+
+        next.h3LocalBackend = isLocal(next) ? next.videoBackend : localVideoConfig().videoBackend
+        const keys = await vault.load()
+        for (const field of Object.values(providerKeys)) if (typeof data[field] === 'string' && data[field].trim()) keys[field] = data[field].trim()
+        const clearTextKey = keys.apiKey && !data.apiKey && !sameProvider(next.baseUrl, settings().baseUrl)
+        if (clearTextKey) delete keys.apiKey
+        if (Object.values(providerKeys).some((field) => typeof data[field] === 'string' && data[field].trim()) || clearTextKey) await vault.save(keys)
+        store.put('settings', { id: 'desktop-settings', ...next })
+        return { saved: true }
+      }
+    }
+    if (p === '/api/local/settings/key' && method === 'POST') {
+      if (!Object.hasOwn(providerKeys, data.kind)) throw failure('无效的密钥类型', 422)
+      const keys = await vault.load()
+      const key = keys[providerKeys[data.kind]]
+      if (!key) throw failure('还没有保存 API Key', 404)
+      return { key }
+    }
+    if (p === '/api/local/h3-machines' && method === 'GET') return { items: await h3.machineStatus(localConfig(settings())) }
+    if (p === '/api/local/h3-machines/start' && method === 'POST') {
+      const config = localConfig(settings())
+      if (!isLocal(config)) throw failure('请先选择本地 ComfyUI 模式', 422)
+      try { await h3.startRender(config) } catch (error) { throw failure(error.message, 503) }
+      return { started: true }
+    }
+    if (p === '/api/local/windows-update' && method === 'GET' && checkUpdate) {
+      try { return await checkUpdate() } catch { throw failure('暂时无法检查更新，请稍后重试', 502) }
+    }
+    if (p === '/api/local/storage' && method === 'GET') return { ...await storage.report(), performance: performanceSnapshot?.(), queue: scheduler.status() }
+    if (p === '/api/local/storage/policy' && method === 'PUT') return storage.save(data)
+    if (p === '/api/local/storage/clean' && method === 'POST') return storage.clean(data)
+    if (p === '/api/local/info') return { directory, canCheckUpdate: Boolean(checkUpdate), version: require('../../package.json').version, projects: store.count('project'), media: store.count('media') }
+    if (p === '/api/local/restore' && method === 'POST') {
+      if (data.confirm !== true) throw failure('请确认导入备份，已有相同编号内容将被覆盖', 422)
+      const backup = data.backup
+      if (backup?.format !== 'framemark-desktop' || backup.version !== 1 || !Array.isArray(backup.documents) || !Array.isArray(backup.media) || backup.documents.length > 100000) throw failure('不是有效的帧章备份', 422)
+      const kinds = new Set(['stage', 'stage-prefab', 'stage-asset', 'stage-version', 'retired-segment', 'segment-archived', 'project', 'episode', 'segment', 'cast', 'video', 'job', 'workbench', 'revision', 'character', 'character-version', 'scene', 'scene-version', 'style', 'style-version', 'media', 'film-asset', 'profile', 'settings', 'template', 'cover', 'production-rules', 'creative-agent-chat'])
+      for (const row of backup.documents) if (!kinds.has(row.kind) || typeof row.body?.id !== 'string' || row.body.id.length > 100 || row.body.apiKey || row.body.videoApiKey) throw failure('备份数据无效，未导入', 422)
+      for (const row of backup.documents) {
+        if (row.kind === 'creative-agent-chat' && (!Array.isArray(row.body.messages)
+          || row.body.messages.some((message) => !message || typeof message.text !== 'string'
+            || (message.actions && (!Array.isArray(message.actions) || message.actions.some((action) => !action?.id)))))) {
+          throw failure('备份中的创作对话无效', 422)
+        }
+        if (row.kind !== 'production-rules' && row.body.id !== libraryId) continue
+        if (row.kind !== 'production-rules' || row.body.id !== libraryId || !Number.isSafeInteger(row.body.revision) || row.body.revision < 1) {
+          throw failure('备份中的制作规则库无效', 422)
+        }
+        row.body.rules = normalizeProductionRules(row.body.rules)
+      }
+      for (const item of backup.media) { if (!archives.mediaName(item.name) || typeof item.content !== 'string') throw failure('备份素材无效，未导入', 422) }
+      for (const item of backup.media) await fsp.writeFile(path.join(directory, 'media', item.name), Buffer.from(item.content, 'base64'), { mode: 0o600 })
+      const undo = await importMedia?.()
+      try { store.transaction(() => { for (const row of backup.documents) store.put(row.kind, row.body, row.parent || null) }) }
+      catch (error) { await undo?.(); throw error }
+      frameLibrary.backfill()
+      backfillScenes(store, domain)
+      return { restored: true, documents: backup.documents.length }
+    }
+    if (p === '/api/local/models' && method === 'POST') return { models: await ai.models(await textConnection(data)) }
+    if (p === '/api/local/test' && method === 'POST') {
+      const connection = await textConnection(data)
+      await ai.testText(connection).catch((error) => { throw failure(error.message, 502) })
+      return { ok: true }
+    }
+    if (p === '/api/local/vgenv/test' && method === 'POST') {
+      const key = (typeof data.vgenvApiKey === 'string' && data.vgenvApiKey.trim()) || await cloudKey(providerFor('vgenv'))
+      await cloudH3.testVgenv(key).catch((error) => { throw failure(error.message, 502) })
+      return { ok: true }
+    }
+    if (p === '/api/story/compshare-h3/provider') return { configured: false, enabled: false }
+    if (p === '/api/story/ai-credentials') return { configured: Boolean(settings().videoModel), enabled: true, credential_mode: 'BYOK', validation_status: settings().videoModel ? 'CONFIGURED' : 'UNCONFIGURED' }
+    if (p === '/api/story/wallet') return getProfile().wallet
+    if (p === '/api/story/wallet/transactions') return []
+    if (p === '/api/story/wallet/video-estimate') {
+      const provider = cloudProviderForModel(data.modelName)
+      if (provider) {
+        return {
+          sufficient: Boolean((await vault.load())[provider.key]), billing_mode: 'BYOK', provider_name: provider.model.display_name,
+          ...(provider.model.provider_key === 'vgenv' ? { model_tier: preferredVgenvTier() } : {}),
+        }
+      }
+      return { sufficient: true, billing_mode: data.modelName === h3ModelName ? 'LOCAL_H3' : 'BYOK', estimated_cost_cny: null, reserve_amount: null }
+    }
+    if (p === '/api/story/video-options') return videoModels(await vault.load())
+    if (p === '/api/story/comic-options' && method === 'GET') return comicOptions()
+    if (p === '/api/story/image-options') {
+      const s = settings()
+      const active = s.imageBackend === 'comfyui' ? (s.comfyImageModel || comfyImage.DEFAULT_COMFY_MODEL) : (s.imageModel || '')
+      return { models: active ? [{ model_name: active, display_name: active }] : [], default_model: active }
+    }
+    if (p === '/api/story/style-presets') return presets
+    if (p === '/api/story/bootstrap') return { activeEpisode: store.list('episode')[0] ? domain.episode(store.list('episode')[0].id) : null }
+    return UNHANDLED
+  }
+}
+
+module.exports = { createSettingsRoutes }

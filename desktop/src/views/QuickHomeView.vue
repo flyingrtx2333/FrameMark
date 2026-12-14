@@ -1,5 +1,6 @@
 <script setup>
 import { previewHidden, useVisiblePoll } from '@/composables/previewVisibility.js'
+import VgenvCombat from '@/components/VgenvCombat.vue'
 import WorkbenchIcon from '@/components/WorkbenchIcon.vue'
 import StoryCloseIcon from '@/components/StoryCloseIcon.vue'
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
@@ -12,7 +13,7 @@ import ProjectIdeaComposer from '@/components/ProjectIdeaComposer.vue'
 import StylePickerDialog from '@/components/StylePickerDialog.vue'
 import StoryAppChrome from '@/components/StoryAppChrome.vue'
 import StorySelect from '@/components/StorySelect.vue'
-import { videoModelOption } from '@/utils/labels.js'
+import { videoModelOption, videoResolutionOptions } from '@/utils/labels.js'
 import AutodlVideoInputs from '@/components/AutodlVideoInputs.vue'
 import QuickConversationVideo from '@/components/QuickConversationVideo.vue'
 import QuickVideoProgress from '@/components/QuickVideoProgress.vue'
@@ -170,13 +171,11 @@ const createForm = ref({
 const quickModels = computed(() => quickOptions.value.models || [])
 const selectedQuickModel = computed(() => quickModels.value.find((item) => item.model_name === quickModelName.value) || null)
 const quickLocalH3 = computed(() => selectedQuickModel.value?.provider_key === 'local-h3')
+const quickCombat = ref({ combatEnhancement: false, motionSpeed: 3 })
 const quickVgenv = computed(() => selectedQuickModel.value?.provider_key === 'vgenv')
 const quickVideoReferenceLimit = computed(() => ['local-h3', 'vgenv'].includes(selectedQuickModel.value?.provider_key) ? 1 : 3)
 const quickModelSelectOptions = computed(() => quickModels.value.map(videoModelOption))
-const quickResolutionOptions = computed(() => (selectedQuickModel.value?.resolutions || []).map((resolution) => ({
-  value: resolution,
-  label: String(resolution).toUpperCase(),
-})))
+const quickResolutionOptions = computed(() => videoResolutionOptions(selectedQuickModel.value))
 const quickDurationOptions = computed(() => {
   const durations = selectedQuickModel.value?.duration_seconds || quickOptions.value.duration_seconds || [5]
   return [...new Set((Array.isArray(durations) ? durations : [durations]).map(Number))]
@@ -746,6 +745,7 @@ async function generateQuickVideo() {
       autoOptimizePrompt: submittedAutoOptimizePrompt,
       ...(submittedOptimizationAuditId ? { promptOptimizationAuditId: submittedOptimizationAuditId } : {}),
       resolution: quickResolution.value,
+      ...(quickVgenv.value && quickCombat.value.combatEnhancement && quickCombat.value),
       generateAudio: selectedQuickModel.value?.supports_audio !== false,
       ...(selectedQuickModel.value?.provider_key === 'autodl' ? {
         workflowId: autodlWorkflowId,
@@ -1559,7 +1559,7 @@ function logout() {
                 </label>
                 <label>
                   <span>分辨率</span>
-                  <StorySelect v-model="quickResolution" aria-label="视频分辨率" :disabled="quickOptionsLoading || quickGenerating" :menu-min-width="120" :options="quickResolutionOptions" placeholder="画质" />
+                  <StorySelect v-model="quickResolution" aria-label="视频分辨率" :disabled="quickOptionsLoading || quickGenerating" :menu-min-width="quickVgenv ? 168 : 120" :options="quickResolutionOptions" placeholder="画质" />
                 </label>
                 <label>
                   <span>画面方向</span>
@@ -1583,6 +1583,8 @@ function logout() {
                 </button>
                 <button class="story-quick-advanced__professional" type="button" :disabled="quickGenerating" @click="setHomeMode('professional')">前往短剧创作</button>
                 <button class="story-quick-advanced__close" type="button" aria-label="收起高级设置" @click="quickAdvancedOpen = false"><StoryCloseIcon /></button>
+                <VgenvCombat v-if="quickVgenv" :settings="quickCombat" :swift="selectedQuickModel.model_tier === 'swift'"
+                  :disabled="quickGenerating" @change="quickCombat = $event" />
               </div>
             </Transition>
             <footer>

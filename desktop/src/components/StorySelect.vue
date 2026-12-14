@@ -192,7 +192,7 @@ onBeforeUnmount(() => {
                 <WorkbenchIcon v-else :name="option.icon" class="model-option-icon" />
                 <span>{{ option.label }}</span>
               </span>
-              <span v-else>{{ option.label }}</span>
+              <span v-else>{{ option.menuLabel || option.label }}</span>
             </slot>
             <i v-if="sameValue(option.value, modelValue)" aria-hidden="true">✓</i>
           </button>
