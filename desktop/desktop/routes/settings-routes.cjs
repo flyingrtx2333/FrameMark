@@ -1,3 +1,4 @@
+// @ts-check
 const fsp = require('node:fs/promises')
 const path = require('node:path')
 const archives = require('../workspace-archive.cjs')
@@ -38,7 +39,7 @@ function createSettingsRoutes({
   performanceSnapshot,
   failure,
 }) {
-  return async function handleSettingsRoute(method, p, data, { importMedia } = {}) {
+  return async function handleSettingsRoute(method, p, data, { importMedia = undefined } = {}) {
     if (p === '/api/auth/me' || (p === '/api/story/profile' && method === 'GET')) return getProfile()
     if (p === '/api/story/profile' && method === 'PATCH') {
       store.put('profile', { id: 'local-profile', ...store.get('local-profile'), ...data })

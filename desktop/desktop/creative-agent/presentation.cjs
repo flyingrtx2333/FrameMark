@@ -1,3 +1,4 @@
+// @ts-check
 const { shotNumbers } = require('../shot-numbers.mjs')
 const { sceneScript } = require('../agent-scene-revision.cjs')
 const { hasCutCandidate } = require('../agent-film-production.cjs')

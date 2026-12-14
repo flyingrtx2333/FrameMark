@@ -1,3 +1,4 @@
+// @ts-check
 const { queryGuide } = require('../agent-photo-research.cjs')
 const { shotImageMention } = require('../shot-image-mention.mjs')
 const { conciseShotGuidance, storyboardFieldsGuidance } = require('../shot-prompt.cjs')

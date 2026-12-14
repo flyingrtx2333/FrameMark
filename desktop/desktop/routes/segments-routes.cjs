@@ -1,3 +1,4 @@
+// @ts-check
 const fsp = require('node:fs/promises')
 const path = require('node:path')
 const { snake, requireText, characterReferenceUrl } = require('../domain.cjs')

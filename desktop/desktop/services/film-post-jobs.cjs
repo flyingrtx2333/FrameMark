@@ -1,3 +1,4 @@
+// @ts-check
 const fsp = require('node:fs/promises')
 const path = require('node:path')
 const { requireText } = require('../domain.cjs')
@@ -282,7 +283,7 @@ function createFilmPostJobs({
     if (!exported) return null
     const result = exported.result_json
     const subtitleUrl = filmSubtitleUrl(result)
-    const track = { exportId: exported.id, subtitleUrl, durationSeconds: result.duration_seconds, cues: [] }
+    const track = { exportId: exported.id, subtitleUrl, durationSeconds: result.duration_seconds, cues: [], error: '' }
     if (!subtitleUrl) return track
     if (typeof subtitleUrl !== 'string') return { ...track, error: '成片字幕文件无效' }
     const file = path.basename(subtitleUrl)

@@ -1,3 +1,4 @@
+// @ts-check
 const fsp = require('node:fs/promises')
 const path = require('node:path')
 const { cacheAccess } = require('../storage.cjs')
@@ -25,7 +26,7 @@ function createLibraryRoutes({
   isClosing,
   failure,
 }) {
-  return async function handleLibraryRoute(method, url, p, parts, data, { response } = {}) {
+  return async function handleLibraryRoute(method, url, p, parts, data, { response = undefined } = {}) {
     if (p === '/api/story/characters' || p === '/api/story/scene-library' || p === '/api/story/style-library') {
       const kind = parts[2] === 'characters' ? 'character' : parts[2] === 'scene-library' ? 'scene' : 'style'
       if (method === 'POST') {

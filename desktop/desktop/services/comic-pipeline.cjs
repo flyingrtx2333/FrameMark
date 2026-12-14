@@ -1,3 +1,4 @@
+// @ts-check
 const { requireText } = require('../domain.cjs')
 const { inspectBatch, referenceChoices, comicImages } = require('../comic.cjs')
 const { localConfig, validateConfig, isLocal, model: h3Model } = require('../local-h3.cjs')

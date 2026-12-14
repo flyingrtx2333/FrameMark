@@ -1,3 +1,4 @@
+// @ts-check
 const { projectAspectRatios, snake } = require('../domain.cjs')
 const stageAssistant = require('../stage/assistant.cjs')
 
@@ -61,6 +62,7 @@ function availableToolEntries({ hasEpisode, hasSegments }) {
 
 function shotVideoInputs(shot, selection, independent, provider) {
   const settings = { ...snake(shot.video_settings_json), ...snake(selection) }
+  /** @type {Record<string, any>} */
   const inputs = {
     ...(provider === 'vgenv' && settings.combat_enhancement && {
       combatEnhancement: true, motionSpeed: settings.motion_speed ?? 3,

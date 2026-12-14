@@ -1,0 +1,445 @@
+// @ts-check
+const { requireText, shotLayout, characterReferenceUrl, snake } = require('../domain.cjs')
+const { shotNumbers } = require('../shot-numbers.mjs')
+const { sceneScript } = require('../agent-scene-revision.cjs')
+const { normalizeShotImageMention, hasShotImageMention } = require('../shot-image-mention.mjs')
+const { conciseShotGuidance } = require('../shot-prompt.cjs')
+const { activeStates } = require('./tools.cjs')
+
+function createExecutor({
+  store,
+  domain,
+  ai,
+  invoke,
+  job,
+  failure,
+  imageAsset,
+  imageInput,
+  saveCover,
+  projectStyle,
+  videoModels,
+  generateVideo,
+  filmProduction,
+  inspectShotAppearance,
+  editFilmSubtitles,
+}) {
+  function snapshot(episode, scope) {
+    store.put('revision', {
+      episode_id: episode.id, scope, label: 'AI Agent 修改前', content: episode.script || '',
+      include_shots: scope === 'shots', snapshot: episode,
+    }, episode.id)
+  }
+
+  async function execute(action, checkpoint) {
+    const { tool, text, name, episodeId, segmentId, attachmentId } = action
+    const photoNotes = action.photoResearch?.notes
+      ? `实拍资料中可沿用的细节：${action.photoResearch.notes}` : ''
+    const researched = max => photoNotes ? `${text.slice(0, max - photoNotes.length - 1)}\n${photoNotes}` : text
+
+    const episode = episodeId && domain.episode(episodeId)
+    const ratio = action.ratio || episode?.project.aspect_ratio || '16:9'
+    const segment = segmentId && episode?.segments.find(item => item.id === segmentId)
+    if (segmentId && !segment) throw failure('镜头已删除或移出当前剧集', 409)
+    const scriptUnchanged = ['insert_shots', 'replace_storyboard'].includes(tool)
+      || action.scriptBefore === undefined || action.scriptBefore === (episode?.script || '')
+    const scriptAlreadySaved = action.splitStoryboard && episode?.script === text
+    if (!scriptUnchanged && !scriptAlreadySaved
+      || action.promptBefore !== undefined && domain.cleanShotPrompt(action.promptBefore) !== (segment.video_prompt || '')
+      || action.durationBefore !== undefined && action.durationBefore !== segment.duration_seconds
+      || action.framingBefore !== undefined && action.framingBefore !== (segment.framing || '')
+      || action.frameBefore !== undefined && action.frameBefore !== (segment.frame_url || '')) {
+      throw failure('工作区内容已更新，请在对话中重新提出要求', 409)
+    }
+    const rawSegment = segmentId ? store.get(segmentId) : null
+    const episodePath = `/api/story/episodes/${episodeId}`
+    const segmentPath = `/api/story/segments/${segmentId}`
+    const referenceMediaIds = attachmentId ? [attachmentId] : []
+    let task
+    if (action.submission) {
+      const data = action.submission
+      if (tool === 'polish_prompt') {
+        const instruction = [
+          '将镜头原稿优化为可以直接用于视频生成的提示词。保留剧情、原对白、语言和已有素材标记。只输出提示词正文。',
+          conciseShotGuidance,
+          `画幅 ${data.aspectRatio || '9:16'}，时长 ${Number(data.durationSeconds) || 5} 秒。`,
+          text,
+        ].join('\n')
+        const images = (data.referenceAssetIds || []).slice(0, 9).map(id => store.get(id))
+          .filter(item => item?.url && item.mime_type?.startsWith('image/'))
+          .map(item => ({ url: item.url, label: '参考图' }))
+        const prompt = images.length ? await ai.multimodalText(instruction, images) : await ai.text(instruction)
+        return { result: { rewrittenPrompt: requireText(prompt, '优化提示词', 5000) } }
+      }
+      if (tool === 'quick_video') {
+        const video = await generateVideo(null, { ...data, prompt: text, confirmCost: true }, true)
+        return { task: { kind: 'video', id: video.id } }
+      }
+      if (tool === 'comic') {
+        const created = await invoke('/api/story/comic-projects', data)
+        checkpoint(created)
+        if (data.enrich) {
+          task = store.list('job', created.id).find(item => item.job_type === 'COMIC_ANALYSIS')
+          if (!task || task.status === 'FAILED') task = await invoke(`/api/story/episodes/${created.id}/comic-analysis`, {})
+        }
+        return { result: { episodeId: created.id, step: 'shots' }, ...(task ? { task: { kind: 'job', id: task.id } } : {}) }
+      }
+      const imported = tool === 'import_script'
+      const previousProject = store.list('project').find(item => item.agent_submission_id === action.id)
+      const previousEpisode = previousProject && store.list('episode', previousProject.id)[0]
+      const created = episode || (previousEpisode && domain.episode(previousEpisode.id)) || domain.createProject({
+        title: data.title || '新建短剧', summary: (imported ? data.summary || '' : text).slice(0, 1000),
+        idea: imported ? '' : text, entryMode: imported ? 'IMPORT' : 'AI_CREATE',
+        aspectRatio: data.aspectRatio, targetDurationSeconds: data.targetDurationSeconds,
+        segmentDurationSeconds: data.segmentDurationSeconds, styleVersionId: data.styleVersionId,
+        agentSubmissionId: action.id,
+      }, initial => {
+        if (imported) domain.saveScript(initial.id, { content: text })
+        return domain.episode(initial.id)
+      })
+      checkpoint(created)
+      for (const id of [...(data.referenceAssetIds || []), ...(data.videoReferenceAssetIds || [])].slice(0, 12)) {
+        const media = store.get(id)
+        if (media?.mime_type && !media.project_id) store.put('media', { ...media, project_id: created.project_id })
+      }
+      const existingJob = store.list('job', created.id).find(item => item.payload_json?.agent_submission_id === action.id && item.status !== 'FAILED')
+      if (existingJob) task = existingJob
+      else if (!created.segments?.length) {
+        task = await invoke(`/api/story/episodes/${created.id}/scripts/${imported || created.script ? 'storyboard' : 'generate'}`, {
+          brief: data.brief || text, autoTitle: true, initialOnly: true, agentSubmissionId: action.id,
+          referenceAssetIds: data.referenceAssetIds, characterVersionIds: data.characterVersionIds,
+          adjustment: imported ? data.summary : undefined, generateCharacterImages: !imported, characterOutfits: data.characterOutfits,
+        })
+      }
+      return { result: { episodeId: created.id, step: 'shots' }, ...(task ? { task: { kind: 'job', id: task.id } } : {}) }
+    }
+    switch (tool) {
+      case 'stage3d': {
+        const current = store.get('stage-' + episodeId)
+        const previous = action.stageVersion && store.get(action.stageVersion)
+        const unchanged = JSON.stringify(current?.shots[segmentId]) === JSON.stringify(previous?.shots[segmentId])
+        const revision = unchanged && current ? current.revision : action.revision
+        const response = await invoke(episodePath + '/stage3d/edits', { revision, segmentId, ...action.stagePlan })
+        return {
+          result: { episodeId, segmentId, step: 'stage3d', revision: response.revision },
+          ...(response.job ? { task: { kind: 'job', id: response.job.id } } : {}),
+        }
+      }
+      case 'post_shot': {
+        const task = await invoke(segmentPath + '/videos/' + action.videoId + '/post', { instruction: text, lightCut: action.lightCut })
+        return {
+          task: { kind: 'job', id: task.id }, result: { episodeId, segmentId, step: 'shots' },
+          rollback: { currentVideoId: rawSegment.current_video_id || null },
+        }
+      }
+      case 'inspect_shot_appearance': {
+        const video = store.get(action.videoId)
+        if (video?.segment_id !== segmentId || !video.output_url) throw failure('原镜头视频已变更', 409)
+        const inspection = job(episodeId, 'SHOT_APPEARANCE_REVIEW', async () => {
+          const check = await inspectShotAppearance(domain.segment(segment, video.source_prompt || segment.video_prompt), video, AbortSignal.timeout(210000), true, action.userRequest)
+          const latest = store.get(video.id)
+          if (latest?.output_url !== video.output_url) throw failure('原镜头视频已变更', 409)
+          store.put('video', { ...latest, appearance_review: check }, segmentId)
+          return { inspection: check }
+        })
+        return { task: { kind: 'job', id: inspection.id }, result: { episodeId, segmentId, step: 'shots' } }
+      }
+      case 'produce_film': {
+        const production = filmProduction.start(action)
+        const singleShot = action.production.scope === 'range' && action.productionShots.length === 1
+        return {
+          task: { kind: 'job', id: production.id }, result: {
+            episodeId,
+            ...(singleShot ? { segmentId: action.productionShots[0].id, step: 'shots' } : { step: 'film' }),
+          },
+        }
+      }
+      case 'create_project': {
+        const created = domain.createProject({ title: name, summary: text, idea: text, aspectRatio: ratio })
+        return { result: { episodeId: created.id, step: 'script' } }
+      }
+      case 'set_project_aspect_ratio': {
+        domain.saveProjectAspectRatio(action.projectId, action.ratio, action.previousRatio)
+        return { result: { projectId: action.projectId, aspectRatio: action.ratio } }
+      }
+      case 'apply_script': {
+        if (action.splitStoryboard) {
+          if (episode.segments.length) throw failure('本集已有分镜，请选择插入或修改的镜头', 409)
+          if (store.list('job', episodeId).some(item => ['SCRIPT_GENERATE', 'STORYBOARD_GENERATE'].includes(item.job_type)
+            && activeStates.has(item.status))) throw failure('本集剧本正在拆分', 409)
+        }
+        const rollback = { script: episode.script || '' }
+        if (!scriptAlreadySaved) {
+          store.transaction(() => {
+            snapshot(episode, 'script')
+            domain.saveScript(episodeId, { content: text })
+          })
+        }
+        if (action.splitStoryboard) {
+          task = await invoke(episodePath + '/scripts/storyboard', { initialOnly: true, adjustment: action.storyboardInstruction })
+          return { result: { episodeId, step: 'shots' }, task: { kind: 'job', id: task.id } }
+        }
+        return { result: { episodeId, step: 'script' }, rollback }
+      }
+      case 'edit_subtitles': {
+        const rendered = await editFilmSubtitles(action)
+        return { result: { episodeId, step: 'film' }, task: { kind: 'job', id: rendered.id } }
+      }
+      case 'apply_shot_prompt': {
+        const rollback = { segment: rawSegment }
+        store.transaction(() => {
+          snapshot(episode, 'shots')
+          const prompt = normalizeShotImageMention(text, shotNumbers(episode.segments).get(segmentId))
+          const videoSettings = { ...segment.video_settings, ...segment.video_settings_json }
+          const strict = (videoSettings.continuity_mode ?? videoSettings.continuityMode) === 'STRICT_FIRST_FRAME'
+          const changes = {}
+          if (action.continuityShotId === false) {
+            Object.assign(changes, { usePreviousTail: false, previousFrameAssetIds: [], previousFrames: [] })
+            if ((videoSettings.first_frame_key || videoSettings.firstFrameKey)?.startsWith('previous')) {
+              Object.assign(changes, { continuityMode: 'REFERENCE', firstFrameKey: '', firstFrameUrl: '' })
+            }
+          }
+          if (!strict && segment.frame_url && hasShotImageMention(prompt)) {
+            Object.assign(changes, { useCurrentFrame: true, use_current_frame: true })
+          }
+          const referencedImages = strict ? [] : (segment.shot_images || []).filter(image => hasShotImageMention(prompt, image.number))
+          if (referencedImages.length) {
+            const currentIds = videoSettings.shot_image_reference_ids ?? videoSettings.shotImageReferenceIds
+            const ids = [...new Set([...(Array.isArray(currentIds) ? currentIds : []), ...referencedImages.map(image => image.media_id)])]
+            Object.assign(changes, { shotImageReferenceIds: ids, shot_image_reference_ids: ids })
+          }
+          domain.saveSegment(segmentId, {
+            videoPrompt: prompt,
+            ...(action.durationBefore != null ? { durationSeconds: action.duration } : {}),
+            ...(action.continuityShotId !== undefined ? { independentOpening: action.continuityShotId === false } : {}),
+            ...(action.framing ? {
+              framing: action.framing,
+              cameraAngle: !segment.camera_angle || segment.camera_angle === segment.framing ? action.framing : segment.camera_angle,
+            } : {}),
+            ...(Object.keys(changes).length ? { videoSettingsJson: { ...videoSettings, ...changes, ...snake(changes) } } : {}),
+          })
+        })
+        return { result: { episodeId, segmentId, step: 'shots' }, rollback }
+      }
+      case 'storyboard': {
+        if (episode.segments.length) throw failure('本集已有分镜，请在对话里指定要插入的位置', 409)
+        const rollback = { script: episode.script || '', segments: store.list('segment', episodeId) }
+        task = await invoke(episodePath + '/scripts/storyboard', { adjustment: text, initialOnly: true })
+        return { task: { kind: 'job', id: task.id }, rollback }
+      }
+      case 'regroup_shots': {
+        domain.applySceneLayout(episodeId, action.layout.after, action.layout.before)
+        return { result: { episodeId, segmentId: action.layout.changes[0].id, step: 'shots' } }
+      }
+      case 'insert_shots': {
+        const rollback = { segments: store.list('segment', episodeId) }
+        const insertedIds = domain.insertShots(episodeId, action.afterSegmentId, action.drafts, action.layoutBefore)
+        return { result: { episodeId, segmentId: insertedIds[0], insertedIds, step: 'shots' }, rollback }
+      }
+      case 'revise_scene': {
+        const insertedIds = domain.reviseScene(action, sceneScript(action)?.next)
+        return { result: { episodeId, segmentId: action.drafts[0].id, insertedIds, step: 'shots' } }
+      }
+      case 'rewrite_shot_prompts': {
+        store.transaction(() => {
+          const current = domain.episode(episodeId)
+          const changed = action.drafts.filter(draft => {
+            const shot = store.get(draft.id)
+            return shot?.video_prompt !== draft.text || draft.durationBefore != null && shot?.duration_seconds !== draft.seconds
+          })
+          if ((current.script || '') !== action.scriptBefore
+            || (changed.length && shotLayout(current.segments) !== action.layoutBefore)) {
+            throw failure('预览后剧本或分镜有改动，请重新生成提示词预览', 409)
+          }
+          if (!changed.length) return
+          snapshot(current, 'shots')
+          for (const draft of changed) {
+            const shot = domain.require(draft.id, 'segment')
+            store.put('segment', {
+              ...shot, video_prompt: draft.text,
+              ...(draft.durationBefore != null ? { duration_seconds: draft.seconds } : {}),
+            }, episodeId)
+          }
+        })
+        return { result: { episodeId, segmentId: action.drafts[0].id, step: 'shots' } }
+      }
+      case 'replace_storyboard': {
+        domain.applyStoryboard(episodeId, {
+          script: text, shots: action.drafts, targetSeconds: action.targetSeconds,
+          preferredSeconds: episode.project.segment_duration_seconds, method: 'AGENT_STORYBOARD',
+          expected: { script: action.scriptBefore, layout: action.layoutBefore },
+        })
+        return { result: { episodeId, segmentId: action.drafts[0].id, step: 'shots' } }
+      }
+      case 'cast': {
+        const rollback = { projectId: episode.project_id, cast: store.list('cast', episode.project_id) }
+        task = await invoke(episodePath + '/scripts/cast', { adjustment: text })
+        return { task: { kind: 'job', id: task.id }, rollback }
+      }
+      case 'create_character':
+      case 'character': {
+        const castId = action.result?.characterId || action.castId
+        let cast = castId ? episode.cast.find(item => item.id === castId)
+          : episode.cast.find(item => item.extracted_name === name)
+        if (castId && !cast) throw failure('角色档案已删除，请重新提出创建要求', 409)
+        const needsRecord = !cast
+        const existingSnapshot = needsRecord ? null : store.get(cast.id)
+        if (needsRecord) {
+          cast = await invoke(`/api/story/projects/${episode.project_id}/cast`, { name, description: text, roleType: 'SUPPORTING' })
+        }
+        const rollback = action.result?.characterId && action.rollback ? action.rollback : needsRecord
+          ? { projectId: episode.project_id, castId: cast.id, createdCast: true }
+          : { projectId: episode.project_id, castId: cast.id, castSnapshot: existingSnapshot }
+        const result = { episodeId, step: 'assets', characterId: cast.id }
+        if (tool === 'create_character' && !action.generateSheet) return { result, rollback }
+        try {
+          task = await invoke(`${episodePath}/cast/${cast.id}/generate-character`, {
+            lookId: action.lookId, instruction: needsRecord || cast.description === text ? photoNotes : researched(4000),
+            referenceMediaId: attachmentId, useExistingReference: action.useExistingReference,
+            referenceUsage: tool === 'create_character' && attachmentId
+              ? action.referenceUsage || '按人物设定使用参考图中的对应造型细节' : undefined,
+          })
+          return { result, task: { kind: 'job', id: task.id }, rollback }
+        } catch (error) {
+          return { result, error: error.message, rollback }
+        }
+      }
+      case 'scene':
+        task = await invoke(episodePath + '/workbench/media', {
+          operation: 'image', targetKind: 'scene', confirm: true,
+          name, prompt: researched(4000), aspectRatio: ratio, referenceMediaIds, segmentId,
+        }, { deferFrameBinding: Boolean(segmentId), searchPublic: false })
+        break
+      case 'add_shot_image': {
+        const media = imageAsset(attachmentId)
+        await invoke(episodePath + '/workbench/images/' + segmentId, { kind: 'frame', mediaId: media.id, append: true })
+        return { result: { asset: { id: media.id, url: media.url, mediaType: 'image' } } }
+      }
+      case 'shot_image': {
+        task = await invoke(segmentPath + '/regenerate', {
+          sourcePrompt: action.sourcePrompt, instruction: researched(2000), referenceAssetId: attachmentId,
+          editReferenceAssetId: action.editReferenceId,
+          sceneReferenceAssetId: action.sceneReferenceId,
+          useInstructionOnly: true,
+          referencePurpose: action.referencePurpose || (action.referenceShotNumber ? 'scene' : undefined),
+          characterIds: action.characterIds, characterNames: action.characterNames, append: action.append,
+        }, { deferFrameBinding: true })
+        return { task: { kind: 'job', id: task.id } }
+      }
+      case 'image': {
+        const isCover = action.destination === 'episode_cover'
+        const reference = imageAsset(attachmentId)
+        const style = episode && projectStyle(episode.project_id)
+        const size = ratio === '16:9' ? '1536x1024' : ratio === '9:16' ? '1024x1536' : '1024x1024'
+        const refs = isCover && action.coverReferences
+        if (refs && refs.length > 1 && store.get('desktop-settings')?.imageBackend === 'comfyui') {
+          throw failure('此封面使用多张参考图，请切回支持多图的图像接口或重新制作。', 422)
+        }
+        task = job(episodeId, 'AGENT_IMAGE', async () => ai.image([
+          text, ...(refs || []).map((ref, i) => `参考图 ${i + 1}（${ref.label}）：${ref.usage}`),
+          style && `画面风格：${style}`, photoNotes, `画幅：${ratio}`,
+        ].filter(Boolean).join('\n'), {
+          size,
+          references: await Promise.all((refs ? refs.map(ref => imageAsset(ref.id)) : [reference].filter(Boolean)).map(imageInput)),
+          ...(isCover ? { persist: bytes => saveCover(bytes, ratio) } : {}),
+        }), isCover ? { destination: action.destination, aspectRatio: ratio, references: refs || [] } : undefined)
+        break
+      }
+      case 'video': {
+        const options = videoModels()
+        const model = options.models.find(item => item.model_name === (action.modelName || options.default_model))
+        if (!model) throw failure('请先在「AI 接口」配置视频模型', 422)
+        const preferredDuration = segment?.duration_seconds || 5
+        const durationSeconds = action.duration || model.duration_seconds.reduce((best, seconds) =>
+          Math.abs(seconds - preferredDuration) < Math.abs(best - preferredDuration) ? seconds : best)
+        if (!model.duration_seconds.includes(durationSeconds)) throw failure('所选视频模型不支持这个时长，请重新指定', 422)
+        const source = imageAsset(attachmentId)
+        const rollback = { segmentId: segment?.id || null, currentVideoId: rawSegment?.current_video_id || null, segmentStatus: rawSegment?.status || 'DRAFT' }
+        const payload = {
+          modelName: model.model_name, resolution: action.resolution || options.default_resolution,
+          aspectRatio: ratio, durationSeconds, prompt: text, sourcePrompt: text,
+          directed: Boolean(segment && action.modelName), candidateOnly: action.candidateOnly,
+          useCharacterReferences: Boolean(action.videoInputs?.lookChoices?.length || segment?.characters.some(c => c.role_type !== 'EXTRA' && characterReferenceUrl(c))),
+          useSceneReference: Boolean(segment?.scene?.reference_url),
+          useCurrentFrame: !source && Boolean(segment?.frame_url), useOriginalPrompt: true, generateAudio: Boolean(model.supports_audio),
+          ...action.videoInputs,
+          customReferenceAssetId: segment ? source?.id || action.videoInputs?.customReferenceAssetId : null,
+          referenceAssetIds: !segment && source ? [source.id] : [],
+        }
+        const video = await generateVideo(segmentId, payload, !segment, action.continuity, action.id)
+        return { task: { kind: 'video', id: video.id }, rollback }
+      }
+      default:
+        throw failure('当前操作不可用', 422)
+    }
+    return { task: { kind: 'job', id: task.id } }
+  }
+
+  function revertAction(action, resolved) {
+    const { tool, episodeId, segmentId, rollback } = action
+    if (!rollback && !['scene', 'image', 'shot_image'].includes(tool)) return
+    store.transaction(() => {
+      if (tool === 'shot_image' && segmentId) {
+        const current = store.get(segmentId)
+        if (!current) return
+        const assetId = resolved.asset?.id
+        const assetUrl = resolved.asset?.url
+        const previousFrame = rollback?.frameUrl ?? action.frameBefore ?? ''
+        if (action.append) {
+          const matchesAdded = item => (assetId && item.media_id === assetId) || (assetUrl && item.url === assetUrl)
+          if (current.shot_images?.some(matchesAdded)) {
+            store.put('segment', { ...current, shot_images: current.shot_images.filter(item => !matchesAdded(item)) }, current.episode_id)
+          } else if (!previousFrame && assetUrl && current.frame_url === assetUrl) {
+            store.put('segment', { ...current, frame_url: '' }, current.episode_id)
+          }
+        } else if (!assetUrl || current.frame_url === assetUrl) {
+          store.put('segment', { ...current, frame_url: previousFrame }, current.episode_id)
+        }
+      } else if (tool === 'video') {
+        const videoId = action.task?.id
+        const video = videoId && store.get(videoId)
+        if (video) store.put('video', { ...video, status: 'REJECTED' }, video.segment_id || 'quick')
+        const current = segmentId && store.get(segmentId)
+        if (current && current.current_video_id === videoId) {
+          store.put('segment', {
+            ...current,
+            current_video_id: rollback?.currentVideoId || null,
+            status: rollback?.segmentStatus || (rollback?.currentVideoId ? 'READY' : 'DRAFT'),
+          }, current.episode_id)
+        }
+      } else if (['character', 'create_character'].includes(tool)) {
+        if (rollback?.createdCast && rollback.castId) {
+          if (store.get(rollback.castId)) store.delete(rollback.castId)
+        } else if (rollback?.castSnapshot) {
+          store.put('cast', rollback.castSnapshot, rollback.castSnapshot.project_id)
+        }
+      } else if (tool === 'apply_script' && episodeId && rollback?.script !== undefined) {
+        domain.saveScript(episodeId, { content: rollback.script })
+      } else if (tool === 'apply_shot_prompt' && segmentId && rollback?.segment) {
+        const current = store.get(segmentId)
+        const prev = rollback.segment
+        if (current) {
+          store.put('segment', {
+            ...current,
+            video_prompt: prev.video_prompt,
+            ...(action.durationBefore != null ? { duration_seconds: prev.duration_seconds } : {}),
+            ...(action.framing ? { framing: prev.framing, camera_angle: prev.camera_angle } : {}),
+            video_settings_json: prev.video_settings_json,
+            character_ids: prev.character_ids,
+            dialogue: prev.dialogue,
+          }, current.episode_id)
+        }
+      } else if (['insert_shots', 'storyboard'].includes(tool) && episodeId && Array.isArray(rollback?.segments)) {
+        for (const item of store.list('segment', episodeId)) store.delete(item.id)
+        for (const item of rollback.segments) store.put('segment', item, episodeId)
+        if (tool === 'storyboard' && rollback.script !== undefined) domain.saveScript(episodeId, { content: rollback.script })
+      } else if (tool === 'cast' && rollback?.projectId && Array.isArray(rollback?.cast)) {
+        for (const item of store.list('cast', rollback.projectId)) store.delete(item.id)
+        for (const item of rollback.cast) store.put('cast', item, rollback.projectId)
+      }
+    })
+  }
+
+  return { snapshot, execute, revertAction }
+}
+
+module.exports = { createExecutor }

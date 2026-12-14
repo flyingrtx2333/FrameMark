@@ -2,58 +2,53 @@ const http = require('node:http')
 const fs = require('node:fs')
 const fsp = require('node:fs/promises')
 const path = require('node:path')
-const { createHash, randomUUID } = require('node:crypto')
+const { randomUUID } = require('node:crypto')
 const { Store } = require('./store.cjs')
-const { packEpisode } = require('./episode-transfer.mjs')
 const { storageCenter, cacheAccess } = require('./storage.cjs')
 const archives = require('./workspace-archive.cjs')
-const { Domain, snake, requireText, characterReferenceUrl } = require('./domain.cjs')
-const { libraryId, readProductionRules, normalizeProductionRules, applicableRules, appendProductionRules } = require('./production-rules.cjs')
+const { Domain, snake, characterReferenceUrl } = require('./domain.cjs')
+const { readProductionRules, applicableRules } = require('./production-rules.cjs')
 const { aiClient } = require('./ai.cjs')
-const { inspectBatch, referenceChoices, comicImages } = require('./comic.cjs')
-const { createLocalH3, localConfig, validateConfig, isLocal, model: h3Model, modelName: h3ModelName } = require('./local-h3.cjs')
-const { createCloudH3, providerFor, cloudProviderForModel, videoPlan } = require('./cloud-h3.cjs')
-const { defaultVgenvTier, vgenvTiers, vgenvModelName, vgenvTierForModel, vgenvResolutions } = require('./vgenv-model.mjs')
-const { appendVideoStyle } = require('./video-style.mjs')
-const { rifeRates } = require('./film-target.mjs')
-const { createMinimaxContextIr, normalizeBaseUrl: normalizeMinimaxBaseUrl, DEFAULT_MINIMAX_BASE_URL } = require('./minimax-context-ir.cjs')
-const { validateH3Prompt, validateH3Input, removeRetentionAnalysis, comicH3Prompt, h3RewriteRequest, h3ActionGuidance, h3RewriteResult, referenceFields, textFields } = require('./h3-prompt.cjs')
-const { creativeScriptRequest, castExtractionRequest, parseCreativeScript, projectTitleGuidance, parseProjectTitle } = require('./creative-script.cjs')
-const { storyboardRequest, parseStoryboard, draftStoryboard, castDirectionImages, shotDirectionRequest, readStoryboardJson } = require('./storyboard.cjs')
-const { renderScene } = require('./scene-images.cjs')
+const { comicImages } = require('./comic.cjs')
+const { createLocalH3 } = require('./local-h3.cjs')
+const { createCloudH3 } = require('./cloud-h3.cjs')
+const { createMinimaxContextIr } = require('./minimax-context-ir.cjs')
 const { backfillScenes } = require('./agent-scene-archive.cjs')
 const { creativeAgent, shotVideoInputs } = require('./creative-agent.cjs')
 const { createFilmProduction } = require('./agent-film-production.cjs')
 const { reviewFilmTake } = require('./agent-film-review.cjs')
-const { checkShotMentions, reviewShotInput } = require('./agent-shot-preflight.cjs')
-const { selectScenePlate, reviewFilmAppearance } = require('./agent-film-appearance.cjs')
-const { planShotPost } = require('./agent-shot-post.cjs')
-const { selectShotLooks, withShotLooks, takePortrait } = require('./agent-shot-looks.cjs')
-const { readLightCut } = require('./film-light-cut.cjs')
-const { readPost, activePost } = require('./film-post.mjs')
 const { createFrameLibrary } = require('./frame-library.cjs')
-const { defaultUpscaleHost, defaultUpscaleModel, upscaleModels, upscaleVideo, validUpscaleHost } = require('./video-upscale.cjs')
+const { defaultUpscaleHost } = require('./video-upscale.cjs')
 const comfyImage = require('./comfy-image.cjs')
-const { prepareCharacterSheet } = require('./character-sheet.cjs')
-const { conciseShotGuidance, quotedShotText, shotPromptDialogue, shotPromptMentionedCharacterIds, readStoredShotDialogue, applyShotAliases, characterNameIndex } = require('./shot-prompt.cjs')
-const { formatShotFrameMentions, formatShotImageMention, hasShotImageMention, nextShotImageNumber, removeShotImageMention, shotImageMentionNameFor } = require('./shot-image-mention.mjs')
-const { promptMentionParts } = require('./prompt-mentions.mjs')
-const { shotNumbers } = require('./shot-numbers.mjs')
-const { filmBypassKey } = require('./film-shot-participation.mjs')
-const { parseSubRip, serializeSubRip, planSubtitleEdits } = require('./subtitle-cues.cjs')
+const { createCreativeDirection } = require('./services/creative-direction.cjs')
+const { createAssetProduction } = require('./services/asset-production.cjs')
+const { createVideoLocalService } = require('./services/video-local.cjs')
+const { createVideoCloudService } = require('./services/video-cloud.cjs')
+const { createVideoOrchestrator } = require('./services/video-orchestrator.cjs')
 const { createFilmPostJobs } = require('./services/film-post-jobs.cjs')
 const { createComicPipeline } = require('./services/comic-pipeline.cjs')
 const { createSettingsRoutes } = require('./routes/settings-routes.cjs')
 const { createLibraryRoutes } = require('./routes/library-routes.cjs')
 const { createSegmentsRoutes } = require('./routes/segments-routes.cjs')
+const { createEpisodesRoutes } = require('./routes/episodes-routes.cjs')
+const { createProjectsAndQuickRoutes } = require('./routes/projects-and-quick-routes.cjs')
 const presets = require('./style-presets.json')
-const styleFamilies = new Map(presets.filter(preset => preset.family).map(preset => [preset.key, preset.family]))
 
-const types = {'.wasm':'application/wasm','.html':'text/html; charset=utf-8','.js':'text/javascript; charset=utf-8','.css':'text/css; charset=utf-8','.json':'application/json','.svg':'image/svg+xml','.webp':'image/webp','.png':'image/png','.jpg':'image/jpeg','.jpeg':'image/jpeg','.gif':'image/gif','.mp4':'video/mp4','.webm':'video/webm','.mp3':'audio/mpeg','.wav':'audio/wav','.woff2':'font/woff2','.srt':'text/plain; charset=utf-8'}
-const filmAudioTypes = {'.mp3':'audio/mpeg','.wav':'audio/wav','.m4a':'audio/mp4','.aac':'audio/aac','.flac':'audio/flac','.ogg':'audio/ogg','.opus':'audio/ogg'}
-Object.assign(types, filmAudioTypes, {'.glb':'model/gltf-binary','.hdr':'image/vnd.radiance'})
-const failure = (message,status=400) => Object.assign(new Error(message),{status})
-const sameProvider = (left,right) => URL.canParse(left) && URL.canParse(right) && new URL(left).origin === new URL(right).origin
+const styleFamilies = new Map(presets.filter((preset) => preset.family).map((preset) => [preset.key, preset.family]))
+const types = {
+  '.wasm': 'application/wasm', '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8',
+  '.css': 'text/css; charset=utf-8', '.json': 'application/json', '.svg': 'image/svg+xml', '.webp': 'image/webp',
+  '.png': 'image/png', '.jpg': 'image/jpeg', '.jpeg': 'image/jpeg', '.gif': 'image/gif', '.mp4': 'video/mp4',
+  '.webm': 'video/webm', '.mp3': 'audio/mpeg', '.wav': 'audio/wav', '.woff2': 'font/woff2', '.srt': 'text/plain; charset=utf-8',
+}
+const filmAudioTypes = {
+  '.mp3': 'audio/mpeg', '.wav': 'audio/wav', '.m4a': 'audio/mp4', '.aac': 'audio/aac',
+  '.flac': 'audio/flac', '.ogg': 'audio/ogg', '.opus': 'audio/ogg',
+}
+Object.assign(types, filmAudioTypes, { '.glb': 'model/gltf-binary', '.hdr': 'image/vnd.radiance' })
+
+const failure = (message, status = 400) => Object.assign(new Error(message), { status })
+const sameProvider = (left, right) => URL.canParse(left) && URL.canParse(right) && new URL(left).origin === new URL(right).origin
 const textReasoningEfforts = new Set(['', 'low', 'medium', 'high', 'xhigh', 'max'])
 
 function validateTextReasoningEffort(value) {
@@ -61,11 +56,19 @@ function validateTextReasoningEffort(value) {
   return value
 }
 
-async function startServer({directory,staticDirectory,vault,port=0,ffmpeg,checkUpdate,performanceSnapshot,fetchPublic,fetchCloudVideo=fetch,cloudPollMs=5000,onVideoCompleted,onAgentCompleted}) {
-  const store = new Store(directory), domain = new Domain(store)
-  let origin, memoryCredentials={},closing=false
-  vault ||= {load:async()=>memoryCredentials,save:async value=>{memoryCredentials=value}}
+async function startServer({
+  directory, staticDirectory, vault, port = 0, ffmpeg, checkUpdate, performanceSnapshot,
+  fetchPublic, fetchCloudVideo = fetch, cloudPollMs = 5000, onVideoCompleted, onAgentCompleted,
+}) {
+  const store = new Store(directory)
+  const domain = new Domain(store)
+  let origin
+  let memoryCredentials = {}
+  let closing = false
+  vault ||= { load: async () => memoryCredentials, save: async (value) => { memoryCredentials = value } }
   const settings = () => store.get('desktop-settings') || {}
+  const isClosing = () => closing
+
   async function textConnection(data) {
     const saved = settings()
     const baseUrl = String(data.baseUrl ?? saved.baseUrl ?? '').trim()
@@ -77,32 +80,38 @@ async function startServer({directory,staticDirectory,vault,port=0,ffmpeg,checkU
     const textReasoningEffort = validateTextReasoningEffort(data.textReasoningEffort ?? (sameTextModel ? saved.textReasoningEffort : '') ?? '')
     return { baseUrl, apiKey, textModel, textReasoningEffort }
   }
-  const rulesFor = (stage, prompt, segment) => applicableRules(readProductionRules(store).rules, stage, prompt, segment)
+
+  const rulesFor = (stageName, prompt, segment) => applicableRules(readProductionRules(store).rules, stageName, prompt, segment)
   const h3 = createLocalH3()
   const mediaController = new AbortController()
+  let videoLocal
+
   async function readCloudAsset(url, kind, maxBytes) {
-    const asset = h3Asset(url, kind)
-    const size = await fsp.stat(asset.file).then(info => info.size, () => 0)
+    const asset = videoLocal.h3Asset(url, kind)
+    const size = await fsp.stat(asset.file).then((info) => info.size, () => 0)
     if (!size || size > maxBytes) throw failure('参考素材不存在或超出服务商文件大小限制', 422)
     if (kind === 'video' && ffmpeg) {
-      const bytes = await require('./film.cjs').referenceVideo({ filename: asset.file, directory, ffmpeg, cloud:true })
+      const bytes = await require('./film.cjs').referenceVideo({ filename: asset.file, directory, ffmpeg, cloud: true })
       if (bytes.length > maxBytes) throw failure('参考视频处理后超出服务商文件大小限制', 422)
-      return { extension:'.mp4', bytes }
+      return { extension: '.mp4', bytes }
     }
     return { extension: asset.extension, bytes: await asset.read() }
   }
+
   const cloudH3 = createCloudH3(fetchCloudVideo, readCloudAsset)
   const minimaxContextIr = createMinimaxContextIr(readCloudAsset)
-  const providerKeys = {text:'apiKey', image:'imageApiKey', video:'videoApiKey', compshare:'compshareApiKey', autodl:'autodlApiKey', vgenv:'vgenvApiKey', minimax:'minimaxApiKey'}
+  const providerKeys = { text: 'apiKey', image: 'imageApiKey', video: 'videoApiKey', compshare: 'compshareApiKey', autodl: 'autodlApiKey', vgenv: 'vgenvApiKey', minimax: 'minimaxApiKey' }
   const scheduler = require('./media-scheduler.cjs').mediaScheduler()
-  const scheduledExport = options => scheduler.schedule('export', () => cacheAccess(directory, () => require('./film.cjs').exportFilm(options)))
-  const proxies = require('./film-proxy.cjs').previewProxies(directory, ffmpeg, () => closing, scheduler, () => storage.proxyWritten())
+  const scheduledExport = (options) => scheduler.schedule('export', () => cacheAccess(directory, () => require('./film.cjs').exportFilm(options)))
+  const proxies = require('./film-proxy.cjs').previewProxies(directory, ffmpeg, isClosing, scheduler, () => storage.proxyWritten())
   const pendingThumbnails = new Map()
-  const saveMedia = async (bytes,extension,type,metadata) => {
-    const name=randomUUID()+extension
-    await fsp.writeFile(path.join(directory,'media',name),bytes,{mode:0o600})
-    return store.put('media',{url:'/media/'+name,name,mime_type:type,size:bytes.length,...metadata})
+
+  const saveMedia = async (bytes, extension, type, metadata) => {
+    const name = randomUUID() + extension
+    await fsp.writeFile(path.join(directory, 'media', name), bytes, { mode: 0o600 })
+    return store.put('media', { url: '/media/' + name, name, mime_type: type, size: bytes.length, ...metadata })
   }
+
   function resizeImageForVision(bytes, mimeType, { maxDimension, jpegQuality = 80 } = {}) {
     if (!maxDimension) return { bytes, mimeType }
     try {
@@ -114,43 +123,64 @@ async function startServer({directory,staticDirectory,vault,port=0,ffmpeg,checkU
       const longest = Math.max(width, height)
       if (longest > maxDimension) {
         const scale = maxDimension / longest
-        image = image.resize({
-          width: Math.max(1, Math.round(width * scale)),
-          height: Math.max(1, Math.round(height * scale)),
-          quality: 'good',
-        })
+        image = image.resize({ width: Math.max(1, Math.round(width * scale)), height: Math.max(1, Math.round(height * scale)), quality: 'good' })
       }
       const compressed = image.toJPEG(jpegQuality)
-      if (compressed.length && compressed.length < bytes.length) {
-        return { bytes: compressed, mimeType: 'image/jpeg' }
-      }
+      if (compressed.length && compressed.length < bytes.length) return { bytes: compressed, mimeType: 'image/jpeg' }
     } catch {}
     return { bytes, mimeType }
   }
-  const ai=aiClient(settings,()=>vault.load(),saveMedia,async (url, imageOptions = {})=>{const media=store.mediaForUrl(url);if(!media||!['image/png','image/jpeg','image/webp'].includes(media.mime_type))throw failure('参考图不存在或格式不支持');if(media.size>10*1024*1024)throw failure('单张参考图片不能超过 10MB');const raw=await fsp.readFile(path.join(directory,'media',path.basename(url)));const { bytes, mimeType }=resizeImageForVision(raw, media.mime_type, imageOptions);return 'data:'+mimeType+';base64,'+bytes.toString('base64')})
+
+  const ai = aiClient(settings, () => vault.load(), saveMedia, async (url, imageOptions = {}) => {
+    const media = store.mediaForUrl(url)
+    if (!media || !['image/png', 'image/jpeg', 'image/webp'].includes(media.mime_type)) throw failure('参考图不存在或格式不支持')
+    if (media.size > 10 * 1024 * 1024) throw failure('单张参考图片不能超过 10MB')
+    const raw = await fsp.readFile(path.join(directory, 'media', path.basename(url)))
+    const { bytes, mimeType } = resizeImageForVision(raw, media.mime_type, imageOptions)
+    return 'data:' + mimeType + ';base64,' + bytes.toString('base64')
+  })
+
   for (const preset of presets) {
-    const id='preset-'+preset.key
-    if(store.get(id))continue
-    store.put('style',{...preset,id,preset_key:preset.key,preset_category:preset.category,is_preset:true})
-    store.put('style-version',{id:id+'-v1',style_id:id,version_no:1,prompt:preset.prompt,reference_url:preset.preview_url,status:'LOCKED'},id)
+    const id = 'preset-' + preset.key
+    if (store.get(id)) continue
+    store.put('style', { ...preset, id, preset_key: preset.key, preset_category: preset.category, is_preset: true })
+    store.put('style-version', { id: id + '-v1', style_id: id, version_no: 1, prompt: preset.prompt, reference_url: preset.preview_url, status: 'LOCKED' }, id)
   }
-  for(const job of store.list('job').filter(item=>item.job_type!=='STAGE_RENDER'&&!item.payload_json?.production && ['PENDING','RUNNING'].includes(item.status)))store.put('job',{...job,status:'FAILED',error_message:job.job_type==='VIDEO_EXPORT' && job.payload_json?.film_revision ? '导出中断，重新导出将复用可用的片段缓存。' : '上次任务随应用退出中断。请先检查服务商任务，避免重复生成。'},job.episode_id||null)
+  for (const existingJob of store.list('job').filter((item) => item.job_type !== 'STAGE_RENDER' && !item.payload_json?.production && ['PENDING', 'RUNNING'].includes(item.status))) {
+    store.put('job', {
+      ...existingJob, status: 'FAILED',
+      error_message: existingJob.job_type === 'VIDEO_EXPORT' && existingJob.payload_json?.film_revision
+        ? '导出中断，重新导出将复用可用的片段缓存。'
+        : '上次任务随应用退出中断。请先检查服务商任务，避免重复生成。',
+    }, existingJob.episode_id || null)
+  }
+
   const frameLibrary = createFrameLibrary(store)
   frameLibrary.backfill()
   backfillScenes(store, domain)
-  const getProfile=()=>({id:'local-user',creator_id:'LOCAL',user_name:'本机工作区',tenant_id:1,tenant_name:'本机创作空间',is_developer:true,nickname:store.get('local-profile')?.nickname||'本机创作者',avatar_key:store.get('local-profile')?.avatar_key||'creator-avatar-01.webp',stats:{projects:store.list('project').length,characters:store.list('character').length,styles:store.list('style').filter(item=>!item.is_preset).length,generations:store.list('video').filter(video=>!video.copied_from_video_id).length},wallet:{available_cny:'0',frozen_cny:'0',available_credits:'0',frozen_credits:'0'},daily_spending:[]})
+
+  const getProfile = () => ({
+    id: 'local-user', creator_id: 'LOCAL', user_name: '本机工作区', tenant_id: 1, tenant_name: '本机创作空间', is_developer: true,
+    nickname: store.get('local-profile')?.nickname || '本机创作者',
+    avatar_key: store.get('local-profile')?.avatar_key || 'creator-avatar-01.webp',
+    stats: {
+      projects: store.list('project').length, characters: store.list('character').length,
+      styles: store.list('style').filter((item) => !item.is_preset).length,
+      generations: store.list('video').filter((video) => !video.copied_from_video_id).length,
+    },
+    wallet: { available_cny: '0', frozen_cny: '0', available_credits: '0', frozen_credits: '0' },
+    daily_spending: [],
+  })
+
   function notifyAgentCompleted(payload) {
     if (!onAgentCompleted || closing) return
-    try {
-      onAgentCompleted(payload)
-    } catch (error) {
-      console.warn('Agent 通知发送失败', error.message)
-    }
+    try { onAgentCompleted(payload) } catch (error) { console.warn('Agent 通知发送失败', error.message) }
   }
+
   function notifyAgentJob(jobId, status, errorMessage) {
     for (const chat of store.list('creative-agent-chat')) {
       for (const message of chat.messages || []) {
-        const matched = (message.actions || []).find(item => item.task?.kind === 'job' && item.task?.id === jobId)
+        const matched = (message.actions || []).find((item) => item.task?.kind === 'job' && item.task?.id === jobId)
         if (matched) {
           const summary = status === 'FAILED'
             ? `${matched.label || '任务'}失败${errorMessage ? `：${errorMessage}` : ''}`
@@ -161,943 +191,56 @@ async function startServer({directory,staticDirectory,vault,port=0,ffmpeg,checkU
       }
     }
   }
-  const job = (episodeId,type,action,payload) => {
-    const initial=store.put('job',{episode_id:episodeId,job_type:type,status:'PENDING',progress:0,message:'等待处理',payload_json:payload},episodeId||null)
-    const update = fields => {
+
+  const job = (episodeId, type, action, payload) => {
+    const initial = store.put('job', { episode_id: episodeId, job_type: type, status: 'PENDING', progress: 0, message: '等待处理', payload_json: payload }, episodeId || null)
+    const update = (fields) => {
       const current = !closing && store.get(initial.id)
       if (current) return store.put('job', { ...current, ...fields }, episodeId || null)
     }
     setImmediate(async () => {
       try {
         if (!update({ status: 'RUNNING', message: '正在处理' })) return
-        const result = await action(initial,update)
+        const result = await action(initial, update)
         update({ status: 'DONE', progress: 100, message: '处理完成', result_json: result })
         notifyAgentJob(initial.id, 'DONE')
       } catch (error) {
-        update({ status: 'FAILED', error_message: error.message, message: error.message,
-          ...(error.providerError ? { provider_error: error.providerError } : {}) })
+        update({ status: 'FAILED', error_message: error.message, message: error.message, ...(error.providerError ? { provider_error: error.providerError } : {}) })
         notifyAgentJob(initial.id, 'FAILED', error.message)
       }
     })
     return initial
   }
-  const {
-    shotVideoFile,
-    videoUpscaleInput,
-    saveShotTake,
-    rifeRemote,
-    submitShotRife,
-    submitShotPost,
-    renderVideoUpscale,
-    submitVideoUpscale,
-    requireFilmExport,
-    filmSubtitleSource,
-    filmExportJobs,
-    completedFilmExport,
-    hasSavedFilmSubtitles,
-    readFilmSubtitles,
-    editFilmSubtitles,
-  } = createFilmPostJobs({
-    store,
-    domain,
-    directory,
-    ffmpeg,
-    failure,
-    settings,
-    isClosing: () => closing,
-    mediaController,
-    saveMedia,
-    saveVideoTail,
-    nextVideoVersion,
-    h3Asset,
-    job,
-    writeDirection,
-    reviewCandidate,
-    getAgent: () => agent,
-  })
+
   async function body(req) {
-    const chunks=[];let size=0
-    for await(const chunk of req){size+=chunk.length;if(size>512*1024*1024)throw failure('文件不能超过 512MB',413);chunks.push(chunk)}
-    const bytes=Buffer.concat(chunks)
-    if(req.headers['content-type']?.startsWith('multipart/form-data')) {
-      const request=new Request('http://localhost/upload',{method:'POST',headers:{'content-type':req.headers['content-type']},body:bytes})
-      const form=await request.formData(),file=form.get('file')
-      if(!file||typeof file.arrayBuffer!=='function')throw failure('请选择文件',422)
-      const extension=path.extname(file.name).toLowerCase()
-      if(!['.png','.jpg','.jpeg','.webp','.gif','.mp4','.webm','.json','.txt','.md'].includes(extension) && !Object.hasOwn(filmAudioTypes, extension))throw failure('不支持此文件格式',422)
-      return {file,bytes:Buffer.from(await file.arrayBuffer()),extension}
+    const chunks = []
+    let size = 0
+    for await (const chunk of req) {
+      size += chunk.length
+      if (size > 512 * 1024 * 1024) throw failure('文件不能超过 512MB', 413)
+      chunks.push(chunk)
     }
-    if(!bytes.length)return {}
-    try{return JSON.parse(bytes.toString('utf8'))}catch{throw failure('请求内容不是有效 JSON',422)}
+    const bytes = Buffer.concat(chunks)
+    if (req.headers['content-type']?.startsWith('multipart/form-data')) {
+      const request = new Request('http://localhost/upload', { method: 'POST', headers: { 'content-type': req.headers['content-type'] }, body: bytes })
+      const form = await request.formData()
+      const file = form.get('file')
+      if (!file || typeof file.arrayBuffer !== 'function') throw failure('请选择文件', 422)
+      const extension = path.extname(file.name).toLowerCase()
+      if (!['.png', '.jpg', '.jpeg', '.webp', '.gif', '.mp4', '.webm', '.json', '.txt', '.md'].includes(extension) && !Object.hasOwn(filmAudioTypes, extension)) throw failure('不支持此文件格式', 422)
+      return { file, bytes: Buffer.from(await file.arrayBuffer()), extension }
+    }
+    if (!bytes.length) return {}
+    try { return JSON.parse(bytes.toString('utf8')) } catch { throw failure('请求内容不是有效 JSON', 422) }
   }
+
   async function upload(data) {
-    if(!data.file)throw failure('请选择素材',422)
-    const media=await saveMedia(data.bytes,data.extension,types[data.extension]||'application/octet-stream')
-    return {...media,name:data.file.name,filename:data.file.name,asset_id:media.id}
-  }
-  function projectVisualStyle(projectId) {
-    if (!projectId) return ''
-    const style = domain.project(projectId).styles[0]
-    return [style?.style_name,style?.prompt?.trim() || style?.style_description?.trim()].filter(Boolean).join('。')
-  }
-  function castDirection(person) {
-    return {
-      look:person.look_name,
-      imageStyle:person.image_style?.slice(0,500) || undefined,
-      description:person.description?.slice(0,600) || undefined,
-    }
-  }
-  function videoStyle(projectId, styleVersionId) {
-    if (!styleVersionId) return projectId ? domain.project(projectId).styles[0] : undefined
-    const version = domain.require(styleVersionId, 'style-version')
-    if (version.status !== 'LOCKED') throw failure('请选择已定稿的画面风格', 422)
-    const style = domain.require(version.style_id, 'style')
-    return { ...version, style_name:style.name, style_description:style.description }
-  }
-  function appendProjectStyle(prompt, projectId, styleVersionId, confirmed = false) {
-    const style = videoStyle(projectId, styleVersionId)
-    return styleVersionId && confirmed ? prompt : appendVideoStyle(prompt, style, Boolean(styleVersionId))
-  }
-  function shotReferenceImage(assetId) {
-    if (!assetId) return null
-    const media = domain.require(assetId, 'media')
-    if (!['image/png', 'image/jpeg', 'image/webp'].includes(media.mime_type)) {
-      throw failure('请选择 PNG、JPG 或 WebP 参考图', 422)
-    }
-    if (media.size > 10 * 1024 * 1024) throw failure('参考图不能超过 10 MB', 422)
-    return media
+    if (!data.file) throw failure('请选择素材', 422)
+    const media = await saveMedia(data.bytes, data.extension, types[data.extension] || 'application/octet-stream')
+    return { ...media, name: data.file.name, filename: data.file.name, asset_id: media.id }
   }
 
-  async function shotImageInput(media) {
-    if (!media) return undefined
-    const file = h3Asset(media.url, 'image')
-    return { bytes: await file.read(), mimeType: media.mime_type, filename: 'reference' + file.extension }
-  }
-
-  function shotCreativeContext(shot, source, characterReferences) {
-    const referenced = new Set(characterReferences.map(item => item.id))
-    const characters = shot.characters.map(item => [item.extracted_name, item.look_name,
-      referenced.has(item.id) ? '' : item.description].filter(Boolean).join('，'))
-    return [
-      `场景：${[shot.scene?.name || shot.location, shot.time_of_day].filter(Boolean).join('，')}`,
-      characters.length && `出镜人物：${characters.join('；')}`,
-      source && `镜头的剧情和动作背景：\n${source}`,
-      `画面风格：${projectVisualStyle(shot.project_id) || '按分镜描述'}`,
-    ].filter(Boolean).join('\n')
-  }
-
-  function shotSourcePrompt(segment, raw) {
-    const source = typeof raw === 'string' ? raw.trim() : ''
-    const prompt = domain.cleanShotPrompt(source || segment.video_prompt || segment.description || '')
-    return prompt.trim() ? requireText(prompt, '分镜提示词') : ''
-  }
-
-  function writeDirection(prompt, images, options = {}) {
-    if (!images.length) return ai.text(prompt, true, options)
-    const { textModel, comicVisionModel, textReasoningEffort } = settings()
-    const reasoningEffort = comicVisionModel && comicVisionModel !== textModel ? '' : textReasoningEffort || ''
-    return ai.multimodalText(prompt, images.slice(0, 12), true, { maxDimension:960, ...options, reasoningEffort })
-  }
-  function withProjectWritingInstruction(prompt, project) {
-    const instruction = project?.ai_writer_instruction?.trim()
-    return instruction ? `${prompt}\n项目创作要求只用于写作，不抄入正文。本轮明确修改的事项优先。\n${instruction}` : prompt
-  }
-
-  async function saveVideoTail(videoUrl, metadata) {
-    if (!ffmpeg) return
-    const output = path.join(directory,'tail-'+randomUUID()+'.jpg')
-    try {
-      await require('./film.cjs').videoTailFrame({ filename:path.join(directory,'media',path.basename(videoUrl)), output, ffmpeg })
-      if (!closing) return (await saveMedia(await fsp.readFile(output),'.jpg','image/jpeg',metadata)).url
-    } catch {
-      return
-    } finally { await fsp.rm(output,{force:true}) }
-  }
-  function selectedCut(shot) {
-    if (!shot?.video?.output_url || shot.video.id !== shot.current_video_id || shot.film_bypassed) return
-    const clips = store.get('workbench-'+shot.episode_id)?.data?.film?.clips
-    if (!Array.isArray(clips)) return
-    const uses = clips.filter(c => c.segmentId===shot.id && (c.kind || 'video')==='video' && !c.exportId && !c.mediaId)
-    if (uses.length!==1 || uses[0].planned || uses[0].full!==false) return
-    const {start=0,end} = uses[0]
-    if (Number.isFinite(start) && Number.isFinite(end) && start>=0 && end>start) return {start,end}
-  }
-
-  async function continuitySamples(video, matchTail, cut) {
-    if (!video?.output_url || !['SUCCEEDED','STALE'].includes(video.status)) return []
-    const available = url => url && fs.existsSync(path.join(directory,'media',path.basename(url)))
-    let tail = available(video.last_frame_url) ? video.last_frame_url : ''
-    if (matchTail && !tail) {
-      const recovered = await saveVideoTail(video.output_url, {source_video_id:video.id, source_segment_id:video.segment_id})
-      const latest = !closing && store.get(video.id)
-      if (recovered && latest?.output_url === video.output_url) {
-        tail = available(latest.last_frame_url) ? latest.last_frame_url : recovered
-        if (tail === recovered) store.put('video',{...latest,last_frame_url:tail},video.segment_id)
-      }
-    }
-    const samples = []
-    if (ffmpeg) {
-      const film = require('./film.cjs')
-      const filename = path.join(directory, 'media', path.basename(video.output_url))
-      const info = await film.probeMedia(ffmpeg, filename).catch(() => null)
-      if (info?.duration > 0) {
-        const finish = Math.min(cut?.end ?? info.duration,info.duration)
-        const start = cut?.start < finish ? cut.start : 0
-        if (finish < info.duration) tail = ''
-        const end = Math.max(start,finish - 0.05)
-        const times = [Math.min(start+(finish-start)*0.08,end), Math.min((start+finish)/2,end)]
-        if (!tail) times.push(end)
-        for (const time of times) {
-          const seconds = Math.round(time * 1000) / 1000
-          const bytes = await film.shotStill({ filename, seconds, ffmpeg }).catch(() => null)
-          if (bytes) samples.push({ seconds, dataUrl:'data:image/jpeg;base64,' + bytes.toString('base64') })
-        }
-      }
-    }
-    if (tail) samples.push({ url:tail })
-    return samples.map((sample,i) => ({ ...sample,
-      label:`前镜已选成片 · ${cut ? '剪辑区间 · ' : ''}取样 ${i + 1} · ${sample.url ? '末帧' : sample.seconds.toFixed(2) + ' 秒'}` }))
-  }
-
-  async function takeFrames(video, detailed = false) {
-    if (!ffmpeg || !video?.output_url) return null
-    return require('./film.cjs').shotReviewFrames({ filename:path.join(directory, 'media', path.basename(video.output_url)), ffmpeg, detailed }).catch(() => null)
-  }
-
-  async function directInsertedShots({ episode, afterSegmentId, drafts, instruction, supplied }) {
-    const index = episode.segments.findIndex(shot => shot.id === afterSegmentId)
-    const neighbors = [episode.segments[index], episode.segments[index + 1]]
-    const boundaryImages = await Promise.all(neighbors.map(async (shot, i) => {
-      const frames = await takeFrames(shot?.video)
-      return frames && { dataUrl:frames, label:i ? '插入段之后的原有成片，左上是起幅' : '插入段之前的原有成片，右下是收尾' }
-    }))
-    const prompt = withProjectWritingInstruction([
-      '你是这一段戏的分镜导演。一次审完整组新增镜头。根据创作者原话、插入点两侧镜头与可用的实际取样，为每镜写可单独拍摄的中文提示词。',
-      '先找前镜最后吸引目光的动作，再决定新段的第一幅。按每镜带来的新信息选择视点、景别、前后景和切点；相继发生的几次相似遭遇可以变换观众先看见谁。留足原话的发声时间，给下一镜留下接得住的动作或视线，不抢拍下一镜的事件。换场时用新地点建立空间。',
-      conciseShotGuidance,
-      '沿用每镜的时长、剧情、@素材、说话人和全部原话，尊重用户指定的镜头。每句对白另起一行。只输出 JSON 对象 {"prompts":["第一镜完整正文","第二镜完整正文"]}，与输入等长同序。',
-      JSON.stringify({ instruction, neighbors:neighbors.map(shot => shot && { location:shot.location, prompt:shot.video_prompt, selectedTake:shot.video?.source_prompt }),
-        style:projectVisualStyle(episode.project_id), aspectRatio:episode.project.aspect_ratio, drafts }),
-    ].join('\n'), episode.project)
-    const images = [...boundaryImages.filter(Boolean), ...supplied]
-    const request = async extra => readStoryboardJson(await writeDirection(prompt + extra, images))?.prompts
-    const invalid = (prompts, i) => {
-      const candidate = prompts?.[i]
-      if (typeof candidate !== 'string' || !candidate.trim() || candidate.length > 4000) return true
-      const original = drafts[i].text
-      const preserves = read => JSON.stringify(read(original)) === JSON.stringify(read(candidate))
-      const castIds = shotPromptMentionedCharacterIds(candidate,episode.cast)
-      return !preserves(quotedShotText) || !preserves(text => shotPromptDialogue(text,episode.cast,drafts[i].speakers))
-        || shotPromptMentionedCharacterIds(original,episode.cast).some(id => !castIds.includes(id))
-    }
-    let prompts = await request('')
-    const bad = () => !Array.isArray(prompts) || prompts.length !== drafts.length || drafts.some((_, i) => invalid(prompts, i))
-    if (bad()) prompts = await request('\n上稿有漏项。保留每一镜的角色、引号内原文和对白归属，按原镜数完整返回。')
-    return drafts.map((draft, i) => Array.isArray(prompts) && prompts.length === drafts.length && !invalid(prompts, i)
-      ? { ...draft, text:domain.cleanShotPrompt(prompts[i].trim()) } : draft)
-  }
-
-  async function directShotPrompt({ episode, shot, source, script, instruction, proposal, supplied = [], format, preserveDialogue = false, target, continuityShotId, requireTake = false, matchTail = false, allowReferenceChoice = false, chooseLooks = false, signal }) {
-    source = domain.cleanShotPrompt(source)
-    proposal = domain.cleanShotPrompt(proposal)
-    const index = episode.segments.findIndex(item => item.id === shot.id)
-    const previous = continuityShotId === false || (continuityShotId == null && shot.independent_opening && !matchTail) ? null : continuityShotId
-      ? episode.segments.slice(0,index).find(item => item.id === continuityShotId) : episode.segments[index - 1]
-    const previousVideo = previous?.video
-    const previousCut = matchTail || allowReferenceChoice ? undefined : selectedCut(previous)
-    const samples = await continuitySamples(previousVideo, matchTail, previousCut)
-    const numbers = shotNumbers(episode.segments)
-    if (requireTake && !samples.length) throw failure('所选前镜没有可供接戏的成片画面', 422)
-    if (matchTail && !samples.some(s => s.url)) throw failure('所选前镜没有可用的成片末帧',422)
-    let cast = source && source !== shot.video_prompt ? domain.segment(shot, source).characters : shot.characters
-    const inputs = chooseLooks && !matchTail && shotVideoInputs(shot,target,shot.independent_opening)
-    const choices = inputs && inputs.useCharacterReferences!==false && !inputs.firstFrameUrl ? await selectShotLooks({
-      shot,cast,source,instruction,previous:previous?.video_prompt,next:episode.segments[index+1]?.video_prompt,
-      writeDirection,signal,
-    }) : []
-    if (choices.length) {
-      shot = withShotLooks(shot,choices,cast)
-      cast = domain.segment(shot,source).characters
-    }
-    const selectedImages = new Set(shotImageReferences(shot, target?.shotImageReferenceIds).map(image => image.media_id))
-    const boards = (shot.shot_images || []).filter(image => selectedImages.has(image.media_id) || hasShotImageMention(source || '', image.number))
-    const images = [...supplied, ...boards.map(image => ({ url:image.url, label:'本镜构图参考 @' + shotImageMentionNameFor(image.number) })), ...castDirectionImages(cast)]
-    const referenceId = shotVideoInputs(shot,target,false).videoReferenceAssetId
-    const referenceVideo = referenceId && domain.require(referenceId,'media')
-    const referenceFrames = referenceVideo && await takeFrames({output_url:referenceVideo.url})
-    if (referenceVideo && !referenceFrames) throw failure('无法审看本镜引用的视频，请重新选择参考片段',422)
-    const referenceLabel = '本镜将提交的参考视频 · 按时间顺序四帧，仅供理解该视频'
-    if (referenceFrames) images.push({dataUrl:referenceFrames,label:referenceLabel})
-    if (shot.scene?.reference_url) images.push({ url:shot.scene.reference_url, label:'本镜绑定场景' })
-    if (shot.frame_url) images.push({ url:shot.frame_url, label:'本镜已有构图 @分镜图' })
-    const review = shot.video
-    const frames = await takeFrames(review, true)
-    const takeImage = frames ? { dataUrl:frames, label:'本镜上一版成片，八帧从左到右、从上到下按时间排列，仅供审看' }
-      : review?.last_frame_url ? { url:review.last_frame_url, label:'上一版成片的末帧，仅供审看' } : null
-    if (takeImage) images.unshift(takeImage)
-    images.unshift(...samples)
-    const request = shotDirectionRequest({
-      sourceBrief:shot.pickup ? undefined : (episode.project.idea || episode.project.summary || '').slice(0, 30000),
-      script:(script || episode.script || '').slice(0, 40000),
-      previousShot: previous && { number:numbers.get(previous.id), location:previous.location, timeOfDay:previous.time_of_day,
-        scene:previous.scene_key || previous.scene_order, selectedCut:previousCut, prompt:(previous.video_prompt || previous.description || '').slice(0,4000),
-        samples:samples.map(s => s.label), matchTail },
-      nextShot:shot.pickup ? undefined : episode.segments[index + 1]?.video_prompt?.slice(0,600), scene:shot.scene_key || shot.scene_order,
-      setReference:shot.scene?.description || undefined,
-      location:shot.location, timeOfDay:shot.time_of_day, seconds:Number(target?.durationSeconds) || shot.duration_seconds, aspectRatio:episode.project.aspect_ratio,
-      resolution:target?.resolution || shot.video_settings_json?.resolution || shot.video_settings?.resolution || review?.resolution || videoModels().default_resolution,
-      style:projectVisualStyle(shot.project_id), cameraAngle:shot.camera_angle !== shot.framing ? shot.camera_angle : undefined,
-      cast:cast.map(person => ({ name:person.extracted_name, ...castDirection(person) })),
-      currentPrompt:source, creativeBrief:proposal, instruction,
-      currentShotLastTake:takeImage ? { prompt:review.source_prompt || review.provider_prompt || review.prompt, selectedCut:selectedCut(shot),
-        review:review.production_review?.note || review.appearance_review?.note || review.continuity_review?.note,
-        cinematography:review.production_review?.appearance?.picture || review.appearance_review?.picture } : undefined,
-      videoReference:referenceFrames ? {label:referenceLabel,duration:referenceVideo.duration_seconds,allowChoice:allowReferenceChoice} : undefined,
-    }, format)
-    const prompt = withProjectWritingInstruction(appendProductionRules(request, rulesFor('storyboard', source, shot)), episode.project)
-    let seen = []
-    const draft = async request => {
-      seen = []
-      const result = readStoryboardJson(await writeDirection(request, images, { signal,...(frames ? {maxDimension:1600,detail:'high'} : {}),onImageInput:labels => { seen = labels } }))
-      if (result?.videoPrompt) result.videoPrompt = domain.cleanShotPrompt(result.videoPrompt)
-      return result
-    }
-    let plan = await draft(prompt)
-    const speakers = readStoredShotDialogue(shot.dialogue).map(item => item.speaker)
-    const dialogue = preserveDialogue ? shotPromptDialogue(source || '', cast, speakers) : []
-    if (dialogue.length) {
-      const matchesDialogue = candidate => {
-        const spoken = shotPromptDialogue(typeof candidate?.videoPrompt === 'string' ? candidate.videoPrompt : '', cast, speakers)
-        return spoken.length === dialogue.length && spoken.every((item, i) => item.speaker === dialogue[i].speaker && item.line === dialogue[i].line)
-      }
-      if (!matchesDialogue(plan)) {
-        plan = await draft(prompt + '\n上稿的对白或说话人发生了变化。按顺序逐句还原以下对白，保持每句单独一行：' + JSON.stringify(dialogue))
-        if (!matchesDialogue(plan)) throw failure('新提示词未保留原对白，请重新调优', 422)
-      }
-    }
-    if (referenceFrames && !seen.includes(referenceLabel)) throw failure('未能审看本镜参考视频，请重试',422)
-    let referenceInput
-    if (referenceVideo && allowReferenceChoice && plan?.referenceInput) {
-      const {mode,seconds,crop} = plan.referenceInput
-      if (!['video','still','none'].includes(mode) || (mode==='still' && (!Number.isFinite(seconds) || seconds<0 || seconds>=referenceVideo.duration_seconds))) throw failure('参考视频取用方式无效，请重新调优',422)
-      if (crop != null && (mode!=='still' || !Array.isArray(crop) || crop.length!==4 || !crop.every(Number.isFinite) || crop[0]<0 || crop[1]<0 || crop[2]<=0 || crop[3]<=0 || crop[0]+crop[2]>1.001 || crop[1]+crop[3]>1.001)) throw failure('参考视频裁幅无效，请重新调优',422)
-      referenceInput = {assetId:referenceId,mode,...(mode==='still' ? {seconds,...(crop ? {crop} : {})} : {})}
-    }
-    const reviewedPrevious = samples.some(s => seen.includes(s.label))
-    if (requireTake && !reviewedPrevious) throw failure('未能审看前镜成片，请重试接戏', 422)
-    const chosen = matchTail ? samples.find(s => s.url) : Number.isInteger(plan?.referenceSample) && samples[plan.referenceSample - 1]
-    const targetCast = plan?.videoPrompt ? domain.segment(shot,plan.videoPrompt).characters : cast
-    const castChanges = previous?.characters?.length && targetCast.length && !previous.characters.some(a => targetCast.some(b => a.id === b.id))
-    const sampleFits = plan?.referenceContent !== 'outgoing' && (!castChanges || plan?.referenceContent === 'environment')
-    const sample = chosen && seen.includes(chosen.label) && (matchTail || sampleFits) ? chosen : null
-    if (matchTail && !sample) throw failure('未能核对用于续拍的末帧，请重试',422)
-    const continuity = reviewedPrevious ? { segmentId:previous.id, videoId:previousVideo.id,
-      ...(previousCut ? {selectedCut:previousCut} : {}),
-      number:numbers.get(previous.id), version:previousVideo.version_no, adjacent:!continuityShotId,
-      mode:sample ? (matchTail ? 'first' : 'reference') : 'cut',
-      ...(sample?.url ? { url:sample.url } : sample ? { seconds:sample.seconds } : {}) } : null
-    return { videoPrompt:requireText(plan?.videoPrompt, '分镜提示词', format ? 30000 : 4000), continuity, referenceInput,
-      ...(choices.length && continuity?.mode!=='first' ? {lookChoices:choices.filter(c=>targetCast.some(p=>p.id===c.castId))} : {}),
-      framing:typeof plan?.framing === 'string' ? plan.framing.trim().slice(0, 300) : '',
-      observation:takeImage && seen.includes(takeImage.label) && typeof plan?.observation === 'string' ? plan.observation.trim().slice(0, 240) : '' }
-  }
-
-  const pendingIdentityCards = new Map()
-  async function filmPortraits(cast,video) {
-    const result = []
-    for (const person of cast) {
-      const recorded = video && takePortrait(video,person)
-      if (recorded) {
-        result.push(recorded)
-        continue
-      }
-      const source = characterReferenceUrl(person)
-      if (!source) continue
-      const saved = store.list('media').find(m=>m.identity_sheet_url===source && fs.existsSync(path.join(directory,'media',path.basename(m.url))))
-      let card = saved
-      if (!card && ffmpeg && source.startsWith('/media/')) {
-        if (!pendingIdentityCards.has(source)) {
-          const prepare = async () => {
-            const bytes = await fsp.readFile(path.join(directory,'media',path.basename(source)))
-            let detail
-            try { detail = await prepareCharacterSheet(ffmpeg,bytes,{identityCard:true}) } catch { return null }
-            return saveMedia(detail.card,'.png','image/png',{identity_sheet_url:source})
-          }
-          pendingIdentityCards.set(source,prepare().finally(()=>pendingIdentityCards.delete(source)))
-        }
-        card = await pendingIdentityCards.get(source)
-      }
-      result.push({id:person.id,name:person.extracted_name,url:card?.url || source,cardId:card?.id,...castDirection(person)})
-    }
-    return result
-  }
-  function videoIdentityUrl(cast,data) {
-    if (cast.video_identity_url && fs.existsSync(path.join(directory,'media',path.basename(cast.video_identity_url)))) return cast.video_identity_url
-    const source = characterReferenceUrl(cast)
-    const card = store.get(data.identityReferenceIds?.[cast.id])
-    return card?.identity_sheet_url === source && card?.url ? card.url : source
-  }
-  function identityMetadata(person) {
-    return {cast_id:person.id,name:person.extracted_name,look_name:person.look_name,
-      description:person.description?.slice(0,600),image_style:person.image_style?.slice(0,500)}
-  }
-  async function lockFilmScene(episode,rows,source,signal) {
-    const shot = episode.segments.find(s=>s.id===source.shotId)
-    if (!shot?.video?.output_url || shot.video.id!==source.videoId) throw failure('场景来源镜头的采用版本已变更',409)
-    const sameScene = s => (s.scene_key || s.scene_order || s.location)===(shot.scene_key || shot.scene_order || shot.location)
-    const targets = episode.segments.filter(s=>sameScene(s) && rows.some(r=>r.id===s.id))
-    let media = store.list('media').find(m=>m.scene_plate_video_id===source.videoId && fs.existsSync(path.join(directory,'media',path.basename(m.url))))
-    if (!media) {
-      const plate = await selectScenePlate({filename:h3Asset(shot.video.output_url,'video').file,ffmpeg,writeDirection,shot,video:shot.video,signal})
-      signal.throwIfAborted()
-      media = await saveMedia(plate.bytes,'.jpg','image/jpeg',{scene_plate_video_id:source.videoId,source_video_id:source.videoId,
-        source_time_seconds:plate.seconds,scene_crop:plate.crop,scene_description:plate.description})
-    }
-    signal.throwIfAborted()
-    return store.transaction(()=>{
-      if (store.get(shot.id)?.current_video_id!==source.videoId || targets.some(s=>store.get(s.id)?.scene_version_id!==s.scene_version_id)) throw failure('场景引用已被编辑',409)
-      const versionId = sceneVersionForImage(media.id,shot)
-      const version = store.get(versionId)
-      store.put('scene-version',{...version,description:media.scene_description},version.scene_id)
-      for (const target of targets) bindSceneReference(target,versionId)
-      return {versionId,referenceUrl:media.url,shotIds:targets.map(s=>s.id)}
-    })
-  }
-  async function inspectShotAppearance(shot,video,signal,checkPicture=false,userRequest) {
-    const renderedCast = domain.segment(shot,video.source_prompt || shot.video_prompt).characters
-    const cast = [...new Map([...shot.characters,...renderedCast].map(person=>[person.id,person])).values()]
-    const plate = shot.scene?.reference_media_id && store.get(shot.scene.reference_media_id)
-    const source = plate?.scene_plate_video_id && store.get(plate.scene_plate_video_id)
-    const file = source?.output_url && h3Asset(source.output_url,'video').file
-    const setView = file && fs.existsSync(file) && {file,seconds:plate.source_time_seconds}
-    const arrival = shot.arrival || video.reference_assets_json?.find(ref=>ref.purpose==='destination_scene')
-    const baseline = video.comparison_video_id && store.get(video.comparison_video_id)
-    return reviewFilmAppearance({shot:{...shot,arrival},video,setView,portraits:await filmPortraits(cast,video),directory,ffmpeg,writeDirection,signal,
-      checkPicture,userRequest,baseline:baseline?.segment_id === shot.id ? baseline : undefined})
-  }
-  async function locateFilmArrival(episode,shot,ref,signal,pickupBrief) {
-    const source = episode.segments.find(s=>s.id===ref.shotId)
-    const sameShot = source?.id===shot.id
-    const video = sameShot ? store.get(ref.videoId) : source?.video
-    if (!video?.output_url || video.id!==ref.videoId || video.segment_id!==source?.id || !['SUCCEEDED','STALE'].includes(video.status)) {
-      throw failure('场景参考的来源版本不可用或已变更',409)
-    }
-    const plate = await selectScenePlate({filename:h3Asset(video.output_url,'video').file,ffmpeg,writeDirection,shot:source,video,
-      signal,arrivalBrief:pickupBrief || shot.video_prompt || shot.description,
-      ...(sameShot ? {sampleRange:{start:ref.start,end:ref.end}} : {})})
-    signal.throwIfAborted()
-    const media = await saveMedia(plate.bytes,'.jpg','image/jpeg',{arrival_source_video_id:ref.videoId,source_time_seconds:plate.seconds,
-      scene_crop:plate.crop,scene_description:plate.description})
-    return {mediaId:media.id,url:media.url,description:plate.description}
-  }
-  async function joinFilmPickup(episode,row,pickup,key,check) {
-    const saved = store.list('video',row.id).find(v=>v.edit?.pickup_key===key)
-    if (saved) return saved
-    const head = domain.require(row.pickup.videoId,'video')
-    if (head.segment_id!==row.id || pickup.segment_id!==row.id || !head.output_url || !pickup.output_url) throw failure('补拍来源镜头已变更',409)
-    const {probeMedia} = require('./film.cjs')
-    const {duration,width,height} = await probeMedia(ffmpeg,h3Asset(pickup.output_url,'video').file)
-    const tailSeconds = row.targetSeconds-(row.pickup.cut-row.pickup.start)
-    if (duration<tailSeconds) throw failure('实拍尾段短于剪辑需要的时长',422)
-    const findMedia = v=>store.mediaForUrl(v.output_url)?.id
-    const clips = [{mediaId:findMedia(head),start:row.pickup.start,end:row.pickup.cut},
-      {mediaId:findMedia(pickup),start:duration-tailSeconds,end:duration}]
-    if (clips.some(c=>!c.mediaId)) throw failure('补拍原片缺少本机媒体',422)
-    const shortEdge = Math.min(width,height)
-    if (!Number.isFinite(shortEdge) || shortEdge<144 || shortEdge>2160) throw failure('补拍素材的分辨率无效',422)
-    check()
-    const movie = await scheduledExport({episode,film:{clips},store,directory,ffmpeg,shortEdge})
-    if (Math.abs(movie.duration_seconds-row.targetSeconds)>0.18) throw new Error('补拍剪辑时长与镜稿不符')
-    const lastFrameUrl = await saveVideoTail(movie.output_url)
-    check()
-    const refs = new Map([...(head.reference_assets_json || []),...(pickup.reference_assets_json || [])].map(r=>[r.url,r]))
-    return store.put('video',{segment_id:row.id,episode_id:episode.id,project_id:episode.project.id,status:'SUCCEEDED',billing_mode:'LOCAL',
-      output_url:movie.output_url,last_frame_url:lastFrameUrl,version_no:nextVideoVersion(row.id),duration_seconds:row.targetSeconds,
-      actual_duration_seconds:movie.duration_seconds,aspect_ratio:episode.project.aspect_ratio,resolution:pickup.resolution,model_name:pickup.model_name,
-      source_prompt:row.revisedPrompt,reference_assets_json:[...refs.values()],production_job_id:pickup.production_job_id,
-      edit:{mode:'PICKUP',pickup_key:key,head_video_id:head.id,pickup_video_id:pickup.id,clips}},row.id)
-  }
-  const filmProduction = createFilmProduction({
-    store,domain,notify:notifyAgentJob,lockScene:lockFilmScene,locateArrival:locateFilmArrival,joinPickup:joinFilmPickup,
-    planTake:(episode,shot,spec,previous,signal) => directShotPrompt({
-      episode,shot:previous?.videoId ? {...shot,video:store.get(previous.videoId)} : shot,signal,
-      source:shot.video_prompt || shot.description,preserveDialogue:true,allowReferenceChoice:true,
-      chooseLooks:true,
-      ...(shot.pickup ? {script:shot.video_prompt,continuityShotId:false} : {}),
-      supplied:shot.arrival ? [{url:shot.arrival.url,label:'本镜场景参考 · 来源视频的实际画面'}] : [],
-      target:{durationSeconds:shot.duration_seconds,resolution:spec.resolution},
-      instruction:[shot.pickup ? '本次只实拍补拍稿指定的尾段。前段动作已由原片保留，剪辑时会接入；按镜稿延续地点、人物、道具与动作状态。' : spec.instruction,'当前只拍这一镜。按工作台本镜剧情确定焦点、发声人和剪出动作，集体行动写出实际在场角色的项目名，沿用绑定造型。把审片意见写成观众能看见的表演、机位和能听见的声音。项目角色可选：'+episode.cast.map(c=>c.extracted_name).join('、'),
-        shot.arrival && '场景参考的实际可见内容如下。结合镜稿选择机位，保留动作所需物件和空间关系；只有镜稿要求跨越地点时才安排越界动作：'+shot.arrival.description,
-        previous && '本镜最近未通过版本的实际拍法与审片记录（只用于复盘失败，不覆盖本轮剧情）：'+JSON.stringify(store.list('video',shot.id)
-          .filter(video=>video.production_review?.verdict==='retake').sort((a,b)=>a.version_no-b.version_no).slice(-3)
-          .map(video=>({version:video.version_no,prompt:(video.source_prompt || video.prompt || '').slice(0,2200),review:video.production_review.note}))),
-        previous && '比较这些版本。若同一错误重复出现，改变造成它的镜头组织或调度，不仅在原拍法上增加否定句。短镜里跨切导致状态提前或复位时，考虑用一个连续镜头保持因果顺序；多项动作挤占时间时，让静态前提从起幅就成立，把时间留给关键动作。保留已拍对的身份、场地和情节落点。',
-        previous?.review && '对照上版实拍与音轨作具体修正：'+previous.review.note+'。'+previous.review.revision].filter(Boolean).join('\n'),
-    }),
-    submitTake:async (episode,shot,spec,attempt,jobId,beforeSubmit,signal) => {
-      const plan = attempt.plan
-      const model = videoModels().models.find(m => m.model_name === spec.modelName)
-      if (!model) throw failure('制作使用的视频模型已停用',422)
-      const cast = domain.segment(shot,plan.videoPrompt).characters
-      const inputs = shotVideoInputs(shot,null,shot.independent_opening,model.provider_key)
-      if (plan.referenceInput && plan.referenceInput.mode!=='video') {
-        const reference = plan.referenceInput
-        if (inputs.videoReferenceAssetId!==reference.assetId) throw failure('参考视频已变更，请重新调优',409)
-        inputs.videoReferenceAssetId = ''
-        if (reference.mode==='still') {
-          const source = domain.require(reference.assetId,'media')
-          const bytes = await require('./film.cjs').shotStill({filename:h3Asset(source.url,'video').file,seconds:reference.seconds,crop:reference.crop,ffmpeg})
-          const media = await saveMedia(bytes,'.jpg','image/jpeg',{source_media_id:source.id,source_time_seconds:reference.seconds})
-          inputs.previousFrameAssetIds = [...(inputs.previousFrameAssetIds || []),media.id]
-        }
-      }
-      return generateAgentVideo(shot.id,{modelName:spec.modelName,resolution:spec.resolution,aspectRatio:spec.ratio,
-        durationSeconds:shot.duration_seconds,prompt:plan.videoPrompt,sourcePrompt:plan.videoPrompt,directed:true,useOriginalPrompt:true,
-        generateAudio:model.supports_audio,useCharacterReferences:Boolean(plan.lookChoices?.length) || cast.some(c => characterReferenceUrl(c)),
-        destinationReferenceId:shot.arrival?.mediaId,lookChoices:plan.lookChoices,
-        useSceneReference:Boolean(shot.scene?.reference_url),useCurrentFrame:Boolean(shot.frame_url),
-        ...inputs},false,plan.continuity,attempt.key,{jobId,beforeSubmit,signal})
-    },
-    reviewTake:(shot,video,previous,spec,signal,nextPrompt,cutNote) => reviewFilmTake({shot,video,previous,nextPrompt,cutNote,instruction:spec.instruction,userRequest:spec.userRequest,
-      cast:shot.characters,directory,ffmpeg,writeDirection,signal,inspectAppearance:inspectShotAppearance,
-    }),
-    exportFilm:(episode,clips,onProgress) => scheduledExport({episode,film:{clips,ratio:episode.project.aspect_ratio},store,directory,ffmpeg,onProgress}),
-  })
-  const agent = creativeAgent({
-    store, domain, ai, job, failure, imageAsset: shotReferenceImage, imageInput: shotImageInput,
-    saveCover: async (bytes, ratio) => saveMedia(await comicImages(ffmpeg).fitAspectRatio(bytes, ratio), '.png', 'image/png'),
-    savePhotoReference: (image, source) => saveMedia(image.bytes, path.extname(image.filename), image.mimeType, { source }),
-    readFilmSubtitles, editFilmSubtitles, fetchPublic,
-    readableImage: item => Boolean(item?.url && fs.existsSync(path.join(directory, 'media', path.basename(item.url)))),
-    invoke: (pathname, data, options) => route('POST', { pathname }, data, options),
-    projectStyle: projectVisualStyle, directShotPrompt, directInsertedShots,
-    sampleImageVideo: async video => {
-      const existing = store.list('media').find(item => item.source_video_id === video.id && item.shot_image_reference
-        && fs.existsSync(path.join(directory, 'media', path.basename(item.url))))
-      if (existing) return existing
-      const filename = h3Asset(video.output_url, 'video').file
-      const info = await require('./film.cjs').probeMedia(ffmpeg, filename)
-      const seconds = Math.min(info.duration / 4, 1)
-      const bytes = await require('./film.cjs').shotStill({ filename, seconds, ffmpeg })
-      return saveMedia(bytes, '.jpg', 'image/jpeg', { source_video_id: video.id, seconds, shot_image_reference: true })
-    },
-    videoModels, bindGeneratedFrame, queueCastPortrait,
-    generateVideo: generateAgentVideo,filmProduction,inspectShotAppearance,
-  })
-  async function produceSceneImage({projectId,name,description,instruction,aspectRatio,timeOfDay,referenceVersionId,referenceMediaId,reuse,searchPublic}, update) {
-    const style = projectId ? projectVisualStyle(projectId) : ''
-    const normalize = value => String(value || '').normalize('NFKC').replace(/[\s·/]+/g,'').toLowerCase()
-    const localReference = projectId && !referenceVersionId && !referenceMediaId
-      ? store.list('segment').find(shot=>shot.project_id===projectId && shot.scene_version_id &&
-        normalize(shot.location)===normalize(name) && normalize(shot.time_of_day)===normalize(timeOfDay) &&
-        store.get(shot.scene_version_id)?.reference_url)
-      : null
-    const sourceVersion = referenceVersionId ? domain.require(referenceVersionId,'scene-version') : store.get(localReference?.scene_version_id)
-    const sourceMedia = referenceMediaId ? selectedCastImage({faceMediaId:referenceMediaId}) : null
-    const referenceUrl = sourceMedia?.url || sourceVersion?.reference_url
-    if (reuse && referenceUrl && style && sourceVersion?.image_style===style && sourceVersion.aspect_ratio===aspectRatio) {
-      return {url:referenceUrl,reference_url:referenceUrl,output_url:referenceUrl,image_style:style,scene_method:'REUSE',scene_source:sourceVersion.scene_source}
-    }
-    let reference
-    if (referenceUrl) {
-      const file = h3Asset(referenceUrl,'image')
-      const bytes = await file.read()
-      if (bytes.length > 10*1024*1024) throw failure('场景参考图不能超过 10MB',422)
-      reference = {bytes,mimeType:types[file.extension],filename:'scene'+file.extension}
-    }
-    const source = sourceVersion
-      ? {...sourceVersion.scene_source,reference_version_id:sourceVersion.id}
-      : sourceMedia?.scene_source
-    const result = await renderScene({ai,name,description,instruction,style,aspectRatio,reference,source,update,fetchPublic,searchPublic})
-    const fields = {image_style:style,scene_method:result.method,scene_source:result.source,provider_prompt:result.prompt}
-    store.put('media',{...result.media,...fields})
-    return {...result.media,...fields,reference_url:result.media.url,output_url:result.media.url}
-  }
-  function shouldRetryCharacterSheet(error) {
-    if (closing) return false
-    const message = String(error?.message || '')
-    if (/请先在|请填写有效|接口地址需使用|本机媒体引擎不可用|参考图不能超过|参考图不存在|格式不支持/.test(message)) return false
-    const status = error?.providerError?.status ?? Number(message.match(/AI 服务返回 (\d{3})/)?.[1])
-    if (status && status >= 400 && status < 500 && status !== 429 && status !== 408) return false
-    return /三视图需要纯白背景|角色设定图读取失败|图像接口未返回图片|生成结果下载失败|超时|连接失败/.test(message)
-      || status === 429 || status === 408 || status >= 500
-  }
-  async function generateCharacterSheet(identity, style, reference, update, referenceUsage) {
-    if (!ffmpeg) throw failure('本机媒体引擎不可用，无法处理角色三视图', 422)
-    const maxAttempts = 3
-    const baseLines = [
-      '标准角色设定三视图，同一人物在纯白 #FFFFFF 的横版设定画布上分三等宽列排列。左列正面，中列严格 90° 侧面，右列背面。三列均为全身正交平视，头脚完整入画。',
-      '统一五官、身高体型、发型、服装、鞋和配饰。自然直立、等比例，头顶和脚线对齐。三个立像分别居中，列间留出至少一指宽的纯白竖向空白，四周留纯白边距。',
-      reference && (referenceUsage ? `参考图用途：${referenceUsage}。其余造型按人物设定。`
-        : '参考图用于保持同一张脸、发型和体型。三个视角统一穿下面指定的同一套服装，重绘衣服和标识。'),
-      identity && `人物设定中的身份、外貌与服装：${identity}`,
-      style && `人物的线条、上色和材质风格：${style}`,
-      '人物以外整张画布均为平坦纯白 #FFFFFF。画面只保留三个独立的全身立像和衣服上明确指定的字样。场景、地面、投影、特效、边框及标注都留白。',
-    ].filter(Boolean)
-    let lastError
-    for (let attempt = 1; attempt <= maxAttempts; attempt++) {
-      const prompt = (attempt > 1
-        ? [...baseLines, '重要修正：必须生成左、中、右三列互不接触、互不遮挡的全身人像，禁止暗色背景、地面阴影或多余环境。']
-        : baseLines).join('\n')
-      try {
-        return await ai.image(prompt, { size:'1536x1024', reference, persist: async bytes => {
-          try {
-            const { sheet, identity } = await prepareCharacterSheet(ffmpeg, bytes)
-            const portrait = await saveMedia(identity, '.png', 'image/png')
-            const media = await saveMedia(sheet, '.png', 'image/png')
-            return store.put('media', { ...media, full_body_url: portrait.url })
-          } catch (sheetError) {
-            if (settings().imageBackend === 'comfyui' && /三视图需要纯白背景/.test(sheetError.message)) {
-              const media = await saveMedia(bytes, '.png', 'image/png')
-              return store.put('media', { ...media, full_body_url: media.url })
-            }
-            throw sheetError
-          }
-        } })
-      } catch (error) {
-        lastError = error
-        if (attempt >= maxAttempts || !shouldRetryCharacterSheet(error)) throw error
-        const sheetIssue = /三视图需要纯白背景|角色设定图读取失败/.test(error.message)
-        update?.({ message: `${sheetIssue ? '三视图构图未达标' : '生图服务波动'}，正自动重试（${attempt + 1}/${maxAttempts}）` })
-        if (!sheetIssue) await new Promise(resolve => setTimeout(resolve, 900 * attempt))
-      }
-    }
-    throw lastError
-  }
-  async function characterSourceImage(version) {
-    const url = characterReferenceUrl(version)
-    if (!url) return undefined
-    const file = h3Asset(url, 'image')
-    const bytes = await file.read()
-    if (bytes.length > 10 * 1024 * 1024) throw failure('角色参考图不能超过 10MB',422)
-    return {bytes,mimeType:types[file.extension],filename:'character'+file.extension}
-  }
-  function saveCastImage(cast, media, style, look) {
-    const current = store.get(cast.character_version_id)
-    const description = look?.description || cast.description || ''
-    const input = {description,identityPrompt:description||cast.extracted_name,faceUrl:media.url,fullBodyUrl:media.full_body_url || '',imageStyle:style,...(look ? {name:look.name} : {})}
-    const version = current?.character_id
-      ? domain.version('character',current.character_id,input)
-      : domain.createLibrary('character',{name:cast.extracted_name,...input},true).versions[0]
-    store.put('character-version',{...version,status:'LOCKED'},version.character_id)
-    const binding = {character_version_id:version.id,face_media_id:media.id}
-    const saved = store.put('cast',{
-      ...cast,
-      ...(!look || cast.looks[0].id===look.id ? binding : {}),
-      ...(look ? {looks:cast.looks.map(item=>item.id===look.id ? {...item,...binding} : item)} : {}),
-    },cast.project_id)
-    return {cast:saved,version}
-  }
-  function queueCastPortrait(episode, castId, data = {}, candidate) {
-    const id = episode.id
-    const cast = domain.require(castId,'cast')
-    if (cast.project_id !== episode.project_id) throw failure('角色不属于此项目')
-    if (candidate && (cast.extracted_name !== candidate.name || cast.role_type === 'EXTRA'
-      || (cast.character_version_id || null) !== candidate.versionId
-      || (!candidate.instruction && characterReferenceUrl(domain.cast(cast))))) {
-      throw failure('角色设定已更新',409)
-    }
-    const look = cast.looks?.find(item=>item.id===data.lookId)
-    if (data.lookId && !look) throw failure('角色造型不存在',404)
-    const style = projectVisualStyle(episode.project_id)
-    const instruction = typeof data.instruction === 'string' ? data.instruction.trim() : ''
-    if (instruction.length > 4000) throw failure('角色出图要求不能超过 4000 字', 422)
-    const sourceImage = shotReferenceImage(data.referenceMediaId)
-    const identity = [cast.extracted_name, look?.description || cast.description?.trim(), instruction].filter(Boolean).join('，')
-    const target = { cast_id: cast.id, look_id: look?.id || null }
-    if (store.list('job',id).some(item => item.job_type === 'CHARACTER_IMAGE'
-      && ['PENDING', 'RUNNING'].includes(item.status)
-      && item.payload_json?.cast_id === target.cast_id && item.payload_json.look_id === target.look_id)) {
-      throw failure('该角色三视图正在生成', 409)
-    }
-    return job(id,'CHARACTER_IMAGE',async(_initial,update)=>{
-      const reference = sourceImage ? await shotImageInput(sourceImage)
-        : data.useExistingReference === false ? undefined
-          : await characterSourceImage(store.get(look?.character_version_id || cast.character_version_id))
-      const referenceUsage = sourceImage && typeof data.referenceUsage === 'string' ? data.referenceUsage.trim().slice(0, 500) : ''
-      const media = await generateCharacterSheet(identity,style,reference,update,referenceUsage)
-      const latest = store.get(cast.id)
-      const latestLook = latest?.looks?.find(item=>item.id===look?.id)
-      if (!latest || latest.extracted_name !== cast.extracted_name || latest.description !== cast.description || latest.character_version_id !== cast.character_version_id
-        || (look && (!latestLook || latestLook.description!==look.description || latestLook.character_version_id!==look.character_version_id))) {
-        throw failure('角色设定已变化，请重新生成',409)
-      }
-      const {version} = store.transaction(()=>saveCastImage(latest,media,style,latestLook))
-      return {character_id:version.character_id,character_version_id:version.id,face_url:media.url}
-    },target)
-  }
-
-  function selectedCastImage(data) {
-    if (!data.faceMediaId) return null
-    const media=domain.require(data.faceMediaId,'media')
-    if (!media.mime_type?.startsWith('image/')) throw failure('请选择角色图片',422)
-    return media
-  }
-  function sceneVersionForImage(mediaId, shot) {
-    const media = domain.require(mediaId, 'media')
-    if (!media.url || !media.mime_type?.startsWith('image/')) throw failure('请选择场景图片', 422)
-    const versions = store.list('scene-version').filter(version => version.status === 'LOCKED'
-      && version.reference_url === media.url && store.get(version.scene_id))
-    const current = versions.find(version => version.id === shot.scene_version_id) || versions[0]
-    if (current) return current.id
-    const name = String(shot.location || '').trim().slice(0, 120) || media.frame_library?.title || '分镜场景'
-    const scene = store.put('scene', { name, description: '', aliases: [], is_preset: false })
-    const version = domain.version('scene', scene.id, { referenceUrl: media.url, referenceMediaId: media.id })
-    return store.put('scene-version', { ...version, status: 'LOCKED' }, scene.id).id
-  }
-
-  function bindSceneReference(shot, sceneVersionId) {
-    const useSceneReference = Boolean(store.get(sceneVersionId)?.reference_url)
-    return domain.saveSegment(shot.id, { sceneVersionId,
-      videoSettingsJson: { ...shot.video_settings, ...shot.video_settings_json,
-        useSceneReference, use_scene_reference: useSceneReference },
-    })
-  }
-  function shotImageReferences(shot, requestedIds) {
-    const images = shot?.shot_images || []
-    if (requestedIds !== undefined && (!Array.isArray(requestedIds) ||
-      requestedIds.some(id => !images.some(image => image.media_id === id)))) {
-      throw failure('请选择当前镜头的分镜图', 422)
-    }
-    const savedIds = shot?.video_settings_json?.shot_image_reference_ids ?? shot?.video_settings_json?.shotImageReferenceIds
-      ?? shot?.video_settings?.shot_image_reference_ids ?? shot?.video_settings?.shotImageReferenceIds
-    const ids = new Set(requestedIds ?? (Array.isArray(savedIds) ? savedIds : []))
-    return images.filter(image => ids.has(image.media_id))
-  }
-  function shotImageLabels(images, pictureUrls) {
-    return new Map(images.map(image => [image.number, `<Picture ${pictureUrls.indexOf(image.url) + 1}>`]))
-  }
-  function bindGeneratedFrame(episodeId, segmentId, mediaId, { append, expectedUrl }) {
-    const media = domain.require(mediaId, 'media')
-    const shot = domain.require(segmentId, 'segment')
-    frameLibrary.add(media, { shot, source: 'generated' })
-    return bindWorkbenchImage(episodeId, segmentId, { kind: 'frame', mediaId, append, expectedUrl })
-  }
-
-  function bindWorkbenchImage(episodeId, segmentId, data) {
-    const shot = domain.require(segmentId, 'segment')
-    if (shot.episode_id !== episodeId) throw failure('镜头不属于当前剧集', 422)
-    const kind = data.kind || 'storyboard'
-    if (!['frame', 'storyboard', 'position'].includes(kind)) throw failure('不支持此图片类型', 422)
-    const shotImages = shot.shot_images || []
-    if (kind === 'frame' && data.removeImageId !== undefined) {
-      const image = shotImages.find(item => item.media_id === data.removeImageId)
-      if (!image) return domain.segment(shot)
-      const shotImageReferenceIds = shotImageReferences(shot).filter(item => item.media_id !== image.media_id).map(item => item.media_id)
-      const videoSettings = { ...shot.video_settings, ...shot.video_settings_json }
-      const key = `shot-image:${image.number}`
-      const roles = (videoSettings.first_frame_key ?? videoSettings.firstFrameKey) === key
-        ? { continuityMode:'REFERENCE', firstFrameKey:'', firstFrameUrl:'', lastFrameKey:'', lastFrameUrl:'' }
-        : (videoSettings.last_frame_key ?? videoSettings.lastFrameKey) === key ? { lastFrameKey:'', lastFrameUrl:'' } : {}
-      return domain.saveSegment(segmentId, {
-        shotImages:shotImages.filter(item => item !== image),
-        videoPrompt:removeShotImageMention(shot.video_prompt || '', image.number),
-        videoSettingsJson:{ ...videoSettings, ...roles, ...snake(roles), shotImageReferenceIds, shot_image_reference_ids:shotImageReferenceIds },
-      })
-    }
-    const media = kind === 'frame' && data.mediaId === null
-      ? null
-      : data.mediaId
-        ? domain.require(data.mediaId, 'media')
-        : kind === 'frame' && typeof data.mediaUrl === 'string' && data.mediaUrl
-          ? store.mediaForUrl(data.mediaUrl)
-          : domain.require(data.mediaId, 'media')
-    if (kind === 'frame' && data.mediaId !== null && !media) throw failure('图片不存在或已删除', 404)
-    if (media && !media.mime_type?.startsWith('image/')) throw failure('请选择图片', 422)
-    if (kind === 'frame') {
-      const previousUrl = shot.frame_url || ''
-      if (data.expectedUrl !== undefined && data.expectedUrl !== previousUrl) throw failure('分镜图已变化，请刷新后重试', 409)
-      const frameUrl = media?.url || ''
-      if (data.replaceImageId) {
-        if (!frameUrl) throw failure('请选择图片', 422)
-        const existing = shotImages.find(item => item.media_id === data.replaceImageId)
-        if (existing) {
-          const nextImages = shotImages.map(item => item === existing ? { ...item, media_id: media.id, url: frameUrl } : item)
-          const oldRefs = shotImageReferences(shot).map(item => item.media_id)
-          const shotImageReferenceIds = oldRefs.includes(existing.media_id)
-            ? oldRefs.map(id => id === existing.media_id ? media.id : id)
-            : oldRefs
-          const videoSettings = { ...shot.video_settings, ...shot.video_settings_json }
-          const key = `shot-image:${existing.number}`
-          const roles = {}
-          if ((videoSettings.first_frame_key ?? videoSettings.firstFrameKey) === key) roles.firstFrameUrl = frameUrl
-          if ((videoSettings.last_frame_key ?? videoSettings.lastFrameKey) === key) roles.lastFrameUrl = frameUrl
-          frameLibrary.add(media, { shot })
-          return domain.saveSegment(segmentId, {
-            shotImages: nextImages,
-            videoSettingsJson: { ...videoSettings, ...roles, ...snake(roles), shotImageReferenceIds, shot_image_reference_ids: shotImageReferenceIds },
-          })
-        }
-      }
-      if (data.append === true) {
-        if (!frameUrl) throw failure('请选择图片', 422)
-        if (previousUrl === frameUrl || shotImages.some(image => image.url === frameUrl || image.media_id === media.id)) return domain.segment(shot)
-        const number = nextShotImageNumber(shot)
-        if (number > 1) {
-          frameLibrary.add(media, { shot })
-          return domain.saveSegment(segmentId, {
-            shotImages:[...shotImages, { number, media_id:media.id, url:frameUrl }], nextShotImageNumber:number + 1,
-          })
-        }
-      }
-      const videoSettings = { ...shot.video_settings, ...shot.video_settings_json }
-      const changes = {}
-      if (!frameUrl || typeof data.useCurrentFrame === 'boolean') changes.useCurrentFrame = Boolean(frameUrl && data.useCurrentFrame)
-      else if (hasShotImageMention(shot.video_prompt || '')
-        && (videoSettings.continuity_mode ?? videoSettings.continuityMode) !== 'STRICT_FIRST_FRAME') changes.useCurrentFrame = true
-      const firstKey = videoSettings.first_frame_key ?? videoSettings.firstFrameKey
-      const lastKey = videoSettings.last_frame_key ?? videoSettings.lastFrameKey
-      if (firstKey === 'current') {
-        changes.firstFrameUrl = frameUrl
-        if (!frameUrl) Object.assign(changes, {
-          firstFrameKey: '', lastFrameKey: '', lastFrameUrl: '', continuityMode: 'REFERENCE',
-        })
-      }
-      if (lastKey === 'current') {
-        changes.lastFrameUrl = frameUrl
-        if (!frameUrl) changes.lastFrameKey = ''
-      }
-      const providerMetadata = { ...shot.provider_metadata_json }
-      delete providerMetadata.seedance_input_trusted
-      if (media) frameLibrary.add(media, { shot })
-      const prompt = !frameUrl ? removeShotImageMention(shot.video_prompt || '') : shot.video_prompt
-      return domain.saveSegment(segmentId, {
-        frameUrl, frameReviewStatus: 'PENDING', providerMetadataJson: providerMetadata,
-        ...(prompt !== shot.video_prompt && typeof shot.video_prompt === 'string' ? { videoPrompt:prompt } : {}),
-        ...(Object.keys(changes).length ? { videoSettingsJson: { ...videoSettings, ...changes, ...snake(changes) } } : {}),
-      })
-    }
-    const wb = store.get('workbench-' + episodeId) || { id: 'workbench-' + episodeId, revision: 0, data: {} }
-    const images = { ...wb.data.images, [kind + ':' + segmentId]: { ...data, url: media.url } }
-    return store.put('workbench', { ...wb, revision: wb.revision + 1, data: { ...wb.data, images } }, episodeId)
-  }
-  function localVideoConfig(config = localConfig(settings())) {
-    if (isLocal(config)) return config
-    const previous = !config.h3LocalBackend && store.list('video').find(video => ['h3-single','h3-split']
-      .includes(video.local_h3_config?.videoBackend))
-    return {...config, videoBackend: config.h3LocalBackend || previous?.local_h3_config.videoBackend || 'h3-split'}
-  }
-  function preferredVgenvTier(config = settings()) {
-    return vgenvTiers.find(tier => tier.value === config.vgenvTier)?.value || defaultVgenvTier
-  }
-  function videoModels(keys = {}) {
-    const config = localConfig(settings())
-    const models = []
-    try {
-      const local = localVideoConfig(config)
-      validateConfig(local)
-      models.push({...h3Model,display_name:`${h3Model.display_name} · ${local.videoBackend === 'h3-single' ? '单机' : '双机'}`})
-    } catch { /* An invalid local setup does not hide cloud models. */ }
-    for (const key of ['compshare','autodl','vgenv']) {
-      const provider = providerFor(key)
-      if (keys[provider.key] || config.videoBackend === key) {
-        models.push(key === 'vgenv' ? { ...provider.model, model_tier:preferredVgenvTier(config), resolutions:vgenvResolutions(preferredVgenvTier(config)) } : provider.model)
-      }
-    }
-    if (config.videoModel && !models.some(model => model.model_name === config.videoModel)) {
-      models.push({model_name:config.videoModel,display_name:config.videoModel,provider_key:'ark',resolutions:['480p','720p','1080p'],
-        duration_seconds:[4,5,6,7,8,9,10,12,15],aspect_ratios:['16:9','9:16','1:1'],supports_audio:true})
-    }
-    const preferred = isLocal(config) ? h3ModelName : providerFor(config.videoBackend)?.model.model_name || config.videoModel
-    const model = models.find(item=>item.model_name===preferred) || models[0]
-    return {models, default_model:model?.model_name || '', default_resolution:model?.provider_key === 'ark' ? '720p' : '480p',
-      credential_mode:model?.provider_key === 'local-h3' ? 'LOCAL_H3' : 'BYOK'}
-  }
-  function h3Asset(url, mediaType) {
-    const filename = String(url || '').match(/^\/media\/([a-f0-9-]+\.[a-z0-9]+)$/i)?.[1]
-    if (!filename) throw failure('请选择已导入帧章的本地素材', 422)
-    const extension = path.extname(filename).toLowerCase()
-    const extensions = {video:['.mp4', '.webm'], audio:['.mp3', '.wav'], image:['.png', '.jpg', '.jpeg', '.webp']}
-    if (!extensions[mediaType]?.includes(extension)) {
-      throw failure('H3 参考素材格式不受支持', 422)
-    }
-    const file = path.join(directory, 'media', filename)
-    return { extension, file, read: () => fsp.readFile(file) }
-  }
-  async function generationThumbnail(id) {
-    const source = domain.require(id, 'video').output_url
-    if (!ffmpeg || !/^\/media\/[a-f0-9-]+\.(mp4|webm)$/i.test(source || '')) throw failure('暂无视频缩略图', 404)
-    const filename = path.join(directory, source.slice(1))
-    const thumbnailDirectory = path.join(directory, 'thumbnails')
-    const thumbnail = path.join(thumbnailDirectory, path.basename(source) + '.jpg')
-    if (await fsp.access(thumbnail).then(() => true, () => false)) return thumbnail
-    if (pendingThumbnails.has(thumbnail)) return pendingThumbnails.get(thumbnail)
-
-    const operation = scheduler.schedule('thumbnail', async () => {
-      if (closing) throw failure('帧章正在退出', 503)
-      await fsp.mkdir(thumbnailDirectory, { recursive: true })
-      const output = thumbnail + '.' + randomUUID() + '.jpg'
-      try {
-        await require('./film.cjs').videoThumbnail({ filename, output, ffmpeg })
-        await fsp.rename(output, thumbnail)
-        return thumbnail
-      } catch {
-        throw failure('暂无视频缩略图', 404)
-      } finally {
-        await fsp.rm(output, { force: true })
-      }
-    })
-    pendingThumbnails.set(thumbnail, operation)
-    try { return await operation } finally { pendingThumbnails.delete(thumbnail) }
-  }
-  const videoPending = video => ['PENDING', 'SUBMITTING', 'QUEUED', 'RUNNING'].includes(video?.status)
-  const reviewingCuts = new Set()
-  async function reviewCandidate(video) {
-    let review
-    try {
-      const segment = domain.require(video.segment_id,'segment')
-      review = await inspectShotAppearance(domain.segment(segment,video.source_prompt),video,AbortSignal.timeout(210000),true,video.edit?.instruction)
-    } catch {
-      review = {verdict:'uncertain',note:'审看未完成，可重新核对画面'}
-    }
-    const latest = !closing && store.get(video.id)
-    if (latest?.appearance_review?.verdict === 'pending' && latest.status === 'SUCCEEDED') {
-      store.put('video',{...latest,appearance_review:review},video.segment_id)
-    }
-  }
-  async function reviewCompletedCut(video) {
-    if (reviewingCuts.has(video.id)) return
-    reviewingCuts.add(video.id)
-    try {
-      const previous = store.get(video.continuity_source.videoId)
-      const shot = store.get(video.segment_id)
-      const result = await require('./shot-continuity-review.cjs').reviewShotContinuity({
-        video, previous, cast:shot ? domain.segment(shot,video.source_prompt).characters : [], directory, ffmpeg, writeDirection,
-      }).catch(() => ({status:'uncertain',note:'未取得画面对比结果，需连看两镜确认。'}))
-      const latest = !closing && store.get(video.id)
-      if (latest?.output_url === video.output_url) store.put('video',{ ...latest, continuity_review:result },video.segment_id)
-    } catch (error) {
-      if (!closing) console.warn('接戏审看未能保存', error.message)
-    } finally { reviewingCuts.delete(video.id) }
-  }
-  function nextVideoVersion(segmentId) {
-    const versions = store.list('video', segmentId)
-    return Math.max(versions.length, ...versions.map(video => Number(video.version_no) || 0)) + 1
-  }
-  function completeGeneratedVideo(id, fields) {
-    const video = !closing && store.get(id)
-    if (!videoPending(video)) return
-    const shot = store.get(video.segment_id)
-    const completed = store.transaction(() => {
-      const saved = store.put('video', {...video,...fields,status:'SUCCEEDED',
-        ...(video.candidate_only ? { appearance_review:{verdict:'pending'} } : {}),
-        ...(video.continuity_source && !video.production_job_id ? { continuity_review:{status:'pending'} } : {})}, video.segment_id || 'quick')
-      if (shot && !video.production_job_id && !video.candidate_only) domain.saveSegment(shot.id, { currentVideoId: id, status: 'READY' })
-      return saved
-    })
-    if (completed.continuity_review?.status === 'pending') void reviewCompletedCut(completed)
-    if (completed.appearance_review?.verdict === 'pending') void reviewCandidate(completed)
-    if (onVideoCompleted) {
-      try {
-        const projectTitle = store.get(video.project_id)?.title
-        const shots = shot ? store.list('segment', shot.episode_id).sort((a,b)=>a.segment_index-b.segment_index) : []
-        onVideoCompleted({ id, projectTitle, episodeId:shot?.episode_id, segmentId:shot?.id, shotNumber:shotNumbers(shots).get(shot?.id) })
-      } catch (error) {
-        console.warn('视频完成通知发送失败', error.message)
-      }
-    }
-    return completed
-  }
+  const updateEntity = (kind, id, data, parent = null) => store.put(kind, { ...domain.require(id, kind), ...snake(data) }, parent)
   const comicOptions = () => {
     const config = settings()
     return {
@@ -1107,707 +250,185 @@ async function startServer({directory,staticDirectory,vault,port=0,ffmpeg,checkU
         : Boolean((config.imageBaseUrl || config.baseUrl) && (config.comicEditModel || config.imageModel)),
     }
   }
-  const {
-    startComicAnalysis,
-    exportComicWhenReady,
-    createComicProject,
-  } = createComicPipeline({
-    store,
-    domain,
-    directory,
-    ffmpeg,
-    failure,
-    settings,
-    isClosing: () => closing,
-    ai,
-    comicOptions,
-    h3Asset,
-    saveMedia,
-    job,
-    generateLocalVideo,
-    videoPending,
-    scheduledExport,
-  })
-  function runLocalVideo(video) {
-    const parent = video.segment_id || 'quick'
-    const put = patch => {
-      const current = !closing && store.get(video.id)
-      if (!current) return
-      return store.put('video', { ...current, ...patch }, parent)
-    }
-    h3.schedule(async () => {
-      if (closing || !store.get(video.id)) return
-      const input = video.request_json
-      const source = input.referenceVideoUrl ? h3Asset(input.referenceVideoUrl, 'video') : null
-      const bytes = await h3.generate(video.local_h3_config, {
-        id: video.id, prompt: video.provider_prompt ?? video.prompt, aspectRatio: input.aspectRatio, durationSeconds: input.durationSeconds,
-        useOriginalPrompt: input.useOriginalPrompt,
-        seed: video.seed, images: input.referenceImageUrls.map(url => h3Asset(url, 'image')),
-        video: source && { extension: '.mp4', read: () => require('./film.cjs').referenceVideo({
-          filename: source.file, start: 0, duration: input.durationSeconds, directory, ffmpeg,
-        }) },
-      }, video.local_h3_checkpoints || {}, put, patch => {
-        put({ local_h3_checkpoints: { ...store.get(video.id)?.local_h3_checkpoints, ...patch } })
-      })
-      if (closing) return
-      const media = await saveMedia(bytes, '.mp4', 'video/mp4')
-      const completed = completeGeneratedVideo(video.id, { output_url:media.url, phase:'done', queue_position:null, progress_steps:null })
-      if (completed) exportComicWhenReady(video.episode_id)
-    }).catch(error => {
-      put({ status: 'FAILED', error_message: error.message, queue_position: null })
-    })
-  }
-  function localVideoInput(segment, data, config) {
-    try { validateConfig(config) } catch (error) { throw failure(error.message, 422) }
-    const durationSeconds = Number(data.durationSeconds || segment?.duration_seconds || 5)
-    const aspectRatio = data.aspectRatio || (segment ? domain.project(segment.project_id).aspect_ratio : '16:9')
-    if (!h3Model.duration_seconds.includes(durationSeconds) || !h3Model.aspect_ratios.includes(aspectRatio) ||
-        (data.resolution && data.resolution !== '480p')) throw failure('请选择本地 H3 支持的 480p、画幅和时长', 422)
-    if (data.usePreviousTail || data.continuityMode === 'STRICT_FIRST_FRAME' || data.firstFrameInput || data.lastFrameInput) {
-      throw failure('本地 H3 支持普通参考，请关闭首尾帧衔接', 422)
-    }
-    if (data.referenceAudioUrls?.length) throw failure('本地 H3 暂未接入音频参考', 422)
-    const assets = (data.referenceAssetIds || []).map(id => domain.require(id, 'media'))
-    const shotImages = shotImageReferences(segment, data.shotImageReferenceIds)
-    const images = new Map()
-    const characterRefs = []
-    function addImage(url, name, purpose, role = 'reference') {
-      if (url && !images.has(url)) images.set(url, {url, name, purpose, role})
-    }
-    for (const item of data.referenceImageUrls || []) addImage(typeof item === 'string' ? item : item.url, '参考图', '按分镜说明使用')
-    for (const asset of assets) if (asset.mime_type.startsWith('image/')) addImage(asset.url, '参考图', '按分镜说明使用')
-    for (const id of data.previousFrameAssetIds || []) {
-      const asset = domain.require(id, 'media')
-      if (!asset.mime_type.startsWith('image/')) throw failure('请选择视频画面的参考图', 422)
-      const carry = id === data.continuityReferenceId
-      addImage(asset.url, carry ? '前镜接戏参考' : '分镜参考画面', '环境与光线', carry ? 'continuity' : 'location')
-    }
-    const videoUrls = [
-      ...assets.filter(asset => asset.mime_type.startsWith('video/')).map(asset => asset.url),
-      ...(data.referenceQuickVideoIds || []).map(id => domain.require(id, 'video').output_url),
-    ]
-    if (segment) {
-      const hydrated = domain.segment(segment,data.sourcePrompt || data.prompt || segment.video_prompt)
-      if (segment.comic_source_asset_id && data.useCurrentFrame) addImage(segment.frame_url, '漫画分镜图', '构图与站位', 'composition')
-      if (!segment.comic_source_asset_id) {
-        if (data.useCurrentFrame) addImage(segment.frame_url, '当前分镜图', '构图与站位', 'composition')
-        const scene = hydrated.scene
-        if (data.useSceneReference && scene?.reference_url !== segment.frame_url) {
-          addImage(scene?.reference_url, scene?.name || '场景图', '空间与场景', 'location')
-        }
-      }
-      if (data.useCharacterReferences) for (const cast of hydrated.characters.filter(item=>item.role_type!=='EXTRA')) {
-        const image = videoIdentityUrl(cast,data)
-        if (!image && typeof data.sourcePrompt==='string') throw failure(`缺少角色图：${cast.extracted_name}`,422)
-        addImage(image, cast.extracted_name, '角色身份与本场造型', 'identity')
-        if (image) characterRefs.push({url:image,media_type:'image',purpose:'character',...identityMetadata(cast)})
-      }
-      if (segment.comic_source_asset_id && data.useSceneReference) addImage(hydrated.scene?.reference_url, hydrated.scene?.name || '场景图', '空间与场景', 'location')
-      if (data.destinationReferenceId) addImage(shotReferenceImage(data.destinationReferenceId).url,'落幅地点参考','动作完成后的去向与地貌','destination')
-      for (const image of shotImages) {
-        addImage(image.url, shotImageMentionNameFor(image.number), '构图与站位', 'composition')
-        images.get(image.url).shot_image_number = image.number
-      }
-      if (data.customReferenceAssetId) addImage(domain.require(data.customReferenceAssetId, 'media').url, '自定义参考图', '按分镜说明使用')
-      if (data.videoReferenceAssetId) videoUrls.push(domain.require(data.videoReferenceAssetId, 'media').url)
-    }
-    const referenceImageUrls = [...images.keys()]
-    if (referenceImageUrls.length > 9 || videoUrls.length > 1) throw failure('本地 H3 最多支持 9 张图和 1 段参考视频', 422)
-    if (assets.some(asset => !/^(image|video)\//.test(asset.mime_type))) throw failure('本地 H3 支持图片与视频参考', 422)
-    referenceImageUrls.forEach(url => h3Asset(url, 'image'))
-    if (videoUrls.length) h3Asset(videoUrls[0], 'video')
-    const references = [...images.values()].map((image, index) => ({
-      label: `<Picture ${index+1}>`, kind: 'image', ...image,
-    }))
-    if (videoUrls.length) references.push({
-      label: '<Video 1>', kind: 'video', url: videoUrls[0], name: '参考视频', purpose: '动作与节奏', role:'motion',
-    })
-    const signature = createHash('sha256')
-      .update(JSON.stringify([durationSeconds, aspectRatio, references]))
-      .digest('hex')
-    const frameLabel = data.useCurrentFrame && references.find(item => item.url === segment?.frame_url)?.label
-    const extraLabels = shotImageLabels(shotImages, referenceImageUrls)
-    return {durationSeconds, aspectRatio, referenceImageUrls, videoUrls, references, signature, frameLabel, extraLabels, shotImages, characterRefs}
-  }
-  async function prepareVideoPrompt(segment, data, optimize = false, saveOptimization = true) {
-    const config = localConfig(settings())
-    const provider = cloudProviderForModel(data.modelName)
-    if (!provider && data.modelName !== h3ModelName) throw failure('请选择 MiniMax H3 视频模型', 422)
-    const draft = data.prompt ?? segment.video_prompt
-    const source = requireText(domain.cleanShotPrompt(draft), '视频提示词')
-    const request = {...data,sourcePrompt:source}
-    const cloud = provider && cloudVideoInput(segment,request,source,provider.model)
-    const {durationSeconds, aspectRatio, references, signature, frameLabel, extraLabels} = cloud
-      ? { ...cloud, durationSeconds:cloud.plan.duration, aspectRatio:cloud.plan.ratio }
-      : localVideoInput(segment, request, localVideoConfig(config))
-    const rewriteReferences = cloud?.plan.first
-      ? references.map((reference, index) => ({ ...reference, label:`<Picture ${index + 1}>`, role:index === 0 ? 'first_frame' : 'last_frame' }))
-      : references
-    const resolvedSource = cloud?.plan.prompt ?? formatShotImageMention(source, frameLabel, extraLabels)
-    const result = {references, signature}
-    const keys = await vault.load()
-    const useMinimaxIr = Boolean(config.useMinimaxIr && keys.minimaxApiKey)
-    if (optimize && !useMinimaxIr) {
-      if (!config.baseUrl || !config.textModel) throw failure('请在「AI 接口」配置 MiniMax API Key 或文本模型', 422)
-      const needsKey = ['https://api.openai.com', 'https://api.deepseek.com'].some(url => sameProvider(config.baseUrl, url))
-      if (needsKey && !keys.apiKey) throw failure('请在「AI 接口」保存 API Key', 422)
-    }
-    const project = domain.project(segment.project_id)
-    const storedDialogue = readStoredShotDialogue(segment.dialogue)
-    const dialogue = source === segment.video_prompt?.trim() && storedDialogue.length && storedDialogue.every(item => source.includes(item.line))
-      ? storedDialogue : shotPromptDialogue(source,project.cast,storedDialogue.map(item => item.speaker))
-    const silent = !dialogue.length
-    const style = data.styleVersionId ? videoStyle(segment.project_id, data.styleVersionId) : project.styles[0]
-    const aliases = new Map()
-    for (const reference of references) {
-      if (reference.role === 'identity' && !aliases.has(reference.name)) aliases.set(reference.name, `<Subject ${aliases.size+1}>`)
-    }
-    const shot = domain.segment(segment,source)
-    for (const cast of shot.characters) {
-      if (!aliases.has(cast.extracted_name)) aliases.set(cast.extracted_name,`Character ${aliases.size+1}`)
-    }
-    const sourceAliases = new Map()
-    for (const [name, character] of characterNameIndex(project.cast)) {
-      const subject = aliases.get(character.extracted_name)
-      if (subject) sourceAliases.set(name, subject)
-    }
-    const aliasSource = applyShotAliases(resolvedSource,sourceAliases)
-    const productionRules = rulesFor('video',source,{dialogue:dialogue.map(item=>item.line).join('\n')}).map(item=>item.instruction)
-    if (project.ai_writer_instruction?.trim()) productionRules.push(project.ai_writer_instruction.trim())
-    const stylePriority = data.styleVersionId ? '本次选定的画面风格优先。保留原稿的角色、动作和对白。' : ''
-    if (stylePriority) productionRules.push(stylePriority)
-    const rules = [...new Set([...productionRules, typeof data.instruction === 'string' && data.instruction.trim()].filter(Boolean))]
-    const visualInputs = cloud?.plan.first
-      ? [
-          { url: cloud.plan.first, label: '<Picture 1> — strict opening first frame' },
-          ...(cloud.plan.last ? [{ url: cloud.plan.last, label: '<Picture 2> — strict closing last frame' }] : []),
-        ]
-      : rewriteReferences
-          .filter(item => item.kind === 'image' && item.url)
-          .map(item => ({
-            url: item.url,
-            label: [item.label, aliases.get(item.name), item.role === 'composition' ? '参考画面（可按剧情作为起帧、落帧或构图参考）' : item.purpose].filter(Boolean).join(' — '),
-          }))
-    if (optimize) for (const reference of rewriteReferences.filter(item=>item.kind==='video')) {
-      const frames = await takeFrames({output_url:reference.url})
-      if (!frames) throw failure('无法读取参考视频画面，请重新选择参考片段',422)
-      visualInputs.push({dataUrl:frames,label:reference.label+' — time-ordered samples of this reference video, not a separate image asset'})
-    }
-    const context = {
-      source:aliasSource,
-      cast:shot.characters.map(item => ({
-        subject:aliases.get(item.extracted_name), ...castDirection(item),
-      })),
-      dialogue:dialogue.map(item => ({
-        ...item, speaker:sourceAliases.get(item.speaker) || item.speaker,
-        language:/[\p{Script=Hiragana}\p{Script=Katakana}]/u.test(item.line) ? 'Japanese' :
-          /\p{Script=Han}/u.test(item.line) ? 'Mandarin' : null,
-      })),
-      silent, durationSeconds, aspectRatio,
-      references: rewriteReferences.map(({label,kind,name,role}) => ({label,kind,role,subject:aliases.get(name)})),
-      scene:references.some(item=>item.role==='location' && item.url===shot.scene?.reference_url)
-        ? {name:shot.scene.name, description:shot.scene.description} : undefined,
-      style: style && {name:style.style_name,description:style.prompt || style.style_description},
-      rules,
-      hasVisualInputs: visualInputs.length > 0,
-    }
-    const rewriteRequest = h3RewriteRequest(context)
-    const inputSignature = createHash('sha256').update(JSON.stringify([
-      source, signature, rewriteRequest, useMinimaxIr ? (config.minimaxBaseUrl || DEFAULT_MINIMAX_BASE_URL) : config.baseUrl,
-      useMinimaxIr ? 'minimax-h3-context-ir' : config.textModel, useMinimaxIr ? '' : (config.comicVisionModel || ''),
-    ])).digest('hex')
-    const generationSignature = createHash('sha256').update(JSON.stringify([
-      source, signature, context.cast, context.dialogue, context.scene, context.style, productionRules,
-    ])).digest('hex')
-    if (!optimize) {
-      const saved = provider ? segment.optimized_video_prompts?.[data.modelName] : segment.optimized_video_prompt
-      const hasSaved = typeof saved?.prompt === 'string' && Boolean(saved.prompt.trim())
-      const optimized = hasSaved && (saved.generation_signature
-        ? saved.generation_signature === generationSignature : saved.input_signature === inputSignature)
-      return {...result, prompt:optimized ? domain.cleanShotPrompt(saved.prompt) : cloud?.plan.prompt ?? appendVideoStyle(resolvedSource, style, Boolean(data.styleVersionId)), optimized,
-        ...(hasSaved && !optimized ? { outdated: true } : {}),
-      }
-    }
-    // Prefer official MiniMax H3-Context-IR API when MiniMax API Key is configured; otherwise fall back to multimodal text model.
-    const compiled = useMinimaxIr
-      ? validateH3Prompt(
-          await minimaxContextIr.compile({
-            baseUrl: config.minimaxBaseUrl || DEFAULT_MINIMAX_BASE_URL,
-            apiKey: keys.minimaxApiKey,
-            prompt: [withProjectWritingInstruction([resolvedSource,rewriteReferences.some(r=>r.role==='identity') &&
-              '定装图锁定人物身份与比例。本镜指定的各人画风、表情、受光和穿戴状态优先。按角色设定和定装风格确定表演媒介，保留混合画风。同一人的局部特写沿用其唯一主体和动作来向，保留接触瞬间、受力结果和现场光影变化。',
-              shot.characters.length && '角色档案仅供确认各人的身份和表演媒介：'+JSON.stringify(shot.characters.map(person=>({name:person.extracted_name,...castDirection(person)}))),
-            ].filter(Boolean).join('\n'),project),stylePriority].filter(Boolean).join('\n'),
-            references: rewriteReferences,
-            firstFrame: cloud?.plan.first || null,
-            lastFrame: cloud?.plan.last || null,
-            ratio: aspectRatio,
-            duration: durationSeconds,
-            style: context.style,
-          }),
-          rewriteReferences.filter(item => item.kind === 'image').length,
-          rewriteReferences.filter(item => item.kind === 'video').length,
-          rewriteReferences.filter(item => item.kind === 'audio').length,
-        )
-      : h3RewriteResult(await ai.multimodalText(`${rewriteRequest}\n${h3ActionGuidance}`, visualInputs, true), context)
-    const prompt = domain.cleanShotPrompt(compiled)
-    const latest = domain.require(segment.id, 'segment')
-    if (latest.updated_at !== segment.updated_at) throw failure('优化时分镜已修改，请用当前设置重试', 409)
-    if (!saveOptimization || data.styleVersionId) return { ...result, prompt, optimized:true }
-    const optimization = { input_signature:inputSignature, generation_signature:generationSignature, prompt }
-    const saved = provider ? { optimizedVideoPrompts:{ ...latest.optimized_video_prompts, [data.modelName]:optimization } }
-      : { optimizedVideoPrompt:optimization }
-    if (data.persistDraft === true) {
-      const previousFrameAssetIds = data.previousFrameAssetIds || []
-      const previousFrames = previousFrameAssetIds.map(id => {
-        const asset = domain.require(id, 'media')
-        return { id, url:asset.url, timeSeconds:asset.source_time_seconds ?? null,
-          sourceSegmentId:asset.source_segment_id, sourceSegmentIndex:asset.source_segment_index, sourceVideoId:asset.source_video_id }
-      })
-      const videoSettings = {
-        modelName:data.modelName, resolution:cloud?.plan.resolution || '480p',
-        continuityMode:cloud?.plan.first ? 'STRICT_FIRST_FRAME' : 'REFERENCE', usePreviousTail:Boolean(provider && data.usePreviousTail),
-        useCurrentFrame:Boolean(data.useCurrentFrame), useSceneReference:Boolean(data.useSceneReference),
-        useCharacterReferences:Boolean(data.useCharacterReferences), previousFrames, previousFrameAssetIds,
-        customReferenceAssetId:data.customReferenceAssetId || '',
-        customReferenceUrl:store.get(data.customReferenceAssetId)?.url || '',
-        videoReferenceAssetId:data.videoReferenceAssetId || null,
-      }
-      if (!cloud?.plan.first && data.shotImageReferenceIds !== undefined) {
-        videoSettings.shotImageReferenceIds = shotImageReferences(latest, data.shotImageReferenceIds).map(image => image.media_id)
-      }
-      if (cloud) Object.assign(videoSettings, {
-        firstFrameUrl:cloud.plan.first || '', lastFrameUrl:cloud.plan.last || '',
-        firstFrameKey:data.firstFrameInput?.sourceKey || '', lastFrameKey:data.lastFrameInput?.sourceKey || '',
-        generateAudio:cloud.plan.generateAudio, referenceAudioUrls:cloud.plan.audio, seed:cloud.plan.seed,
-      })
-      Object.assign(saved, { videoPrompt:draft, durationSeconds,
-        videoSettingsJson:{ ...latest.video_settings, ...latest.video_settings_json, ...videoSettings, ...snake(videoSettings) } })
-    }
-    const updated = domain.saveSegment(segment.id, saved)
-    return {...result, prompt, optimized:true, ...(data.persistDraft === true ? { segment: updated } : {}) }
-  }
-  function generateLocalVideo(segment, data, quick, prompt, config, comicAction, agentRequest = false) {
-    const {durationSeconds, aspectRatio, referenceImageUrls, videoUrls, signature, frameLabel, extraLabels, shotImages, characterRefs} = localVideoInput(segment, data, config)
-    if (data.referenceSignature && data.referenceSignature!==signature) throw failure('视频参考素材已变更，请重新确认提示词',409)
-    if (segment && store.list('video', segment.id).some(videoPending)) throw failure('该分镜已有进行中的任务', 409)
-    const useOriginalPrompt = Boolean((segment || agentRequest) && !comicAction && data.useOriginalPrompt === true)
-    const providerPrompt = validateH3Input(comicAction ? comicH3Prompt(comicAction, referenceImageUrls.length) : appendProjectStyle(
-      formatShotImageMention(prompt, frameLabel, extraLabels), segment?.project_id, data.styleVersionId, useOriginalPrompt && Boolean(data.referenceSignature)),
-      referenceImageUrls.length, Boolean(videoUrls.length), useOriginalPrompt)
-    const local_h3_config = Object.fromEntries(Object.entries(config).filter(([key]) => key === 'videoBackend' || key.startsWith('h3')))
-    const video = store.put('video', {
-      segment_id: segment?.id || null, episode_id: segment?.episode_id || null, project_id: segment?.project_id || null,
-      status: 'QUEUED', phase: 'waiting', version_no: quick ? 1 : nextVideoVersion(segment.id),
-      prompt, provider_prompt: providerPrompt,
-      model_name: h3ModelName, duration_seconds: durationSeconds, aspect_ratio: aspectRatio, resolution: '480p',
-      generate_audio: true, output_url: '', billing_mode: 'LOCAL_H3', seed: Math.floor(Math.random() * 2 ** 32),
-      ...(characterRefs.length ? {reference_assets_json:characterRefs} : {}),
-      request_json: { aspectRatio, durationSeconds, referenceImageUrls, referenceVideoUrl: videoUrls[0],
-        useOriginalPrompt,
-        previousFrameAssetIds: data.previousFrameAssetIds || [],
-        ...(shotImages.length ? { shotImageReferenceIds: shotImages.map(image => image.media_id) } : {}),
-        useCurrentFrame: Boolean(data.useCurrentFrame), useCharacterReferences: Boolean(data.useCharacterReferences) },
-      local_h3_config, ...(typeof agentRequest === 'object' ? agentRequest : {}),
-    }, segment?.id || 'quick')
-    runLocalVideo(video)
-    return video
-  }
-  async function cloudKey(provider) {
-    const key = (await vault.load())[provider.key]
-    if (!key) throw failure('请在「AI 接口」保存 ' + provider.model.display_name + ' 密钥', 422)
-    return key
-  }
-  const vgenvCancellations = new Map()
-  async function cancelVgenvVideo(video) {
-    if (video.cloud_h3_provider !== 'vgenv') throw failure('此视频任务暂不支持取消', 422)
-    if (video.status === 'CANCELLED') return video
-    if (vgenvCancellations.has(video.id)) return vgenvCancellations.get(video.id)
-    if (video.status === 'RUNNING') throw failure('已开始生成，无法取消', 409)
-    if (video.status !== 'QUEUED' || !video.provider_task_id) throw failure('任务当前无法取消', 409)
-    const cancellation = (async () => {
-      const state = await cloudH3.cancelVgenv(await cloudKey(providerFor('vgenv')), video.provider_task_id)
-      const current = domain.require(video.id, 'video')
-      if (current.status === 'CANCELLED') return current
-      if (state === 'cancelled' && videoPending(current)) {
-        return store.put('video', { ...current, status:'CANCELLED', phase:'cancelled', error_message:'' }, video.segment_id)
-      }
-      if (state === 'running' || current.status === 'RUNNING') {
-        if (current.status === 'QUEUED') {
-          store.put('video', { ...current, status:'RUNNING', phase:'render', error_message:'' }, video.segment_id)
-        }
-        throw failure('已开始生成，无法取消', 409)
-      }
-      if (!videoPending(current) || ['failed', 'succeeded'].includes(state)) throw failure('任务已结束', 409)
-      throw failure('取消暂未确认，正在查询任务状态', 503)
-    })()
-    vgenvCancellations.set(video.id, cancellation)
-    try { return await cancellation }
-    finally { vgenvCancellations.delete(video.id) }
-  }
 
-  async function runCloudVideo(video) {
-    const providerKey = video.cloud_h3_provider
-    const provider = providerFor(providerKey)
-    const parent = video.segment_id || 'quick'
-    const readKey = () => cloudKey(provider)
-    const isActive = () => !closing && videoPending(store.get(video.id))
-    function update(patch) {
-      const current = !closing && store.get(video.id)
-      if (!videoPending(current)) return
-      if (Object.entries(patch).some(([key,value]) => current[key] !== value)) {
-        return store.put('video', {...current,...patch}, parent)
-      }
-      return current
-    }
-    let taskId = video.provider_task_id
-    let submissionStarted = false
-    try {
-      if (!taskId) {
-        const key = await readKey()
-        const plan = video.auto_optimize_prompt
-          ? videoPlan(providerKey,{...video.request_json,prompt:requireText(removeRetentionAnalysis(await ai.text(
-            '把以下内容整理为视频提示词，保留人物、对白和素材顺序，只输出提示词：\n' + video.prompt,
-          )), '视频提示词')})
-          : video.request_json
-        const body = await cloudH3.prepare(providerKey, plan, key)
-        if (providerKey === 'compshare' && await cloudH3.balance(key) <= 0) throw failure('优云智算可用积分不足', 422)
-        if (providerKey === 'vgenv') await cloudH3.quoteVgenv(key, body)
-        if (!update({status:'SUBMITTING',phase:'submit',provider_prompt:plan.prompt})) return
-        submissionStarted = true
-        taskId = await cloudH3.submit(providerKey, key, plan, body, video.id)
-        if (!update({provider_task_id:taskId,status:'QUEUED',phase:'waiting'})) return
-      }
-      const result = await cloudH3.waitForVideo(providerKey, readKey, taskId, (status, message) => {
-        update({ ...(status ? {status,phase:status==='QUEUED'?'waiting':'render'} : {}), error_message:message })
-      }, cloudPollMs, isActive)
-      if (!result || !isActive()) return
-      if (result.cancelled) {
-        update({ status:'CANCELLED',phase:'cancelled',error_message:'' })
-        return
-      }
-      const bytes = providerKey === 'vgenv' && !video.generate_audio
-        ? await require('./film.cjs').muteVideo({ bytes: result.bytes, directory, ffmpeg })
-        : result.bytes
-      const media = await saveMedia(bytes,'.mp4','video/mp4')
-      const lastFrameUrl = video.segment_id && await saveVideoTail(media.url)
-      const completed = completeGeneratedVideo(video.id, {phase:'done',output_url:media.url,error_message:'',
-        ...(result.resolution ? {actual_resolution:result.resolution} : {}),
-        ...(Number(result.duration)>0 ? {actual_duration_seconds:Number(result.duration)} : {}),
-        ...(result.usage ? {usage_json:result.usage} : {}),
-        ...(lastFrameUrl ? {last_frame_url:lastFrameUrl} : {}),
-      })
-      if (completed) exportComicWhenReady(video.episode_id)
-    } catch (error) {
-      if (submissionStarted && !taskId && !error.rejected) {
-        const reason = error.name === 'TimeoutError' ? '连接服务商超时'
-          : error.message === 'fetch failed' ? '连接服务商失败' : error.message
-        update({status:'FAILED',error_message:`提交结果待核对（${reason}），请查看云平台任务记录`})
-      } else {
-        update({status:'FAILED',error_message:error.message})
-      }
-    }
-  }
-  function cloudVideoInput(segment, data, prompt, model) {
-    const providerKey = model.provider_key
-    const shot = segment && domain.segment(segment,data.sourcePrompt || prompt)
-    const assets = (data.referenceAssetIds || []).map(id => domain.require(id,'media'))
-    const first = data.firstFrameUrl || data.firstFrameInput?.url
-    const last = data.lastFrameUrl || data.lastFrameInput?.url
-    const selectedImages = shotImageReferences(segment, data.shotImageReferenceIds)
-    if (first && data.shotImageReferenceIds !== undefined && selectedImages.length) {
-      throw failure('切换到参考素材生成后才能引用多张分镜图', 422)
-    }
-    const shotImages = first ? [] : selectedImages
-    const images = new Map()
-    const characterImages = new Map()
-    function addImage(url,purpose,metadata={}) {
-      if (url && !images.has(url)) images.set(url,{url,media_type:'image',purpose,...metadata})
-    }
-    const videos = []
-    const audio = [...(data.referenceAudioUrls || [])]
-    for (const asset of assets) {
-      if (asset.mime_type?.startsWith('image/')) addImage(asset.url,'reference_image',{media_asset_id:asset.id})
-      else if (asset.mime_type?.startsWith('video/')) videos.push(asset.url)
-      else if (asset.mime_type?.startsWith('audio/')) audio.push(asset.url)
-      else throw failure('请选择图片、视频或音频参考素材',422)
-    }
-    videos.push(...(data.referenceQuickVideoIds || []).map(id => domain.require(id,'video').output_url))
-    if (shot && !first) {
-      if (data.useCharacterReferences) for (const character of shot.characters.filter(item=>item.role_type!=='EXTRA')) {
-        const image = videoIdentityUrl(character,data)
-        if (!image) throw failure('缺少角色图：' + character.extracted_name,422)
-        addImage(image,'character',identityMetadata(character))
-        characterImages.set(character.id, image)
-      }
-      if (data.useSceneReference && shot.scene?.reference_url !== shot.frame_url) addImage(shot.scene?.reference_url,'scene',{name:shot.scene?.name})
-      if (data.destinationReferenceId) {
-        const media = shotReferenceImage(data.destinationReferenceId)
-        addImage(media.url,'destination_scene',{media_asset_id:media.id,name:'落幅地点参考'})
-      }
-      if (data.customReferenceAssetId) {
-        const asset=shotReferenceImage(data.customReferenceAssetId)
-        addImage(asset.url,'custom_reference',{media_asset_id:asset.id})
-      }
-      if (data.useCurrentFrame) addImage(shot.frame_url,'current_frame')
-      for (const id of data.previousFrameAssetIds || []) {
-        const asset=shotReferenceImage(id)
-        addImage(asset.url,'continuity_frame',{media_asset_id:asset.id,source_video_id:asset.source_video_id || data.continuityVideoId,source_time_seconds:asset.source_time_seconds,
-          ...(id === data.continuityReferenceId ? { role:'continuity' } : {})})
-      }
-      if (data.videoReferenceAssetId) videos.push(domain.require(data.videoReferenceAssetId,'media').url)
-      if (data.usePreviousTail && !data.previousFrameAssetIds?.length) {
-        const previous = store.list('segment',segment.episode_id).find(item=>item.segment_index===segment.segment_index-1)
-        const tail = store.get(previous?.current_video_id)?.last_frame_url
-        if (!tail) throw failure('请先选择上一镜的参考画面',422)
-        addImage(tail,'continuity_frame',{source_video_id:previous.current_video_id})
-      }
-      for (const image of shotImages) {
-        addImage(image.url, 'shot_image', { media_asset_id:image.media_id, name:shotImageMentionNameFor(image.number) })
-        images.get(image.url).shot_image_number = image.number
-      }
-    }
-    const frame = segment?.frame_url
-    const urls = [...images.keys()]
-    const frameIndex = data.useCurrentFrame && frame ? urls.indexOf(frame) : -1
-    if (['compshare', 'vgenv'].includes(providerKey) && characterImages.size) {
-      const mentions = []
-      for (const [name, character] of characterNameIndex(store.list('cast',segment.project_id))) {
-        const image = characterImages.get(character.id)
-        if (image) mentions.push({
-          id: character.id, name, kind: '角',
-          label: `${character.extracted_name}（<Picture ${urls.indexOf(image) + 1}>）`,
-        })
-      }
-      const confirmedPreview = data.useOriginalPrompt && data.referenceSignature
-      prompt = promptMentionParts(prompt, mentions, { markPlain: !confirmedPreview })
-        .map(part => part.reference?.label || part.text).join('')
-    }
-    const formattedPrompt = first && segment
-      ? formatShotFrameMentions(prompt, [{ number:1, url:frame }, ...(segment.shot_images || [])], first, last)
-      : formatShotImageMention(prompt, frameIndex >= 0 ? `<Picture ${frameIndex + 1}>` : '', shotImageLabels(shotImages, urls))
-    const plan = videoPlan(providerKey,{
-      prompt:requireText(removeRetentionAnalysis(appendProjectStyle(formattedPrompt, segment?.project_id, data.styleVersionId,
-        data.useOriginalPrompt && Boolean(data.referenceSignature))),'视频提示词'),
-      resolution:String(data.resolution || '480p').toLowerCase(),
-      duration:Number(data.durationSeconds || segment?.duration_seconds || 5),
-      ratio:data.aspectRatio || (segment ? domain.project(segment.project_id).aspect_ratio : '9:16'),
-      images:urls,videos:[...new Set(videos)],audio:[...new Set(audio)],
-      first,last,seed:data.seed,generateAudio:data.generateAudio,
-      combatEnhancement:data.combatEnhancement, motionSpeed:data.motionSpeed,
-      tier:providerKey === 'vgenv' ? (data.vgenvTier ?? preferredVgenvTier()) : undefined,
-    })
-    const reference_assets_json = [
-      ...(first ? [{url:first,media_type:'image',purpose:'frame_input',mode:'STRICT_FIRST_FRAME',frame_role:'first',source_key:data.firstFrameInput?.sourceKey}] : []),
-      ...(last ? [{url:last,media_type:'image',purpose:'frame_input',mode:'STRICT_FIRST_FRAME',frame_role:'last',source_key:data.lastFrameInput?.sourceKey}] : []),
-      ...images.values(),
-      ...plan.videos.map(url=>{
-        const ref=store.get(data.videoReferenceAssetId)
-        return {url,media_type:'video',purpose:'motion_reference',...(ref?.url===url
-          ? {media_asset_id:ref.id,duration_seconds:ref.duration_seconds,source_video_id:ref.source_video_id,
-            source_asset_id:ref.source_asset_id,label:ref.label}
-          : {})}
-      }),
-      ...plan.audio.map(url=>({url,media_type:'audio',purpose:'reference_audio'})),
-    ]
-    const roles = {
-      character:['identity','角色参考图','角色身份与本场造型'], scene:['location','场景图','空间与场景'],
-      destination_scene:['destination','落幅地点参考','运动终点的环境、空间和光线'],
-      current_frame:['composition','当前分镜图','构图与站位'], continuity_frame:['location','分镜参考画面','环境与光线'],
-      shot_image:['composition','分镜图','构图与站位'],
-      reference_image:['reference','参考图','按分镜说明使用'], custom_reference:['reference','自定义参考图','按分镜说明使用'],
-      motion_reference:['motion','参考视频','动作与节奏'],
-      reference_audio:['audio','参考音频','声音与节奏'], frame_input:['frame','','帧画面'],
-    }
-    const counts = {image:0,video:0,audio:0}
-    const referenceTypes = {image:'Picture',video:'Video',audio:'Audio'}
-    const references = reference_assets_json.map(item=>{
-      const [role,name,purpose] = roles[item.purpose]
-      const label = role === 'frame' ? (item.frame_role === 'first' ? '首帧' : '尾帧')
-        : `<${referenceTypes[item.media_type]} ${++counts[item.media_type]}>`
-      return { label, kind:item.media_type, url:item.url, role:item.role || role, name:item.name || item.label || name || label, purpose,
-        ...(item.shot_image_number ? { shot_image_number:item.shot_image_number } : {}) }
-    })
-    const signature = createHash('sha256').update(JSON.stringify([providerKey,plan.duration,plan.ratio,plan.resolution,references])).digest('hex')
-    return { plan, referenceAssets:reference_assets_json, references, signature, shotImages }
-  }
-  function generateCloudVideo(segment, data, quick, prompt, model, provenance) {
-    const providerKey = model.provider_key
-    const autoOptimizePrompt = Boolean(quick && providerKey !== 'vgenv' && data.autoOptimizePrompt)
-    if (providerKey === 'vgenv' && data.generateAudio === false && !ffmpeg) throw failure('本机媒体引擎不可用，无法移除视频声音', 422)
-    const parent = segment?.id || 'quick'
-    if (store.list('video',parent).some(videoPending)) throw failure('已有进行中的视频任务',409)
-    if (autoOptimizePrompt && (!settings().baseUrl || !settings().textModel)) {
-      throw failure('开启自动优化需要先配置文本模型，或关闭自动优化',422)
-    }
-    const {plan,referenceAssets,signature,shotImages} = cloudVideoInput(segment,data,prompt,model)
-    if (providerKey === 'vgenv' && data.expectedModelTier != null && data.expectedModelTier !== plan.tier) {
-      throw failure('vgenv 档位已更改，请重新打开生成确认', 409)
-    }
-    if (data.referenceSignature && data.referenceSignature !== signature) throw failure('视频参考素材已变更，请重新确认提示词',409)
-    const video = store.put('video',{
-      segment_id:segment?.id || null, episode_id:segment?.episode_id || null, project_id:segment?.project_id || null,
-      version_no:quick ? 1 : nextVideoVersion(parent), status:'PENDING',phase:'prepare',output_url:'',
-      cloud_h3_provider:providerKey,billing_mode:'BYOK',prompt:plan.prompt,model_name:model.model_name,
-      duration_seconds:plan.duration,aspect_ratio:plan.ratio,resolution:plan.resolution,generate_audio:plan.generateAudio!==false,
-      request_json:shotImages.length ? { ...plan, shotImageReferenceIds:shotImages.map(image => image.media_id) } : plan,
-      reference_assets_json:referenceAssets,auto_optimize_prompt:autoOptimizePrompt,...provenance,
-    },parent)
-    void runCloudVideo(video)
-    return video
-  }
-  function updateEntity(kind,id,data,parent=null){const current=domain.require(id,kind);return store.put(kind,{...current,...snake(data)},parent)}
-  function checkedContinuityTake(segment, continuity) {
-    const ordered = store.list('segment',segment.episode_id).sort((a,b) => a.segment_index - b.segment_index)
-    const index = ordered.findIndex(s => s.id === segment.id)
-    const preceding = continuity.adjacent ? ordered[index - 1] : ordered.slice(0,index).find(s => s.id === continuity.segmentId)
-    const video = store.get(preceding?.current_video_id)
-    if (preceding?.id !== continuity.segmentId || video?.id !== continuity.videoId || !video?.output_url || !['SUCCEEDED','STALE'].includes(video.status)) {
-      throw failure('前镜的选用版本或顺序已更改，请按当前版本重新接戏',409)
-    }
-    return video
-  }
-  function shotForTake(id,choices,source) {
-    const segment=domain.require(id,'segment')
-    return choices?.length ? withShotLooks(segment,choices,domain.segment(segment,source).characters) : segment
-  }
-  function checkTakeSource(segment,source) {
-    const shot = domain.segment(segment,source)
-    const assets = store.get('workbench-'+segment.episode_id)?.data
-    const props = assets?.shotAssets?.[segment.id]?.props || []
-    checkShotMentions(source,shot,(assets?.props || []).filter(p=>props.includes(p.id)))
-    return shot
-  }
-  async function generateAgentVideo(segmentId, data, quick, continuity, actionId, production) {
-    if (!segmentId) return generateVideo(null, data, quick, true)
-    const nativeH3 = data.modelName === h3ModelName || Boolean(cloudProviderForModel(data.modelName))
-    const existing = actionId && store.list('video',segmentId).find(v => v.agent_action_id === actionId && (production || videoPending(v) || v.status === 'SUCCEEDED'))
-    if (existing) return existing
-    const segment = shotForTake(segmentId,data.lookChoices,data.sourcePrompt)
-    if (continuity) {
-      const video = checkedContinuityTake(segment, continuity)
-      if (continuity.mode === 'first') {
-        if (!video.last_frame_url || video.last_frame_url !== continuity.url) throw failure('前镜末帧已变更',409)
-        Object.assign(data, { firstFrameUrl:video.last_frame_url, firstFrameInput:{ url:video.last_frame_url, sourceKey:'previous' }, shotImageReferenceIds:[],
-          useCharacterReferences:false, useCurrentFrame:false, useSceneReference:false })
-      } else if (continuity.mode === 'reference' && !data.firstFrameUrl) {
-        let media = continuity.url ? store.mediaForUrl(continuity.url) : store.list('media').find(m =>
-          m.source_video_id === video.id && m.source_time_seconds === continuity.seconds && m.mime_type === 'image/jpeg' && fs.existsSync(path.join(directory,'media',path.basename(m.url))))
-        if (!media && Number.isFinite(continuity.seconds)) {
-          const bytes = await require('./film.cjs').shotStill({ filename:h3Asset(video.output_url,'video').file, seconds:continuity.seconds, ffmpeg })
-          media = await saveMedia(bytes,'.jpg','image/jpeg',{source_video_id:video.id, source_time_seconds:continuity.seconds,
-            source_segment_id:video.segment_id, source_segment_index:store.get(video.segment_id).segment_index})
+  let assets
+  let comic
+  const direction = createCreativeDirection({
+    store, domain, directory, ffmpeg, settings, isClosing, ai, saveMedia, rulesFor, scheduledExport,
+    getVideoHelpers: () => videoLocal, getAssetProduction: () => assets, failure,
+  })
+  assets = createAssetProduction({
+    store, domain, ffmpeg, types, settings, isClosing, ai, saveMedia, frameLibrary, fetchPublic, job,
+    projectVisualStyle: direction.projectVisualStyle, shotReferenceImage: direction.shotReferenceImage,
+    shotImageInput: direction.shotImageInput, getVideoHelpers: () => videoLocal, failure,
+  })
+  videoLocal = createVideoLocalService({
+    store, domain, directory, ffmpeg, settings, isClosing, scheduler, pendingThumbnails, h3, saveMedia, onVideoCompleted,
+    shotImageReferences: assets.shotImageReferences, shotImageLabels: assets.shotImageLabels,
+    shotReferenceImage: direction.shotReferenceImage, videoIdentityUrl: direction.videoIdentityUrl,
+    identityMetadata: direction.identityMetadata, appendProjectStyle: direction.appendProjectStyle,
+    inspectShotAppearance: direction.inspectShotAppearance, writeDirection: direction.writeDirection,
+    getExportComicWhenReady: () => comic.exportComicWhenReady, failure,
+  })
+  const videoCloud = createVideoCloudService({
+    store, domain, directory, ffmpeg, vault, settings, isClosing, cloudH3, cloudPollMs, ai, saveMedia,
+    saveVideoTail: direction.saveVideoTail, preferredVgenvTier: videoLocal.preferredVgenvTier,
+    videoPending: videoLocal.videoPending, nextVideoVersion: videoLocal.nextVideoVersion,
+    completeGeneratedVideo: videoLocal.completeGeneratedVideo, shotImageReferences: assets.shotImageReferences,
+    shotImageLabels: assets.shotImageLabels, shotReferenceImage: direction.shotReferenceImage,
+    videoIdentityUrl: direction.videoIdentityUrl, identityMetadata: direction.identityMetadata,
+    appendProjectStyle: direction.appendProjectStyle, getExportComicWhenReady: () => comic.exportComicWhenReady, failure,
+  })
+  const videoOrch = createVideoOrchestrator({
+    store, domain, directory, ffmpeg, vault, settings, sameProvider, ai, minimaxContextIr, rulesFor, saveMedia, job,
+    h3Asset: videoLocal.h3Asset, videoPending: videoLocal.videoPending, nextVideoVersion: videoLocal.nextVideoVersion,
+    completeGeneratedVideo: videoLocal.completeGeneratedVideo, localVideoConfig: videoLocal.localVideoConfig,
+    localVideoInput: videoLocal.localVideoInput, generateLocalVideo: videoLocal.generateLocalVideo,
+    cloudVideoInput: videoCloud.cloudVideoInput, generateCloudVideo: videoCloud.generateCloudVideo,
+    shotImageReferences: assets.shotImageReferences, shotReferenceImage: direction.shotReferenceImage,
+    projectVisualStyle: direction.projectVisualStyle, videoStyle: direction.videoStyle,
+    castDirection: direction.castDirection, appendProjectStyle: direction.appendProjectStyle,
+    withProjectWritingInstruction: direction.withProjectWritingInstruction, writeDirection: direction.writeDirection,
+    takeFrames: direction.takeFrames, filmPortraits: direction.filmPortraits, failure,
+  })
+  const filmPost = createFilmPostJobs({
+    store, domain, directory, ffmpeg, failure, settings, isClosing, mediaController, saveMedia,
+    saveVideoTail: direction.saveVideoTail, nextVideoVersion: videoLocal.nextVideoVersion, h3Asset: videoLocal.h3Asset,
+    job, writeDirection: direction.writeDirection, reviewCandidate: videoLocal.reviewCandidate, getAgent: () => agent,
+  })
+  comic = createComicPipeline({
+    store, domain, directory, ffmpeg, failure, settings, isClosing, ai, comicOptions,
+    h3Asset: videoLocal.h3Asset, saveMedia, job, generateLocalVideo: videoLocal.generateLocalVideo,
+    videoPending: videoLocal.videoPending, scheduledExport,
+  })
+
+  const filmProduction = createFilmProduction({
+    store, domain, notify: notifyAgentJob, lockScene: direction.lockFilmScene, locateArrival: direction.locateFilmArrival, joinPickup: direction.joinFilmPickup,
+    planTake: (episode, shot, spec, previous, signal) => direction.directShotPrompt({
+      episode, shot: previous?.videoId ? { ...shot, video: store.get(previous.videoId) } : shot, signal,
+      source: shot.video_prompt || shot.description, preserveDialogue: true, allowReferenceChoice: true, chooseLooks: true,
+      ...(shot.pickup ? { script: shot.video_prompt, continuityShotId: false } : {}),
+      supplied: shot.arrival ? [{ url: shot.arrival.url, label: '本镜场景参考 · 来源视频的实际画面' }] : [],
+      target: { durationSeconds: shot.duration_seconds, resolution: spec.resolution },
+      instruction: [
+        shot.pickup ? '本次只实拍补拍稿指定的尾段。前段动作已由原片保留，剪辑时会接入；按镜稿延续地点、人物、道具与动作状态。' : spec.instruction,
+        '当前只拍这一镜。按工作台本镜剧情确定焦点、发声人和剪出动作，集体行动写出实际在场角色的项目名，沿用绑定造型。把审片意见写成观众能看见的表演、机位和能听见的声音。项目角色可选：' + episode.cast.map((c) => c.extracted_name).join('、'),
+        shot.arrival && '场景参考的实际可见内容如下。结合镜稿选择机位，保留动作所需物件和空间关系；只有镜稿要求跨越地点时才安排越界动作：' + shot.arrival.description,
+        previous && '本镜最近未通过版本的实际拍法与审片记录（只用于复盘失败，不覆盖本轮剧情）：' + JSON.stringify(store.list('video', shot.id)
+          .filter((video) => video.production_review?.verdict === 'retake').sort((a, b) => a.version_no - b.version_no).slice(-3)
+          .map((video) => ({ version: video.version_no, prompt: (video.source_prompt || video.prompt || '').slice(0, 2200), review: video.production_review.note }))),
+        previous && '比较这些版本。若同一错误重复出现，改变造成它的镜头组织或调度，不仅在原拍法上增加否定句。短镜里跨切导致状态提前或复位时，考虑用一个连续镜头保持因果顺序；多项动作挤占时间时，让静态前提从起幅就成立，把时间留给关键动作。保留已拍对的身份、场地和情节落点。',
+        previous?.review && '对照上版实拍与音轨作具体修正：' + previous.review.note + '。' + previous.review.revision,
+      ].filter(Boolean).join('\n'),
+    }),
+    submitTake: async (episode, shot, spec, attempt, jobId, beforeSubmit, signal) => {
+      const plan = attempt.plan
+      const model = videoLocal.videoModels().models.find((m) => m.model_name === spec.modelName)
+      if (!model) throw failure('制作使用的视频模型已停用', 422)
+      const cast = domain.segment(shot, plan.videoPrompt).characters
+      const inputs = shotVideoInputs(shot, null, shot.independent_opening, model.provider_key)
+      if (plan.referenceInput && plan.referenceInput.mode !== 'video') {
+        const reference = plan.referenceInput
+        if (inputs.videoReferenceAssetId !== reference.assetId) throw failure('参考视频已变更，请重新调优', 409)
+        inputs.videoReferenceAssetId = ''
+        if (reference.mode === 'still') {
+          const source = domain.require(reference.assetId, 'media')
+          const bytes = await require('./film.cjs').shotStill({ filename: videoLocal.h3Asset(source.url, 'video').file, seconds: reference.seconds, crop: reference.crop, ffmpeg })
+          const media = await saveMedia(bytes, '.jpg', 'image/jpeg', { source_media_id: source.id, source_time_seconds: reference.seconds })
+          inputs.previousFrameAssetIds = [...(inputs.previousFrameAssetIds || []), media.id]
         }
-        if (!media) throw failure('前镜参考画面已移除',409)
-        if (nativeH3) Object.assign(data, { previousFrameAssetIds:[...(data.previousFrameAssetIds || []),media.id], continuityReferenceId:media.id, continuityVideoId:video.id })
-        else data.referenceImageUrls = [...(data.referenceImageUrls || []),media.url]
       }
-    }
-    let preflight
-    if (nativeH3 && data.directed) {
-      const shot = checkTakeSource(segment,data.prompt)
-      if (data.useCharacterReferences && !data.firstFrameUrl) {
-        const cards = await filmPortraits(domain.segment(segment,data.sourcePrompt || data.prompt).characters.filter(c=>!c.video_identity_url))
-        data.identityReferenceIds = Object.fromEntries(cards.filter(c=>c.cardId).map(c=>[c.id,c.cardId]))
-      }
-      const compiled = await prepareVideoPrompt(segment, data, true, false)
-      preflight = await reviewShotInput({source:data.prompt,prompt:compiled.prompt,references:compiled.references,
-        shot,seconds:Number(data.durationSeconds || shot.duration_seconds),resolution:data.resolution,
-        style:projectVisualStyle(shot.project_id),writeDirection,signal:production?.signal})
-      if (domain.require(segmentId,'segment').updated_at!==segment.updated_at) throw failure('检查期间分镜已修改，请重新生成',409)
-      data = { ...data, sourcePrompt:data.prompt, prompt:compiled.prompt, referenceSignature:compiled.signature, useOriginalPrompt:true }
-    }
-    if (continuity) checkedContinuityTake(segment,continuity)
-    production?.beforeSubmit()
-    return generateVideo(segmentId, data, false, {agent_action_id:actionId, source_prompt:domain.cleanShotPrompt(data.sourcePrompt),
-      ...(preflight ? {shot_preflight:preflight} : {}),
-      ...(data.candidateOnly && !production ? {candidate_only:true,comparison_video_id:segment.current_video_id || null} : {}),
-      ...(production ? {production_job_id:production.jobId} : {}),
-      ...(continuity ? { continuity_source:continuity } : {})})
-  }
-  async function generateVideo(segmentId,data,quick=false,agentRequest=false) {
-    const segment=quick?null:shotForTake(segmentId,agentRequest && data.lookChoices,data.sourcePrompt)
-    const episode = segment?.comic_source_asset_id && store.get(segment.episode_id)
-    if (episode?.comic_enrich && !episode.comic_analysis_complete) throw failure('请先完成漫画解析', 409)
-    if (segment) data = { ...data, prompt:domain.cleanShotPrompt(data.prompt || segment.video_prompt), sourcePrompt:domain.cleanShotPrompt(data.sourcePrompt) }
-    const prompt=requireText(data.prompt,'视频提示词')
-    if (segment && !agentRequest?.shot_preflight) checkTakeSource(segment,data.sourcePrompt || prompt)
-    const config = localConfig(settings())
-    const selectedModel = data.modelName || (config.videoBackend === 'vgenv' ? vgenvModelName : '')
-    const provider = cloudProviderForModel(selectedModel)
-    const provenance = typeof agentRequest === 'object' ? agentRequest : undefined
-    if (provider) {
-      if (!(await vault.load())[provider.key]) throw failure('请在「AI 接口」保存 '+provider.model.display_name+' 密钥',422)
-      if (provenance?.continuity_source) checkedContinuityTake(segment,provenance.continuity_source)
-      return generateCloudVideo(segment,data,quick,prompt,provider.model,provenance)
-    }
-    if (data.modelName === h3ModelName) return generateLocalVideo(segment, data, quick, prompt, localVideoConfig(config), undefined, agentRequest)
-    if (data.modelName && data.modelName !== config.videoModel) throw failure('请选择已配置的视频模型',422)
-    if (shotImageReferences(segment, data.shotImageReferenceIds).length) throw failure('请选择支持多张分镜图参考的 MiniMax H3 模型', 422)
-    if(!settings().videoBaseUrl||!settings().videoModel)throw failure('请先在 AI 接口配置视频模型',409)
-    if(data.videoReferenceAssetId||data.referenceQuickVideoIds?.length||Number(data.referenceVideoCount))throw failure('当前方舟接入支持文字与图片参考，视频参考请先移除',422)
-    if(data.usePreviousTail||data.previousFrameAssetIds?.length)throw failure('自动衔接尾帧尚未接入本地引擎，请先关闭衔接尾帧；可手动导入参考图片',422)
-    if(quick&&data.autoOptimizePrompt&&(!settings().baseUrl||!settings().textModel))throw failure('开启自动优化需要先配置文本模型，或关闭自动优化',422)
-    const references=[...(data.referenceImageUrls||[]),...(data.referenceAssetIds||[]).map(id=>store.get(id)?.url).filter(Boolean)]
-    if(segment){
-      const hydrated=domain.segment(segment)
-      if (data.useCharacterReferences) for (const cast of hydrated.characters) {
-        const assetId = cast.ark_asset_id || cast.ark_asset_ids?.[0]
-        if (/seedance/i.test(settings().videoModel) && !assetId) throw failure('此 Seedance 角色尚未绑定方舟素材编号',422)
-        const url = assetId ? 'asset://' + assetId : characterReferenceUrl(cast)
-        if (url) references.push({url,role:'reference_image'})
-      }
-      if(data.useSceneReference&&hydrated.scene?.reference_url)references.push({url:hydrated.scene.reference_url,role:'reference_image'})
-      if(data.destinationReferenceId)references.push({url:shotReferenceImage(data.destinationReferenceId).url,role:'reference_image'})
-      if(data.useCurrentFrame&&segment.frame_url)references.push({url:segment.frame_url,role:'first_frame'})
-      if(data.customReferenceAssetId){const media=domain.require(data.customReferenceAssetId,'media');references.push({url:media.url,role:'reference_image'})}
-    }
-    if(references.length>9)throw failure('最多使用 9 张参考图片',422)
-    const frameIndex = data.useCurrentFrame && segment?.frame_url
-      ? references.findIndex(reference => (reference.url || reference) === segment.frame_url) : -1
-    const providerPrompt = appendProjectStyle(formatShotImageMention(prompt, frameIndex >= 0 ? `图片 ${frameIndex + 1}` : ''), segment?.project_id, data.styleVersionId)
-    data={...data,durationSeconds:Number(data.durationSeconds)||segment?.duration_seconds||5,referenceImageUrls:references,aspectRatio:data.aspectRatio||(segment?domain.project(segment.project_id).aspect_ratio:'16:9')}
-    const productionRules = rulesFor('video', prompt, segment)
-    const video=store.put('video',{segment_id:segmentId||null,episode_id:segment?.episode_id||null,project_id:segment?.project_id||null,status:'QUEUED',version_no:quick?1:nextVideoVersion(segmentId),prompt,model_name:settings().videoModel,duration_seconds:Number(data.durationSeconds)||segment?.duration_seconds||5,aspect_ratio:data.aspectRatio||'16:9',resolution:data.resolution||'720p',output_url:'',request_json:data,billing_mode:'BYOK',...provenance},quick?'quick':segmentId)
-    const task=job(segment?.episode_id,'VIDEO_GENERATE',async()=>{
-      try {
-        const optimized=quick&&data.autoOptimizePrompt?removeRetentionAnalysis(await ai.text('把以下内容整理为视频提示词，保留人物与对白，只输出提示词：\n'+providerPrompt)):providerPrompt
-        const actualPrompt=appendProductionRules(optimized,productionRules)
-        store.put('video',{...store.get(video.id),provider_prompt:actualPrompt},quick?'quick':segmentId)
-        const media=await ai.video(actualPrompt,data,providerId=>store.put('video',{...store.get(video.id),provider_task_id:providerId,status:'RUNNING'},quick?'quick':segmentId))
-        return completeGeneratedVideo(video.id, {output_url:media.url,phase:'done'})
-      }catch(error){store.put('video',{...store.get(video.id),status:'FAILED',error_message:error.message},quick?'quick':segmentId);throw error}
-    })
-    store.put('video',{...video,job_id:task.id},quick?'quick':segmentId)
-    return video
-  }
+      return videoOrch.generateAgentVideo(shot.id, {
+        modelName: spec.modelName, resolution: spec.resolution, aspectRatio: spec.ratio,
+        durationSeconds: shot.duration_seconds, prompt: plan.videoPrompt, sourcePrompt: plan.videoPrompt, directed: true, useOriginalPrompt: true,
+        generateAudio: model.supports_audio, useCharacterReferences: Boolean(plan.lookChoices?.length) || cast.some((c) => characterReferenceUrl(c)),
+        destinationReferenceId: shot.arrival?.mediaId, lookChoices: plan.lookChoices,
+        useSceneReference: Boolean(shot.scene?.reference_url), useCurrentFrame: Boolean(shot.frame_url), ...inputs,
+      }, false, plan.continuity, attempt.key, { jobId, beforeSubmit, signal })
+    },
+    reviewTake: (shot, video, previous, spec, signal, nextPrompt, cutNote) => reviewFilmTake({
+      shot, video, previous, nextPrompt, cutNote, instruction: spec.instruction, userRequest: spec.userRequest,
+      cast: shot.characters, directory, ffmpeg, writeDirection: direction.writeDirection, signal, inspectAppearance: direction.inspectShotAppearance,
+    }),
+    exportFilm: (episode, clips, onProgress) => scheduledExport({ episode, film: { clips, ratio: episode.project.aspect_ratio }, store, directory, ffmpeg, onProgress }),
+  })
+
+  const agent = creativeAgent({
+    store, domain, ai, job, failure, imageAsset: direction.shotReferenceImage, imageInput: direction.shotImageInput,
+    saveCover: async (bytes, ratio) => saveMedia(await comicImages(ffmpeg).fitAspectRatio(bytes, ratio), '.png', 'image/png'),
+    savePhotoReference: (image, source) => saveMedia(image.bytes, path.extname(image.filename), image.mimeType, { source }),
+    readFilmSubtitles: filmPost.readFilmSubtitles, editFilmSubtitles: filmPost.editFilmSubtitles, fetchPublic,
+    readableImage: (item) => Boolean(item?.url && fs.existsSync(path.join(directory, 'media', path.basename(item.url)))),
+    invoke: (pathname, data, options) => route('POST', { pathname }, data, options),
+    projectStyle: direction.projectVisualStyle, directShotPrompt: direction.directShotPrompt, directInsertedShots: direction.directInsertedShots,
+    sampleImageVideo: async (video) => {
+      const existing = store.list('media').find((item) => item.source_video_id === video.id && item.shot_image_reference
+        && fs.existsSync(path.join(directory, 'media', path.basename(item.url))))
+      if (existing) return existing
+      const filename = videoLocal.h3Asset(video.output_url, 'video').file
+      const info = await require('./film.cjs').probeMedia(ffmpeg, filename)
+      const seconds = Math.min(info.duration / 4, 1)
+      const bytes = await require('./film.cjs').shotStill({ filename, seconds, ffmpeg })
+      return saveMedia(bytes, '.jpg', 'image/jpeg', { source_video_id: video.id, seconds, shot_image_reference: true })
+    },
+    videoModels: videoLocal.videoModels, bindGeneratedFrame: assets.bindGeneratedFrame, queueCastPortrait: assets.queueCastPortrait,
+    generateVideo: videoOrch.generateAgentVideo, filmProduction, inspectShotAppearance: direction.inspectShotAppearance,
+  })
+
   const stage = require('./stage/service.cjs').stageService({
-    directory, store, domain, ffmpeg, saveMedia, nextVideoVersion,
+    directory, store, domain, ffmpeg, saveMedia, nextVideoVersion: videoLocal.nextVideoVersion,
     host: () => settings().upscaleHost || defaultUpscaleHost, notify: notifyAgentJob,
   })
   const storage = storageCenter(directory)
   const UNHANDLED = Symbol('unhandled')
+
   const handleSettingsRoute = createSettingsRoutes({
     UNHANDLED, store, domain, directory, vault, settings, getProfile, textConnection,
-    validateTextReasoningEffort, sameProvider, providerKeys, localVideoConfig, preferredVgenvTier,
-    videoModels, comicOptions, h3, cloudH3, cloudKey, ai, storage, scheduler, frameLibrary,
-    checkUpdate, performanceSnapshot, failure,
+    validateTextReasoningEffort, sameProvider, providerKeys, localVideoConfig: videoLocal.localVideoConfig,
+    preferredVgenvTier: videoLocal.preferredVgenvTier, videoModels: videoLocal.videoModels, comicOptions,
+    h3, cloudH3, cloudKey: videoCloud.cloudKey, ai, storage, scheduler, frameLibrary, checkUpdate, performanceSnapshot, failure,
   })
   const handleLibraryRoute = createLibraryRoutes({
-    UNHANDLED, store, domain, directory, ffmpeg, styleFamilies, selectedCastImage, updateEntity,
-    job, projectVisualStyle, generateCharacterSheet, characterSourceImage, produceSceneImage,
-    ai, upload, h3Asset, proxies, frameLibrary, isClosing: () => closing, failure,
+    UNHANDLED, store, domain, directory, ffmpeg, styleFamilies, selectedCastImage: assets.selectedCastImage, updateEntity,
+    job, projectVisualStyle: direction.projectVisualStyle, generateCharacterSheet: assets.generateCharacterSheet,
+    characterSourceImage: assets.characterSourceImage, produceSceneImage: assets.produceSceneImage,
+    ai, upload, h3Asset: videoLocal.h3Asset, proxies, frameLibrary, isClosing, failure,
   })
   const handleSegmentsRoute = createSegmentsRoutes({
-    UNHANDLED, store, domain, directory, ffmpeg, ai, h3Asset, saveMedia, saveVideoTail,
-    nextVideoVersion, bindSceneReference, sceneVersionForImage, shotImageReferences,
-    submitShotPost, submitShotRife, videoUpscaleInput, renderVideoUpscale, generateVideo,
-    prepareVideoPrompt, shotSourcePrompt, shotReferenceImage, shotImageInput, shotCreativeContext,
-    characterSourceImage, appendProjectStyle, bindGeneratedFrame, rulesFor, job, failure,
+    UNHANDLED, store, domain, directory, ffmpeg, ai, h3Asset: videoLocal.h3Asset, saveMedia, saveVideoTail: direction.saveVideoTail,
+    nextVideoVersion: videoLocal.nextVideoVersion, bindSceneReference: assets.bindSceneReference,
+    sceneVersionForImage: assets.sceneVersionForImage, shotImageReferences: assets.shotImageReferences,
+    submitShotPost: filmPost.submitShotPost, submitShotRife: filmPost.submitShotRife, videoUpscaleInput: filmPost.videoUpscaleInput,
+    renderVideoUpscale: filmPost.renderVideoUpscale, generateVideo: videoOrch.generateVideo,
+    prepareVideoPrompt: videoOrch.prepareVideoPrompt, shotSourcePrompt: direction.shotSourcePrompt,
+    shotReferenceImage: direction.shotReferenceImage, shotImageInput: direction.shotImageInput,
+    shotCreativeContext: direction.shotCreativeContext, characterSourceImage: assets.characterSourceImage,
+    appendProjectStyle: direction.appendProjectStyle, bindGeneratedFrame: assets.bindGeneratedFrame, rulesFor, job, failure,
   })
-  async function route(method,url,data,{deferFrameBinding=false,searchPublic=true,importMedia,response}={}) {
-    const p=url.pathname,parts=p.split('/').filter(Boolean)
-    if (parts[2] === 'episodes' && parts[4] === 'stage3d' || parts[2] === 'projects' && parts[4] === 'assets-3d') {
+  const handleEpisodesRoute = createEpisodesRoutes({
+    UNHANDLED, store, domain, directory, ffmpeg, filmAudioTypes, settings, isClosing, ai, job, upload, saveMedia,
+    h3Asset: videoLocal.h3Asset, rulesFor, videoModels: videoLocal.videoModels, projectVisualStyle: direction.projectVisualStyle,
+    withProjectWritingInstruction: direction.withProjectWritingInstruction, writeDirection: direction.writeDirection,
+    directShotPrompt: direction.directShotPrompt, queueCastPortrait: assets.queueCastPortrait,
+    sceneVersionForImage: assets.sceneVersionForImage, bindSceneReference: assets.bindSceneReference,
+    produceSceneImage: assets.produceSceneImage, selectedCastImage: assets.selectedCastImage,
+    generateCharacterSheet: assets.generateCharacterSheet, bindWorkbenchImage: assets.bindWorkbenchImage,
+    submitShotRife: filmPost.submitShotRife, submitVideoUpscale: filmPost.submitVideoUpscale,
+    startComicAnalysis: comic.startComicAnalysis, requireFilmExport: filmPost.requireFilmExport,
+    filmSubtitleSource: filmPost.filmSubtitleSource, hasSavedFilmSubtitles: filmPost.hasSavedFilmSubtitles,
+    filmExportJobs: filmPost.filmExportJobs, completedFilmExport: filmPost.completedFilmExport,
+    scheduledExport, rifeRemote: filmPost.rifeRemote, failure,
+  })
+  const { handleProjectsRoute, handleQuickAndMiscRoute } = createProjectsAndQuickRoutes({
+    UNHANDLED, store, domain, settings, ai, createComicProject: comic.createComicProject, cancelVgenvVideo: videoCloud.cancelVgenvVideo,
+    updateEntity, selectedCastImage: assets.selectedCastImage, saveCastImage: assets.saveCastImage,
+    projectVisualStyle: direction.projectVisualStyle, generateVideo: videoOrch.generateVideo, videoPending: videoLocal.videoPending, failure,
+  })
+
+  async function route(method, url, data, { deferFrameBinding = false, searchPublic = true, importMedia, response } = {}) {
+    const p = url.pathname
+    const parts = p.split('/').filter(Boolean)
+    if ((parts[2] === 'episodes' && parts[4] === 'stage3d') || (parts[2] === 'projects' && parts[4] === 'assets-3d')) {
       return stage.route(method, parts, data)
     }
     if (parts[2] === 'creative-agent') {
@@ -1819,12 +440,12 @@ async function startServer({directory,staticDirectory,vault,port=0,ffmpeg,checkU
       }
       if (chatId && !action && method === 'GET') {
         if (!url.searchParams.has('since')) return agent.get(chatId)
-        return store.poll(chatId,url.searchParams.get('since'),() => agent.get(chatId))
+        return store.poll(chatId, url.searchParams.get('since'), () => agent.get(chatId))
       }
       if (chatId && action === 'messages' && method === 'POST') {
         const result = await agent.turn(chatId, data)
-        const reply = [...(result?.messages || [])].reverse().find(message => message.role === 'assistant')
-        if (reply && !reply.actions?.some(item => item.status === 'RUNNING')) {
+        const reply = [...(result?.messages || [])].reverse().find((message) => message.role === 'assistant')
+        if (reply && !reply.actions?.some((item) => item.status === 'RUNNING')) {
           notifyAgentCompleted({ chatId, title: result.title, summary: reply.text?.slice(0, 120) })
         }
         return result
@@ -1835,617 +456,151 @@ async function startServer({directory,staticDirectory,vault,port=0,ffmpeg,checkU
     }
     const settingsResult = await handleSettingsRoute(method, p, data, { importMedia })
     if (settingsResult !== UNHANDLED) return settingsResult
-    if(p==='/api/story/comic-projects'&&method==='POST')return createComicProject(data)
-    if(p==='/api/story/projects'){
-      if (method === 'POST') {
-        const { importedScript, ...project } = data
-        if (importedScript === undefined) return domain.createProject(project)
-        const script = requireText(importedScript,'剧本')
-        let { title } = project
-        if (settings().textModel && settings().baseUrl) {
-          try {
-            const prompt = ['为导入的短剧剧本确定片名，只输出 JSON 对象，包含 title。', projectTitleGuidance, JSON.stringify({script})].join('\n')
-            title = parseProjectTitle(JSON.parse(await ai.text(prompt,true))?.title)
-          } catch {
-            // An imported script can still be opened using the filename as its project title.
-          }
-        }
-        return domain.createProject({...project,title}, created => {
-          domain.saveScript(created.id,{content:script})
-          return domain.episode(created.id)
-        })
-      }
-      const view = url.searchParams.get('navigation_only') === 'true' ? 'navigation' : url.searchParams.get('view')
-      return domain.projects(url.searchParams.get('keyword'), view)
-    }
-    if(parts[2]==='projects'){
-      const id=parts[3],project=domain.require(id,'project'),suffix=parts[4]
-      if (suffix === 'segments' && parts[6] === 'videos' && parts[8] === 'cancel' && parts.length === 9 && method === 'POST') {
-        const segment = domain.require(parts[5], 'segment')
-        const video = domain.require(parts[7], 'video')
-        if (segment.project_id !== id || video.segment_id !== segment.id) throw failure('找不到此镜头的视频任务', 404)
-        return cancelVgenvVideo(video)
-      }
-      if(!suffix){if(method==='GET')return domain.project(id);if(method==='PATCH')return updateEntity('project',id,data);if(method==='DELETE'){store.transaction(()=>{const episodes=store.list('episode',id).map(item=>item.id),segments=episodes.flatMap(episodeId=>store.list('segment',episodeId).map(item=>item.id)),parents=[id,...episodes,...segments];store.db.prepare(`DELETE FROM documents WHERE parent IN (${parents.map(()=>'?').join(',')}) OR json_extract(body,'$.project_id') = ?`).run(...parents,id);store.delete(id)});return {deleted:true}}}
-      if(suffix==='episodes'&&method==='POST')return domain.createEpisode(id,data.title)
-      if(suffix==='style'&&method==='PUT'){if(data.styleVersionId)domain.require(data.styleVersionId,'style-version');return store.put('project',{...project,active_style_version_id:data.styleVersionId||null})}
-      if(suffix==='cast'){
-        const castId=parts[5]
-        if(!castId){
-          if(method==='GET')return domain.projectCast(id)
-          const name=data.name||data.extractedName||data.castName||'新角色'
-          const existing=store.list('cast',id).find(item=>item.extracted_name===name)
-          const media=selectedCastImage(data)
-          return store.transaction(()=>{
-            const cast=store.put('cast',{...existing,...snake(data),project_id:id,extracted_name:name,role_type:data.roleType||existing?.role_type||'MAJOR'},id)
-            return media ? saveCastImage(cast,media,projectVisualStyle(id)).cast : cast
-          })
-        }
-        const cast=domain.require(castId,'cast')
-        if(cast.project_id!==id)throw failure('角色不属于此项目',422)
-        if(method==='DELETE'){store.delete(castId);return {deleted:true}}
-        if(parts[6]==='name')return store.put('cast',{...cast,extracted_name:requireText(data.name,'角色名称',120),description:data.description||cast.description},id)
-        const media=selectedCastImage(data)
-        if(media)return store.transaction(()=>saveCastImage({...cast,...snake(data)},media,projectVisualStyle(id)).cast)
-        return store.put('cast',{...cast,...snake(data)},id)
-      }
-    }
+    const projectResult = await handleProjectsRoute(method, url, p, parts, data)
+    if (projectResult !== UNHANDLED) return projectResult
     const libraryResult = await handleLibraryRoute(method, url, p, parts, data, { response })
     if (libraryResult !== UNHANDLED) return libraryResult
-    if(parts[2]==='episodes'){
-      const id=parts[3],suffix=parts[4]
-      if (!suffix) {
-        const result = domain.episode(id)
-        return url.searchParams.get('compact') === 'true' ? packEpisode(result) : result
-      }
-      const episode=domain.require(id,'episode')
-      if (suffix === 'video-interpolations' && method === 'POST') return submitShotRife(id,data)
-      if (suffix === 'video-upscales' && method === 'POST') return submitVideoUpscale(episode, data)
-      if (suffix === 'shot-video-state' && method === 'GET') {
-        return store.db.prepare(`
-          SELECT s.id AS segment_id, json_extract(s.body, '$.current_video_id') AS current_id,
-            json_extract(s.body, '$.duration_seconds') AS duration_seconds,
-            (SELECT v.id FROM documents v WHERE v.kind = 'video' AND v.parent = s.id
-              AND json_extract(v.body, '$.status') IN ('PENDING','SUBMITTING','QUEUED','RUNNING')
-              AND (json_extract(v.body, '$.agent_action_id') IS NOT NULL OR json_extract(v.body, '$.cloud_h3_provider') IS NOT NULL
-                OR json_extract(v.body, '$.billing_mode') = 'LOCAL_H3' OR json_extract(v.body, '$.production_job_id') IS NOT NULL)
-              ORDER BY v.updated DESC LIMIT 1) AS active_id
-          FROM documents s WHERE s.kind = 'segment' AND s.parent = ?
-        `).all(id)
-      }
-      if(suffix==='comic-analysis'&&method==='POST')return startComicAnalysis(episode)
-      if(suffix==='script'&&method==='PUT')return domain.saveScript(id,data)
-      if(suffix==='scripts'&&['analyze','generate','storyboard','cast'].includes(parts[5])&&method==='POST') {
-        if (store.list('job',id).some(task=>['SCRIPT_GENERATE','STORYBOARD_GENERATE','CAST_ANALYSIS'].includes(task.job_type)&&['PENDING','RUNNING'].includes(task.status))) {
-          throw failure('本集已有创作任务正在进行',409)
-        }
-        const analyzing = parts[5] === 'analyze'
-        if (analyzing && !(data.storyboard === true && settings().textModel && settings().baseUrl)) return domain.analyze(id,data)
-        const project = domain.require(episode.project_id,'project')
-        const adjustment = typeof data.adjustment === 'string' ? data.adjustment.trim().slice(0,4000) : ''
-        let projectCast = store.list('cast',episode.project_id)
-        const projectNames = characterNameIndex(projectCast)
-        const cast = projectCast.map(({id,extracted_name,aliases,description,looks})=>({
-          name:extracted_name,aliases:aliases?.filter(name=>projectNames.get(name)?.id===id),
-          description,looks:looks?.map(({name,description})=>({name,description})),
-        }))
-        const idea = project.idea || project.summary || ''
-        const revisingCast = parts[5] === 'cast'
-        const storyboardOnly = parts[5] === 'storyboard'
-        const initialScriptOnly = parts[5] === 'generate' && data.initialScriptOnly === true
-        const preferredSeconds = Math.min(15,Math.max(4,Number(data.segmentDurationSeconds)||project.segment_duration_seconds||8))
-        const targetSeconds = Math.round(Math.min(600,Math.max(4,Number(data.targetDurationSeconds)||project.target_duration_seconds||60)))
-        const shotCount = Math.min(Math.floor(targetSeconds/4),Math.max(Math.ceil(targetSeconds/15),Math.round(Number(data.segmentCount)||targetSeconds/preferredSeconds)))
-        const before = store.list('segment',id)
-        if (storyboardOnly && data.initialOnly === true && before.length) throw failure('本集已有分镜，请选择插入位置',409)
-        if (initialScriptOnly && (episode.script?.trim() || before.length)) throw failure('本集已有剧本或分镜',409)
-        const referenceVersions = !storyboardOnly && Array.isArray(data.characterVersionIds)
-          ? [...new Set(data.characterVersionIds)].map(versionId => domain.require(versionId,'character-version'))
-            .filter(version => characterReferenceUrl(version)).map(version => ({
-              id: version.id, name: store.get(version.character_id)?.name, description: version.identity_prompt || '',
-            }))
-          : []
-        const shotVersion = () => JSON.stringify(store.list('segment',id).map(item=>[item.id,item.updated_at]))
-        const previousVersion = shotVersion()
-        let expectedEpisodeUpdate = episode.updated_at
-        const references = (Array.isArray(data.referenceAssetIds) ? data.referenceAssetIds.slice(0, 12) : [])
-          .map(assetId => store.get(assetId))
-          .filter(item => item?.url && item.mime_type?.startsWith('image/'))
-          .map(item => ({ url: item.url, label: '创作参考' }))
-        const storyboardType = storyboardOnly ? 'STORYBOARD_GENERATE' : 'SCRIPT_GENERATE'
-        return job(id,revisingCast?'CAST_ANALYSIS':storyboardType,async initial=>{
-          let script = episode.script
-          let characters
-          let title
-          if (revisingCast || analyzing) {
-            if (analyzing) script = requireText(data.content||script,'剧本')
-            const shots = revisingCast ? before.map(shot=>({number:shot.segment_index,description:shot.description})) : []
-            const request = castExtractionRequest({idea,script:requireText(script,'剧本'),adjustment,cast,shots})
-            characters = parseCreativeScript(await ai.text(withProjectWritingInstruction(request, project),true)).characters
-          } else if (storyboardOnly) {
-            requireText(script,'剧本')
-          } else {
-            const request = creativeScriptRequest({
-              idea:requireText(data.brief||data.idea||data.instruction||data.content||idea,'创作想法'),
-              currentScript:adjustment ? script : '',adjustment,targetSeconds,cast,nameProject:initialScriptOnly || data.autoTitle === true,referenceVersions,
-            })
-            const scriptRequest = withProjectWritingInstruction(request, project)
-            const output = references.length ? await ai.multimodalText(scriptRequest, references, true) : await ai.text(scriptRequest, true)
-            const generated = parseCreativeScript(output,true,{ nameProject: initialScriptOnly || data.autoTitle === true, referenceVersions })
-            script = generated.script
-            characters = generated.characters
-            title = generated.title
-          }
-          const ensureCurrent = () => {
-            if (closing || store.get(id)?.updated_at !== expectedEpisodeUpdate || (!revisingCast && shotVersion() !== previousVersion)) {
-              throw failure('剧本或分镜已变化，请基于当前版本重试',409)
-            }
-          }
-          ensureCurrent()
-          if (revisingCast) return domain.applyCastReview(id,characters,adjustment)
-          if (initialScriptOnly || data.agentSubmissionId && !storyboardOnly) {
-            const saved = domain.applyInitialScript(id, { script, characters, title, expectedTitle: project.title, targetSeconds, preferredSeconds })
-            if (initialScriptOnly) return saved
-            expectedEpisodeUpdate = store.get(id).updated_at
-            projectCast = store.list('cast', episode.project_id)
-          }
-          store.put('job',{
-            ...store.get(initial.id),progress:storyboardOnly?25:55,message:'正在逐镜编写分镜提示词',
-            ...(storyboardType === 'SCRIPT_GENERATE' ? {result_json:{content:script}} : {}),
-          },id)
-          const scenes = [...new Map(before.map(shot=>[shot.scene_key,{location:shot.location,timeOfDay:shot.time_of_day}])).values()]
-          const sceneImages = new Map()
-          for (const shot of before) {
-            const url = store.get(shot.scene_version_id)?.reference_url
-            if (url) sceneImages.set(url, { url, label:[shot.location, shot.time_of_day, '场景参考'].filter(Boolean).join(' · ') })
-          }
-          const boundPeople = projectCast.map(item => domain.cast(item))
-          const boundCast = characterNameIndex(boundPeople)
-          const storyboardCast = (characters || cast).map(item => {
-            const bound = [item.name, ...(item.aliases || [])].map(name => boundCast.get(name)).find(Boolean)
-            const hasReference = Boolean(characterReferenceUrl(bound))
-            return { name:item.name, aliases:item.aliases, hasReference, description:hasReference ? undefined : item.description,
-              looks: item.looks?.map(look => {
-                const hasLookReference = Boolean(characterReferenceUrl(bound?.looks.find(candidate => candidate.name === look.name)))
-                return { name:look.name, hasReference:hasLookReference }
-              }) }
-          })
-          const plan = {script,sourceBrief:idea?.slice(0, 30000),cast:storyboardCast,scenes,style:projectVisualStyle(episode.project_id),aspectRatio:project.aspect_ratio,resolution:videoModels().default_resolution,
-            directorStyle:typeof data.directorStyle === 'string' ? data.directorStyle.slice(0,120) : '',targetSeconds,shotCount,preferredSeconds,adaptive:data.adaptive === true,adjustment}
-          const request = withProjectWritingInstruction(appendProductionRules(storyboardRequest(plan), rulesFor('storyboard',script)), project)
-          let shots
-          let method = 'AI_STORYBOARD'
-          const boardImages = [...references, ...castDirectionImages(boundPeople), ...sceneImages.values()]
-          const generateBoard = prompt => writeDirection(prompt, boardImages, { signal:AbortSignal.timeout(6 * 60_000) })
-          try {
-            shots = parseStoryboard(await generateBoard(request), plan)
-          } catch {
-            ensureCurrent()
-            store.put('job', { ...store.get(initial.id), progress: 68, message: '正在重试读取分镜' }, id)
-            try {
-              shots = parseStoryboard(await generateBoard(request + '\n上次未取得可读取的镜头。请只输出包含 shots 的完整 JSON。'), plan)
-            } catch (error) {
-              ensureCurrent()
-              if (before.length && settings().baseUrl && settings().textModel) throw failure('重新生成分镜失败：' + error.message, 502)
-              shots = draftStoryboard(plan)
-              method = 'LOCAL_PARAGRAPHS'
-            }
-          }
-          ensureCurrent()
-          const storyboard = domain.applyStoryboard(id, { script, characters, shots, adjustment, targetSeconds, preferredSeconds, method })
-          const portraitCandidates = []
-          if (data.agentSubmissionId && data.generateCharacterImages === true) {
-            const outfits = Array.isArray(data.characterOutfits) ? data.characterOutfits : []
-            for (const person of domain.episode(id).cast) {
-              const outfit = outfits.find(item => item.versionId === person.character_version_id || item.name === person.extracted_name)?.outfit
-              if (person.role_type === 'EXTRA' || characterReferenceUrl(person) && !outfit) continue
-              portraitCandidates.push({
-                id: person.id, name: person.extracted_name, role: person.role_type,
-                versionId: person.character_version_id || null,
-                instruction: outfit ? `保持同一人物的脸型、五官、年龄、发型与身份特征。仅更换这版造型：${outfit}`.slice(0, 4000) : '',
-              })
-            }
-          }
-          return { ...storyboard, character_count: (characters || cast).length, portrait_candidates: portraitCandidates }
-        }, data.agentSubmissionId ? { agent_submission_id: data.agentSubmissionId } : undefined)
-      }
-      if(suffix==='segments'&&parts.length===5&&method==='POST')return domain.newSegment(id,data)
-      if (suffix === 'segments' && parts[5] === 'order' && method === 'PUT') return domain.reorderSegments(id, data)
-      if(suffix==='cast'&&parts[6]==='generate-character') return queueCastPortrait(episode, parts[5], data)
-      if (suffix === 'segments' && parts[5] === 'ai-write') {
-        const episode = domain.episode(id)
-        const selected = episode.segments.filter(item => !data.segmentIds?.length || data.segmentIds.includes(item.id))
-        const instruction = typeof data.instruction === 'string' ? data.instruction.trim() : ''
-        const format = isLocal(settings()) ? '用英文输出 MiniMax H3 提示词，以字段名和冒号分段。有参考素材仅用 '+referenceFields.join('、')+'，纯文本仅用 '+textFields.join('、')+'。在主体定义中说明实际 <Picture N> 或 <Video N>。从 [Shot 1] 开始描述，用 <d> 保留原语言对白。' : ''
-        return job(id, 'SEGMENT_AI_WRITE', async () => {
-          const proposals = []
-          for (const shot of selected) {
-            const target = Array.isArray(data.segmentContexts) && data.segmentContexts.find(item => item?.segmentId === shot.id)
-            const plan = await directShotPrompt({ episode, shot, source:shot.video_prompt || shot.description, instruction, format, target })
-            const prompt = removeRetentionAnalysis(plan.videoPrompt)
-            proposals.push({ segment_id: shot.id, video_prompt: prompt, description: prompt, framing:plan.framing })
-          }
-          return { proposals }
-        })
-      }
-      if(suffix==='segment-scenes'&&method==='PUT'){
-        const shots = (data.segmentIds || []).map(segmentId => domain.require(segmentId, 'segment'))
-        if (shots.some(shot => shot.episode_id !== id)) throw failure('镜头不属于当前剧集', 422)
-        if (shots.length) store.transaction(() => {
-          const sceneVersionId = data.mediaId ? sceneVersionForImage(data.mediaId, shots[0]) : (data.sceneVersionId || null)
-          for (const shot of shots) bindSceneReference(shot, sceneVersionId)
-        })
-        return domain.episode(id)
-      }
-      if(suffix==='workbench'){
-        if (parts[5] === 'assets' && parts[6] === 'attach' && method === 'POST') {
-          const source = store.get(data.id)
-          let url
-          let media
-          if (data.category === 'character' && source) {
-            const versions = store.list('character-version', source.id)
-              .filter(item => item.face_url || item.contact_sheet_url)
-              .sort((a, b) => b.version_no - a.version_no)
-            const version = data.variantId ? versions.find(item => item.id === data.variantId) : versions[0]
-            url = version?.face_url || version?.contact_sheet_url
-            if (url && data.kind === 'character') return { url, characterVersionId: version.id }
-          } else if (data.category === 'scene' && source) {
-            url = source.reference_url
-          } else if (data.category === 'project-character' && source?.project_id === episode.project_id) {
-            const cast = domain.cast(source)
-            url = cast.face_url || cast.contact_sheet_url
-          } else if (['storyboard', 'media'].includes(data.category)) {
-            media = source
-          }
-          if (url) media = store.mediaForUrl(url)
-          if (!media?.url || !media.mime_type?.startsWith('image/')) throw failure('素材没有可用图片', 404)
-          return media
-        }
-        if (parts.length === 5) {
-          const current = store.get('workbench-'+id) || {id:'workbench-'+id,episode_id:id,revision:0,data:{}}
-          if (method !== 'PUT' && method !== 'PATCH') return current
-          if (Number(data.revision) !== current.revision) throw failure('编辑版本已变化，请重新打开项目',409)
-          const filmOnly = method === 'PATCH'
-          if (filmOnly && (!data.film || typeof data.film !== 'object' || Array.isArray(data.film))) throw failure('剪辑草稿无效',422)
-          const saved = store.put('workbench',{...current, revision:current.revision+1,
-            data:filmOnly ? {...current.data,film:data.film} : data.data},id)
-          return filmOnly ? {revision:saved.revision} : saved
-        }
-        if(parts[5]==='history'){
-          if (!parts[6]) {
-            const summary = url.searchParams.get('summary') === 'true'
-            if (method === 'POST') {
-              const saved = store.put('revision',{...data,episode_id:id,content:data.content||episode.script||'',
-                snapshot:domain.episode(id),workbench:store.get('workbench-'+id)},id)
-              return summary ? {id:saved.id} : saved
-            }
-            const scope = url.searchParams.get('scope')
-            return {items:summary ? store.revisionList(id, scope) : store.list('revision',id).filter(item => !scope || item.scope === scope)}
-          }
-          const revision=domain.require(parts[6],'revision')
-          if(revision.episode_id!==id)throw failure('历史记录不属于当前剧集',422)
-          if(parts[7]==='restore'){
-            if (revision.scope === 'shots' && revision.scene_layout) {
-              domain.applySceneLayout(id, revision.scene_layout)
-              return domain.episode(id)
-            }
-            if(!['script','shots','assets','film'].includes(revision.scope))throw failure('此历史类型暂不支持恢复',422)
-            if(revision.scope!=='script'&&!revision.snapshot)throw failure('此历史记录不包含可恢复快照',422)
-            if(revision.scope==='film'&&!revision.workbench)throw failure('此历史记录不包含剪辑草稿',422)
-            store.transaction(()=>{
-              store.put('revision',{episode_id:id,scope:revision.scope,label:'恢复前自动保存',content:episode.script||'',snapshot:domain.episode(id),workbench:store.get('workbench-'+id),include_shots:revision.include_shots,restore_target_duration:revision.restore_target_duration},id)
-              if(revision.scope==='script')domain.saveScript(id,{content:revision.content||revision.snapshot?.script||''})
-              if(revision.scope==='shots'||(revision.scope==='script'&&revision.include_shots)){
-                for(const segment of store.list('segment',id))store.delete(segment.id)
-                for(const segment of revision.snapshot.segments||[])store.put('segment',segment,id)
-              }
-              if (revision.restore_target_duration && revision.snapshot?.project?.target_duration_seconds != null) {
-                const project = domain.require(episode.project_id,'project')
-                store.put('project',{...project,target_duration_seconds:revision.snapshot.project.target_duration_seconds})
-              }
-              if(revision.scope==='assets'){for(const cast of store.list('cast',episode.project_id))store.delete(cast.id);for(const cast of revision.snapshot.cast||[])store.put('cast',cast,episode.project_id);const project=domain.require(episode.project_id,'project');store.put('project',{...project,active_style_version_id:revision.snapshot.project?.active_style_version_id||null})}
-              if(revision.scope==='assets'&&revision.include_shots) {
-                const existing=new Set(store.list('segment',id).map(shot=>shot.id))
-                for(const shot of revision.snapshot.segments||[])if(existing.has(shot.id))domain.saveSegment(shot.id,{characterIds:shot.character_ids||[],characterLookIds:shot.character_look_ids||{}})
-              }
-              if(revision.workbench){const current=store.get('workbench-'+id);store.put('workbench',{...revision.workbench,revision:(current?.revision||0)+1},id)}
-            });return domain.episode(id)
-          }
-          return revision
-        }
-        if(parts[5]==='voices'&&parts[6]==='upload'){if(!['.mp3','.wav'].includes(data.extension)||data.bytes.length>10*1024*1024)throw failure('请上传 10MB 以内的 MP3 或 WAV 音频');const source=await upload(data);return require('./film.cjs').extractAudio({url:source.url,store,directory,ffmpeg})}
-        if(parts[5]==='media'&&method==='POST'&&data.operation==='extract_audio'){const video=domain.require(data.videoId,'video');if(video.episode_id!==id)throw failure('视频不属于当前剧集');return job(id,'MEDIA_AUDIO',()=>require('./film.cjs').extractAudio({url:video.output_url,store,directory,ffmpeg}))}
-        if(parts[5]==='media'&&method==='POST'&&data.operation==='image'&&data.targetKind==='scene'){
-          if(data.confirm!==true)throw failure('请确认生成场景图',422)
-          const target = deferFrameBinding ? domain.require(data.segmentId, 'segment') : null
-          if (target && target.episode_id !== id) throw failure('镜头不属于当前剧集', 422)
-          return job(id,'SCENE_IMAGE',(_initial,update)=>produceSceneImage({
-            projectId:episode.project_id,name:requireText(data.name||data.prompt,'场景名称',4000),
-            instruction:requireText(data.prompt,'场景描述',4000),aspectRatio:data.aspectRatio,
-            referenceVersionId:data.referenceVersionId,referenceMediaId:data.referenceMediaIds?.[0],searchPublic,
-          },update), target ? { segment_id: target.id, deferred_frame_binding: true, append: true } : undefined)
-        }
-        if(parts[5]==='media'&&method==='POST'&&data.operation==='image'&&data.targetKind==='character'){
-          if(data.confirm!==true)throw failure('请确认生成角色三视图',422)
-          const cast=store.get(data.target)
-          if(cast && cast.project_id!==episode.project_id)throw failure('角色不属于当前剧集',422)
-          const identity=requireText(data.prompt||cast?.description||cast?.extracted_name||data.target,'角色设定',4000)
-          const style=projectVisualStyle(episode.project_id)
-          const referenceId=data.referenceMediaIds?.[0]
-          return job(id,'CHARACTER_IMAGE',async(_initial,update)=>{
-            let reference
-            if(referenceId) {
-              const item=selectedCastImage({faceMediaId:referenceId})
-              if(item.size>10*1024*1024)throw failure('角色参考图不能超过 10MB',422)
-              const file=h3Asset(item.url,'image')
-              reference={bytes:await file.read(),mimeType:item.mime_type.split(';')[0],filename:'character'+file.extension}
-            }
-            return generateCharacterSheet(identity,style,reference,update)
-          })
-        }
-        if (parts[5] === 'film-assets') {
-          if (method !== 'POST') return {items:store.list('film-asset',id)}
-          const isAudio = Object.hasOwn(filmAudioTypes, data.extension)
-          if (url.searchParams.get('kind') === 'audio' && !isAudio) throw failure('请选择音频文件',422)
-          if (url.searchParams.get('kind') === 'visual' && isAudio) throw failure('请选择视频或图片文件',422)
-          const isVideo = ['.mp4','.webm'].includes(data.extension)
-          if (!isVideo && !isAudio && !['.jpg','.jpeg','.png','.webp'].includes(data.extension)) throw failure('请选择视频、图片或音频文件',422)
-          let duration
-          if (isAudio || isVideo) {
-            if (!ffmpeg) throw failure('本地媒体引擎未安装',503)
-            const scratch = await fsp.mkdtemp(path.join(directory,'film-import-'))
-            try {
-              const source = path.join(scratch, 'source'+data.extension)
-              await fsp.writeFile(source,data.bytes)
-              const info = await require('./film.cjs').probeMedia(ffmpeg,source)
-              if (isAudio && (!info.hasAudio || !info.duration || info.duration > 900)) throw failure('无法读取音频，或音频超过 15 分钟',422)
-              if (isVideo && (!info.width || !info.height || !info.duration)) throw failure('无法读取视频',422)
-              duration = info.duration
-            } finally { await fsp.rm(scratch,{recursive:true,force:true}) }
-          }
-          const media=await upload(data)
-          return store.put('film-asset',{...media,id:randomUUID(),episode_id:id,kind:isAudio?'audio':isVideo?'video':'image',duration},id)
-        }
-        if (parts[5] === 'film-exports') {
-          return { items: store.list('job', id).filter(item => item.job_type === 'VIDEO_EXPORT' && item.status === 'DONE').map(item => ({
-            ...item, ...item.result_json, url: item.result_json?.output_url, kind: 'video', exportId: item.id,
-            duration: item.result_json?.duration_seconds,
-            name: [item.result_json?.burned_subtitle_url ? '带字幕成片' : '成片',
-              item.production_shots?.length && item.production_shots[0].number+' 至 '+item.production_shots.at(-1).number,
-              new Date(item.created_at).toLocaleString('zh-CN')].filter(Boolean).join(' · '),
-          })) }
-        }
-        if(parts[5]==='images'&&method==='POST')return bindWorkbenchImage(id,parts[6],data)
-      }
-      if(suffix==='covers'){
-        if(method==='GET')return {items:store.list('cover',id)}
-        if(data.confirmGenerate!==true||!data.imageData?.startsWith('data:image/png;base64,'))throw failure('请选择封面画面',422)
-        return job(id,'COVER_POSTER',async()=>{const bytes=Buffer.from(data.imageData.slice('data:image/png;base64,'.length),'base64');if(bytes.length>10*1024*1024)throw failure('封面图片不能超过 10MB');const media=await saveMedia(bytes,'.png','image/png');return domain.bindEpisodeCover(id,media.id,{title:requireText(data.title,'封面标题',120),frameTime:Number(data.frameTimeSeconds)||0})})
-      }
-      if (suffix === 'subtitles' && method === 'POST') throw failure('请在短片时间线添加字幕', 410)
-      if(suffix==='storyboard-previews'&&method==='POST'){
-        const snapshot=domain.episode(id)
-        if(!snapshot.segments.length||snapshot.segments.length>200)throw failure('预演需要 1 至 200 个分镜',422)
-        if(store.list('job',id).some(item=>item.job_type==='STORYBOARD_PREVIEW'&&['PENDING','RUNNING'].includes(item.status)))throw failure('正在导出预演',409)
-        const workbench=store.get('workbench-'+id)?.data
-        return job(id,'STORYBOARD_PREVIEW',(_current,update)=>require('./film.cjs').exportStoryboardPreview({
-          episode:snapshot,settings:workbench?.storyboardPreview,images:workbench?.images,subtitles:data.subtitles===true,store,directory,ffmpeg,onProgress:patch=>update(patch)
-        }))
-      }
-      if (suffix === 'exports' && parts[6] === 'subtitles' && method === 'POST') {
-        const exported = requireFilmExport(id, parts[5])
-        const source = filmSubtitleSource(exported)
-        const result = exported.result_json
-        const savedTrack = hasSavedFilmSubtitles(result)
-        if (!savedTrack) throw failure('请先在短片时间线添加字幕', 422)
-        if (result.burned_subtitle_url === savedTrack) return exported
-        const exports = filmExportJobs(id)
-        const active = exports.find(item => ['PENDING', 'RUNNING'].includes(item.status))
-        if (active?.payload_json?.subtitleSourceId === source.id) return active
-        if (active) throw failure('正在导出成片，请稍后重试',409)
-        const latest = completedFilmExport(exports)
-        const latestResult = latest?.result_json
-        if (latest?.payload_json?.subtitleSourceId === source.id && hasSavedFilmSubtitles(latestResult)
-          && latestResult.burned_subtitle_url === latestResult.subtitle_url
-          && savedTrack === latestResult.subtitle_url) return latest
-        const media = h3Asset(source.result_json.output_url, 'video')
-        const { burnFilmSubtitles } = require('./film.cjs')
-        return job(id, 'VIDEO_EXPORT', async (_current, update) => {
-          await fsp.access(path.join(directory, 'media', path.basename(savedTrack)))
-            .catch(() => { throw new Error('字幕文件缺失，请重新导入') })
-          const subtitle = {
-            subtitle_url: savedTrack, subtitle_source: result.subtitle_source,
-            subtitle_status: result.subtitle_status, subtitle_cue_count: result.subtitle_cue_count,
-          }
-          const video = await burnFilmSubtitles({
-            source: media.file, subtitle: subtitle.subtitle_url, duration: result.duration_seconds, directory, store, ffmpeg, encoder:source.result_json.encoder,
-            onProgress: patch => update({ ...patch, progress: Math.round(patch.progress * 0.99) }),
-          })
-          return { ...source.result_json, ...subtitle, ...video }
-        }, { ...source.payload_json, subtitleSourceId: source.id })
-      }
-      if (suffix === 'export-preview' && method === 'POST') {
-        const episode = domain.episode(id)
-        try {
-          return await require('./film.cjs').previewFilmExport({ episode, film:data.film, store, directory, ffmpeg })
-        } catch (error) {
-          if (error.code) throw failure('无法读取导出素材', 422)
-          throw failure(error.message, 422)
-        }
-      }
-      if(suffix==='exports'){
-        if(data.confirmExport!==true)throw failure('请确认导出',422)
-        const snapshot=domain.episode(id)
-        if (snapshot.jobs.some(item => item.job_type === 'VIDEO_EXPORT' && item.payload_json?.subtitleSourceId
-          && ['PENDING', 'RUNNING'].includes(item.status))) throw failure('正在添加字幕，请稍后重试',409)
-        const videos=snapshot.segments.filter(shot=>shot.film_bypassed!==true&&shot.video?.output_url).map(shot=>({video_id:shot.video.id}))
-        return job(id,'VIDEO_EXPORT',(_current,update)=>scheduledExport({episode:snapshot,film:data.film,store,directory,ffmpeg,remote:data.film?.rifeFps ? rifeRemote() : null,onProgress:patch=>update(patch)}),{videos,...(data.film?.exportRange ? {export_range:data.film.exportRange} : {}),film_bypass_key:filmBypassKey(snapshot.segments),film_revision:typeof data.film?.revision==='string'?data.film.revision:null})
-      }
-    }
+    const episodeResult = await handleEpisodesRoute(method, url, parts, data, { deferFrameBinding, searchPublic })
+    if (episodeResult !== UNHANDLED) return episodeResult
     const segmentResult = await handleSegmentsRoute(method, url, parts, data, { deferFrameBinding })
     if (segmentResult !== UNHANDLED) return segmentResult
-    if(parts[2]==='jobs'&&method==='GET')return domain.require(parts[3],'job')
-    if(parts[2]==='videos'&&method==='GET')return domain.require(parts[3],'video')
-    if(p==='/api/story/quick-videos/conversation')return {items:store.list('video','quick').reverse(),has_more:false,next_cursor:null}
-    if(p==='/api/story/quick-videos/history'||p==='/api/story/generation-history'){
-      const state = url.searchParams.get('state') || 'ALL'
-      const keyword = (url.searchParams.get('keyword') || '').trim().toLowerCase()
-      const offset = Math.max(0, parseInt(url.searchParams.get('offset'),10) || 0)
-      const limit = Math.max(1, Math.min(100, parseInt(url.searchParams.get('limit'),10) || 20))
-      const {items, total} = store.videoHistory(state, offset, limit, keyword)
-      function generationProviderInfo(video) {
-        let original = video
-        const seen = new Set([video.id])
-        while (original.edit?.source_video_id || original.upscale?.source_video_id) {
-          const source = store.get(original.edit?.source_video_id || original.upscale?.source_video_id, 'video')
-          if (!source || seen.has(source.id)) break
-          seen.add(source.id)
-          original = source
-        }
-        const provider = original.cloud_h3_provider || cloudProviderForModel(original.model_name)?.model.provider_key
-          || (String(original.model_name || '').startsWith('优云 ') ? 'compshare' : undefined)
-        return {
-          generation_provider: provider,
-          generation_tier: provider === 'vgenv' ? original.request_json?.tier || vgenvTierForModel(original.model_name) : undefined,
-        }
-      }
-      return { items: items.map(video => ({ ...video, ...generationProviderInfo(video) })), total }
-    }
-    if(p==='/api/story/quick-videos'){if(method==='POST')return generateVideo(null,data,true);return store.list('video','quick')}
-    if(parts[2]==='quick-videos'&&parts[3]&&parts.length===4){
-      const video=domain.require(parts[3],'video')
-      if(method==='DELETE'){
-        if (video.cloud_h3_provider && videoPending(video)) throw failure('云端任务仍在处理',409)
-        store.delete(video.id)
-        return {deleted:true}
-      }
-      return video
-    }
-    if(p==='/api/story/workbench/voices')return {items:[]}
-    if(p==='/api/story/admin/video-templates'&&method==='POST'){
-      const cover=domain.require(data.coverAssetId,'media')
-      const slots=(data.slots||[]).map((slot,index)=>{const asset=domain.require(slot.assetId,'media');return {key:'slot-'+index,asset_id:asset.id,label:slot.label,replaceable:Boolean(slot.replaceable),reference:{url:asset.url,media_type:asset.mime_type.startsWith('video/')?'video':'image'}}})
-      return store.put('template',{name:requireText(data.name,'模板名称',120),description:data.description||'',status:'DRAFT',version:1,cover_url:cover.url,example_url:data.exampleAssetId?store.get(data.exampleAssetId)?.url:null,config:data.config,spec:data.config,editor_slots:slots,slots})
-    }
-    if(parts[2]==='admin'&&parts[3]==='video-templates'&&parts[4]){
-      const current=domain.require(parts[4],'template')
-      if(data.version!==current.version)throw failure('模板版本已更新，请重新打开',409)
-      if(parts[5]==='status'){return store.put('template',{...current,status:data.status==='PUBLISHED'?'PUBLISHED':'DRAFT',version:current.version+1})}
-      const cover=data.coverAssetId==='existing'?current.cover_url:domain.require(data.coverAssetId,'media').url
-      const slots=(data.slots||[]).map((slot,index)=>{const asset=domain.require(slot.assetId,'media');return {key:'slot-'+index,asset_id:asset.id,label:slot.label,replaceable:Boolean(slot.replaceable),reference:{url:asset.url,media_type:asset.mime_type.startsWith('video/')?'video':'image'}}})
-      return store.put('template',{...current,name:requireText(data.name,'模板名称',120),description:data.description||'',cover_url:cover,config:data.config,spec:data.config,editor_slots:slots,slots,version:current.version+1})
-    }
-    if(p==='/api/story/video-templates'||p==='/api/story/admin/video-templates')return store.list('template').filter(item=>p.includes('/admin/')||item.status==='PUBLISHED')
-    if(parts[2]==='video-templates'&&parts[3]){
-      const template=domain.require(parts[3],'template')
-      if(!parts[4])return template
-      if(data.version!==template.version)throw failure('模板已更新，请重新打开',409)
-      if(parts[4]==='estimate')return {sufficient:Boolean(settings().videoModel),billing_mode:'BYOK',estimated_cost_cny:null,reserve_amount:null}
-      if(parts[4]==='generate'){
-        if(data.confirmCost!==true)throw failure('请确认使用接口生成',422)
-        const previous=store.list('video','quick').find(item=>data.idempotencyKey&&item.request_json?.idempotencyKey===data.idempotencyKey)
-        if(previous)return previous
-        const ids=template.slots.map(slot=>slot.replaceable&&data.replacements?.[slot.key]||slot.asset_id)
-        return generateVideo(null,{...template.config,referenceAssetIds:ids,idempotencyKey:data.idempotencyKey},true)
-      }
-    }
-    throw failure(method==='GET'?'本地版没有此数据接口':'此功能暂未接入本地引擎，当前数据未修改',method==='GET'?404:501)
+    const miscResult = await handleQuickAndMiscRoute(method, url, p, parts, data)
+    if (miscResult !== UNHANDLED) return miscResult
+    throw failure(method === 'GET' ? '本地版没有此数据接口' : '此功能暂未接入本地引擎，当前数据未修改', method === 'GET' ? 404 : 501)
   }
-  async function serveFile(req,res,filename,downloadFilename='') {
+
+  async function serveFile(req, res, filename, downloadFilename = '') {
     let stat
-    try{stat=await fsp.stat(filename);if(!stat.isFile())throw new Error()}catch{throw failure('文件不存在',404)}
-    res.setHeader('Content-Type',types[path.extname(filename)]||'application/octet-stream')
-    res.setHeader('Accept-Ranges','bytes')
-    if(downloadFilename){
-      const ext=path.extname(filename)
-      const safeName=String(downloadFilename).replace(/[<>:"/\\|?*\u0000-\u001f]/g,'_').trim().slice(0,150)
-      if(safeName){
-        const finalName=ext&&!safeName.toLowerCase().endsWith(ext.toLowerCase())?`${safeName}${ext}`:safeName
-        res.setHeader('Content-Disposition',`attachment; filename="export${ext}"; filename*=UTF-8''${encodeURIComponent(finalName)}`)
+    try { stat = await fsp.stat(filename); if (!stat.isFile()) throw new Error() } catch { throw failure('文件不存在', 404) }
+    res.setHeader('Content-Type', types[path.extname(filename)] || 'application/octet-stream')
+    res.setHeader('Accept-Ranges', 'bytes')
+    if (downloadFilename) {
+      const ext = path.extname(filename)
+      const safeName = String(downloadFilename).replace(/[<>:"/\\|?*\u0000-\u001f]/g, '_').trim().slice(0, 150)
+      if (safeName) {
+        const finalName = ext && !safeName.toLowerCase().endsWith(ext.toLowerCase()) ? `${safeName}${ext}` : safeName
+        res.setHeader('Content-Disposition', `attachment; filename="export${ext}"; filename*=UTF-8''${encodeURIComponent(finalName)}`)
       }
     }
-    let start=0,end=stat.size-1,status=200
-    if(req.headers.range){const match=req.headers.range.match(/^bytes=(\d+)-(\d*)$/);if(!match)throw failure('不支持此文件范围',416);start=Number(match[1]);end=match[2]?Math.min(Number(match[2]),end):end;if(start>end||start>=stat.size)throw failure('文件范围无效',416);status=206;res.setHeader('Content-Range',`bytes ${start}-${end}/${stat.size}`)}
-    res.writeHead(status,{'Content-Length':Math.max(0,end-start+1)})
-    if(req.method==='HEAD')return res.end()
-    fs.createReadStream(filename,{start,end}).on('error',()=>res.destroy()).pipe(res)
+    let start = 0
+    let end = stat.size - 1
+    let status = 200
+    if (req.headers.range) {
+      const match = req.headers.range.match(/^bytes=(\d+)-(\d*)$/)
+      if (!match) throw failure('不支持此文件范围', 416)
+      start = Number(match[1])
+      end = match[2] ? Math.min(Number(match[2]), end) : end
+      if (start > end || start >= stat.size) throw failure('文件范围无效', 416)
+      status = 206
+      res.setHeader('Content-Range', `bytes ${start}-${end}/${stat.size}`)
+    }
+    res.writeHead(status, { 'Content-Length': Math.max(0, end - start + 1) })
+    if (req.method === 'HEAD') return res.end()
+    fs.createReadStream(filename, { start, end }).on('error', () => res.destroy()).pipe(res)
   }
-  const server=http.createServer(async(req,res)=>{
+
+  const server = http.createServer(async (req, res) => {
     try {
-      if(req.headers.host!==new URL(origin).host)throw failure('无效主机',403)
-      const url=new URL(req.url,origin)
-      res.setHeader('X-Content-Type-Options','nosniff')
-      res.setHeader('Referrer-Policy','no-referrer')
-      res.setHeader('Content-Security-Policy',"default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob: https:; media-src 'self' blob: https:; connect-src 'self'; frame-src 'none'; object-src 'none'; base-uri 'none'; frame-ancestors 'none'")
-      // Only the bundled mesh and person mask workers can compile WebAssembly.
-      if (req.headers['sec-fetch-dest'] === 'worker' && url.pathname.startsWith('/assets/lod-worker-') && url.pathname.endsWith('.js'))
+      if (req.headers.host !== new URL(origin).host) throw failure('无效主机', 403)
+      const url = new URL(req.url, origin)
+      res.setHeader('X-Content-Type-Options', 'nosniff')
+      res.setHeader('Referrer-Policy', 'no-referrer')
+      res.setHeader('Content-Security-Policy', "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob: https:; media-src 'self' blob: https:; connect-src 'self'; frame-src 'none'; object-src 'none'; base-uri 'none'; frame-ancestors 'none'")
+      if (req.headers['sec-fetch-dest'] === 'worker' && url.pathname.startsWith('/assets/lod-worker-') && url.pathname.endsWith('.js')) {
         res.setHeader('Content-Security-Policy', "default-src 'none'; script-src 'self' 'wasm-unsafe-eval'")
-      if (req.headers['sec-fetch-dest'] === 'worker' && url.pathname.startsWith('/assets/portrait-worker-') && url.pathname.endsWith('.js'))
-        res.setHeader('Content-Security-Policy', "default-src 'none'; script-src 'self' 'wasm-unsafe-eval'; connect-src 'self'")
-      if(url.pathname==='/health'){res.writeHead(200,{'Content-Type':'application/json'});return res.end('{"status":"ok","mode":"desktop-local"}')}
-      if(req.headers.origin&&req.headers.origin!==origin)throw failure('不允许跨站请求',403)
-      if(req.headers['sec-fetch-site']&&!['same-origin','none'].includes(req.headers['sec-fetch-site']))throw failure('不允许跨站请求',403)
-      const proxy = url.pathname.match(/^\/api\/story\/preview-proxies\/([a-f0-9]{64})$/)?.[1]
-      if (proxy && ['GET','HEAD'].includes(req.method)) {
-        return await cacheAccess(directory, () => serveFile(req,res,proxies.filename(proxy)), res)
       }
+      if (req.headers['sec-fetch-dest'] === 'worker' && url.pathname.startsWith('/assets/portrait-worker-') && url.pathname.endsWith('.js')) {
+        res.setHeader('Content-Security-Policy', "default-src 'none'; script-src 'self' 'wasm-unsafe-eval'; connect-src 'self'")
+      }
+      if (url.pathname === '/health') { res.writeHead(200, { 'Content-Type': 'application/json' }); return res.end('{"status":"ok","mode":"desktop-local"}') }
+      if (req.headers.origin && req.headers.origin !== origin) throw failure('不允许跨站请求', 403)
+      if (req.headers['sec-fetch-site'] && !['same-origin', 'none'].includes(req.headers['sec-fetch-site'])) throw failure('不允许跨站请求', 403)
+      const proxy = url.pathname.match(/^\/api\/story\/preview-proxies\/([a-f0-9]{64})$/)?.[1]
+      if (proxy && ['GET', 'HEAD'].includes(req.method)) return await cacheAccess(directory, () => serveFile(req, res, proxies.filename(proxy)), res)
       const thumbnailId = url.pathname.match(/^\/api\/story\/videos\/([\w-]+)\/thumbnail$/)?.[1]
       if (thumbnailId && ['GET', 'HEAD'].includes(req.method)) {
         return await cacheAccess(directory, async () => {
-          const thumbnail = await generationThumbnail(thumbnailId)
+          const thumbnail = await videoLocal.generationThumbnail(thumbnailId)
           res.setHeader('Cache-Control', 'private, max-age=86400')
           return await serveFile(req, res, thumbnail)
         }, res)
       }
-      if(url.pathname.startsWith('/api/')){
-        if((req.method==='GET'||req.method==='POST')&&url.pathname==='/api/stage/native')return await stage.trace(req,res)
-        const parts=url.pathname.split('/').filter(Boolean)
-        if(req.method==='GET'&&parts.length===8&&parts[1]==='story'&&parts[2]==='projects'&&parts[4]==='assets-3d'&&parts[6]==='geometry'){
+      if (url.pathname.startsWith('/api/')) {
+        if ((req.method === 'GET' || req.method === 'POST') && url.pathname === '/api/stage/native') return await stage.trace(req, res)
+        const parts = url.pathname.split('/').filter(Boolean)
+        if (req.method === 'GET' && parts.length === 8 && parts[1] === 'story' && parts[2] === 'projects' && parts[4] === 'assets-3d' && parts[6] === 'geometry') {
           return await cacheAccess(directory, async () => {
-          const file=await stage.geometry(parts[3],parts[5],parts[7],url.searchParams.has('verify'))
-            res.setHeader('Cache-Control','no-store')
-            if(!file){res.writeHead(204);return res.end()}
-            return await serveFile(req,res,file)
-        }, res)
+            const file = await stage.geometry(parts[3], parts[5], parts[7], url.searchParams.has('verify'))
+            res.setHeader('Cache-Control', 'no-store')
+            if (!file) { res.writeHead(204); return res.end() }
+            return await serveFile(req, res, file)
+          }, res)
         }
-        if(req.method==='GET'&&parts.length===8&&parts[1]==='story'&&parts[2]==='episodes'&&parts[4]==='stage3d'&&parts[5]==='masters'&&parts[7]==='archive'){
-          return await stage.archive(parts[3],parts[6],res)
+        if (req.method === 'GET' && parts.length === 8 && parts[1] === 'story' && parts[2] === 'episodes' && parts[4] === 'stage3d' && parts[5] === 'masters' && parts[7] === 'archive') {
+          return await stage.archive(parts[3], parts[6], res)
         }
-        const isStageUpload=req.method==='POST'&&parts.length===5&&parts[1]==='story'&&parts[2]==='projects'&&parts[4]==='assets-3d'
-        if (url.pathname==='/api/local/backup'&&req.method==='GET'&&url.searchParams.get('format')==='archive') {
-          return await archives.download(directory,store,res,url.searchParams.get('project'))
-        }
+        const isStageUpload = req.method === 'POST' && parts.length === 5 && parts[1] === 'story' && parts[2] === 'projects' && parts[4] === 'assets-3d'
+        if (url.pathname === '/api/local/backup' && req.method === 'GET' && url.searchParams.get('format') === 'archive') return await archives.download(directory, store, res, url.searchParams.get('project'))
         if (url.pathname === '/api/local/backup' && req.method === 'GET') return await archives.downloadJson(directory, res)
-        const isArchive=url.pathname==='/api/local/restore'&&req.method==='POST'&&url.searchParams.get('confirm')==='archive'
-        const result=isArchive ? await archives.restore(directory,req,(backup,importMedia)=>route('POST',url,{backup,confirm:true},{importMedia}))
-          : isStageUpload ? await stage.upload(req,url,parts[3]) : await route(req.method,url,['GET','HEAD'].includes(req.method)?{}:await body(req),{response:res})
-        res.writeHead(200,{'Content-Type':'application/json; charset=utf-8','Cache-Control':'no-store'});return res.end(JSON.stringify(result))
+        const isArchive = url.pathname === '/api/local/restore' && req.method === 'POST' && url.searchParams.get('confirm') === 'archive'
+        const result = isArchive ? await archives.restore(directory, req, (backup, importMedia) => route('POST', url, { backup, confirm: true }, { importMedia }))
+          : isStageUpload ? await stage.upload(req, url, parts[3]) : await route(req.method, url, ['GET', 'HEAD'].includes(req.method) ? {} : await body(req), { response: res })
+        res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store' })
+        return res.end(JSON.stringify(result))
       }
-      const relative=decodeURIComponent(url.pathname).replace(/^\/+/,''),base=relative.startsWith('media/')?directory:staticDirectory
-      let filename=path.resolve(base,relative||'index.html')
-      if(!filename.startsWith(path.resolve(base)+path.sep))throw failure('无效路径',403)
-      if(!relative.startsWith('media/')&&!path.extname(relative))filename=path.join(staticDirectory,'index.html')
-      const downloadFilename=relative.startsWith('media/')?(url.searchParams.get('filename')||''):''
-      return await serveFile(req,res,filename,downloadFilename)
-    }catch(error){if(res.headersSent)return res.destroy();res.writeHead(error.status||500,{'Content-Type':'application/json; charset=utf-8'});res.end(JSON.stringify({detail:error.status?error.message:'本地操作失败，请重试；已有数据仍保存在本机'}))}
+      const relative = decodeURIComponent(url.pathname).replace(/^\/+/, '')
+      const base = relative.startsWith('media/') ? directory : staticDirectory
+      let filename = path.resolve(base, relative || 'index.html')
+      if (!filename.startsWith(path.resolve(base) + path.sep)) throw failure('无效路径', 403)
+      if (!relative.startsWith('media/') && !path.extname(relative)) filename = path.join(staticDirectory, 'index.html')
+      const downloadFilename = relative.startsWith('media/') ? (url.searchParams.get('filename') || '') : ''
+      return await serveFile(req, res, filename, downloadFilename)
+    } catch (error) {
+      if (res.headersSent) return res.destroy()
+      res.writeHead(error.status || 500, { 'Content-Type': 'application/json; charset=utf-8' })
+      res.end(JSON.stringify({ detail: error.status ? error.message : '本地操作失败，请重试；已有数据仍保存在本机' }))
+    }
   })
-  await new Promise((resolve,reject)=>{server.once('error',reject);server.listen(port,'127.0.0.1',resolve)})
-  origin='http://127.0.0.1:'+server.address().port
-  for (const video of store.list('video').filter(v => v.status === 'SUCCEEDED')) {
-    if (video.continuity_source && video.continuity_review?.status === 'pending') void reviewCompletedCut(video)
-    if (video.candidate_only && video.appearance_review?.verdict === 'pending') void reviewCandidate(video)
+
+  await new Promise((resolve, reject) => { server.once('error', reject); server.listen(port, '127.0.0.1', resolve) })
+  origin = 'http://127.0.0.1:' + server.address().port
+  for (const video of store.list('video').filter((v) => v.status === 'SUCCEEDED')) {
+    if (video.continuity_source && video.continuity_review?.status === 'pending') void videoLocal.reviewCompletedCut(video)
+    if (video.candidate_only && video.appearance_review?.verdict === 'pending') void videoLocal.reviewCandidate(video)
   }
-  for (const video of store.list('video').filter(item => item.local_h3_config && videoPending(item)).reverse()) runLocalVideo(video)
-  for (const video of store.list('video').filter(item=>item.cloud_h3_provider && videoPending(item))) {
-    if (video.provider_task_id) void runCloudVideo(video)
-    else store.put('video',{...video,status:'FAILED',error_message:video.status==='SUBMITTING'
-      ? '提交结果待核对，请先查看云平台任务记录再重试' : '提交前应用已退出，请重新生成'},video.segment_id || 'quick')
+  for (const video of store.list('video').filter((item) => item.local_h3_config && videoLocal.videoPending(item)).reverse()) videoLocal.runLocalVideo(video)
+  for (const video of store.list('video').filter((item) => item.cloud_h3_provider && videoLocal.videoPending(item))) {
+    if (video.provider_task_id) void videoCloud.runCloudVideo(video)
+    else {
+      store.put('video', {
+        ...video, status: 'FAILED',
+        error_message: video.status === 'SUBMITTING' ? '提交结果待核对，请先查看云平台任务记录再重试' : '提交前应用已退出，请重新生成',
+      }, video.segment_id || 'quick')
+    }
   }
-  for (const project of store.list('project').filter(item => item.entry_mode === 'COMIC')) {
-    for (const episode of store.list('episode', project.id)) exportComicWhenReady(episode.id)
+  for (const project of store.list('project').filter((item) => item.entry_mode === 'COMIC')) {
+    for (const episode of store.list('episode', project.id)) comic.exportComicWhenReady(episode.id)
   }
   stage.resume()
   filmProduction.resume()
-  return {origin,store,domain,close:async()=>{closing=true;proxies.close();scheduler.close();const drained=filmProduction.close();mediaController.abort();comfyImage.closeTunnels();cloudH3.close();h3.close();require('./film.cjs').cancelAll();await stage.close();await drained;await storage.close();return new Promise(resolve=>server.close(()=>{store.close();resolve()}))}}
+  return {
+    origin, store, domain,
+    close: async () => {
+      closing = true
+      proxies.close()
+      scheduler.close()
+      const drained = filmProduction.close()
+      mediaController.abort()
+      comfyImage.closeTunnels()
+      cloudH3.close()
+      h3.close()
+      require('./film.cjs').cancelAll()
+      await stage.close()
+      await drained
+      await storage.close()
+      return new Promise((resolve) => server.close(() => { store.close(); resolve() }))
+    },
+  }
 }
-module.exports={startServer}
+
+module.exports = { startServer }
