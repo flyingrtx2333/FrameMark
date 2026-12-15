@@ -1,5 +1,6 @@
 // @ts-check
 /** @import * as T from '../../shared/types/api.d.ts' */
+import { jobPath } from './jobPolling.js'
 import { request, requestNdjson } from './transport.js'
 import { createCompshareH3Client } from './compshare-h3.js'
 
@@ -96,5 +97,5 @@ export const generationApi = {
   video: (videoId) => String(videoId || '').startsWith('compshare-h3:')
     ? getCompshareH3Video(videoId)
     : request(`/api/story/videos/${videoId}`),
-  job: (jobId) => request(`/api/story/jobs/${jobId}`),
+  job: (jobId) => request(jobPath(jobId)),
 }

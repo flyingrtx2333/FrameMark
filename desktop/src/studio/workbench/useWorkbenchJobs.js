@@ -2,6 +2,7 @@
 /** @import * as W from './types' */
 /** @import {JobRecord, SegmentRecord} from '../../../shared/types/domain' */
 import { storyApi } from '@/api/story.js'
+import { waitForJob, requireCompleted } from '@/api/jobs.js'
 
 /** @param {W.Session} session */
 export function useWorkbenchJobs({ state, context, episodeId, projectId, guard }) {
@@ -19,26 +20,24 @@ export function useWorkbenchJobs({ state, context, episodeId, projectId, guard }
 
   /** @param {JobRecord} job @returns {Promise<W.Variant>} */
   async function waitJob(job) {
-    const targetEpisode = context.episode()?.id
+    const targetEpisode = job.episode_id || context.episode()?.id
     const active = () => !context.signal.aborted && context.episode()?.id === targetEpisode
+    if (!active()) throw new Error('已切换剧集，请返回原剧集查看结果')
     state.pendingJobs.push(job)
     // The server accepted the job; release its submission confirmation so
     // progress and the separate cancellation confirmation stay usable.
     state.confirm = null
     state.confirming = false
     try {
-      while (['PENDING', 'RUNNING'].includes(job.status)) {
-        if (!active()) throw new Error('已切换剧集，原剧集的任务仍在后台执行')
-        await new Promise(resolve => setTimeout(resolve, 1200))
-        context.signal.throwIfAborted()
-        job = await storyApi.job(job.id)
-        const index = state.pendingJobs.findIndex(item => item.id === job.id)
-        if (index >= 0) state.pendingJobs[index] = job
-      }
-      if (!active()) throw new Error('任务已完成，请返回原剧集查看结果')
-      if (job.status === 'CANCELLED') throw new Error('用户已取消')
-      if (job.status !== 'DONE') throw new Error(job.error_message || '素材处理失败')
-      return job.result_json || {}
+      const result = await waitForJob(job, {
+        signal: context.signal, active,
+        onUpdate(next) {
+          const index = state.pendingJobs.findIndex(item => item.id === next.id)
+          if (index >= 0) state.pendingJobs[index] = next
+        },
+      })
+      if (!result) throw new Error('已切换剧集，请返回原剧集查看结果')
+      return requireCompleted(result, '素材处理失败').result_json || {}
     } finally { state.pendingJobs = state.pendingJobs.filter(item => item.id !== job.id) }
   }
 
@@ -48,7 +47,12 @@ export function useWorkbenchJobs({ state, context, episodeId, projectId, guard }
     state.confirm = {
       title:'取消生成', message:'停止本次生成？已提交给模型的任务可能继续计费。', allowWhileBusy:true,
       async action() {
-        for (const id of ids) await storyApi.cancelWorkbenchMedia(target,id)
+        const results = await Promise.allSettled(ids.map(id => storyApi.cancelWorkbenchMedia(target,id)))
+        if (context.signal.aborted || target !== context.episode()?.id) return
+        const stopped = results.filter(row => row.status === 'fulfilled')
+        const failed = results.filter(row => row.status === 'rejected')
+        if (stopped.length) context.notice([...new Set(stopped.map(row => row.value.message))].join('，'))
+        if (failed.length) throw new Error(failed[0].reason.message || '取消失败')
       },
     }
   }

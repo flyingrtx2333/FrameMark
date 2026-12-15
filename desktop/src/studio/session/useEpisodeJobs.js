@@ -4,6 +4,7 @@ import { episodeChanges } from './episodeChanges.js'
 import { previewHidden } from '@/composables/previewVisibility.js'
 import { onBeforeUnmount, watch } from 'vue'
 import { storyApi } from '@/api/story.js'
+import { waitForJob, requireCompleted } from '@/api/jobs.js'
 
 /** @param {Pick<T.Modules, 'session' | 'drafts'> & {callbacks:{pollVideo:T.Modules['execution']['pollVideo']}}} deps */
 export function useEpisodeJobs({ session, drafts, callbacks }) {
@@ -18,32 +19,30 @@ export function useEpisodeJobs({ session, drafts, callbacks }) {
 
   /** @param {T.Job} job */
   async function pollJob(job) {
-    activeJob.value = job
-    while (['PENDING', 'RUNNING'].includes(activeJob.value.status)) {
-      await new Promise((resolve) => window.setTimeout(resolve, 1200))
-      if (signal.aborted) return
-      activeJob.value = await storyApi.job(activeJob.value.id)
-      if (signal.aborted) return
-    }
-    if (activeJob.value.status === 'FAILED') throw new Error(activeJob.value.error_message || 'AI 任务失败')
+    const target = job.episode_id || route.params.episodeId
+    const active = () => route.params.episodeId === target
+    const result = await waitForJob(job, {signal, active, onUpdate(next) { activeJob.value = next }})
+    if (!result) return
+    requireCompleted(result, 'AI 任务失败')
     await refreshCreatorProfile().catch(() => {})
-    notice.value = activeJob.value.job_type === 'STORYBOARD_GENERATE'
-      ? `已生成 ${activeJob.value.result_json.segment_count} 个分镜`
-      : activeJob.value.message || '任务完成'
-    if (['SEGMENT_AI_WRITE', 'STORYBOARD_FIRST_FRAME', 'STORYBOARD_FIRST_FRAMES'].includes(activeJob.value.job_type)) {
+    if (!active() || signal.aborted) return
+    notice.value = result.job_type === 'STORYBOARD_GENERATE'
+      ? `已生成 ${result.result_json.segment_count} 个分镜`
+      : result.message || '任务完成'
+    if (['SEGMENT_AI_WRITE', 'STORYBOARD_FIRST_FRAME', 'STORYBOARD_FIRST_FRAMES'].includes(result.job_type)) {
       await refreshEpisodeInPlace()
     } else {
       await load()
     }
-    if (activeJob.value.job_type === 'SEGMENT_AI_WRITE') {
-      const proposals = activeJob.value.result_json?.proposals || []
+    if (active() && !signal.aborted && result.job_type === 'SEGMENT_AI_WRITE') {
+      const proposals = result.result_json?.proposals || []
       if (proposals.length) {
         const proposal = proposals.find(item => item.segment_id === currentShot.value?.id) || proposals[0]
         const segment = segments.value.find(item => item.id === proposal.segment_id)
         if (segment) openAiPromptProposal(segment, proposal)
         notice.value = ''
       } else {
-        recentlyAiWritten.value = activeJob.value.result_json?.segment_ids || []
+        recentlyAiWritten.value = result.result_json?.segment_ids || []
         window.setTimeout(() => { recentlyAiWritten.value = [] }, 3200)
       }
     }
@@ -54,15 +53,11 @@ export function useEpisodeJobs({ session, drafts, callbacks }) {
     if (comicPollId === initial.id) return
     comicPollId = initial.id
     const isCurrent = () => comicPollId === initial.id && route.params.episodeId === episodeId
-    let current = initial
     try {
-      while (isCurrent() && ['PENDING', 'RUNNING'].includes(current.status)) {
-        await new Promise(resolve => window.setTimeout(resolve, 1600))
-        if (!isCurrent()) return
-        current = await storyApi.job(initial.id)
-        if (isCurrent()) comicPreparation.value = current
-      }
-      if (isCurrent() && current.status === 'DONE') {
+      const current = await waitForJob(initial, {
+        signal, interval:1600, active:isCurrent, onUpdate(next) { comicPreparation.value = next },
+      })
+      if (current?.status === 'DONE') {
         await load()
         if (isCurrent()) notice.value = '剧情、修图和角色参考已保存，视频已进入队列'
       }

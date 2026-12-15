@@ -2,6 +2,7 @@
 /** @import * as T from '@/studio/ports' */
 import { nextTick, onBeforeUnmount } from 'vue'
 import { storyApi } from '@/api/story.js'
+import { waitForJob, requireCompleted } from '@/api/jobs.js'
 import { clearPromptFrameRoleForKey } from './useContinuityFrameModal.js'
 import { useStudioUpscale } from './useStudioUpscale.js'
 
@@ -295,22 +296,26 @@ export function useVideoHistoryAndEdit({ session, drafts, status, jobs, film, pi
     edit.error = ''
     error.value = ''
     try {
-      let job = await storyApi.editSegmentVideo(history.segment.id, edit.videoId, {
+      const target = episode.value?.id
+      const initial = await storyApi.editSegmentVideo(history.segment.id, edit.videoId, {
         mode: edit.mode,
         startSeconds: Number(edit.startSeconds),
         endSeconds: Number(edit.endSeconds),
       })
-      activeJob.value = job
-      while (['PENDING', 'RUNNING'].includes(job.status)) {
-        edit.progress = Number(job.progress || 0)
-        edit.message = job.message || '正在剪辑视频'
-        await new Promise((resolve) => window.setTimeout(resolve, 1200))
-        job = await storyApi.job(job.id)
-        activeJob.value = job
-      }
-      if (job.status === 'FAILED') throw new Error(job.error_message || '视频剪辑失败')
+      const active = () => route.params.episodeId === target && videoEdit.value === edit
+      const job = await waitForJob(initial, {
+        signal:session.signal, active,
+        onUpdate(next) {
+          activeJob.value = next
+          edit.progress = Number(next.progress || 0)
+          edit.message = next.message || '正在剪辑视频'
+        },
+      })
+      if (!job) return
+      requireCompleted(job, '视频剪辑失败')
       notice.value = job.message || '剪辑版本已生成'
       await refreshEpisodeInPlace()
+      if (!active() || session.signal.aborted) return
       const currentSegment = segments.value.find((item) => item.id === history.segment.id) || history.segment
       await openVideoHistory(currentSegment)
     } catch (requestError) {

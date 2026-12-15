@@ -2,6 +2,7 @@
 import { computed, onBeforeUnmount, ref, watch } from 'vue'
 import { previewHidden } from '@/composables/previewVisibility.js'
 import { storyApi } from '@/api/story.js'
+import { waitForJob, requireCompleted } from '@/api/jobs.js'
 import { useDialogFocus } from '@/composables/useDialogFocus.js'
 import StoryCloseIcon from '@/components/StoryCloseIcon.vue'
 
@@ -51,8 +52,7 @@ let animation = 0
 let startedAt = 0
 let source = ''
 let closed = false
-let pollTimer
-let resumePoll
+const lifetime = new AbortController()
 
 function syncAudio(force = false) {
   const player = audio.value
@@ -131,13 +131,11 @@ async function exportPreview() {
   issue.value = ''
   exporting.value = true
   try {
-    let task = await storyApi.exportStoryboardPreview(props.episode.id, { subtitles: subtitles.value })
-    while (!closed && ['PENDING', 'RUNNING'].includes(task.status)) {
-      await new Promise(resolve => { resumePoll = resolve; pollTimer = setTimeout(resolve, 700) })
-      if (!closed) task = await storyApi.job(task.id)
-    }
-    if (closed) return
-    if (task.status !== 'DONE') throw new Error(task.error_message || '预演导出失败')
+    const id = props.episode.id
+    const job = await storyApi.exportStoryboardPreview(id, { subtitles: subtitles.value })
+    const task = await waitForJob(job, {signal:lifetime.signal, interval:700, active:() => props.episode.id === id})
+    if (!task) return
+    requireCompleted(task,'预演导出失败')
     exported.value = task.result_json
   } catch (error) { issue.value = error.message }
   finally { exporting.value = false }
@@ -146,8 +144,7 @@ async function exportPreview() {
 onBeforeUnmount(() => {
   closed = true
   pause()
-  clearTimeout(pollTimer)
-  resumePoll?.()
+  lifetime.abort()
 })
 </script>
 

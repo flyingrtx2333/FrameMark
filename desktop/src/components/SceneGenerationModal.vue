@@ -1,8 +1,9 @@
 <script setup>
 import StoryCloseIcon from '@/components/StoryCloseIcon.vue'
-import { computed, ref } from 'vue'
+import { computed, onBeforeUnmount, ref } from 'vue'
 
 import { storyApi } from '@/api/story.js'
+import { waitForJob, requireCompleted } from '@/api/jobs.js'
 import { useDialogFocus } from '@/composables/useDialogFocus.js'
 
 const props = defineProps({
@@ -57,15 +58,12 @@ async function discardAndClose() {
   }
 }
 
-async function waitForJob(nextJob) {
-  job.value = nextJob
-  while (['PENDING', 'RUNNING'].includes(job.value.status)) {
-    await new Promise((resolve) => window.setTimeout(resolve, 1200))
-    job.value = await storyApi.job(job.value.id)
-  }
-  if (job.value.status === 'FAILED') {
-    throw new Error(job.value.error_message || '场景图片生成失败')
-  }
+const lifetime = new AbortController()
+onBeforeUnmount(() => lifetime.abort())
+async function followScene(nextJob) {
+  const result = await waitForJob(nextJob, {signal:lifetime.signal, onUpdate(next) { job.value = next }})
+  if (!result) return
+  requireCompleted(result, '场景图片生成失败')
   const outputUrl = String(job.value.result_json?.output_url || '').trim()
   if (!outputUrl) throw new Error('图片生成完成，但没有返回预览图')
   previewUrl.value = outputUrl
@@ -117,7 +115,7 @@ async function generatePreview() {
   previewUrl.value = ''
   try {
     const version = await ensureDraftVersion()
-    await waitForJob(await storyApi.generateScene(version.id,{projectId:props.projectId,referenceVersionId:props.referenceVersionId}))
+    await followScene(await storyApi.generateScene(version.id,{projectId:props.projectId,referenceVersionId:props.referenceVersionId}))
   } catch (requestError) {
     error.value = requestError.message
   } finally {

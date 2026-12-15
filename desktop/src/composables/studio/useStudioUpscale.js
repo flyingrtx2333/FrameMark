@@ -2,6 +2,7 @@
 /** @import * as T from '@/studio/ports' */
 import { computed } from 'vue'
 import { storyApi } from '@/api/story.js'
+import { waitForJob, requireCompleted } from '@/api/jobs.js'
 import { creativeAgentTaskChat, openCreativeAgent } from '@/composables/creativeAgent.js'
 
 /** @param {T.Shot} segment */
@@ -65,16 +66,17 @@ export function useStudioUpscale({ editor, session, status, jobs, film }) {
       job = await submitUpscaleToAgent(episodeId, targets.map(segment => ({
         segmentId: segment.id, videoId: segment.video.id,
       })), targetHeight, true)
-      while (route.params.episodeId === episodeId && ['PENDING', 'RUNNING'].includes(job.status)) {
-        await new Promise(resolve => window.setTimeout(resolve, 1700))
-        job = await storyApi.job(job.id)
-        batchUpscaling.value.done = job.completed_count || 0
-      }
-      if (route.params.episodeId === episodeId && job.status === 'DONE') await refreshEpisodeInPlace()
+      const result = await waitForJob(job, {
+        signal:session.signal, interval:1700, active:() => route.params.episodeId === episodeId,
+        onUpdate(next) { batchUpscaling.value.done = next.completed_count || 0 },
+      })
+      if (!result) return
+      requireCompleted(result,'超分失败')
+      await refreshEpisodeInPlace()
     } catch (requestError) {
-      if (!job && route.params.episodeId === episodeId) error.value = requestError.message || '提交超分任务失败'
+      if (route.params.episodeId === episodeId) error.value = requestError.message || (job ? '超分失败' : '提交超分任务失败')
     } finally {
-      batchUpscaling.value = null
+      if (route.params.episodeId === episodeId) batchUpscaling.value = null
     }
   }
 

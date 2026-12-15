@@ -2,6 +2,7 @@
 /** @import * as T from '@/studio/ports' */
 import { watch } from 'vue'
 import { storyApi } from '../../api/story'
+import { waitForJob, requireCompleted } from '@/api/jobs.js'
 
 /** @param {T.StudioRifeDeps} deps */
 export function useStudioRife({ callbacks, session, status, jobs, film, timeline }) {
@@ -14,7 +15,7 @@ export function useStudioRife({ callbacks, session, status, jobs, film, timeline
   /** @param {T.Job} task */
   async function syncRifeVideos(task) {
     const payload = await storyApi.episode(task.episode_id)
-    if (rifeTask.value?.id !== task.id) return
+    if (session.signal.aborted || episode.value?.id !== task.episode_id || rifeTask.value?.id !== task.id) return
     const current = currentFilmClip.value
     const updated = payload.segments.find((shot) => shot.id === current?.segmentId)
     const resume = activeStep.value === 'film' && filmShotVideoId.value && updated?.video?.id !== filmShotVideoId.value
@@ -39,17 +40,17 @@ export function useStudioRife({ callbacks, session, status, jobs, film, timeline
     const id = task.id
     rifeTask.value = task
     try {
-      while (['PENDING', 'RUNNING'].includes(task.status)) {
-        await new Promise((resolve) => window.setTimeout(resolve, 1500))
-        if (rifeTask.value?.id !== id) return
-        const next = await storyApi.job(id)
-        if (rifeTask.value?.id !== id) return
-        rifeTask.value = next
-        if (next.completed_count > (task.completed_count || 0) || next.status === 'DONE') await syncRifeVideos(next)
-        task = next
-      }
-      if (rifeTask.value?.id !== id) return
-      if (task.status !== 'DONE') throw new Error(task.error_message || '补帧失败')
+      const result = await waitForJob(task, {
+        signal:session.signal, interval:1500, active:() => rifeTask.value?.id === id,
+        async onUpdate(next, previous) {
+          rifeTask.value = next
+          if (next !== previous && (next.completed_count > (previous.completed_count || 0) || next.status === 'DONE')) {
+            await syncRifeVideos(next)
+          }
+        },
+      })
+      if (!result) return
+      task = requireCompleted(result,'补帧失败')
       const { results, failures, skipped, adopted, fps, version } = task.result_json
       if (results) {
         const count = results.filter((item) => item.adopted).length

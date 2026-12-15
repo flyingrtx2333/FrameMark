@@ -1,6 +1,7 @@
 // @ts-check
 /** @import * as T from '@/studio/ports' */
 import { isCompshareH3Enabled, storyApi } from '@/api/story.js'
+import { waitForJobs } from '@/api/jobs.js'
 import { formatShotFrameMentions, formatShotImageMention } from '../../../desktop/shot-image-mention.mjs'
 import { characterReferenceUrl } from '../../../desktop/character-reference.mjs'
 import { appendVideoStyle } from '../../../desktop/video-style.mjs'
@@ -104,21 +105,18 @@ export function useShotVideoExecution({ session, drafts, status, catalog, picker
 
   async function createCurrentAccountCharacterAssets() {
     if (creatingAllCharacterAssets.value) return
+    const episodeId = episode.value?.id
     creatingAllCharacterAssets.value = true
     error.value = ''
     notice.value = '正在为当前方舟账号提交私域角色素材'
     try {
       const result = await storyApi.migrateCharacterVirtualAssets()
       /** @type {T.Job[]} */
-      let jobs = Array.isArray(result.jobs) ? result.jobs : []
-      while (jobs.some((job) => ['PENDING', 'RUNNING'].includes(job.status))) {
-        await new Promise((resolve) => window.setTimeout(resolve, 1400))
-        if (signal.aborted) return
-        jobs = await Promise.all(jobs.map((job) => (
-          ['PENDING', 'RUNNING'].includes(job.status) ? storyApi.job(job.id) : job
-        )))
-      }
-      const failed = jobs.filter((job) => job.status === 'FAILED')
+      const jobs = await waitForJobs(result.jobs || [], {
+        signal, interval:1400, active:() => episode.value?.id === episodeId,
+      })
+      if (!jobs) return
+      const failed = jobs.filter(job => job.status !== 'DONE')
       await load()
       if (failed.length) throw new Error(`${failed.length} 个角色素材入库失败，请前往角色库查看`)
       notice.value = jobs.length ? '当前方舟账号的角色素材已入库' : '没有可自动入库的角色，请前往角色库检查真人授权素材'

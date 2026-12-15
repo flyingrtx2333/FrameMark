@@ -2,6 +2,7 @@
 /** @import * as T from '@/studio/ports' */
 import { computed, nextTick } from 'vue'
 import { storyApi } from '@/api/story.js'
+import { waitForJob, requireCompleted } from '@/api/jobs.js'
 import { isFilmClipIncluded } from '../../../desktop/film-shot-participation.mjs'
 import { copyPlainText, formatStoryboardTable } from '@/utils/clipboard.js'
 import { formatVideoEditSecond } from './useVideoHistoryAndEdit.js'
@@ -145,19 +146,15 @@ export function useEpisodeExportAndCover({ session, drafts, status, jobs, film, 
     pollingExportJobId.value = job.id
     activeJob.value = job
     try {
-      let current = job
-      while (['PENDING', 'RUNNING'].includes(current.status)) {
-        await new Promise((resolve) => window.setTimeout(resolve, 1500))
-        if (String(route.params.episodeId) !== episodeId) return
-        current = await storyApi.job(job.id)
-        activeJob.value = current
-      }
-      if (String(route.params.episodeId) !== episodeId) return
-      if (current.status === 'FAILED') {
-        throw new Error(current.error_message || (burnJob ? '添加字幕失败' : '视频合并失败'))
-      }
+      const active = () => String(route.params.episodeId) === episodeId && pollingExportJobId.value === job.id
+      const current = await waitForJob(job, {
+        signal:session.signal, interval:1500, active, onUpdate(next) { activeJob.value = next },
+      })
+      if (!current) return
+      requireCompleted(current, burnJob ? '添加字幕失败' : '视频合并失败')
       if (!burnJob) notice.value = current.message || '视频合并完成'
       await load()
+      if (!active() || session.signal.aborted) return
       activeStep.value = 'film'
       if (burnJob && !previewExport.value) productionPreview.value = { status: 'READY' }
       if (!burnJob && current.result_json?.comparison && !exportConfirmation.value) {
@@ -172,8 +169,10 @@ export function useEpisodeExportAndCover({ session, drafts, status, jobs, film, 
         else error.value = requestError.message
       }
     } finally {
-      if (pollingExportJobId.value === job.id) pollingExportJobId.value = ''
-      if (burnJob) subtitleBurning.value = false
+      if (pollingExportJobId.value === job.id) {
+        pollingExportJobId.value = ''
+        if (burnJob) subtitleBurning.value = false
+      }
     }
   }
 
@@ -316,19 +315,19 @@ export function useEpisodeExportAndCover({ session, drafts, status, jobs, film, 
   async function pollCoverJob(job) {
     if (!job?.id || pollingCoverJobId.value === job.id) return
     pollingCoverJobId.value = job.id
-    let currentJob = job
+    const target = job.episode_id || episode.value?.id
+    const active = () => pollingCoverJobId.value === job.id && route.params.episodeId === target
     if (coverDesigner.value) coverDesigner.value.generating = true
     try {
-      while (['PENDING', 'RUNNING'].includes(currentJob.status)) {
-        if (coverDesigner.value) coverDesigner.value.message = currentJob.message || '正在生成封面'
-        await new Promise((resolve) => window.setTimeout(resolve, 1500))
-        currentJob = await storyApi.job(job.id)
-      }
-      if (currentJob.status === 'FAILED') {
-        throw new Error(currentJob.error_message || '封面生成失败')
-      }
+      const currentJob = await waitForJob(job, {
+        signal:session.signal, interval:1500, active,
+        onUpdate(next) { if (coverDesigner.value) coverDesigner.value.message = next.message || '正在生成封面' },
+      })
+      if (!currentJob) return
+      requireCompleted(currentJob,'封面生成失败')
       const result = currentJob.result_json || null
       await refreshEpisodeInPlace()
+      if (!active() || session.signal.aborted) return
       if (coverDesigner.value) {
         coverDesigner.value.result = result || latestCoverPoster.value
         coverDesigner.value.message = ''
@@ -339,8 +338,8 @@ export function useEpisodeExportAndCover({ session, drafts, status, jobs, film, 
       if (coverDesigner.value) coverDesigner.value.error = requestError.message || '封面生成失败'
       else error.value = requestError.message || '封面生成失败'
     } finally {
-      if (coverDesigner.value) coverDesigner.value.generating = false
-      pollingCoverJobId.value = ''
+      if (active() && coverDesigner.value) coverDesigner.value.generating = false
+      if (pollingCoverJobId.value === job.id) pollingCoverJobId.value = ''
     }
   }
 
@@ -382,6 +381,7 @@ export function useEpisodeExportAndCover({ session, drafts, status, jobs, film, 
   }
 
   async function openProductionPreview() {
+    const target = episode.value?.id
     const requestId = productionPreviewRequestId.value + 1
     productionPreviewRequestId.value = requestId
     if (!completedVideoSegments.value.length) {
@@ -394,12 +394,12 @@ export function useEpisodeExportAndCover({ session, drafts, status, jobs, film, 
         const job = exportRunning.value && latestExport.value?.id
           ? latestExport.value
           : await storyApi.createVideoExport(episode.value.id)
-        let exportJob = job
-        while (['PENDING', 'RUNNING'].includes(exportJob?.status)) {
-          await new Promise((resolve) => window.setTimeout(resolve, 1500))
-          exportJob = await storyApi.job(job.id)
-        }
-        if (exportJob?.status === 'FAILED') throw new Error(exportJob.error_message || '自动合成预览失败')
+        const exportJob = await waitForJob(job,{
+          signal:session.signal, interval:1500,
+          active:() => productionPreviewRequestId.value === requestId && route.params.episodeId === target,
+        })
+        if (!exportJob) return
+        requireCompleted(exportJob,'自动合成预览失败')
         await load()
       }
       if (productionPreviewRequestId.value !== requestId) return
