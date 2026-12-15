@@ -3,6 +3,7 @@
 const { createHash } = require('node:crypto')
 const { requireText } = require('../domain.cjs')
 const { providerFor, videoPlan } = require('../cloud-h3.cjs')
+const { vgenvTiers, vgenvUpscaleSource } = require('../vgenv-model.mjs')
 const { removeRetentionAnalysis } = require('../h3-prompt.cjs')
 const { characterNameIndex } = require('../shot-prompt.cjs')
 const { formatShotFrameMentions, formatShotImageMention, shotImageMentionNameFor } = require('../shot-image-mention.mjs')
@@ -283,16 +284,26 @@ function createVideoCloudService({
   }
 
   /** @param {T.Shot} segment @param {T.VideoInput} data @param {boolean} quick @param {string} prompt @param {T.CloudModel} model @param {T.Fields} provenance */
-  function generateCloudVideo(segment, data, quick, prompt, model, provenance) {
+  async function generateCloudVideo(segment, data, quick, prompt, model, provenance) {
     const providerKey = model.provider_key
     const autoOptimizePrompt = Boolean(quick && providerKey !== 'vgenv' && data.autoOptimizePrompt)
     if (providerKey === 'vgenv' && data.generateAudio === false && !ffmpeg) throw failure('本机媒体引擎不可用，无法移除视频声音', 422)
     const parent = segment?.id || 'quick'
-    if (store.list('video', parent).some(videoPending)) throw failure('已有进行中的视频任务', 409)
     if (autoOptimizePrompt && (!settings().baseUrl || !settings().textModel)) {
       throw failure('开启自动优化需要先配置文本模型，或关闭自动优化', 422)
     }
     const { plan, referenceAssets, signature, shotImages } = cloudVideoInput(segment, data, prompt, model)
+    if (providerKey === 'vgenv' && plan.first && plan.last && vgenvUpscaleSource(plan.resolution)) {
+      const allowed = await cloudH3.framePairTiers(await cloudKey(providerFor('vgenv')), plan)
+      if (!allowed.includes(plan.tier)) {
+        const labels = vgenvTiers.filter(tier => allowed.includes(tier.value)).map(tier => tier.label).join('、')
+        throw failure(`首尾帧生成 ${plan.resolution.toUpperCase()} 请选择${labels}档，或改用 768P`, 422)
+      }
+      if (segment && domain.require(segment.id, 'segment').updated_at !== segment.updated_at) {
+        throw failure('分镜已更新，请重新确认', 409)
+      }
+    }
+    if (store.list('video', parent).some(videoPending)) throw failure('已有进行中的视频任务', 409)
     if (providerKey === 'vgenv' && data.expectedModelTier != null && data.expectedModelTier !== plan.tier) {
       throw failure('vgenv 档位已更改，请重新打开生成确认', 409)
     }

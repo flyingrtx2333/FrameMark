@@ -67,14 +67,14 @@ useEscape(() => {
         <dl>
           <div><dt>模型</dt><dd>{{ modelLabel(videoConfirmation.settings.modelName) }}</dd></div>
           <div><dt>规格</dt><dd>{{ videoConfirmation.settings.resolution.toUpperCase() }}<template v-if="confirmationUpscale">（{{ confirmationUpscale.toUpperCase() }} ×2 超分）</template> · {{ videoConfirmation.settings.durationSeconds }} 秒</dd></div>
-          <div v-if="videoConfirmation.vgenvTier && videoConfirmation.settings.combatEnhancement">
+          <div v-if="videoConfirmation.estimate?.model_tier && videoConfirmation.settings.combatEnhancement">
             <dt>武打增强</dt><dd>动作速度 {{ videoConfirmation.settings.motionSpeed }}</dd>
           </div>
-          <div v-if="videoConfirmation.vgenvTier">
+          <div v-if="videoConfirmation.estimate?.model_tier">
             <dt>模型档位</dt>
             <dd>
               <StorySelect v-model="videoConfirmation.vgenvTier" class="video-confirmation-tier"
-                aria-label="模型档位" :menu-min-width="112" :options="confirmationTiers" />
+                aria-label="模型档位" placeholder="选择档位" :menu-min-width="112" :options="confirmationTiers" />
             </dd>
           </div>
           <div><dt>生成方式</dt><dd>{{ videoConfirmation.textOnly ? '文生视频' : (videoConfirmation.strictFirstFrame ? (videoConfirmation.settings.lastFrameUrl ? '首尾帧生成' : '首帧生成') : (videoConfirmation.usesPreviousTail ? videoInputSummary(videoConfirmation.segment) : '参考素材生成')) }}</dd></div>
@@ -91,7 +91,7 @@ useEscape(() => {
           <div v-if="videoConfirmation.customReference"><dt>自定义参考</dt><dd>已启用</dd></div>
           <div v-if="videoConfirmation.videoReference"><dt>视频参考</dt><dd>{{ videoConfirmation.videoReference.label }} · {{ videoConfirmation.videoReference.durationSeconds.toFixed(1) }} 秒</dd></div>
           <div v-if="videoConfirmation.assetCount"><dt>角色素材</dt><dd>{{ videoConfirmation.assetCount }} 个</dd></div>
-          <div v-if="videoConfirmation.skippedCharacterNames?.length"><dt>文字生成</dt><dd>{{ videoConfirmation.skippedCharacterNames.join('、') }}</dd></div>
+          <div v-if="videoConfirmation.skippedCharacterNames?.length"><dt>未引用角色图</dt><dd>{{ videoConfirmation.skippedCharacterNames.join('、') }}</dd></div>
           <template v-if="!['BYOK', 'LOCAL_COMPSHARE', 'LOCAL_H3'].includes(videoConfirmation.estimate?.billing_mode)">
             <div><dt>预冻结</dt><dd>{{ formatBillingAmount(videoConfirmation.estimate, 'reserve_amount', 'reserve_amount_credits') }}</dd></div>
             <div><dt>可用余额</dt><dd>{{ formatBillingAmount(videoConfirmation.estimate, 'available_cny') }}</dd></div>
@@ -99,6 +99,7 @@ useEscape(() => {
           <div v-else><dt>计费方式</dt><dd>{{ videoConfirmation.estimate?.billing_mode === 'LOCAL_H3' ? '本地机器' : (videoConfirmation.directCompshare ? '优云智算' : '自有 API') }}</dd></div>
         </dl>
         <p v-if="videoConfirmation.directCompshare">任务将由当前浏览器直连优云智算，平台不记录成本或余额消耗。</p>
+        <p v-else-if="videoConfirmation.estimate?.allowed_tiers && !videoConfirmation.vgenvTier" class="error">首尾帧生成 {{ videoConfirmation.settings.resolution.toUpperCase() }} 请选择{{ confirmationTiers.map(tier => tier.label).join('、') }}档，或改用 768P。</p>
         <p v-else-if="videoConfirmation.estimate?.billing_mode === 'BYOK'">{{ videoConfirmation.estimate.sufficient ? '费用由你配置的接口服务商结算。' : '请在「AI 接口」保存' + (videoConfirmation.estimate.provider_name || '视频') + '密钥。' }}</p>
         <p v-else-if="videoConfirmation.estimate?.billing_mode !== 'LOCAL_H3'" :class="{ error: !videoConfirmation.estimate?.sufficient }">{{ videoConfirmation.estimate?.sufficient ? '提交后先冻结预计上限，成功按实际用量结算，失败自动退回。' : '余额不足，请联系管理员充值后再生成。' }}</p>
         <div v-if="videoConfirmation.finalPrompt" class="h3-prompt-preview" :aria-busy="videoConfirmation.refreshingStyle">
@@ -141,7 +142,7 @@ useEscape(() => {
         <p v-if="videoConfirmation.finalPrompt?.error" class="error" role="alert">{{ videoConfirmation.finalPrompt.error }}</p>
         <div class="cost-modal__actions">
           <button class="cost-modal__cancel" type="button" :disabled="optimizingConfirmationPrompt" @click="videoConfirmation = null; copiedConfirmationPrompt = false">取消</button>
-          <button class="cost-modal__confirm" type="button" :disabled="!videoConfirmation.estimate?.sufficient || optimizingConfirmationPrompt || videoConfirmation.refreshingStyle" @click="requestConfirmVideoGeneration">{{ optimizingConfirmationPrompt ? '正在优化…' : videoConfirmation.refreshingStyle ? '正在更新…' : '确认并生成' }}</button>
+          <button class="cost-modal__confirm" type="button" :disabled="!videoConfirmation.estimate?.sufficient || (videoConfirmation.estimate.allowed_tiers && !videoConfirmation.vgenvTier) || optimizingConfirmationPrompt || videoConfirmation.refreshingStyle" @click="requestConfirmVideoGeneration">{{ optimizingConfirmationPrompt ? '正在优化…' : videoConfirmation.refreshingStyle ? '正在更新…' : '确认并生成' }}</button>
         </div>
       </footer>
     </section>

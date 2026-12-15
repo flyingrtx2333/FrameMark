@@ -180,10 +180,16 @@ export function useVideoConfirmation({ session, drafts, status, pickers, roles, 
           modelName: settings.modelName,
           resolution: settings.resolution,
           durationSeconds: Number(settings.durationSeconds),
+          ...(model.provider_key === 'vgenv' && settings.continuityMode === 'STRICT_FIRST_FRAME' &&
+            settings.firstFrameUrl && settings.lastFrameUrl && {
+              framePair: true, aspectRatio: episode.value.project.aspect_ratio, combatEnhancement: settings.combatEnhancement,
+            }),
         }),
         promptRequest ? storyApi.previewVideoPrompt(segment.id, promptRequest) : null,
       ])
       if (!segments.value.includes(segment) || segmentDraftChanged(segment) || segment.video_prompt !== savedPrompt) return
+      const tier = 'model_tier' in estimate ? estimate.model_tier || '' : ''
+      const allowed = 'allowed_tiers' in estimate ? estimate.allowed_tiers : undefined
       videoConfirmation.value = {
         segment,
         remaining,
@@ -197,7 +203,8 @@ export function useVideoConfirmation({ session, drafts, status, pickers, roles, 
           : directCompshare || cloud
           ? availableCharacters.length
           : availableCharacters.reduce((sum, item) => sum + characterReferenceCount(item, settings.modelName), 0),
-        skippedCharacterNames: finalPrompt ? [] : missingAssets.map((item) => item.extracted_name),
+        skippedCharacterNames: (!strictFirstFrame && !settings.useCharacterReferences
+          ? namedCharacters : finalPrompt ? [] : missingAssets).map(item => item.extracted_name),
         sceneReference: usesSceneReference ? segment.scene : null,
         usesShotImage,
         customReference,
@@ -207,7 +214,7 @@ export function useVideoConfirmation({ session, drafts, status, pickers, roles, 
         strictFirstFrame,
         textOnly: finalPrompt ? finalPrompt.references.length === 0 : textOnly,
         estimate,
-        vgenvTier: estimate && 'model_tier' in estimate ? estimate.model_tier || '' : '',
+        vgenvTier: allowed && !allowed.includes(tier) ? '' : tier,
         directCompshare,
         finalPrompt,
         promptRequest,
@@ -295,6 +302,7 @@ export function useVideoConfirmation({ session, drafts, status, pickers, roles, 
   function requestConfirmVideoGeneration() {
     const confirmation = videoConfirmation.value
     if (!confirmation || confirmation.refreshingStyle || optimizingConfirmationPrompt.value) return
+    if (confirmation.estimate?.allowed_tiers && !confirmation.estimate.allowed_tiers.includes(confirmation.vgenvTier)) return
     if (confirmation.model?.provider_key === 'local-h3' && confirmation.finalPrompt && !confirmation.finalPrompt.optimized) {
       optimizeBeforeGeneratePrompt.value = true
       return

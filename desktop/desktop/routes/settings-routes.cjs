@@ -167,7 +167,7 @@ function createSettingsRoutes({
       if (data.confirm !== true) throw failure('请确认导入备份，已有相同编号内容将被覆盖', 422)
       const backup = data.backup
       if (backup?.format !== 'framemark-desktop' || backup.version !== 1 || !Array.isArray(backup.documents) || !Array.isArray(backup.media) || backup.documents.length > 100000) throw failure('不是有效的帧章备份', 422)
-      const kinds = new Set(['stage', 'stage-prefab', 'stage-asset', 'stage-version', 'retired-segment', 'segment-archived', 'project', 'episode', 'segment', 'cast', 'video', 'job', 'workbench', 'revision', 'character', 'character-version', 'scene', 'scene-version', 'style', 'style-version', 'media', 'film-asset', 'profile', 'settings', 'template', 'cover', 'production-rules', 'creative-agent-chat'])
+      const kinds = new Set(['stage', 'stage-prefab', 'stage-asset', 'stage-version', 'retired-segment', 'segment-archived', 'project', 'episode', 'segment', 'cast', 'video', 'job', 'workbench', 'revision', 'character', 'character-version', 'scene', 'scene-version', 'style', 'style-version', 'media', 'film-asset', 'sound-asset', 'profile', 'settings', 'template', 'cover', 'production-rules', 'creative-agent-chat'])
       for (const row of backup.documents) if (!kinds.has(row.kind) || typeof row.body?.id !== 'string' || row.body.id.length > 100 || row.body.apiKey || row.body.videoApiKey) throw failure('备份数据无效，未导入', 422)
       for (const row of backup.documents) {
         if (row.kind === 'creative-agent-chat' && (!Array.isArray(row.body.messages)
@@ -208,9 +208,16 @@ function createSettingsRoutes({
     if (p === '/api/story/wallet/video-estimate') {
       const provider = cloudProviderForModel(data.modelName)
       if (provider) {
+        const key = (await vault.load())[provider.key]
+        const vgenv = provider.model.provider_key === 'vgenv'
+        const allowed = vgenv && key && data.framePair === true && await cloudH3.framePairTiers(key, {
+          resolution: String(data.resolution).toLowerCase(), duration: Number(data.durationSeconds),
+          ratio: data.aspectRatio, combatEnhancement: data.combatEnhancement,
+        })
         return {
-          sufficient: Boolean((await vault.load())[provider.key]), billing_mode: 'BYOK', provider_name: provider.model.display_name,
-          ...(provider.model.provider_key === 'vgenv' ? { model_tier: preferredVgenvTier() } : {}),
+          sufficient: Boolean(key), billing_mode: 'BYOK', provider_name: provider.model.display_name,
+          ...(vgenv ? { model_tier: preferredVgenvTier() } : {}),
+          ...(allowed ? { allowed_tiers: allowed } : {}),
         }
       }
       return { sufficient: true, billing_mode: data.modelName === h3ModelName ? 'LOCAL_H3' : 'BYOK', estimated_cost_cny: null, reserve_amount: null }

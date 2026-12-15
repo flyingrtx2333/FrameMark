@@ -19,6 +19,20 @@ test('vgenv recovers a lost quote without replaying the paid submission', async 
   ])
 })
 
+test('vgenv retries a dropped status check on the same job without displaying a failure', { timeout: 4000 }, async t => {
+  const calls = [], states = []
+  const cloud = createCloudH3(async (url, options) => {
+    calls.push([options.method, new URL(url).pathname])
+    if (calls.length === 1) throw reset()
+    return Response.json({ status: 'running' })
+  })
+  t.after(() => cloud.close())
+  await cloud.waitForVideo('vgenv', async () => 'key', 'job_test',
+    (status, message) => states.push([status, message]), 1, () => !states.length)
+  assert.deepEqual(states, [['RUNNING', '']])
+  assert.deepEqual(calls, [['GET', '/v3/videos/job_test'], ['GET', '/v3/videos/job_test']])
+})
+
 test('vgenv account errors do not retry, and shutdown interrupts quote backoff', async t => {
   let calls = 0
   const cloud = createCloudH3(async () => {
@@ -31,4 +45,25 @@ test('vgenv account errors do not retry, and shutdown interrupts quote backoff',
   setImmediate(() => cloud.close())
   await assert.rejects(check, { name: 'AbortError' })
   assert.equal(calls, 2)
+})
+
+test('paired frames require a matching live upscale configuration for both images', async t => {
+  const config = {
+    tier: 'standard', mode: 'fl2va', upscale: '2x', resolutions: ['768p'], aspect_ratios: ['16:9'],
+    duration: { min: 2, max: 15 }, inputs: { first_frame: { max: 1 }, last_frame: { max: 1 } },
+  }
+  const cloud = createCloudH3(async url => {
+    assert.equal(new URL(url).pathname, '/v3/models')
+    return Response.json({ data: [{ id: 'base', configurations: [
+      { ...config, upscale: 'none' },
+      { ...config, inputs: { ...config.inputs, last_frame: { max: 0 } } },
+      { ...config, tier: 'fast', inputs: { ...config.inputs, audio_guide: { min: 1 } } },
+      { ...config, tier: 'quality' },
+    ] }] })
+  })
+  t.after(() => cloud.close())
+  const plan = { resolution: '2k', ratio: '16:9', duration: 4 }
+  assert.deepEqual(await cloud.framePairTiers('key', plan), ['quality'])
+  assert.equal(await cloud.framePairTiers('key', { ...plan, resolution: '768p' }), undefined)
+  await assert.rejects(cloud.framePairTiers('key', { ...plan, resolution: '1k' }), /首尾帧/)
 })

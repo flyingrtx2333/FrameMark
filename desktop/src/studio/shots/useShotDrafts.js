@@ -41,8 +41,9 @@ export function useShotDrafts({ session }) {
   /** @type {import('vue').Ref<T.VideoOptions>} */
   const videoOptions = ref({ models: [], default_model: '', default_resolution: '480p', duration_seconds: 5 })
   const videoConfirmation = ref(null)
-  const confirmationUpscale = computed(() => videoConfirmation.value?.vgenvTier && vgenvUpscaleSource(videoConfirmation.value.settings.resolution))
+  const confirmationUpscale = computed(() => videoConfirmation.value?.estimate?.model_tier && vgenvUpscaleSource(videoConfirmation.value.settings.resolution))
   const confirmationTiers = computed(() => vgenvTiers.filter(tier =>
+    (!videoConfirmation.value?.estimate?.allowed_tiers || videoConfirmation.value.estimate.allowed_tiers.includes(tier.value)) &&
     (!confirmationUpscale.value || tier.supportsUpscale) &&
     (!videoConfirmation.value?.settings.combatEnhancement || tier.value !== 'swift')))
 

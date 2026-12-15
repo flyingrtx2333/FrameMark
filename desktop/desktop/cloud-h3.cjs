@@ -136,10 +136,13 @@ function createCloudH3(fetchRequest, readAsset) {
   const controller = new AbortController()
   const signal = controller.signal
   const timeout = ms => AbortSignal.any([signal, AbortSignal.timeout(ms)])
-  // Keep dual-stack fallback, but avoid the reset-prone IPv6 route on vgenv.
-  const vgenvAgent = new Agent({ connect: {
-    lookup: (host, options, callback) => lookup(host, { ...options, order: 'ipv4first' }, callback),
-  } })
+  const vgenvAgent = new Agent({
+    // Undici's 4s default closes the connection between our 5s status checks.
+    keepAliveTimeout: 15000,
+    connect: {
+      lookup: (host, options, callback) => lookup(host, { ...options, order: 'ipv4first' }, callback),
+    },
+  })
   const transport = providerKey => providerKey === 'vgenv' ? { dispatcher: vgenvAgent } : {}
 
   async function request(providerKey, key, pathname, payload, idempotencyKey, method = payload ? 'POST' : 'GET') {
@@ -169,17 +172,21 @@ function createCloudH3(fetchRequest, readAsset) {
     const headers = { Authorization: providerKey === 'autodl' ? key : 'Bearer ' + key, Accept: 'application/json' }
     if (payload) headers['Content-Type'] = 'application/json'
     if (idempotencyKey) headers['Idempotency-Key'] = idempotencyKey
+    const statusQuery = providerKey === 'vgenv' && method === 'GET' && pathname.startsWith(provider.query)
     const response = await fetchRequest(provider.origin + pathname, {
-      ...transport(providerKey), method, headers, body: payload, redirect: 'error', signal: timeout(60000),
+      ...transport(providerKey), method, headers, body: payload, redirect: 'error', signal: timeout(statusQuery ? 15000 : 60000),
     })
     if (!response.ok) {
       const detail = providerKey === 'compshare' && idempotencyKey
         ? compshareError(await response.json().catch(() => null), key) : null
       const vgenvError = providerKey === 'vgenv' ? await response.json().catch(() => null) : null
-      const providerCode = safeCode(vgenvError?.code ?? vgenvError?.error?.code)
+      const code = vgenvError?.code ?? vgenvError?.error?.code
+      const providerCode = safeCode(code)
       if (!response.bodyUsed) await response.body?.cancel()
       const reason = [401,403].includes(response.status) ? '，请检查接口密钥及账户权限' : response.status === 402 ? '，项目余额不足' : ''
-      const error = new Error(detail || `${provider.model.display_name} 接口返回 HTTP ${response.status}${providerCode}${reason}`)
+      const unavailable = code === 'UNSUPPORTED_CONFIGURATION'
+      const error = new Error(unavailable ? 'vgenv 暂不支持这组参数，请调整档位或分辨率'
+        : detail || `${provider.model.display_name} 接口返回 HTTP ${response.status}${providerCode}${reason}`)
       error.httpStatus = response.status
       error.rejected = response.status >= 400 && response.status < 500 && response.status !== 408
       throw error
@@ -233,13 +240,37 @@ function createCloudH3(fetchRequest, readAsset) {
     return { asset_id: asset.id }
   }
 
+  async function vgenvConfigurations(key) {
+    const catalog = await request('vgenv', key, '/v3/models')
+    const models = catalog.data ?? catalog.models
+    const base = Array.isArray(models) && models.find(item => (item.id ?? item.model) === 'base')
+    if (!Array.isArray(base?.configurations)) throw new Error('无法读取 vgenv 支持的生成规格')
+    return base.configurations
+  }
+
+  // The provider advertises first-only and first+last as separate configurations
+  // under the same mode. A tier supporting upscale alone isn't sufficient.
+  async function framePairTiers(key, plan) {
+    const source = vgenvUpscaleSource(plan.resolution)
+    if (!source) return undefined
+    const configurations = await vgenvConfigurations(key)
+    const tiers = vgenvTiers.filter(tier => tier.supportsUpscale && configurations.some(config =>
+      config.tier === tier.value && config.mode === 'fl2va' && config.upscale === '2x' &&
+      config.resolutions?.includes(source) && (!plan.ratio || config.aspect_ratios?.includes(plan.ratio)) &&
+      plan.duration >= config.duration?.min && plan.duration <= config.duration?.max &&
+      (!plan.combatEnhancement || config.combat_enhancement === true) &&
+      config.inputs?.first_frame?.max >= 1 && config.inputs?.last_frame?.max >= 1 &&
+      Object.entries(config.inputs).every(([name, range]) =>
+        name === 'first_frame' || name === 'last_frame' || !range.min)))
+    if (!tiers.length) throw inputError('vgenv 当前不支持这组首尾帧规格，请调整分辨率或时长')
+    return tiers.map(tier => tier.value)
+  }
+
   async function prepare(providerKey, plan, key) {
     if (providerKey === 'vgenv' && plan.combatEnhancement) {
-      const catalog = await request('vgenv', key, '/v3/models')
-      const models = catalog.data ?? catalog.models
-      const base = Array.isArray(models) && models.find(item => (item.id ?? item.model) === 'base')
+      const configurations = await vgenvConfigurations(key)
       // The quote below checks the exact combination of inputs and live availability.
-      if (Array.isArray(base?.configurations) && !base.configurations.some(config =>
+      if (!configurations.some(config =>
         config.tier === plan.tier && config.combat_enhancement === true)) {
         throw inputError('当前 vgenv 档位不支持武打增强，请切换档位或关闭增强')
       }
@@ -334,11 +365,16 @@ function createCloudH3(fetchRequest, readAsset) {
   }
 
   async function waitForVideo(providerKey, readKey, taskId, onState, pollMs, isActive = () => true) {
+    let queryFailures = 0
     while (isActive()) {
+      let querying = false
       try {
         const key = await readKey()
         if (!isActive()) return null
+        querying = true
         const result = await request(providerKey, key, providerFor(providerKey).query + encodeURIComponent(taskId))
+        querying = false
+        queryFailures = 0
         if (!isActive()) return null
         const task = providerKey === 'vgenv' ? result : providerKey === 'compshare' ? result.task || result : result.data
         const state = String(task?.status || '').toLowerCase()
@@ -372,6 +408,15 @@ function createCloudH3(fetchRequest, readAsset) {
       } catch (error) {
         if (!isActive()) return null
         if (error.terminal || signal.aborted) throw error
+        // Retry only the GET for this accepted job. Keep the last known state during brief resets.
+        if (providerKey === 'vgenv' && querying && (networkFailure(error.cause || error)
+          || [408, 500, 502, 503, 504].includes(error.httpStatus))) {
+          queryFailures++
+          if (queryFailures >= 3) onState(null, '正在重新连接 vgenv，任务已提交')
+          const backoff = [500, 1500, 5000, 10000, 20000]
+          await delay(backoff[queryFailures - 1] ?? 30000, undefined, { signal })
+          continue
+        }
         onState(null, networkFailure(error) ? '成片下载连接中断，稍后重试' : error.message)
         await delay(Math.max(30000,pollMs), undefined, {signal})
         continue
@@ -380,7 +425,7 @@ function createCloudH3(fetchRequest, readAsset) {
     }
     return null
   }
-  return { balance, testVgenv, quoteVgenv, prepare, submit, cancelVgenv, waitForVideo, close() {
+  return { balance, testVgenv, quoteVgenv, framePairTiers, prepare, submit, cancelVgenv, waitForVideo, close() {
     controller.abort()
     void vgenvAgent.destroy()
   } }
