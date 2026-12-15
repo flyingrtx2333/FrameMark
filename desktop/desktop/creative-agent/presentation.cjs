@@ -1,5 +1,6 @@
 // @ts-check
 /** @import * as T from '../services/types' */
+const { prefixEstimates } = require('./tool-guide.cjs')
 const { shotNumbers } = require('../shot-numbers.mjs')
 const { sceneScript } = require('../agent-scene-revision.cjs')
 const { hasCutCandidate } = require('../agent-film-production.cjs')
@@ -7,7 +8,6 @@ const {
   activeStates,
   recentMessageCount,
   maxSummaryLength,
-  basePromptTokenOverhead,
   defaultContextWindow,
   limit,
   estimateTokens,
@@ -300,7 +300,7 @@ function createPresentation({ store, domain, executing, chatSummary }) {
       const maxTokens = storedUsage.maxTokens || defaultContextWindow
       const usedTokens = Math.max(0, storedUsage.usedTokens)
       const { inputTokens, historyCount, imageCount } = storedUsage
-      contextUsage = { usedTokens, maxTokens, cache: storedUsage.cache, planner: storedUsage.planner, source: storedUsage.source || 'estimated', inputTokens, historyCount, imageCount }
+      contextUsage = { usedTokens, maxTokens, prefixTokens:storedUsage.prefixTokens, toolQueries:storedUsage.toolQueries, cache: storedUsage.cache, planner: storedUsage.planner, source: storedUsage.source || 'estimated', inputTokens, historyCount, imageCount }
     } else {
       const activeMessages = chat.messages.slice(Math.max(messageCount, chat.messages.length - recentMessageCount))
       const recentUserIds = new Set(activeMessages.filter((item) => item.role === 'user').slice(-3).map((item) => item.id))
@@ -311,7 +311,7 @@ function createPresentation({ store, domain, executing, chatSummary }) {
       }))) : 0
       const summaryTokens = text ? estimateTokens(text) : 0
       const usedTokens = (activeMessages.length || summaryTokens)
-        ? basePromptTokenOverhead + summaryTokens + historyTokens : 0
+        ? (storedUsage?.prefixTokens || prefixEstimates().home) + summaryTokens + historyTokens : 0
       contextUsage = { usedTokens, maxTokens: storedUsage?.maxTokens || defaultContextWindow, source: 'estimated' }
     }
     return {

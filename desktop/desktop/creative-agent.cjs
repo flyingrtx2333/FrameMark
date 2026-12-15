@@ -3,6 +3,8 @@
 const { randomUUID } = require('node:crypto')
 const { requireText, characterReferenceUrl } = require('./domain.cjs')
 const { shotNumbers } = require('./shot-numbers.mjs')
+const { prefixEstimates } = require('./creative-agent/tool-guide.cjs')
+const { researchReads } = require('./project-research-reads.cjs')
 const { shotWindow } = require('./creative-agent/context-budget.cjs')
 const { sceneRanges } = require('./scene-layout.cjs')
 const { shotImageMention, shotImageMentionNameFor } = require('./shot-image-mention.mjs')
@@ -13,7 +15,6 @@ const {
   recentMessageCount,
   summaryBatchSize,
   maxSummaryLength,
-  basePromptTokenOverhead,
   defaultContextWindow,
   scriptLimit,
   limit,
@@ -88,7 +89,7 @@ function creativeAgent({ store, domain, ai, invoke, job, failure, imageAsset, im
   function trackUpscale(episode, task, chatId) {
     const selected = chatId && store.kindOf(chatId) === kind && store.get(chatId)
     const chat = selected && chatProject(selected).projectId === episode.project_id ? selected
-      : store.list(kind).find(item => chatProject(item).projectId === episode.project_id)
+      : researchReads(store).history(episode.project_id).find(item => chatProject(item).projectId === episode.project_id)
     const targets = task.payload_json.targets
     const segmentId = targets.length === 1 ? targets[0].segmentId : undefined
     const label = segmentId ? '视频超分' : '批量超分'
@@ -212,7 +213,7 @@ function creativeAgent({ store, domain, ai, invoke, job, failure, imageAsset, im
         prompt: limit(data.sourcePrompt || shot.video_prompt, 4000) } : null,
     } : null
     if (episode) summary.stage3d=stageAssistant.contextFor(store,episode,labels,shot,data.stage3d)
-    return { episode, shot, labels, byNumber, castByName, selectedCharacters, summary, draft: limit(data.sourcePrompt, 16000) }
+    return { step:data.stage3d ? 'stage3d' : data.step, episode, shot, labels, byNumber, castByName, selectedCharacters, summary, draft: limit(data.sourcePrompt, 16000) }
   }
 
   const {
@@ -332,12 +333,12 @@ function creativeAgent({ store, domain, ai, invoke, job, failure, imageAsset, im
         throw failure('对话已变化，请重新压缩', 409)
       }
       const remainingHistory = historyFor(latest.messages.slice(Math.max(end, latest.messages.length - recentMessageCount)))
-      const estimatedUsed = basePromptTokenOverhead + estimateTokens(text) + estimateTokens(remainingHistory)
+      const estimatedUsed = (latest.contextUsage?.prefixTokens || prefixEstimates().home) + estimateTokens(text) + estimateTokens(remainingHistory)
       return visibleChat(store.put(kind, {
         ...latest,
         contextSummary: { text, throughMessageId },
         contextUsage: {
-          usedTokens: estimatedUsed,
+          usedTokens: estimatedUsed, prefixTokens:latest.contextUsage?.prefixTokens,
           maxTokens: latest.contextUsage?.maxTokens || defaultContextWindow,
           messageCount: latest.messages.length,
           source: 'estimated',

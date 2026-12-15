@@ -22,7 +22,7 @@ export function useAgentSync({ session, drafts, jobs, script, pickers, shots }) 
     const shotLabel = shot ? `镜头 ${wb.shotLabel(shot)}` : ''
     const episodeTitle = value.title || `第${value.episode_no}集`
     creativeAgentContext.value = {
-      episodeId: value.id, projectId: project.value.id, segmentId: shot?.id || null, stage3d: activeStep.value === 'stage3d',
+      episodeId: value.id, projectId: project.value.id, segmentId: shot?.id || null, step:activeStep.value, hasShots:value.segments.length>0, stage3d: activeStep.value === 'stage3d',
       scriptDraft: scriptDraft.value, sourcePrompt: shot ? storyboardPromptText(shot) : '',
       shotSettings: shot && segmentSettings.value[shot.id] ? aiWriterSegmentContext(shot) : undefined,
       shotLayout: value.segments.map(item => `${item.id}:${item.scene_key || item.scene_order || item.location}`).join('|'),

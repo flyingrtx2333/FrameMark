@@ -156,7 +156,7 @@ function createTurnPlanner({
     const durations = options?.models.find(model => model.model_name === options.default_model)?.duration_seconds
       || Array.from({ length: 12 }, (_, i) => i + 4)
     const actionLimit = Math.max(3, context.selectedCharacters.length)
-    const { prompt } = buildTurnPromptParts({
+    const { prompt, staticPrefix, toolDetails } = buildTurnPromptParts({
       context, options, durations, actionLimit, autoConfirm, memory, history, attachments, rawAttachmentIds, visualImages, text,
     })
 
@@ -232,7 +232,7 @@ function createTurnPlanner({
     /** @type {Partial<Awaited<ReturnType<typeof prepareReply>>>} */
     let prepared
     let answer, apiUsage, modelName
-    let lookups = 0
+    let lookups = 0, toolQueries = 0
     let repairing = false
     /** @type {T.AgentPlan} */
     let productionRepair
@@ -255,6 +255,13 @@ function createTurnPlanner({
       let parsed
       try { parsed = JSON.parse(answer.trim().replace(/^```(?:json)?\s*|\s*```$/gi, '')) }
       catch { throw failure('AI 未返回有效的创作结果，请重试', 502) }
+      if (Array.isArray(parsed?.lookup?.tools)) {
+        const details = toolDetails(parsed.lookup.tools)
+        if (toolQueries >= 2) throw failure('本轮工具说明查询次数已用完',422)
+        toolQueries++
+        notes.push(details ? '补充工具说明（继续原请求）：'+details : '所查工具已提供说明或当前不可用。请按可用工具目录处理原请求，无法执行时说明原因。')
+        continue
+      }
       if (context.research && parsed?.lookup && lookups < 3) {
         const lookup = parsed.lookup
         const reading = Array.isArray(lookup.ids)
@@ -424,7 +431,7 @@ function createTurnPlanner({
       project_id: chatProject(latest).projectId || context.episode?.project_id || null,
       episode_id: chatProject(latest).episodeId || context.episode?.id || null,
       contextUsage: {
-        usedTokens, maxTokens: contextWindowFor(modelName), messageCount: messages.length,
+        usedTokens, prefixTokens:estimateTokens(staticPrefix), toolQueries, maxTokens: contextWindowFor(modelName), messageCount: messages.length,
         source: hasApiUsage ? 'api' : 'estimated',
         inputTokens: promptTokens > 0 && Number.isFinite(promptTokens) ? promptTokens : undefined,
         cache: cacheUsage(usage), planner: plannerUsage(usage),

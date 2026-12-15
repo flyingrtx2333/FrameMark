@@ -102,3 +102,18 @@ test('planner cache counts only reported hits, including zero and lookup calls',
     null,
   ]), { requests: 2, totalRequests: 4, inputTokens: 400, cachedTokens: 220 })
 })
+
+test('workspace catalog keeps cross-editor tools discoverable and discloses details once per turn', () => {
+  const { guidance } = require('../desktop/stage/assistant.cjs')
+  const make = step => buildTurnPromptParts({
+    context:{step, episode:{segments:[{}]}, summary:{}}, options:{models:[]}, durations:[],
+    history:[], attachments:[], rawAttachmentIds:[], visualImages:[], text:'', actionLimit:1,
+  })
+  const shots = make('shots')
+  assert.ok(shots.staticPrefix.includes('stage3d') && !shots.staticPrefix.includes(guidance))
+  assert.equal(shots.toolDetails(['unknown', 'video']), '')
+  assert.ok(shots.toolDetails(['stage3d']).includes(guidance))
+  assert.equal(shots.toolDetails(['stage3d']), '')
+  assert.ok(make('stage3d').staticPrefix.includes(guidance))
+  assert.ok(make('shots').toolDetails(['stage3d']).includes(guidance))
+})

@@ -1,3 +1,4 @@
+const { researchReads } = require('./project-research-reads.cjs')
 const { shotNumbers } = require('./shot-numbers.mjs')
 const { characterReferenceUrl } = require('./domain.cjs')
 
@@ -21,18 +22,30 @@ function projectTurns(chat, episodeIds) {
 }
 
 function projectResearch({ store, episode, chat, scriptDraft, readable, cues = [], stage = null }) {
-  const episodes = new Map(store.list('episode', episode.project_id).map(item => [item.id, item]))
+  const catalog = researchReads(store)
+  const episodes = new Map(catalog.episodes(episode.project_id).map(item => [item.id, item]))
   const episodeIds = new Set(episodes.keys())
   const rows = []
   const images = new Map()
-  const media = store.list('media').filter(item => item.url && ['image/png','image/jpeg','image/webp'].includes(item.mime_type)
-    && !(item.size > 10 * 1024 * 1024))
-  const byUrl = new Map(media.map(item => [item.url, item]))
+  const byUrl = new Map()
+  function imageFor(url, supplied) {
+    if (!url) return null
+    if (!supplied && byUrl.has(url)) return byUrl.get(url)
+    const item = supplied || store.mediaForUrl(url)
+    const valid = item && ['image/png','image/jpeg','image/webp'].includes(item.mime_type)
+      && !(item.size > 10 * 1024 * 1024) && readable(item)
+    byUrl.set(url, valid ? item : null)
+    return byUrl.get(url)
+  }
+  const bodyOf = row => {
+    if (typeof row.body === 'function') row.body = row.body() || ''
+    return row.body
+  }
   const currentTurns = projectTurns(chat, episodeIds)
   const add = (kind, id, title, body, scope, url, source) => {
-    const item = byUrl.get(url)
+    const item = imageFor(url)
     const row = { kind, id, title, body: body || '', episode: episodes.get(scope)?.title, episodeId: scope, source }
-    if (item && readable(item)) {
+    if (item) {
       row.imageId = item.id
       if (!images.has(item.id)) images.set(item.id, { id: item.id, label: [row.episode, title].filter(Boolean).join(' · '), url })
     }
@@ -44,16 +57,20 @@ function projectResearch({ store, episode, chat, scriptDraft, readable, cues = [
       {number:cue.number, startSeconds:cue.startSeconds, endSeconds:cue.endSeconds})
   }
   for (const layout of stage?.layouts || []) {
-    add('stage', 'layout:'+layout.shot, '三维镜头 '+layout.shot, JSON.stringify(layout), episode.id)
+    add('stage', 'layout:'+layout.shot, '三维镜头 '+layout.shot, () => JSON.stringify(layout), episode.id)
   }
-  for (const asset of stage?.assets || []) add('stage',asset.id,asset.name,JSON.stringify(asset),episode.id)
+  for (const asset of stage?.assets || []) add('stage',asset.id,asset.name,() => JSON.stringify(asset),episode.id)
   for (const ep of episodes.values()) {
-    add('script', ep.id, ep.title, ep.id === episode.id ? scriptDraft ?? ep.script : ep.script, ep.id)
-    const shots = store.list('segment', ep.id).sort((a,b) => a.segment_index - b.segment_index)
+    add('script', ep.id, ep.title, () => (ep.id === episode.id ? scriptDraft : null) ?? store.get(ep.id,'episode')?.script, ep.id)
+    const shots = catalog.shots(ep.id)
     const labels = shotNumbers(shots)
     for (const shot of shots) {
       const title = '镜头 ' + labels.get(shot.id)
-      add('shot', shot.id, title, [shot.location, shot.time_of_day, shot.video_prompt || shot.description].filter(Boolean).join('\n'), ep.id)
+      add('shot', shot.id, title, () => {
+        const detail = store.get(shot.id,'segment')
+        if (detail?.episode_id && detail.episode_id !== ep.id) return ''
+        return [shot.location, detail?.time_of_day, detail?.video_prompt || detail?.description].filter(Boolean).join('\n')
+      }, ep.id)
       for (const frame of [{ number: 1, url: shot.frame_url }, ...(shot.shot_images || [])]) {
         if (frame.url) add('frame', shot.id + ':' + frame.number, title + ' · 分镜图 ' + frame.number, shot.location, ep.id, frame.url)
       }
@@ -91,21 +108,20 @@ function projectResearch({ store, episode, chat, scriptDraft, readable, cues = [
     for (const look of person.looks || []) add('character', look.id, person.extracted_name + ' · ' + look.name,
       look.description, null, characterReferenceUrl(look))
   }
-  for (const item of media) {
+  for (const item of catalog.frames(episode.project_id)) {
     const frame = item.frame_library
-    if (frame?.project_id === episode.project_id && !images.has(item.id)) {
+    if (!images.has(item.id) && imageFor(item.url,item)) {
       add('frame', item.id, frame.title, '', frame.episode_id, item.url, '项目分镜图库')
     }
   }
-  // Include project-owned locked versions even when they have no shot binding.
-  const scenes = new Map(store.list('scene').map(item => [item.id, item]))
-  for (const version of store.list('scene-version')) {
-    const scene = scenes.get(version.scene_id)
-    if (!scene || version.status !== 'LOCKED' || (version.project_id || scene.project_id) !== episode.project_id) continue
-    add('scene', version.id, scene.name + ' · 版本 ' + version.version_no, version.prompt || scene.description,
+  for (const version of catalog.scenes(episode.project_id)) {
+    add('scene', version.id, version.name + ' · 版本 ' + version.version_no,
+      () => store.get(version.id,'scene-version')?.prompt || store.get(version.scene_id,'scene')?.description,
       version.episode_id, version.reference_url, version.agent_action_id)
   }
-  for (const history of store.list('creative-agent-chat')) {
+  const histories = catalog.history(episode.project_id)
+  if (currentTurns.length && !histories.some(item => item.id === chat.id)) histories.push(chat)
+  for (const history of histories) {
     const turns = history.id === chat.id ? currentTurns : projectTurns(history, episodeIds)
     for (const { user, reply, episodeId, index } of turns.toReversed()) {
       const firstAction = reply?.actions?.[0]
@@ -139,7 +155,7 @@ function projectResearch({ store, episode, chat, scriptDraft, readable, cues = [
     const offset = Math.max(0, Number.isSafeInteger(request.offset) ? request.offset : 0)
     const matches = rows.filter(row => !kinds.length || kinds.includes(row.kind)).map(row => {
       if (!terms.length) return {row,score:0}
-      const text = [row.title, row.episode, row.body].join(' ').toLowerCase()
+      const text = [row.title, row.episode, bodyOf(row)].join(' ').toLowerCase()
       return { row, score: terms.filter(term => text.includes(term)).length }
     }).filter(match => !terms.length || match.score).sort((a,b) => {
       const priority = b.score - a.score || Number(b.row.episodeId === episode.id) - Number(a.row.episodeId === episode.id)
@@ -154,7 +170,10 @@ function projectResearch({ store, episode, chat, scriptDraft, readable, cues = [
       seen.add(key)
       return true
     })
-    return { total: distinct.length, items: distinct.slice(offset, offset + 16).map(({body, ...row}) => ({ ...row, excerpt: body.slice(0, 220) })) }
+    return { total: distinct.length, items: distinct.slice(offset, offset + 16).map(item => {
+      const {body, ...row} = item
+      return { ...row, excerpt: bodyOf(item).slice(0, 220) }
+    }) }
   }
 
   function read(ids, offset = 0) {
@@ -163,9 +182,10 @@ function projectResearch({ store, episode, chat, scriptDraft, readable, cues = [
     return selected.map(id => {
       const row = rows.find(row => row.id === id) || rows.find(row => row.imageId === id)
       if (!row) return { id, missing: true }
+      const text = bodyOf(row)
       const { body, ...meta } = row
       const size = row.kind === 'script' ? 14000 : row.kind === 'shot' ? 4500 : 3500
-      return { ...meta, length: body.length, text: body.slice(start, start + size) }
+      return { ...meta, length: text.length, text: text.slice(start, start + size) }
     })
   }
   return { search, read, images, currentMessages: currentTurns.flatMap(turn => [turn.user, turn.reply].filter(Boolean)) }

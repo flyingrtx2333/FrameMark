@@ -1,4 +1,5 @@
 <script setup>
+import { agentWorkspace, scriptExcerptLength } from '../../shared/contracts/agent-context.mjs'
 import { estimateTokens } from '../../desktop/estimate-tokens.mjs'
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, shallowRef, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
@@ -68,27 +69,17 @@ const ringRadius = 7.5
 const ringCircumference = Number((2 * Math.PI * ringRadius).toFixed(3))
 
 const contextMaxTokens = computed(() => chat.value?.contextUsage?.maxTokens || 128000)
-const workspaceEstimatedTokens = computed(() => {
-  const workspace = context.value
-  if (!workspace) return 0
-  const scriptTokens = estimateTokens((workspace.scriptDraft || '').slice(0, 14000))
-  const promptTokens = estimateTokens((workspace.sourcePrompt || '').slice(0, 4000))
-  const layoutTokens = estimateTokens(workspace.shotLayout || '')
-  return scriptTokens + promptTokens + layoutTokens
-})
+const budget = shallowRef()
 const contextUsedTokens = computed(() => {
-  const draftTokens = estimateTokens(entry.value)
-  const stored = chat.value?.contextUsage
-  if (stored?.usedTokens > 0) return stored.inputTokens ?? stored.usedTokens
-  if (context.value) return 1800 + workspaceEstimatedTokens.value + draftTokens
-  return draftTokens
+  const usage = chat.value?.contextUsage, value = context.value
+  if (usage?.usedTokens > 0) return usage.inputTokens ?? usage.usedTokens
+  const scope = agentWorkspace(!!value?.episodeId,value?.hasShots,value?.step)
+  return (budget.value?.[scope] || 0) + estimateTokens(entry.value)
+    + estimateTokens(value?.scriptDraft?.slice(0,scriptExcerptLength(!!value.segmentId)))
+    + estimateTokens(value?.sourcePrompt?.slice(0,4000))
 })
-const contextSource = computed(() => (chat.value?.contextUsage?.usedTokens || 0) > 0
-  ? (chat.value.contextUsage.source || 'estimated') : 'estimated')
-const contextUsageLabel = computed(() => {
-  if (chat.value?.contextUsage?.inputTokens != null) return '上轮输入'
-  return contextSource.value === 'api' ? '上轮用量' : '估算'
-})
+const contextUsageLabel = computed(() => chat.value?.contextUsage?.inputTokens != null
+  ? '上轮输入' : chat.value?.contextUsage?.source === 'api' ? '上轮用量' : '估算')
 const contextRawPercent = computed(() => {
   const max = contextMaxTokens.value
   if (!max) return 0
@@ -224,6 +215,7 @@ async function start() {
   loading.value = true
   error.value = ''
   try {
+    if (!budget.value) void storyApi.agentBudget().then(value=>{budget.value=value}).catch(()=>{})
     const [available, reply] = await Promise.all([storyApi.agentChats(), import('./AgentReply.vue').catch(() => null)])
     if (reply) AgentReply.value = reply.default
     if (request !== selectionRequest || scope !== activeProjectId.value) return false
@@ -288,6 +280,7 @@ function sendText(text, attachments, workspace, preserveDraft = false) {
   const attachmentIds = attachmentIdList(attachments)
   const previous = retryableSend.value
   if (previous?.request.text === text && sameIds(previous.request.attachmentIds || [], attachmentIds)
+    && previous.request.context?.step === workspace?.step
     && previous.request.context?.sourcePrompt === workspace?.sourcePrompt
     && previous.request.context?.scriptDraft === workspace?.scriptDraft
     && JSON.stringify(previous.request.context?.selectedCharacters) === JSON.stringify(workspace?.selectedCharacters)
@@ -303,7 +296,7 @@ function sendText(text, attachments, workspace, preserveDraft = false) {
     context: workspace ? {
       episodeId: workspace.episodeId, projectId: workspace.projectId || activeProjectId.value, segmentId: workspace.segmentId,
       scriptDraft: workspace.scriptDraft, sourcePrompt: workspace.sourcePrompt,
-      shotSettings:workspace.shotSettings,
+      shotSettings:workspace.shotSettings, step:workspace.step, stage3d:workspace.stage3d,
       selectedCharacters:workspace.selectedCharacters,
       ...(workspace.reviewShot ? { reviewShot:true } : {}),
     } : null,
@@ -777,6 +770,7 @@ function openResult(action) {
                   <span :class="contextToneClass" :style="{ width: `${contextRawPercent}%` }"></span>
                 </div>
                 <p class="creative-agent-context-tokens">{{ contextUsageLabel }} {{ contextUsedTokens.toLocaleString('zh-CN') }} / {{ formatTokenCount(contextMaxTokens) }} tokens</p>
+                <p v-if="chat?.contextUsage?.planner?.totalRequests > 1" class="creative-agent-context-tokens">整轮已报输入 {{ chat.contextUsage.planner.inputTokens.toLocaleString() }} · {{ chat.contextUsage.planner.requests }}/{{ chat.contextUsage.planner.totalRequests }} 次</p>
                 <p v-if="chat?.contextUsage?.cache" class="creative-agent-context-tokens">规划缓存命中 {{ chat.contextUsage.cache.cachedTokens.toLocaleString() }} / {{ chat.contextUsage.cache.inputTokens.toLocaleString() }} · 已统计 {{ chat.contextUsage.cache.requests }}/{{ chat.contextUsage.cache.totalRequests }} 次</p>
                 <p v-if="chat?.contextUsage?.historyCount != null" class="creative-agent-context-tokens">历史消息 {{ chat.contextUsage.historyCount }} 条 · 图片 {{ chat.contextUsage.imageCount }} 张</p>
                 <p v-if="context?.label" class="creative-agent-context-workspace" :title="context.label">{{ context.label }}</p>

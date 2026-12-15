@@ -48,7 +48,6 @@ const shotTools = new Set(['apply_shot_prompt', 'shot_image', 'video', 'scene'])
 const recentMessageCount = 10
 const summaryBatchSize = 24
 const maxSummaryLength = 3600
-const basePromptTokenOverhead = 1800
 const defaultContextWindow = 128000
 const scriptLimit = 100000
 
@@ -114,7 +113,6 @@ module.exports = {
   recentMessageCount,
   summaryBatchSize,
   maxSummaryLength,
-  basePromptTokenOverhead,
   defaultContextWindow,
   scriptLimit,
   limit,

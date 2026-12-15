@@ -35,6 +35,7 @@ class Store {
         json_extract(body,'$.label'),json_extract(body,'$.version_no'),json_extract(body,'$.created_at')) WHERE kind='revision';
     `)
     this.readSets = new Map()
+    require('./project-research-reads.cjs').installResearchIndex(this)
     /** @type {{projects:number,characters:number,styles:number,generations:number} | null} */
     this.cachedCounts = null
     this.episodeCards = this.db.prepare(`SELECT e.id, json_extract(e.body,'$.episode_no') AS episode_no,

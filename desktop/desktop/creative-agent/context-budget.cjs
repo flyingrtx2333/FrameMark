@@ -1,4 +1,5 @@
 // @ts-check
+const { scriptExcerptLength } = require('../../shared/contracts/agent-context.mjs')
 /** @import { ProjectContext, Fields } from '../services/types' */
 /** @typedef {Fields & {number:string, cast?:{name:string}[], prompt?:string}} ShotPreview */
 /** @typedef {Fields & {id:string, name:string, hasReference?:boolean}} Person */
@@ -17,7 +18,7 @@ function workspaceForPrompt({ summary, research, episode, selectedCharacters }) 
     .filter(item=>item.number !== focus)
   const cast = new Set([...(currentShot?.cast || []), ...(neighbors || []).flatMap(item=>item.cast || [])].map(person=>person.name))
   const explicit = new Set(selectedCharacters?.map(person=>person.castId))
-  const excerpt = script?.slice(0,focus ? 1200 : 3200)
+  const excerpt = script?.slice(0,scriptExcerptLength(Boolean(focus)))
   const length = scriptLength ?? script?.length
   return {
     ...summary,

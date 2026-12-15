@@ -159,3 +159,45 @@ test('Planner keeps the selected shot and can retrieve omitted draft text, subti
     rmSync(dir,{recursive:true,force:true})
   }
 })
+
+test('project research scopes old message/action references and indexes without global lists', () => {
+  const {projectResearch} = require('../desktop/agent-project-research.cjs')
+  const {researchReads} = require('../desktop/project-research-reads.cjs')
+  const {dir, store, episode} = createTestEnv()
+  try {
+    const target = episode.id
+    const project_id = episode.project_id
+    const scene = store.put('scene',{name:'雨窗',project_id})
+    const version = store.put('scene-version',{scene_id:scene.id,status:'LOCKED',prompt:'蓝光'},scene.id)
+    const local = store.put('media',{frame_library:{project_id,title:'雨窗'},mime_type:'image/png',url:'local'})
+    const history = store.put('creative-agent-chat',{messages:[
+      {role:'user',id:'u',text:'项目内'},
+      {role:'assistant',id:'a',text:'已撤销',actions:[{result:{episodeId:target},task:{kind:'job',id:'j'},status:'CANCELLED'}]},
+      {role:'user',id:'orphan',text:'无归属'},
+    ]})
+    store.transaction(() => {
+      for (let i=0;i<160;i++) {
+        const foreign = store.put('scene',{name:'雨窗', project_id:'other'})
+        store.put('scene-version',{scene_id:foreign.id,status:'LOCKED'},foreign.id)
+        store.put('media',{frame_library:{project_id:'other',title:'雨窗'},mime_type:'image/png',url:'foreign'+i})
+        store.put('creative-agent-chat',{messages:[{role:'user',workspace:{episodeId:'other'}}]})
+      }
+    })
+    const list = store.list.bind(store)
+    store.list = (kind, parent) => {
+      if (!parent) assert.fail('unexpected global list: '+kind)
+      return list(kind,parent)
+    }
+    const build = () => projectResearch({store,episode,chat:{messages:[]},readable:()=>true})
+    const research = build()
+    assert.deepEqual([...research.images.keys()],[local.id])
+    assert.deepEqual(research.search({kinds:['scene']}).items.map(row=>row.id),[version.id])
+    assert.deepEqual(research.search({kinds:['memory']}).items.map(row=>row.id),['u'])
+    assert.equal(researchReads(store).jobs('j')[0].id,history.id)
+    store.put('creative-agent-chat',{...history,messages:[{role:'user',id:'edit',workspace:{episodeId:target},text:'修改'}]})
+    assert.deepEqual(researchReads(store).jobs('j'),[])
+    assert.equal(build().read(['edit'])[0].text,'修改')
+    store.delete(history.id)
+    assert.equal(build().search({kinds:['memory']}).total,0)
+  } finally { store.close(); rmSync(dir,{recursive:true,force:true}) }
+})

@@ -16,12 +16,11 @@ function createSourceResolver({ store, imageAsset, readableImage, failure }) {
 
   /** @param {T.Shot} shot @param {number} imageNumber @param {boolean} allowScene */
   function referenceForShot(shot, imageNumber, allowScene) {
-    const media = store.list('media')
     const frames = [{ number: 1, url: shot.frame_url }, ...(shot.shot_images || [])]
     const urls = imageNumber != null ? frames.filter(image => image.number === imageNumber).map(image => image.url)
       : [...frames.map(image => image.url), ...(allowScene ? [shot.scene?.reference_url] : [])]
     for (const url of urls) {
-      const asset = url && media.find(item => item.url === url)
+      const asset = url && store.mediaForUrl(url)
       if (asset && ['image/png', 'image/jpeg', 'image/webp'].includes(asset.mime_type) && !(asset.size > 10 * 1024 * 1024)) return asset
     }
     return null
@@ -104,15 +103,13 @@ function createSourceResolver({ store, imageAsset, readableImage, failure }) {
   function resolveMessageImages(items, context, attachments, previousImageId, visualImages) {
     if (!Array.isArray(items) || !items.length) return []
     const attachmentList = Array.isArray(attachments) ? attachments : (attachments ? [attachments] : [])
-    const mediaList = store.list('media')
-    const mediaForUrl = /** @param {string} url */ url => (url ? mediaList.find(item => item.url === url) : null)
     const seen = new Set()
     /** @type {Array<{ id?: string, url: string, label?: string }>} */
     const resolved = []
     const push = /** @param {string} url @param {string} label @param {string} [id] */ (url, label, id) => {
       if (!url || seen.has(url) || resolved.length >= 4 || !readableImage({ url })) return
       seen.add(url)
-      const mediaId = id || mediaForUrl(url)?.id
+      const mediaId = id || store.mediaForUrl(url)?.id
       resolved.push({ ...(mediaId ? { id: mediaId } : {}), url, ...(label ? { label } : {}) })
     }
     for (const raw of items.slice(0, 6)) {
