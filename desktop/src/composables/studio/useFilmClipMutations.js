@@ -54,7 +54,6 @@ export function useFilmClipMutations({ playback, session, status, film }) {
     } catch (reason) {
       if (episode.value?.id === id) {
         quickFilmError.value = reason.message
-        await wb.loadDocument()
       }
       return false
     } finally {

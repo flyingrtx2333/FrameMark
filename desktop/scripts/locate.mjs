@@ -12,8 +12,9 @@ const topics = {
   storyboard: /ShotWorkspace|ShotEditor|useShotCommands|useShotDrafts|restoreShotDrafts|useFilmstripDragDrop|ShotStrip|storyboard\.cjs|segments-routes|shot-prompt|storyboard\.d\.ts/i,
   assets: /AssetWorkspace|useAssetCatalog|useAssetBindings|AssetLibraryNav|useMediaLibraryPanel|asset-production|library-routes|^assets\.js/i,
   script: /ScriptWorkspace|useScriptEditor|creative-script|creative-direction|episodes-routes|script\.d\.ts/i,
-  projects: /QuickHomeView|ProjectDetailView|projects-and-quick|domain\.cjs|store\.cjs|^projects\.js|store-domain/i,
-  studio: /StudioView|^useStudio\.js|^studio\.mjs|useWorkbench\.js|useStudioSession|useEpisodeLoad|studio\.d\.ts|studio-bindings|studio-entry/i,
+  home: /^(QuickHomeView|HomeCreation|HomeProjects|HomeResourcePicker|QuickGenerator|QuickConversation|useCreativeResources|useProjectCover|useHomeAttachments)\./,
+  projects: /HomeProjects|QuickHomeView|ProjectDetailView|projects-and-quick|project-reads|domain\.cjs|store\.cjs|^projects\.js|store-domain/i,
+  studio: /StudioView|^useStudio\.js|^studio\.mjs|useWorkbench\.js|workbenchDocument|shot-cast|useStudioSession|useEpisodeLoad|studio\.d\.ts|studio-bindings|studio-entry/i,
   assistant: /CreativeAgent\.vue|creative-agent\.cjs|turn-planner|action-builder|^executor\.cjs|creative-agent-.*test|agent\.d\.ts/i,
   stage: /StageEditor|^stage\.js|useStageDelivery|^viewport\.js|^executors\.cjs|^engine\.py|^shot\.v2|stage-contract|stage\.d\.ts/i,
 }

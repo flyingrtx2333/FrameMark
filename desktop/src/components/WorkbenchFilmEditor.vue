@@ -162,6 +162,24 @@ const videoStyle=computed(()=>{
 })
 function textStyle(item){const size=monitorSize.value.height/720,stroke=(item.strokeWidth||0)*size;return {fontSize:`${(item.fontSize||48)*size}px`,fontFamily:item.font==='serif'?'serif':item.font==='mono'?'monospace':'sans-serif',color:item.gradient?'transparent':item.color,WebkitTextStroke:`${stroke}px ${item.stroke||'#000000'}`,backgroundImage:item.gradient?`linear-gradient(${item.color},${item.gradient})`:undefined,backgroundClip:item.gradient?'text':undefined,textShadow:item.glow?`0 0 ${8*size}px ${item.color},0 0 ${16*size}px ${item.color}`:undefined}}
 let timer,writeQueue=Promise.resolve(),pendingWrites=0,revisionSaved=false,animation,previousTime=0,observer,resizeGesture
+// The timeline owns a local edit buffer. An autosave already scheduled in
+// this editor must never adopt a new server revision for an older timeline.
+let filmBase = JSON.stringify(props.wb.data.film)
+const filmConflict = ref(false)
+function checkFilmBase() {
+  if (filmBase === JSON.stringify(props.wb.data.film)) return
+  filmConflict.value = true
+  throw new Error('剪辑已在其他窗口更新，自动保存已暂停')
+}
+function loadLatestFilm() {
+  clearTimeout(timer)
+  checkpoint()
+  filmBase = JSON.stringify(props.wb.data.film)
+  setDocument(props.wb.data.film || {})
+  filmConflict.value = false
+  revisionSaved = false
+  error.value = ''
+}
 function changeResolution() {
   if (targetShortEdge.value === defaultFilmEdge) fps.value = defaultFilmFps
   changed()
@@ -178,6 +196,8 @@ async function save(){
   saving.value=true
   const value=snapshot(), projectRatio=props.episode.project.aspect_ratio
   const operation=writeQueue.catch(()=>{}).then(async()=>{
+    if (!props.wb.ready && props.wb.syncError) await props.wb.loadDocument()
+    checkFilmBase()
     const stored=props.wb.data.film
     let metadataOnly=false
     if(stored?.clips){
@@ -193,11 +213,16 @@ async function save(){
     }
     if(projectRatio!==props.episode.project.aspect_ratio){value.ratio=ratio.value;metadataOnly=false}
     const film = {...value,revision:metadataOnly?stored.revision:crypto.randomUUID()}
+    checkFilmBase()
     await props.wb.persist({...props.wb.data, film}, {filmOnly:true})
+    filmBase = JSON.stringify(film)
   })
   writeQueue=operation
   try{await operation;error.value=''}
-  catch(reason){error.value=reason.message}
+  catch(reason){
+    if (props.wb.ready && filmBase !== JSON.stringify(props.wb.data.film)) filmConflict.value = true
+    error.value=reason.message
+  }
   finally{pendingWrites--;saving.value=pendingWrites>0}
 }
 function changed(){
@@ -350,7 +375,19 @@ function play(){
 function editTime(event){const pieces=event.target.value.split(':').map(Number);if(pieces.length!==4||pieces.some(value=>!Number.isInteger(value)||value<0)||pieces[1]>=60||pieces[2]>=60||pieces[3]>=fps.value){error.value='时间格式为 时:分:秒:帧';return}seekTimeline(pieces[0]*3600+pieces[1]*60+pieces[2]+pieces[3]/fps.value)}
 async function refreshLibrary(){loading.value=true;try{imported.value=(await storyApi.workbenchFilmAssets(props.episode.id)).items||[];if(clips.value.some(clip=>clip.exportId))referencedExports.value=(await storyApi.workbenchFilmExports(props.episode.id,'project')).items||[];if(mediaScope.value==='history'){exports.value=(await storyApi.workbenchFilmExports(props.episode.id,exportScope.value)).items||[];drafts.value=(await storyApi.workbenchHistory(props.episode.id,'film')).items||[]}}catch(reason){error.value=reason.message}finally{loading.value=false}}
 async function importFiles(event){uploading.value=true;try{for(const file of event.target.files)imported.value.unshift(await storyApi.uploadWorkbenchFilmAsset(props.episode.id,file));mediaScope.value='mine';tab.value='media'}catch(reason){error.value=reason.message}finally{uploading.value=false;event.target.value=''}}
-async function restoreDraft(){try{const item=restoreCandidate.value;await save();if(error.value)return;await storyApi.restoreWorkbenchRevision(props.episode.id,item.id);await props.wb.loadDocument();checkpoint();setDocument(props.wb.data.film||{});restoreCandidate.value=null;revisionSaved=false;await refreshLibrary()}catch(reason){error.value=reason.message}}
+async function restoreDraft() {
+  try {
+    const item = restoreCandidate.value
+    await save()
+    if (error.value) return
+    await storyApi.restoreWorkbenchRevision(props.episode.id,item.id)
+    await props.wb.loadDocument()
+    if (!props.wb.ready) throw new Error(props.wb.syncError)
+    loadLatestFilm()
+    restoreCandidate.value = null
+    await refreshLibrary()
+  } catch (reason) { error.value = reason.message }
+}
 function addText(style){checkpoint();if(!clips.value.length)allClips.value.push({id:crypto.randomUUID(),kind:'color',start:0,end:Math.min(900,position.value+3),volume:0,muted:true});const {sample,name,...appearance}=style,item={id:crypto.randomUUID(),text:sample,start:position.value,end:Math.min(900,position.value+3),x:50,y:80,fontSize:48,color:'#ffffff',stroke:'#000000',strokeWidth:0,font:'sans',opacity:1,...appearance};texts.value.push(item);selected.value=item.id;selectedKind.value='text';changed()}
 function ensureTransform(){const clip=selectedClip.value;if(!clip)return;clip.transform ||= {scale:100,x:0,y:0,rotation:0,opacity:100,blend:'normal',keyframes:{}};clip.transform.keyframes ||= {};return clip.transform}
 function setTransform(key,value){const transform=ensureTransform();if(!transform)return;transform[key]=Number(value);const points=transform.keyframes[key];if(points){const time=Math.round(clipTime.value*fps.value)/fps.value,index=points.findIndex(item=>Math.abs(item.time-time)<.5/fps.value);if(index>=0)points[index].value=Number(value);else points.push({time,value:Number(value)})}changed()}
@@ -370,7 +407,7 @@ onBeforeUnmount(()=>{clearTimeout(timer);cancelAnimationFrame(animation);window.
 watch(()=>props.episode.project.aspect_ratio,value=>{ratio.value=value},{flush:'sync'})
 </script>
 <template>
-<WorkbenchOverlay title="剪辑" kind="fullscreen" @close="close"><template #heading><button type="button" class="wb-film-back" @click="close">‹ 返回视频制作</button><span class="wb-film-save-state">{{ saving?'正在保存草稿…':error?'草稿未保存':'草稿已自动保存' }}</span><button class="primary" type="button" :disabled="saving||!clips.length" @click="exportFilm">导出 ↑</button></template>
+<WorkbenchOverlay title="剪辑" kind="fullscreen" @close="close"><template #heading><button type="button" class="wb-film-back" @click="close">‹ 返回视频制作</button><button v-if="filmConflict" type="button" :disabled="saving" @click="loadLatestFilm">载入新版</button><span class="wb-film-save-state">{{ saving?'正在保存草稿…':error?'草稿未保存':'草稿已自动保存' }}</span><button class="primary" type="button" :disabled="saving||!clips.length" @click="exportFilm">导出 ↑</button></template>
 <input ref="uploadInput" type="file" hidden multiple accept="image/png,image/jpeg,image/webp,video/mp4,video/webm,audio/*" @change="importFiles" />
 <audio v-for="track in audio" :key="track.id" :ref="element=>element?audioPlayers.set(track.id,element):audioPlayers.delete(track.id)" :src="imported.find(item=>item.id===track.mediaId)?.url" preload="metadata" @loadedmetadata="syncPlayback(true)"></audio>
 <audio ref="transitionAudio" src="/film-sfx/whip.wav" preload="auto" @loadedmetadata="syncTransitionSound(true)"></audio>

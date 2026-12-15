@@ -24,6 +24,7 @@
     "shared/schemas/**/*.mjs",
     "shared/contracts/**/*.mjs",
     "src/studio/**/*.js",
+    "src/home/**/*.js",
     "desktop/store.cjs",
     "desktop/domain.cjs",
     "desktop/creative-agent.cjs",

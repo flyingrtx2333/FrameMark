@@ -2,6 +2,7 @@
 /** @import * as T from '../../shared/types/services.d.ts' */
 const fsp = require('node:fs/promises')
 const path = require('node:path')
+const { shotCastPatch } = require('./shot-cast.cjs')
 const { snake, requireText, characterReferenceUrl } = require('../domain.cjs')
 const { appendProductionRules } = require('../production-rules.cjs')
 const { removeShotImageMention } = require('../shot-image-mention.mjs')
@@ -69,21 +70,10 @@ function createSegmentsRoutes({
       return { media: saved }
     }
     if (suffix === 'characters') {
-      const ids = new Set(segment.character_ids || [])
-      const manual = new Set(segment.manual_character_ids || [])
-      const excluded = new Set(domain.excludedShotCharacters(segment))
-      if (method === 'PUT') {
-        const cast = domain.require(data.projectCharacterId, 'cast')
-        if (cast.project_id !== segment.project_id) throw failure('角色不属于当前项目', 422)
-        ids.add(cast.id)
-        manual.add(cast.id)
-        excluded.delete(cast.id)
-      } else {
-        ids.delete(parts[5])
-        manual.delete(parts[5])
-        excluded.add(parts[5])
-      }
-      return domain.saveSegment(id, { characterIds: [...ids], manualCharacterIds: [...manual], excludedCharacterIds: [...excluded] })
+      const visible = method === 'PUT'
+      const castId = visible ? data.projectCharacterId : parts[5]
+      if (visible && domain.require(castId, 'cast').project_id !== segment.project_id) throw failure('角色不属于当前项目', 422)
+      return domain.saveSegment(id, shotCastPatch(segment, domain.excludedShotCharacters(segment), castId, visible))
     }
     if (suffix === 'scene') {
       if (data.mediaId) return store.transaction(() => bindSceneReference(segment, sceneVersionForImage(data.mediaId, segment)))

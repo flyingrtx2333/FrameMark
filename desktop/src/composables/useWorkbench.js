@@ -1,11 +1,12 @@
 import { computed, reactive } from 'vue'
+import { workbenchDocument } from '../studio/session/workbenchDocument.js'
 import { storyApi } from '@/api/story.js'
 import { isFavorite, libraryFavoriteId } from '@/composables/assetFavorites.js'
 import { shotNumbers } from '../../desktop/shot-numbers.mjs'
 
 export function useWorkbench(context) {
   const state = reactive({
-    data: /** @type {import('../../shared/types/studio').WorkbenchData} */ ({}), revision: 0, ready: false, busy: false, confirming: false, error: '', modal: '', menu: '',
+    data: /** @type {import('../../shared/types/studio').WorkbenchData} */ ({}), revision: 0, ready: false, syncError: '', busy: false, confirming: false, error: '', modal: '', menu: '',
     historyScope: 'shots', history: [], historyPreview: null, historyLoading: false,
     batchAssetKind: '', batchAssets: [], importRows: [], importFilename: '', importUndoId: '', selected: [], batchType: 'video',
     asset: null, assetKind: 'character', assetVariantName: '', assetName: '', assetPrompt: '', assetMedia: null,
@@ -16,7 +17,7 @@ export function useWorkbench(context) {
     modelSearch: '', modelTab: 'all', modelName: '', resolution: '', duration: 8,
     sceneScope: '', pendingJobs: [], appearanceSelection: [],
   })
-  let loadRequest = 0
+  const { persist, loadDocument, attachDocument, persistAppearances } = workbenchDocument(state, () => context.episode()?.id, storyApi)
   async function guard(action) {
     if (state.busy) return
     state.busy = true
@@ -24,47 +25,11 @@ export function useWorkbench(context) {
     try { return await action() } catch (error) { if(error.message==='用户已取消')context.notice('生成已取消');else{state.error = error.message; context.error(error.message)} }
     finally { state.busy = false }
   }
-  function attachDocument(result) {
-    if (result.episode_id !== context.episode()?.id) return
-    ++loadRequest
-    state.data = result.data
-    state.revision = result.revision
-    state.ready = true
-  }
-  async function loadDocument() {
-    const id = context.episode()?.id
-    if (!id) return
-    const request = ++loadRequest
-    state.ready = false
-    try {
-      const result = await storyApi.workbench(id)
-      if (request !== loadRequest) return
-      attachDocument(result)
-    } catch (error) { if (request === loadRequest) context.error(`工作台数据加载失败：${error.message}`) }
-  }
   const props = computed(() => state.data.props || [])
   const cast = computed(() => context.episode()?.cast || [])
   const selectedAsset = computed(() => state.asset)
   const episodeId = () => context.episode().id
   const projectId = () => context.episode().project.id
-  let saveQueue = Promise.resolve()
-  async function persist(next = state.data, {filmOnly = false} = {}) {
-    if (!state.ready) throw new Error('工作台数据尚未加载，请重试')
-    const target = episodeId(), snapshot = JSON.parse(JSON.stringify(filmOnly ? next.film : next))
-    state.data = next
-    const operation = saveQueue.catch(() => {}).then(async () => {
-      if (episodeId() !== target) throw new Error('已切换剧集，请返回原剧集完成保存')
-      const result = filmOnly
-        ? await storyApi.saveFilm(target, state.revision, snapshot)
-        : await storyApi.saveWorkbench(target, { revision: state.revision, data: snapshot })
-      if (episodeId() !== target) throw new Error('原剧集已保存，请返回查看')
-      state.revision = Math.max(state.revision,result.revision)
-      return result
-    })
-    saveQueue = operation
-    return operation
-  }
-
   function close() { if (!state.busy) { state.modal = ''; state.menu = ''; state.error = ''; state.confirm = null } }
   function toggleMenu(menu) { state.menu = state.menu === menu ? '' : menu }
   function ask(title, message, action, danger = false) { state.confirm = { title, message, action, danger }; state.menu = '' }
@@ -298,10 +263,7 @@ export function useWorkbench(context) {
   }
   async function saveAppearances() {
     await guard(async()=>{
-      await saveQueue
-      const target=episodeId(),result=await storyApi.saveWorkbenchAppearances(target,state.asset.id,{revision:state.revision,segmentIds:state.appearanceSelection})
-      if(episodeId()!==target)return
-      state.data=result.data;state.revision=result.revision
+      await persistAppearances(state.asset.id, state.appearanceSelection)
       await context.reload();state.modal='asset';context.notice('出镜场次已保存')
     })
   }

@@ -4,7 +4,10 @@
 |---|---|
 | 启动与恢复 | desktop/main.cjs → server.cjs → services/video-recovery.cjs。store.cjs 按索引读待恢复视频，统计缓存在写入时失效 |
 | 本机 HTTP | src/api/story.js 保留公共入口，按功能读同目录的 projects、assets、generation、editing、stage。transport.js 管理网络、会话错误和流式响应。服务端在 desktop/routes/ |
+| 首页与项目 | src/views/QuickHomeView.vue 管会话和新建，src/home/ 下 HomeProjects 管列表和封面，HomeCreation → HomeResourcePicker 管创作素材，QuickGenerator → QuickConversation 管快速生成和轮询。两种入口共用 useHomeAttachments |
 | 进入项目 | ProjectDetailView.vue → projectEntry，按剧集顺序定位 → studio/session/useEpisodeLoad.js → studioEntry。路由、校验及客户端见 shared/contracts/studio.mjs，实现见 desktop/routes/studio-entry.cjs |
+| 首屏读取 | desktop/domain.cjs → project-reads.cjs。紧凑模式只传剧集目录，SQLite 汇总时长和封面，按当前集批量读取采用版和活动视频，历史按需读取 |
+| 工作台保存 | src/composables/useWorkbench.js → src/studio/session/workbenchDocument.js 串行写入，失败后取消依赖旧草稿的请求并同步。desktop/routes/studio-entry.cjs 负责草稿事务，episodes-routes.cjs → shot-cast.cjs 批量更新出镜场次 |
 | 工作台组装 | src/views/StudioView.vue 负责布局。src/studio/useStudio.js 组装模块，keys.js 定义注入键。子组件只取用到的模块。切换剧集时重建会话 |
 | 剧本与分镜 | src/studio/script、shots → useShotDrafts、restoreShotDrafts、useShotCommands → desktop/creative-script.cjs、storyboard.cjs、shot-prompt.cjs |
 | 素材与角色 | src/studio/assets、shots/useShotCast.js → src/composables/studio/useMediaLibraryPanel.js → desktop/routes/library-routes.cjs |

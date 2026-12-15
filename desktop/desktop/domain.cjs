@@ -42,76 +42,36 @@ class Domain {
     if (view === 'cards') return projects.map(project => {
       const {id, title, summary, genre, pinned, status, created_at, updated_at,
         target_duration_seconds, cover_url, cover_video_url} = project
-      const episodes = this.store.list('episode', id).sort((a, b) => a.episode_no - b.episode_no)
+      const episodes = this.store.projectEpisodes(id).sort((a, b) => a.episode_no - b.episode_no)
       const card = {id, title, summary, genre, pinned, status, created_at, updated_at,
         target_duration_seconds, cover_url, cover_video_url, episode_count:episodes.length,
         first_episode_id:episodes[0]?.id,
-        segment_count:episodes.reduce((total, item) => total + this.store.count('segment', item.id), 0)}
-      this.resolveProjectCover(card, episodes.map(item => ({item})))
+        segment_count:episodes.reduce((total, item) => total + item.segment_count, 0)}
+      this.resolveProjectCover(card, episodes)
       return card
     })
     return projects.map(project => this.projectDetails(project))
   }
-  /** @param {Partial<T.ProjectRecord>} project @param {{item: T.StoreDocument, shots?: T.SegmentRecord[]}[]} episodes */ resolveProjectCover(project, episodes) {
-    if (!project.cover_url && !project.cover_video_url) {
-      const latestPoster = episodes
-        .map(({ item }) => this.store.list('cover', item.id).findLast(cover => cover.url))
-        .filter(Boolean)
-        .sort((a, b) => String(b.created_at).localeCompare(String(a.created_at)))[0]
-      if (latestPoster) project.cover_url = latestPoster.url
-    }
-    if (!project.cover_url && !project.cover_video_url) {
-      const shots = episodes.sort((a,b) => a.item.episode_no - b.item.episode_no)
-        .flatMap(({item, shots}) => (shots ?? this.store.list('segment', item.id)).sort((a,b) => a.segment_index - b.segment_index))
-      let pending = false
-      let video = null
-      for (const shot of shots) {
-        const versions = this.store.list('video',shot.id)
-        pending ||= versions.some(item => item.billing_mode === 'LOCAL_H3' && ['PENDING','QUEUED','RUNNING'].includes(item.status))
-        video = versions.find(item => item.id === shot.current_video_id && item.output_url && ['SUCCEEDED','STALE'].includes(item.status))
-        if (video) break
-      }
-      project.auto_cover = {
-        video:video ? {id:video.id, output_url:video.output_url, first_frame_url:video.first_frame_url} : null,
-        frame_url:shots.find(shot => shot.frame_url)?.frame_url || '',
-        pending,
-      }
-    }
+  /** @param {Partial<T.ProjectRecord>} project @param {T.StoreDocument[]} episodes */
+  resolveProjectCover(project, episodes) {
+    if (project.cover_url || project.cover_video_url) return
+    const reads = this.store.projectReads
+    const poster = reads.poster.get(project.id)
+    if (poster) project.cover_url = String(poster.url)
+    else project.auto_cover = reads.autoCover(episodes.slice().sort((a,b) => a.episode_no - b.episode_no).map(item => item.id))
   }
   /** @param {string} id @returns {T.ProjectRecord & { cast: T.CastMemberRecord[] }} */ project(id) {
     return this.projectDetails(this.require(id,'project'))
   }
-  /** @param {T.ProjectRecord} project @returns {T.ProjectRecord & { cast: T.CastMemberRecord[] }} */ projectDetails(project) {
+  /** @param {T.ProjectRecord} project @returns {T.ProjectRecord & { cast: T.CastMemberRecord[] }} */ projectDetails(project, compact = false) {
     const id = project.id
-    const episodes = this.store.list('episode',id).map(item => ({item, shots:this.store.list('segment',item.id)}))
-    project.episodes = episodes.map(({item, shots}) => {
-      let planned = 0, produced = 0
-      for (const shot of shots) {
-        const seconds = Number(shot.duration_seconds || 0)
-        planned += seconds
-        const video = this.store.get(shot.current_video_id)
-        if (video?.output_url && (['SUCCEEDED','STALE'].includes(video.status)
-          || video.credential_mode === 'LOCAL_COMPSHARE' && String(video.usage_json?.provider_status).toLowerCase() === 'succeeded')) produced += seconds
-      }
-      return {...item, segment_count:shots.length, planned_duration_seconds:planned, produced_design_seconds:produced}
-    })
-    this.resolveProjectCover(project, episodes)
+    project.episodes = this.store.projectReads.episodes(id, compact ? undefined : this.store.list('episode',id))
+    this.resolveProjectCover(project, project.episodes)
     project.cast = this.projectCast(id)
     const version = this.store.get(project.active_style_version_id)
     const style = version && this.store.get(version.style_id)
     project.styles = version ? [{...version, style_name:style?.name, style_description:style?.description}] : []
-    const generatedVideos = this.store.projectVideos(id).filter(video =>
-      !video.copied_from_video_id
-      && !video.upscale
-      && !video.edit
-      && video.model_name !== '本机导入'
-      && Boolean(video.output_url)
-      && video.status !== 'FAILED'
-    )
-    project.video_generation_stats = {
-      count: generatedVideos.length,
-      duration_seconds: Math.round(generatedVideos.reduce((sum, video) => sum + (Number(video.duration_seconds) || 0), 0) * 10) / 10,
-    }
+    project.video_generation_stats = this.store.projectReads.generationStats(id)
     return /** @type {T.ProjectRecord & { cast: T.CastMemberRecord[] }} */ (project)
   }
   /** @param {string} id @returns {T.CastMemberRecord[]} */ projectCast(id) {
@@ -131,12 +91,12 @@ class Domain {
     })
     return {...value,...(version?{...version,id:value.id,character_version_id:version.id,extracted_name:value.extracted_name,description:value.description || version.description,library_name:character?.name,resolution_status:'MATCHED'}:{resolution_status:'UNRESOLVED'}),looks}
   }
-  /** @param {T.SegmentRecord} value @param {T.ShotContext} [context] */ excludedShotCharacters(value, context) {
+  /** @param {T.SegmentRecord} value @param {Pick<T.ShotContext,'shotAssets'>} [context] */ excludedShotCharacters(value, context) {
     if (value.excluded_character_ids != null) return value.excluded_character_ids
     const assets = context ? context.shotAssets : this.store.get('workbench-'+value.episode_id)?.data?.shotAssets
     return assets?.[value.id]?.excludedCharacters ?? []
   }
-  /** @param {T.SegmentRecord} value @param {string} source @param {T.CastMemberRecord[]} cast @param {T.ShotContext} [context] */ shotCharacterIds(value, source, cast, context) {
+  /** @param {T.SegmentRecord} value @param {string} source @param {T.CastMemberRecord[]} cast @param {Pick<T.ShotContext,'shotAssets'>} [context] */ shotCharacterIds(value, source, cast, context) {
     const excluded = this.excludedShotCharacters(value, context)
     return typeof source === 'string'
       ? shotPromptCharacterIds(source,value,cast,excluded)
@@ -148,7 +108,9 @@ class Domain {
     return {...cast,character_version_id:look.character_version_id || null,face_media_id:look.face_media_id || null,
       description:look.description,look_name:look.name,face_url:look.face_url,full_body_url:look.full_body_url,half_body_url:look.half_body_url,contact_sheet_url:look.contact_sheet_url,ark_asset_id:null,ark_asset_ids:[]}
   }
-  /** @param {T.SegmentRecord} value @param {string} [source] @param {T.ShotContext} [context] */ segment(value, source, context) {
+  /** @param {T.SegmentRecord} value @param {string} [source] @param {T.ShotContext} [context]
+   * @param {{video:T.VideoTakeRecord|null, pending_local_video?:T.VideoTakeRecord}} [takes] */
+  segment(value, source, context, takes) {
     const allCast = context?.cast ?? this.projectCast(value.project_id)
     const characters = this.shotCharacterIds(value, source, allCast, context).flatMap(id => {
       const base = context ? context.castById.get(id) : allCast.find(item => item.id === id)
@@ -160,25 +122,25 @@ class Domain {
       return [{...cast,...(portrait ? {video_identity_url:portrait} : {}),
         link_source:value.manual_character_ids?.includes(id) ? 'MANUAL' : 'SCRIPT'}]
     })
-    const videos = this.store.list('video',value.id)
+    const {video, pending_local_video} = takes ?? this.store.projectReads.shotVideos([value]).get(value.id)
     const scene = value.scene_version_id && this.store.get(value.scene_version_id)
-    const activeVideo = videos.find(item => (item.billing_mode === 'LOCAL_H3' || item.cloud_h3_provider)
-      && ['PENDING', 'SUBMITTING', 'QUEUED', 'RUNNING'].includes(item.status))
     const videoSettings = value.video_settings_json || value.video_settings || {}
     const reference = this.store.get(videoSettings.video_reference_asset_id || videoSettings.videoReferenceAssetId)
     return {...value,video_prompt:this.cleanShotPrompt(value.video_prompt),description:this.cleanShotPrompt(value.description),
-      characters,scene:scene?{...scene,name:this.store.get(scene.scene_id)?.name}:null,video:videos.find(item=>item.id===value.current_video_id)||null,
-      pending_local_video:activeVideo, draft_video_reference:reference?{...reference,media_asset_id:reference.id}:null}
+      characters,scene:scene?{...scene,name:this.store.get(scene.scene_id)?.name}:null,video,
+      pending_local_video, draft_video_reference:reference?{...reference,media_asset_id:reference.id}:null}
   }
-  /** @param {string} id @returns {T.EpisodeView} */ episode(id) {
-    const episode = this.require(id,'episode'), project = this.project(episode.project_id)
+  /** @param {string} id @returns {T.EpisodeView} */ episode(id, compact = false, workbench = this.store.get('workbench-' + id)) {
+    const episode = this.require(id,'episode')
+    const project = this.projectDetails(this.require(episode.project_id,'project'), compact)
     const context = {
       cast: project.cast,
       castById: new Map(project.cast.map(cast => [cast.id, cast])),
-      shotAssets: this.store.get('workbench-' + id)?.data?.shotAssets,
+      shotAssets: workbench?.data?.shotAssets,
     }
-    const segments = this.store.list('segment', id).sort((a,b) => a.segment_index - b.segment_index)
-      .map(item => this.segment(item, undefined, context))
+    const shots = this.store.list('segment', id).sort((a,b) => a.segment_index - b.segment_index)
+    const takes = this.store.projectReads.shotVideos(shots)
+    const segments = shots.map(item => this.segment(item, undefined, context, takes.get(item.id)))
     const jobs = this.store.list('job', id)
     return {...episode, project, cast:project.cast, styles:project.styles, segments, jobs, storyboards:[],
       cover_posters:this.store.list('cover', id).reverse(), generation_gate:{ready:true, reasons:[]},

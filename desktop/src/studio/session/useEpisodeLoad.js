@@ -36,7 +36,7 @@ export function useEpisodeLoad({ session, drafts, status, catalog, script, resum
     try {
       resolvingProvider = true
       const [view, videoOptionsPayload, frameOptions] = await Promise.all([
-        wb.ready ? storyApi.episode(id).then(episode => ({ episode })) : storyApi.studioEntry(id),
+        wb.ready ? storyApi.episode(id).then(episode => ({ episode, workbench:/** @type {null} */ (null) })) : storyApi.studioEntry(id),
         storyApi.videoOptions().catch(() => videoOptions.value),
         storyApi.imageOptions().catch(() => imageOptions.value),
         storyApi.compshareH3Provider().catch(() => {}),
@@ -44,7 +44,7 @@ export function useEpisodeLoad({ session, drafts, status, catalog, script, resum
       if (!current()) return
       const payload = view.episode
       episode.value = payload
-      if ('workbench' in view) wb.attachDocument(view.workbench)
+      if (view.workbench) wb.attachDocument(view.workbench)
       invalidateLibraries()
       const options = withCompshareH3VideoOption(videoOptionsPayload)
       videoOptions.value = options

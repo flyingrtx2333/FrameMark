@@ -3,6 +3,7 @@
 const { DatabaseSync } = require('node:sqlite')
 const { mkdirSync, chmodSync } = require('node:fs')
 const path = require('node:path')
+const { ProjectReads } = require('./project-reads.cjs')
 const { randomUUID } = require('node:crypto')
 
 // Keep archived takes out of startup. The service checks active providers and
@@ -33,7 +34,7 @@ class Store {
     this.readSets = new Map()
     /** @type {{projects:number,characters:number,styles:number,generations:number} | null} */
     this.cachedCounts = null
-    this.episodeCards = this.db.prepare(`SELECT e.id,
+    this.episodeCards = this.db.prepare(`SELECT e.id, json_extract(e.body,'$.episode_no') AS episode_no,
       (SELECT count(*) FROM documents s WHERE s.kind='segment' AND s.parent=e.id) AS segment_count
       FROM documents e WHERE e.kind='episode' AND e.parent=? ORDER BY e.updated ASC`)
     /** @type {any} */
@@ -51,8 +52,12 @@ class Store {
     this.byKind = this.db.prepare('SELECT body FROM documents WHERE kind=? ORDER BY updated DESC')
     this.byParent = this.db.prepare('SELECT body FROM documents WHERE kind=? AND parent=? ORDER BY updated ASC')
     this.parentCount = this.db.prepare('SELECT count(*) AS total FROM documents WHERE kind=? AND parent=?')
-    this.videos = this.db.prepare(`SELECT body FROM documents
-      WHERE kind='video' AND json_extract(body, '$.project_id')=? ORDER BY updated DESC`)
+    this.projectQueries = new ProjectReads(this.db)
+  }
+  get projectReads() {
+    // SQL summaries also participate in creative assistant poll invalidation.
+    if (this.reading) for (const kind of ['episode','segment','video','cover']) this.reading.lists.add(kind)
+    return this.projectQueries
   }
   checkExternalWrites() {
     const { data_version } = this.externalVersion.get()
@@ -169,7 +174,15 @@ class Store {
   // Match list('episode', projectId) order, including projects with a non-numeric current order.
   /** @param {string} projectId */
   entryEpisodes(projectId) {
-    return this.episodeCards.all(projectId).map(row => ({ id:String(row.id), segment_count:Number(row.segment_count) }))
+    return this.projectEpisodes(projectId).map(({id,segment_count}) => ({id,segment_count}))
+  }
+  /** @param {string} projectId */
+  projectEpisodes(projectId) {
+    this.reading?.lists.add('episode:'+projectId)
+    this.reading?.lists.add('segment')
+    return this.episodeCards.all(projectId).map(row => ({
+      id:String(row.id), episode_no:Number(row.episode_no), segment_count:Number(row.segment_count),
+    }))
   }
   /** @returns {T.VideoTakeRecord[]} */
   videosForRecovery() {
@@ -189,8 +202,6 @@ class Store {
     }
     return { ...this.cachedCounts }
   }
-  /** @param {string} projectId */
-  projectVideos(projectId) { return this.videos.all(projectId).map(row => JSON.parse(String(row.body))) }
   /** @template {T.DocumentInput} D
    * @param {T.DocumentKind} kind
    * @param {D} body

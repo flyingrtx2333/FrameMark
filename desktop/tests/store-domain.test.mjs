@@ -101,3 +101,40 @@ test('Domain creates project, saves script, splits segments, and serves navigati
     assert.throws(() => domain.saveProjectAspectRatio(project.id, '1:1', '16:9'), (err) => err.status === 409)
   })
 })
+
+test('Studio reads only the selected shots and keeps project totals, cover order and active takes', () => {
+  withTempWorkspace((store, domain) => {
+    store.put('project', { id:'p', title:'项目' })
+    for (const n of [2,1]) {
+      const id = 'e' + n
+      store.put('episode', { id, project_id:'p', episode_no:n, title:id, script:'正文' }, 'p')
+      store.put('segment', { id:'s'+n, episode_id:id, project_id:'p', current_video_id:'v'+n,
+        duration_seconds:5, frame_url:n === 2 ? '/frame' : '' }, id)
+    }
+    const video = { project_id:'p', output_url:'/video', duration_seconds:5, status:'STALE' }
+    store.put('video', { ...video, id:'v1' }, 's1')
+    store.put('video', { ...video, id:'v2', status:'RUNNING', billing_mode:'LOCAL_H3',
+      credential_mode:'LOCAL_COMPSHARE', usage_json:{ provider_status:'Succeeded' } }, 's2')
+    for (const skip of [{copied_from_video_id:'v1'}, {upscale:{}}, {edit:{}}, {model_name:'本机导入'}, {status:'FAILED'}]) {
+      store.put('video', { ...video, ...skip }, 's2')
+    }
+    const original = store.list.bind(store)
+    store.list = (kind, parent) => {
+      assert.notEqual(kind, 'video')
+      if (kind === 'segment') assert.equal(parent, 'e2')
+      return original(kind, parent)
+    }
+    const { project,segments } = domain.episode('e2',true)
+    assert.deepEqual(project.video_generation_stats, {count:2, duration_seconds:10})
+    assert.equal(project.episodes.find(e => e.id === 'e2').produced_design_seconds, 5)
+    assert.equal(project.episodes.find(e => e.id === 'e1').script, undefined)
+    assert.equal(segments[0].video.id, 'v2')
+    assert.equal(segments[0].pending_local_video.id, 'v2')
+    assert.equal(project.auto_cover.video.id, 'v1')
+    assert.equal(project.auto_cover.frame_url, '/frame')
+    assert.equal(project.auto_cover.pending, false)
+    store.delete('v1')
+    assert.equal(domain.project('p').auto_cover.pending, true)
+    assert.equal(domain.project('p').video_generation_stats.count, 1)
+  })
+})

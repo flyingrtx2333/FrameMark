@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict'
+import { workbenchDocument } from '../src/studio/session/workbenchDocument.js'
 import { createStudioClient, studioRoutes } from '../shared/contracts/studio.mjs'
 import { mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
@@ -111,7 +112,7 @@ test('Local HTTP server binds to 127.0.0.1 and enforces core project & security 
     // A legacy draft can lack episode_id. Opening it must not mutate it.
     const client = createStudioClient(async (path, options) => {
       const response = await fetch(srv.origin + path, { ...options, headers:{'Content-Type':'application/json'} })
-      assert.equal(response.status, 200, path)
+      if (!response.ok) throw Object.assign(new Error((await response.json()).detail), {status:response.status})
       return response.json()
     })
     const entry = await client.projectEntry(projectId)
@@ -133,6 +134,32 @@ test('Local HTTP server binds to 127.0.0.1 and enforces core project & security 
     }
     assert.deepEqual((await client.workbench(episodeId)).data, {props:[{id:'desk'}], film:{fps:24}})
 
+    // Two editors and a queued film patch. No stale write can be replayed
+    // using the revision fetched after a conflict.
+    const state = {}
+    const editor = workbenchDocument(state, () => episodeId, {
+      ...client,
+      async saveWorkbenchAppearances(episode, cast, payload) {
+        const result = await fetch(srv.origin + '/api/story/episodes/' + episode + '/workbench/characters/' + cast + '/appearances', {
+          method:'PUT', headers:{'Content-Type':'application/json'}, body:JSON.stringify(payload),
+        })
+        assert.equal(result.status, 200)
+        return result.json()
+      },
+    })
+    editor.attachDocument(await client.workbench(episodeId))
+    await client.saveFilm(episodeId, 5, { fps:30 })
+    const stale = editor.persist({props:[]})
+    const tail = editor.persist({film:{fps:25}}, {filmOnly:true})
+    await Promise.all([assert.rejects(stale, {status:409}), assert.rejects(tail, /取消/)])
+    assert.deepEqual(state.data, {props:[{id:'desk'}], film:{fps:30}})
+    assert.equal(state.revision, 6)
+    const cast = srv.store.put('cast', {project_id:projectId, extracted_name:'测试角色'}, projectId)
+    await editor.persistAppearances(cast.id, [segId])
+    assert.equal((await client.studioEntry(episodeId)).episode.segments[0].characters[0].id, cast.id)
+    await editor.persist({...state.data, props:[]})
+    assert.deepEqual((await client.workbench(episodeId)).data, {props:[], film:{fps:30}})
+
     // 8. Delete project
     const delRes = await fetch(`${srv.origin}/api/story/projects/${projectId}`, { method: 'DELETE' })
     assert.equal(delRes.status, 200)
@@ -142,4 +169,32 @@ test('Local HTTP server binds to 127.0.0.1 and enforces core project & security 
     await srv.close()
     rmSync(dir, { recursive: true, force: true })
   }
+})
+
+test('An unreachable workbench rolls back optimistic edits and resumes only after a successful read', async () => {
+  const doc = {episode_id:'e', revision:1, data:{film:{fps:24}}}
+  const state = {}
+  let online = false
+  const editor = workbenchDocument(state, () => 'e', {
+    async workbench() {
+      if (!online) throw new Error('offline')
+      return doc
+    },
+    async saveFilm(id, revision, film) {
+      if (!online) throw new Error('offline')
+      assert.equal(revision, 1)
+      return {revision:2}
+    },
+  })
+  editor.attachDocument(doc)
+  await assert.rejects(editor.persist({film:{fps:30}}, {filmOnly:true}), /offline/)
+  assert.equal(state.data.film.fps, 24)
+  assert.equal(state.ready, false)
+  assert.ok(state.syncError)
+  online = true
+  await editor.loadDocument()
+  await editor.persist({film:{fps:25}}, {filmOnly:true})
+  assert.equal(state.data.film.fps, 25)
+  assert.equal(state.revision, 2)
+  assert.equal(state.syncError, '')
 })

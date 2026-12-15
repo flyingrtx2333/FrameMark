@@ -51,6 +51,9 @@ const { segmentCharacterPicker, castPicker, stylePicker, sceneGenerator } = cata
           <div v-else-if="notice && !jobRunning" :key="`notice:${notice}`" class="studio-alert" :class="addingSegmentAfterId ? 'pending' : 'success'" role="status" :aria-live="addingSegmentAfterId ? 'polite' : 'assertive'"><span class="studio-alert__icon" aria-hidden="true"><i v-if="addingSegmentAfterId" class="studio-alert__spinner"></i><svg v-else viewBox="0 0 24 24"><path d="m5 12 4.2 4.2L19 6.5" /></svg></span><p>{{ notice }}</p><button type="button" aria-label="关闭提示" @click="notice = ''"><StoryCloseIcon /></button></div>
         </Transition>
 
+        <div v-if="wb.syncError" class="shot-model-notice" role="alert">
+          <span>{{ wb.syncError }}</span><button type="button" @click="wb.loadDocument">重试</button>
+        </div>
         <div v-if="comicPreparationPending" class="shot-model-notice" role="status">
           <span>{{ comicPreparation.message || '正在准备漫画' }}</span><progress :value="comicPreparation.progress || 0" max="100" aria-label="漫画解析进度"></progress>
         </div>

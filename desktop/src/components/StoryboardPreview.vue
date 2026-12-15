@@ -100,7 +100,6 @@ async function updateSettings(changes, shotId) {
   pause()
   issue.value = ''
   saving.value = true
-  const previous = props.wb.data
   try {
     if (typeof changes === 'function') changes = await changes()
     if (closed) return
@@ -113,7 +112,6 @@ async function updateSettings(changes, shotId) {
     seek(position.value)
     exported.value = null
   } catch (error) {
-    if (props.wb.data.storyboardPreview !== previous.storyboardPreview) await props.wb.loadDocument()
     issue.value = error.message || '预演设置保存失败'
   } finally { saving.value = false }
 }

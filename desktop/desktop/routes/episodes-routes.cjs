@@ -3,6 +3,7 @@
 const fsp = require('node:fs/promises')
 const path = require('node:path')
 const { randomUUID } = require('node:crypto')
+const { saveAppearances } = require('./shot-cast.cjs')
 const { packEpisode } = require('../../shared/contracts/episode-transfer.mjs')
 const { requireText, characterReferenceUrl } = require('../domain.cjs')
 const { appendProductionRules } = require('../production-rules.cjs')
@@ -57,8 +58,7 @@ function createEpisodesRoutes({
     const id = parts[3]
     const suffix = parts[4]
     if (!suffix) {
-      const result = domain.episode(id)
-      return url.searchParams.get('compact') === 'true' ? packEpisode(result) : result
+      return url.searchParams.get('compact') === 'true' ? packEpisode(domain.episode(id, true)) : domain.episode(id)
     }
     const episode = domain.require(id, 'episode')
     if (suffix === 'video-interpolations' && method === 'POST') return submitShotRife(id, /** @type {T.RifeRequest} */ (data))
@@ -251,6 +251,9 @@ function createEpisodesRoutes({
       return domain.episode(id)
     }
     if (suffix === 'workbench') {
+      if (method === 'PUT' && parts[5] === 'characters' && parts[7] === 'appearances' && parts.length === 8) {
+        return saveAppearances({ store,domain,failure }, id, parts[6], data)
+      }
       if (parts[5] === 'assets' && parts[6] === 'attach' && method === 'POST') {
         const source = store.get(data.id)
         let assetUrl
