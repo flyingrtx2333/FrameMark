@@ -4,12 +4,15 @@ import { isFavorite } from '@/composables/assetFavorites.js'
 import StoryTaskStatus from '@/components/StoryTaskStatus.vue'
 import StoryCloseIcon from '@/components/StoryCloseIcon.vue'
 import StoryLoading from '@/components/StoryLoading.vue'
+import CharacterModels from '@/components/CharacterModels.vue'
+import CharacterLibraryToolbar from '@/components/CharacterLibraryToolbar.vue'
 import AssetLibraryNav from '@/components/AssetLibraryNav.vue'
 import WorkbenchIcon from '@/components/WorkbenchIcon.vue'
-import { computed, onMounted, ref } from 'vue'
+import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 
 import { authApi, clearStorySession, storyApi, storySession } from '@/api/story.js'
+import { waitForJob, waitForJobs, requireCompleted, jobPending } from '@/api/jobs.js'
 import ImagePreviewModal from '@/components/ImagePreviewModal.vue'
 import ProjectWorkspaceNav from '@/components/ProjectWorkspaceNav.vue'
 import StoryAppChrome from '@/components/StoryAppChrome.vue'
@@ -28,7 +31,6 @@ const showBatchAssetConfirm = ref(false)
 const activeLibrary = ref('owned')
 const assetScope = ref(['mine','project','preset'].includes(route.query.scope) ? route.query.scope : route.query.project ? 'project' : 'mine')
 activeLibrary.value = assetScope.value === 'preset' ? 'preset' : 'owned'
-function selectAssetScope(scope) { assetScope.value = scope; activeLibrary.value = scope === 'preset' ? 'preset' : 'owned'; projectFilter.value = 'all'; router.replace({ query: { ...route.query, project: undefined, scope } }) }
 const error = ref('')
 const notice = ref('')
 const keyword = ref('')
@@ -90,7 +92,6 @@ const characterCards = computed(() => visibleCharacters.value.map(character => (
   preset: character.identity_source === 'ARK_PRESET',
 })))
 const ownedCharacterCount = computed(() => characters.value.filter((character) => character.identity_source !== 'ARK_PRESET').length)
-const presetCharacterCount = computed(() => characters.value.filter((character) => character.identity_source === 'ARK_PRESET').length)
 const currentVersionCount = computed(() => characters.value
   .filter((character) => (activeLibrary.value === 'preset' ? character.identity_source === 'ARK_PRESET' : character.identity_source !== 'ARK_PRESET'))
   .reduce((count, character) => count + (character.versions || []).filter((version) => version.status === 'LOCKED').length, 0))
@@ -416,13 +417,12 @@ async function deleteCharacter() {
   }
 }
 
+const lifetime = new AbortController()
+onBeforeUnmount(() => lifetime.abort())
 async function pollJob(job) {
-  activeJob.value = job
-  while (['PENDING', 'RUNNING'].includes(activeJob.value.status)) {
-    await new Promise((resolve) => window.setTimeout(resolve, 1200))
-    activeJob.value = await storyApi.job(activeJob.value.id)
-  }
-  if (activeJob.value.status === 'FAILED') throw new Error(activeJob.value.error_message || '图片生成失败')
+  const result = await waitForJob(job, {signal:lifetime.signal, onUpdate(next) { activeJob.value = next }})
+  if (!result) return
+  requireCompleted(result,'图片生成失败')
   await reloadCharacters()
   notice.value = activeJob.value.message || '参考图已生成'
 }
@@ -484,20 +484,18 @@ function openBatchAssetConfirm() {
 }
 
 async function pollBatchAssetJobs(initialJobs) {
-  let jobs = initialJobs
-  while (jobs.some((job) => ['PENDING', 'RUNNING'].includes(job.status))) {
-    const completed = jobs.filter((job) => !['PENDING', 'RUNNING'].includes(job.status)).length
-    activeJob.value = {
-      status: 'RUNNING',
-      progress: Math.round((completed / jobs.length) * 100),
-      message: `正在创建私域素材 ${completed}/${jobs.length}`,
-    }
-    await new Promise((resolve) => window.setTimeout(resolve, 1400))
-    jobs = await Promise.all(jobs.map((job) => (
-      ['PENDING', 'RUNNING'].includes(job.status) ? storyApi.job(job.id) : job
-    )))
-  }
-  const failed = jobs.filter((job) => job.status === 'FAILED')
+  const jobs = await waitForJobs(initialJobs, {
+    signal:lifetime.signal, interval:1400,
+    onUpdate(rows) {
+      const completed = rows.filter(job => !jobPending(job)).length
+      activeJob.value = {
+        status:'RUNNING', progress:Math.round(completed / rows.length * 100),
+        message:`正在创建私域素材 ${completed}/${rows.length}`,
+      }
+    },
+  })
+  if (!jobs) return
+  const failed = jobs.filter(job => job.status !== 'DONE')
   activeJob.value = {
     status: failed.length ? 'FAILED' : 'DONE',
     progress: 100,
@@ -525,6 +523,7 @@ async function createAllVirtualAssets() {
       return
     }
     const failedCount = await pollBatchAssetJobs(jobs)
+    if (failedCount == null) return
     await reloadCharacters()
     notice.value = failedCount
       ? `批量任务完成：${jobs.length - failedCount} 个成功，${failedCount} 个失败`
@@ -600,22 +599,16 @@ function logout() {
 
     <section class="library-main">
       <div class="library-content"><AssetLibraryNav />
-        <header class="library-topbar character-library-topbar">
-          <div class="character-library-topbar-filter">
-            <StorySelect v-model="projectFilter" aria-label="按项目筛选角色" :options="projectFilterOptions" />
-          </div>
-          <button class="asset-favorite-filter" type="button" :aria-pressed="favoritesOnly" @click="favoritesOnly = !favoritesOnly">收藏</button>
-          <form @submit.prevent><span>⌕</span><input v-model="keyword" placeholder="搜索角色名称" /><button type="submit">搜索</button></form>
+        <CharacterModels v-if="route.query.dimension === '3d'" v-model:project="projectFilter" :characters="characters" :projects="projects" />
+        <template v-else>
+        <CharacterLibraryToolbar v-model:project="projectFilter" v-model:keyword="keyword" v-model:favorites="favoritesOnly" :options="projectFilterOptions">
           <button class="new-project-button" type="button" @click="openCreate"><b aria-hidden="true">＋</b><span>新建角色</span></button>
-        </header>
+        </CharacterLibraryToolbar>
         <header class="library-heading character-library-heading">
           <div><h1>角色库</h1></div>
           <div class="library-stat"><span>角色</span><strong>{{ ownedCharacterCount }}</strong></div>
           <div class="library-stat"><span>当前版本</span><strong>{{ currentVersionCount }}</strong></div>
         </header>
-
-
-
         <div v-if="error && !showCreate && !showPresetImport && !editCharacterDraft && !deleteCandidate" class="library-error"><span>!</span>{{ error }}<button type="button" @click="load">重试</button></div>
         <div v-else-if="notice" class="library-notice"><span>✓</span>{{ notice }}<button type="button" aria-label="关闭提示" @click="notice = ''"><StoryCloseIcon /></button></div>
         <StoryLoading v-if="loading" compact message="正在读取角色库" />
@@ -671,6 +664,7 @@ function logout() {
           </article>
         </section>
         <section v-else class="library-empty"><h2>{{ favoritesOnly ? '没有匹配的收藏角色' : keyword || projectFilter !== 'all' ? '没有匹配的角色' : (activeLibrary === 'preset' ? '尚未导入预置角色' : '角色库为空') }}</h2><button v-if="!favoritesOnly && !keyword && projectFilter === 'all'" class="primary" type="button" @click="activeLibrary === 'preset' ? openPresetImport() : openCreate()">{{ activeLibrary === 'preset' ? '导入预置角色' : '新建角色' }}</button></section>
+        </template>
       </div>
     </section>
 

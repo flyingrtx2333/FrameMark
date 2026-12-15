@@ -76,6 +76,7 @@ export interface SettingsApi {
 export interface StageApi {
   stage3d(id: string): Promise<StageDocument & { backends:Payload[], prefabs:Item[], assets:Item[], jobs:JobRecord[] }>
   stageCornea(project: string, asset: string, options: Payload): Promise<Item>
+  stagePhysics(project:string, asset:string): Promise<Payload>
   stageCharacter(project: string, asset: string): Promise<{report: Payload, look?:Payload}>
   stageLibrary(id: string, project?: string): Promise<Items>
   copyStageAsset(id: string, project: string, itemId: string): Promise<{item:Item, assets:Item[]}>
@@ -100,7 +101,16 @@ export interface WorkbenchApi extends WorkbenchClient {
   workbenchRemoveBackground(episodeId: string, file: File): Promise<Blob>
 }
 
-export interface EditingApi extends Omit<LegacyEditing,'exportManifest'> {
+export interface SoundApi {
+  sounds(): Promise<Items>
+  uploadSound(file: File): Promise<Item>
+  shareSound(mediaId: string): Promise<Item>
+  editSound(id: string, fields: Payload): Promise<Item>
+  removeSound(id: string): Promise<{id:string}>
+  useSound(id: string, episodeId: string): Promise<FilmAsset>
+}
+
+export interface EditingApi {
   workbenchFilmAssets(episodeId: string): Promise<Items<FilmAsset>>
   workbenchFilmExports(episodeId: string, scope?: string): Promise<Items<FilmAsset>>
   uploadWorkbenchFilmAsset(episodeId: string, file: File, kind?: string): Promise<FilmAsset>
@@ -116,7 +126,7 @@ export interface ProjectCastApi {
   deleteProjectCast(projectId: string, id: string): Promise<Deleted>
 }
 
-export interface MediaApi extends Pick<LegacyAssets,'applyWorkbenchMedia'> {
+export interface MediaApi {
   workbenchImageSource(episodeId: string, url: string): Promise<Blob>
   washShotFrame(segmentId: string, url: string): Promise<{media:MediaAssetRecord}>
   setFrameWashTag(mediaId: string, isWashed: boolean): Promise<MediaAssetRecord>
@@ -137,8 +147,8 @@ export interface AccountApi {
   deleteAiCredentials(): Promise<Credentials>
   wallet(): Promise<Record<string,string>>
   walletTransactions(limit?: number): Promise<unknown[]>
-  videoCostEstimate(payload: {modelName:string,resolution:string,durationSeconds:number}): Promise<{
-    sufficient:boolean, billing_mode:string, model_tier?:string, provider_name?:string,
+  videoCostEstimate(payload: {modelName:string,resolution:string,durationSeconds:number,framePair?:boolean,aspectRatio?:string,combatEnhancement?:boolean}): Promise<{
+    sufficient:boolean, billing_mode:string, model_tier?:string, allowed_tiers?:string[], provider_name?:string,
     estimated_cost_cny?:number|null, reserve_amount?:number|null
   }>
 }
@@ -164,7 +174,23 @@ export interface ProjectsApi {
   reviewScriptCast(episodeId: string, payload: Payload): Promise<JobRecord>
 }
 
-export interface LibraryApi extends Omit<LegacyAssets,'applyWorkbenchMedia'> {
+export interface CharacterModel {
+  id: string
+  projectId: string
+  key: string
+  name: string
+  url: string
+  poster: string
+  characterId: string
+  created: string
+  joints: number
+  shapes: number
+  clips: string[]
+}
+
+export interface LibraryApi extends LegacyAssets {
+  characterModels(): Promise<CharacterModel[]>
+  uploadCharacterModel(projectId: string, file: File): Promise<Item>
   characters(options?: { latestOnly?: boolean }): Promise<LibraryItem[]>
   createCharacter(payload: Payload): Promise<LibraryItem>
   updateCharacter(characterId: string, payload: Payload): Promise<Item & {name:string}>
@@ -222,6 +248,7 @@ export interface SegmentsApi {
 }
 
 export interface AgentApi {
+  agentBudget(): Promise<Record<string,number>>
   agentChats(): Promise<Array<Item & {title:string,projectId?:string}>>
   submitAgentTask(payload: Payload): Promise<CreativeChatRecord>
   createAgentChat(context?: Payload): Promise<CreativeChatRecord>
@@ -274,5 +301,5 @@ export interface FilmApi extends Pick<LegacyEditing,'exportManifest'> {
   generateEpisodeCover(episodeId: string, payload: Payload): Promise<JobRecord>
 }
 
-export interface StoryApi extends StudioApi, SettingsApi, StageApi, WorkbenchApi, EditingApi,
+export interface StoryApi extends StudioApi, SettingsApi, StageApi, WorkbenchApi, SoundApi, EditingApi,
   ProjectCastApi, MediaApi, AccountApi, ProjectsApi, LibraryApi, SegmentsApi, AgentApi, GenerationApi, FilmApi {}

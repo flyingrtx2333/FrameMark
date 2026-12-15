@@ -8,10 +8,14 @@ export const assetsApi = {
   washShotFrame: (segmentId, url) => request(`/api/story/segments/${segmentId}/wash-frame`, { method: 'POST', body: JSON.stringify({ url }) }),
   setFrameWashTag: (mediaId, isWashed) => request(`/api/story/media/${mediaId}/wash-tag`, { method: 'PATCH', body: JSON.stringify({ isWashed }) }),
   workbenchMedia: (episodeId, payload) => request(`/api/story/episodes/${episodeId}/workbench/media`, { method: 'POST', body: JSON.stringify(payload) }),
-  applyWorkbenchMedia: (episodeId, mediaId) => request(`/api/story/episodes/${episodeId}/workbench/media/${mediaId}/apply`, {method:'POST'}),
+
   cancelVideo: (projectId, segmentId, videoId) => request(`/api/story/projects/${projectId}/segments/${segmentId}/videos/${videoId}/cancel`, { method: 'POST', body: JSON.stringify({ reason: '用户取消视频生成' }) }),
   assetPage: query => request('/api/story/assets/query', {method:'POST',body:JSON.stringify(query)}),
   assets: (params = {}) => request(`/api/story/assets?${new URLSearchParams(Object.entries(params).map(([key,value]) => [key,String(value)]))}`),
+  characterModels: () => request('/api/story/character-models'),
+  uploadCharacterModel: (projectId, file) => request(`/api/story/projects/${projectId}/assets-3d?${new URLSearchParams({name: file.name, source: 'character'})}`, {
+    method: 'POST', body: file, headers: { 'Content-Type': 'application/octet-stream' },
+  }),
   characters: ({ latestOnly = false } = {}) => request(`/api/story/characters?${new URLSearchParams({ latest_only: String(latestOnly), project_names_only: 'true' })}`),
   createCharacter: (payload) => request('/api/story/characters', { method: 'POST', body: JSON.stringify(payload) }),
   updateCharacter: (characterId, payload) =>

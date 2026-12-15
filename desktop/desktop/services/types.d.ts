@@ -27,7 +27,7 @@ interface Server {
   settings(): Record<string, string>
   isClosing(): boolean
   failure(message: string, status?: number): Error & { status: number }
-  job(episodeId: string | null, type: string, action: (job: JobRecord, update: (fields: Partial<JobRecord>) => void) => unknown, payload?: Fields): JobRecord
+  job(episodeId: string | null, type: string, action: (job: JobRecord, update: (fields: Partial<JobRecord>) => void, signal:AbortSignal) => unknown, payload?: Fields): JobRecord
   rulesFor(stage: string, prompt: string, segment?: Fields): { instruction: string }[]
   saveMedia(bytes: Uint8Array, extension: string, type: string, metadata?: Fields): Promise<Media>
   upload(data: Fields): Promise<Media & { asset_id: string, filename: string }>
@@ -64,6 +64,7 @@ interface Server {
 type Services = Server & Direction & Assets & FilmPost & VideoLocal & VideoCloud & VideoOrchestrator & Comic
 
 interface ProjectContext {
+  step?: string
   episode: EpisodeView
   shot: SegmentRecord
   selectedCharacters: Array<{castId: string, lookId: string | null, name: string}>
@@ -148,12 +149,15 @@ export type EpisodesRoutesDeps = Pick<Services,
   | 'job' | 'upload' | 'saveMedia' | 'h3Asset' | 'rulesFor' | 'videoModels' | 'projectVisualStyle' |
   'withProjectWritingInstruction' | 'writeDirection' | 'directShotPrompt' | 'queueCastPortrait' |
   'sceneVersionForImage' | 'bindSceneReference' | 'produceSceneImage' | 'selectedCastImage' |
-  'generateCharacterSheet' | 'bindWorkbenchImage' | 'submitShotRife' | 'submitVideoUpscale' |
+  'generateCharacterSheet' | 'bindWorkbenchImage' | 'nextVideoVersion' | 'submitShotRife' | 'submitVideoUpscale' |
   'startComicAnalysis' | 'requireFilmExport' | 'filmSubtitleSource' | 'hasSavedFilmSubtitles' | 'filmExportJobs'
   | 'completedFilmExport' | 'scheduledExport' | 'rifeRemote' | 'failure'>
 
+export type SoundLibraryDeps = Pick<Server,
+  'store' | 'domain' | 'directory' | 'ffmpeg' | 'upload' | 'failure' | 'filmAudioTypes'>
+
 export type LibraryRoutesDeps = Pick<Services,
-  'UNHANDLED' | 'store' | 'domain' | 'directory' | 'ffmpeg' | 'styleFamilies' |
+  'UNHANDLED' | 'store' | 'domain' | 'directory' | 'ffmpeg' | 'filmAudioTypes' | 'styleFamilies' |
   'selectedCastImage' | 'updateEntity' | 'job' | 'projectVisualStyle' | 'generateCharacterSheet' |
   'characterSourceImage' | 'produceSceneImage' | 'ai' | 'upload' | 'h3Asset' | 'proxies' | 'frameLibrary' |
   'isClosing' | 'failure'>
@@ -264,7 +268,7 @@ export type CreativeAgentDeps = ExecutorDeps & Pick<Services & AgentBoundary,
 export type Progress = (patch: Partial<JobRecord>) => void
 export type Workspace = {
   episodeId?: string, projectId?: string, segmentId?: string, sourcePrompt?: string, scriptDraft?: string,
-  selectedCharacters?: ProjectContext['selectedCharacters'], stage3d?: Fields
+  selectedCharacters?: ProjectContext['selectedCharacters'], stage3d?: Fields | boolean, step?:string
 }
 
 export type { StoryboardInput, OrderInput, SceneRevision, ProductionShot, CastInput, ShotDraft } from '../../shared/types/domain'

@@ -82,6 +82,16 @@ export const storyApi = {
   saveProductionRules: (payload) => request('/api/local/production-rules', {
     method: 'PUT', body: JSON.stringify(payload),
   }),
+  sounds: () => request('/api/story/sound-library'),
+  uploadSound(file) {
+    const body = new FormData()
+    body.set('file', file)
+    return request('/api/story/sound-library', { method: 'POST', body })
+  },
+  shareSound: mediaId => request('/api/story/sound-library', { method: 'POST', body: JSON.stringify({ mediaId }) }),
+  editSound: (id, fields) => request(`/api/story/sound-library/${id}`, { method: 'PUT', body: JSON.stringify(fields) }),
+  removeSound: id => request(`/api/story/sound-library/${id}`, { method: 'DELETE' }),
+  useSound: (id, episodeId) => request(`/api/story/sound-library/${id}/use`, { method: 'POST', body: JSON.stringify({ episodeId }) }),
   profile: () => request('/api/story/profile'),
   updateProfile: (payload) => request('/api/story/profile', {
     method: 'PATCH', body: JSON.stringify(payload),

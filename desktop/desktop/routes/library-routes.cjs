@@ -12,6 +12,7 @@ function createLibraryRoutes({
   domain,
   directory,
   ffmpeg,
+  filmAudioTypes,
   styleFamilies,
   selectedCastImage,
   updateEntity,
@@ -28,7 +29,10 @@ function createLibraryRoutes({
   isClosing,
   failure,
 }) {
+  const sounds = require('./sound-library.cjs').createSoundLibrary({ store, domain, directory, ffmpeg, upload, failure, filmAudioTypes })
   return /** @param {string} method @param {URL} url @param {string} p @param {string[]} parts @param {T.Input} data */ async function handleLibraryRoute(method, url, p, parts, data, { response = undefined } = {}) {
+    if (method === 'GET' && p === '/api/story/character-models') return require('./character-models.cjs').characterModels(store)
+    if (parts[2] === 'sound-library') return sounds(method, parts, data)
     if (p === '/api/story/characters' || p === '/api/story/scene-library' || p === '/api/story/style-library') {
       const kind = parts[2] === 'characters' ? 'character' : parts[2] === 'scene-library' ? 'scene' : 'style'
       if (method === 'POST') {

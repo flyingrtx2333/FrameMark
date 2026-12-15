@@ -13,6 +13,7 @@ export type DocumentKind =
   | 'video'
   | 'cast'
   | 'media'
+  | 'sound-asset'
   | 'film-asset'
   | 'job'
   | 'revision'
