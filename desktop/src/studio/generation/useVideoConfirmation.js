@@ -32,14 +32,14 @@ export function useVideoConfirmation({ session, drafts, status, pickers, roles, 
   watch(() => {
     const shot = currentShot.value
     const settings = shot && segmentSettings.value[shot.id]
-    return activeStep.value === 'shots' && settings ? [settings.modelName, settings.resolution, Number(settings.durationSeconds), usesCompshareH3Direct(settings)] : null
+    return activeStep.value === 'shots' && settings ? {modelName:settings.modelName, resolution:settings.resolution, durationSeconds:Number(settings.durationSeconds), direct:usesCompshareH3Direct(settings)} : null
   }, async (selection) => {
     const request = ++videoQuoteRequest
     videoQuote.value = null
     videoQuoteLoading.value = Boolean(selection)
     if (!selection) return
     try {
-      const [modelName, resolution, durationSeconds, direct] = selection
+      const {modelName, resolution, durationSeconds, direct} = selection
       const result = direct ? { billing_mode: 'LOCAL_COMPSHARE', sufficient: true } : await storyApi.videoCostEstimate({ modelName, resolution, durationSeconds })
       if (request === videoQuoteRequest) videoQuote.value = result
     } catch { /* Confirmation retries the estimate and exposes any billing error. */ }

@@ -39,6 +39,7 @@ export function useShotFrames({ session, drafts, catalog, assets, pickers, input
         if (!media?.id) throw new Error('洗图未返回有效图片')
         const target = shotImageTarget(segment, 'frame')
         const settings = segmentSettings.value[segment.id]
+        /** @type {import('../../../shared/types/workbench').FrameEdit} */
         const payload = image.number === 1
           ? { kind: 'frame', mediaId: media.id, useCurrentFrame: Boolean(settings?.useCurrentFrame ?? true) }
           : { kind: 'frame', mediaId: media.id, replaceImageId: image.media_id }
@@ -195,7 +196,7 @@ export function useShotFrames({ session, drafts, catalog, assets, pickers, input
     return selectShotFrameFromLibrary(item)
   }
 
-  /** @param {T.Shot} segment @param {string} kind */
+  /** @param {T.Shot} segment @param {'frame'|'position'|'storyboard'} kind */
   function shotImageTarget(segment, kind) {
     return { segmentId: segment.id, episodeId: segment.episode_id, projectId: segment.project_id, kind, expectedUrl: segment.frame_url || '' }
   }
@@ -222,7 +223,7 @@ export function useShotFrames({ session, drafts, catalog, assets, pickers, input
     } catch (reason) { target.error = reason.message }
     finally { selectingLibraryFrame.value = false }
   }
-  /** @param {T.Shot} segment @param {string} kind */
+  /** @param {T.Shot} segment @param {'frame'|'position'|'storyboard'} kind */
   function chooseWorkbenchShotImage(segment, kind) {
     shotImageUploadTarget = shotImageTarget(segment, kind)
     shotImageUpload.value.click()
@@ -282,7 +283,7 @@ export function useShotFrames({ session, drafts, catalog, assets, pickers, input
    */
   async function saveWorkbenchShotFrame({ episodeId, segmentId, expectedUrl }, mediaId, removedImage = null, mediaUrl = '') {
     const settings = segmentSettings.value[segmentId]
-    /** @type {T.Payload} */
+    /** @type {Omit<import('../../../shared/types/workbench').FrameEdit,'kind'>} */
     const changes = removedImage?.number === 1 ? { mediaId: null, expectedUrl }
       : removedImage ? { removeImageId: removedImage.media_id }
       : { ...(mediaId ? { mediaId } : { mediaUrl }), append: true, useCurrentFrame: Boolean(settings?.useCurrentFrame) }

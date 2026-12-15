@@ -1,15 +1,13 @@
 // @ts-check
 import { unpackEpisode } from './episode-transfer.mjs'
-/** @typedef {Record<string, unknown>} Data */
+import { clientFor, endpoint, object, requireInput } from './endpoint.mjs'
+/** @typedef {import('../types/workbench').WorkbenchData} Data */
 /** @typedef {{ id:string, episode_id:string, revision:number, data:Data }} WorkbenchDocument */
 /** @typedef {{ id:string, title:string, active_step?:string, episodes:Array<{id:string, segment_count:number}> }} ProjectEntry */
 /** @typedef {{ episode:import('./episode-transfer.mjs').PackedEpisode, workbench:WorkbenchDocument }} StudioEntry */
 
-/** @param {unknown} value @returns {value is Data} */
-const object = value => !!value && typeof value === 'object' && !Array.isArray(value)
-
 /** @param {unknown} value @returns {value is WorkbenchDocument} */
-function document(value) {
+export function document(value) {
   return object(value) && typeof value.id === 'string' && typeof value.episode_id === 'string'
     && Number.isSafeInteger(value.revision) && Number(value.revision) >= 0 && object(value.data)
 }
@@ -37,35 +35,14 @@ function project(value) {
 const revision = value => object(value) && Number.isSafeInteger(value.revision)
 
 /**
- * @template T
- * @param {'GET'|'PATCH'|'PUT'} method
- * @param {string} path
- * @param {(value:unknown) => value is T} valid
- * @param {'data'|'film'} [field]
+ * @param {'data'|'film'} field
+ * @returns {(input:unknown)=>void}
  */
-function endpoint(method, path, valid, field) {
-  return {
-    method, path, field,
-    /** @param {string} id */
-    url(id) {
-      if (!id || id.includes('/') || id === '.' || id === '..') throw new Error('无效的工作台标识')
-      return '/api/story/' + path.replace(':id', encodeURIComponent(id))
-    },
-    /** @param {unknown} input */
-    validate(input) {
-      if (!field) return
-      if (!object(input) || !['number', 'string'].includes(typeof input.revision)
-        || String(input.revision).trim() === '' || !Number.isSafeInteger(Number(input.revision))
-        || Number(input.revision) < 0 || !object(input[field])) {
-        throw Object.assign(new Error(field === 'film' ? '剪辑草稿无效' : '工作台草稿无效'), { status:422 })
-      }
-    },
-    /** @param {unknown} value @returns {T} */
-    read(value) {
-      if (!valid(value)) throw new Error('工作台响应格式错误')
-      return value
-    },
-  }
+function draft(field) {
+  return input => requireInput(object(input) && ['number', 'string'].includes(typeof input.revision)
+    && String(input.revision).trim() !== '' && Number.isSafeInteger(Number(input.revision))
+    && Number(input.revision) >= 0 && object(input[field]),
+  field === 'film' ? '剪辑草稿无效' : '工作台草稿无效')
 }
 
 const workbench = 'episodes/:id/workbench'
@@ -73,31 +50,18 @@ export const studioRoutes = {
   projectEntry: endpoint('GET', 'projects/:id/entry', project),
   studioEntry: endpoint('GET', 'episodes/:id/studio-entry', entry),
   workbench: endpoint('GET', workbench, document),
-  saveWorkbench: endpoint('PUT', workbench, document, 'data'),
-  saveFilm: endpoint('PATCH', workbench, revision, 'film'),
+  saveWorkbench: endpoint('PUT', workbench, document, draft('data')),
+  saveFilm: endpoint('PATCH', workbench, revision, draft('film')),
 }
 
 /** @param {string} method @param {string[]} parts */
 export function studioRoute(method, parts) {
-  if (parts.length !== 5 || parts[0] !== 'api' || parts[1] !== 'story') return
-  return Object.values(studioRoutes).find(route =>
-    route.method === method && route.path === parts[2] + '/:id/' + parts[4])
+  return Object.values(studioRoutes).find(route => route.matches(method, parts))
 }
 
-/** @param {(path:string, options?:RequestInit) => Promise<unknown>} request */
+/** @param {import('./endpoint.mjs').Request} request */
 export function createStudioClient(request) {
-  /**
-   * @template T
-   * @param {{method:string, url:(id:string)=>string, validate:(data:unknown)=>void, read:(value:unknown)=>T}} route
-   * @param {string} id
-   * @param {Record<string,unknown>} [payload]
-   */
-  async function call(route, id, payload) {
-    route.validate(payload)
-    const value = await request(route.url(id), { method:route.method, body:JSON.stringify(payload) })
-    return route.read(value)
-  }
-
+  const call = clientFor(request)
   return {
     /** @param {string} id */
     projectEntry: id => call(studioRoutes.projectEntry, id),
@@ -109,9 +73,9 @@ export function createStudioClient(request) {
     },
     /** @param {string} id */
     workbench: id => call(studioRoutes.workbench, id),
-    /** @param {string} id @param {{revision:number|string, data:Record<string, unknown>}} payload */
-    saveWorkbench: (id, payload) => call(studioRoutes.saveWorkbench, id, payload),
-    /** @param {string} id @param {number|string} revision @param {Record<string,unknown>} film */
-    saveFilm: (id, revision, film) => call(studioRoutes.saveFilm, id, { revision, film }),
+    /** @param {string} id @param {{revision:number|string, data:Data}} payload */
+    saveWorkbench: (id, payload) => call(studioRoutes.saveWorkbench, id, {body:payload}),
+    /** @param {string} id @param {number|string} revision @param {Partial<import('../types/studio').FilmDraft>} film */
+    saveFilm: (id, revision, film) => call(studioRoutes.saveFilm, id, { body:{ revision, film } }),
   }
 }

@@ -1,4 +1,6 @@
-import type { VideoTakeRecord, EpisodeView, ProjectRecord, MediaAssetRecord, SegmentRecord, JobRecord, CastMemberRecord, CreativeChatRecord, RevisionSummary } from './domain'
+import type { VideoTakeRecord, EpisodeView, ProjectRecord, MediaAssetRecord, SegmentRecord, JobRecord, CastMemberRecord, CreativeChatRecord } from './domain'
+import type { LibraryAsset, MediaTask, VoicePreview } from './workbench'
+import type { LegacyAuth, LegacyEditing, LegacyAssets, LegacyGeneration } from './legacy-api'
 import type { TakeTarget } from './services'
 
 type Payload = Record<string, unknown>
@@ -53,18 +55,11 @@ export type VideoOptions = ModelList<VideoModel> & {default_resolution:string, d
 type ProductionRules = { revision:number, rules:Payload[] }
 type StudioApi = ReturnType<typeof import('../contracts/studio.mjs').createStudioClient>
 
-export interface AuthApi {
+export interface AuthApi extends LegacyAuth {
   login(userName: string, password: string): Promise<Login>
-  register(payload: Payload): Promise<Payload>
   sendStoryLoginSms(phone: string): Promise<{retry_after_seconds:number}>
   storySmsLogin(phone: string, smsCode: string): Promise<Login>
   me(): Promise<Creator>
-  resetPassword(newPassword: string): Promise<Payload>
-  storyMcpTokens(): Promise<Payload>
-  createStoryMcpToken(payload: Payload): Promise<Payload>
-  storyMcpTokenSecret(tokenId: string): Promise<Payload>
-  updateStoryMcpTokenExpiry(tokenId: string, expiresInDays: number): Promise<Payload>
-  revokeStoryMcpToken(tokenId: string): Promise<Payload>
 }
 
 export interface SettingsApi {
@@ -97,25 +92,18 @@ export interface StageApi {
   controlStageRender(id: string, job: string, action: string): Promise<JobRecord | {cancelled:boolean}>
 }
 
-export interface WorkbenchApi {
+type WorkbenchClient = ReturnType<typeof import('../contracts/workbench.mjs').createWorkbenchClient>
+export interface WorkbenchApi extends WorkbenchClient {
   workbenchVoices(): Promise<Items>
-  workbenchVoicePreview(id: string, payload: Payload): Promise<{output_url?:string, url?:string, voice?:string, speechRate?:number, pitchRate?:number}>
+  workbenchVoicePreview(id: string, payload: VoicePreview): Promise<{output_url?:string, url?:string, voice?:string, speechRate?:number, pitchRate?:number}>
   workbenchVoiceUpload(id: string, file: File): Promise<MediaAssetRecord>
-  saveWorkbenchAppearances(episodeId: string, characterId: string, payload: Payload): Promise<Pick<Awaited<ReturnType<StudioApi['workbench']>>, 'revision'|'data'>>
   workbenchRemoveBackground(episodeId: string, file: File): Promise<Blob>
 }
 
-export interface EditingApi {
+export interface EditingApi extends Omit<LegacyEditing,'exportManifest'> {
   workbenchFilmAssets(episodeId: string): Promise<Items<FilmAsset>>
   workbenchFilmExports(episodeId: string, scope?: string): Promise<Items<FilmAsset>>
   uploadWorkbenchFilmAsset(episodeId: string, file: File, kind?: string): Promise<FilmAsset>
-  cancelWorkbenchMedia(episodeId: string, jobId: string): Promise<Payload>
-  workbenchHistory(episodeId: string, scope: string): Promise<Items<RevisionSummary>>
-  workbenchRevision(episodeId: string, id: string): Promise<Item>
-  saveWorkbenchRevision(episodeId: string, payload: Payload): Promise<{id:string}>
-  restoreWorkbenchRevision(episodeId: string, id: string): Promise<EpisodeView>
-  previewShotImport(episodeId: string, file: File): Promise<{rows:Payload[]}>
-  importShots(episodeId: string, rows: Payload[]): Promise<EpisodeView>
   copySegment(segmentId: string): Promise<SegmentRecord>
 }
 
@@ -128,16 +116,13 @@ export interface ProjectCastApi {
   deleteProjectCast(projectId: string, id: string): Promise<Deleted>
 }
 
-export interface MediaApi {
-  attachWorkbenchAsset(episodeId: string, payload: Payload): Promise<{url:string,characterVersionId?:string}>
+export interface MediaApi extends Pick<LegacyAssets,'applyWorkbenchMedia'> {
   workbenchImageSource(episodeId: string, url: string): Promise<Blob>
-  bindWorkbenchImage(episodeId: string, segmentId: string, payload: Payload): Promise<SegmentRecord>
   washShotFrame(segmentId: string, url: string): Promise<{media:MediaAssetRecord}>
   setFrameWashTag(mediaId: string, isWashed: boolean): Promise<MediaAssetRecord>
-  workbenchMedia(episodeId: string, payload: Payload): Promise<JobRecord>
-  applyWorkbenchMedia(episodeId: string, mediaId: string): Promise<Payload>
+  workbenchMedia(episodeId: string, payload: MediaTask): Promise<JobRecord>
   cancelVideo(projectId: string, segmentId: string, videoId: string): Promise<VideoTakeRecord>
-  assets(params?: Record<string, string>): Promise<Items<Item & {url:string}>>
+  assets(params?: {category?:'all'|'image-library'|'frame'|'shot-image'|'shot-video', project_id?:string, limit?:number, offset?:number}): Promise<Items<LibraryAsset>>
 }
 
 export interface AccountApi {
@@ -150,8 +135,11 @@ export interface AccountApi {
   setAiCredentialMode(enabled: boolean): Promise<Credentials>
   deleteAiCredentials(): Promise<Credentials>
   wallet(): Promise<Record<string,string>>
-  walletTransactions(limit?: number): Promise<Payload[]>
-  videoCostEstimate(payload: Payload): Promise<Payload & {sufficient:boolean, billing_mode:string, model_tier?:string}>
+  walletTransactions(limit?: number): Promise<unknown[]>
+  videoCostEstimate(payload: {modelName:string,resolution:string,durationSeconds:number}): Promise<{
+    sufficient:boolean, billing_mode:string, model_tier?:string, provider_name?:string,
+    estimated_cost_cny?:number|null, reserve_amount?:number|null
+  }>
 }
 
 export interface ProjectsApi {
@@ -175,13 +163,12 @@ export interface ProjectsApi {
   reviewScriptCast(episodeId: string, payload: Payload): Promise<JobRecord>
 }
 
-export interface LibraryApi {
+export interface LibraryApi extends Omit<LegacyAssets,'applyWorkbenchMedia'> {
   characters(options?: { latestOnly?: boolean }): Promise<LibraryItem[]>
   createCharacter(payload: Payload): Promise<LibraryItem>
   updateCharacter(characterId: string, payload: Payload): Promise<Item & {name:string}>
   updateArkPresetPreview(characterId: string, payload: Payload): Promise<{versionNo:number}>
   deleteCharacter(characterId: string): Promise<Deleted>
-  importArkPresetCharacter(payload: Payload): Promise<Payload>
   createCharacterVersion(characterId: string, payload: Payload): Promise<Item>
   updateCharacterVersion(versionId: string, payload: Payload): Promise<Item>
   generateCharacterView(versionId: string, view: string, projectId?: string): Promise<JobRecord>
@@ -191,7 +178,7 @@ export interface LibraryApi {
   migrateCharacterVirtualAssets(): Promise<{jobs:JobRecord[]}>
   setCharacterArkAsset(versionId: string, payload: Payload): Promise<Item>
   removeCharacterArkAsset(versionId: string): Promise<Item>
-  stylePresets(): Promise<Payload[]>
+  stylePresets(): Promise<Array<{key:string,name:string,preview_url:string,category:string,description:string,prompt:string,palette:string[]}>>
   styleLibrary(keyword?: string): Promise<LibraryItem[]>
   createLibraryStyle(payload: Payload): Promise<LibraryItem>
   updateLibraryStyle(styleId: string, payload: Payload): Promise<Item & {name:string}>
@@ -200,8 +187,7 @@ export interface LibraryApi {
   bindProjectStyle(projectId: string, styleVersionId: string): Promise<ProjectRecord>
   bindCast(projectId: string, castId: string, characterVersionId: string): Promise<CastMemberRecord>
   generateCastCharacter(episodeId: string, castId: string, lookId?: string): Promise<JobRecord>
-  createStyle(projectId: string, payload: Payload): Promise<Payload>
-  updateStyle(styleId: string, payload: Payload): Promise<Payload>
+  updateStyle(styleId: string, payload: Partial<LibraryVersion>): Promise<LibraryVersion>
   generateStyle(styleId: string): Promise<JobRecord>
   lockStyle(styleId: string): Promise<Item>
   sceneLibrary(keyword?: string): Promise<LibraryItem[]>
@@ -217,7 +203,10 @@ export interface LibraryApi {
 
 export interface SegmentsApi {
   previewProxy(url: string, signal?: AbortSignal): Promise<{url:string|null}>
-  videoInfo(url: string): Promise<Payload & {width:number,height:number,duration:number,size:number,format:string}>
+  videoInfo(url: string): Promise<{
+    width:number, height:number, fps:number|null, duration:number, size:number, format:string,
+    codec?:string, videoKbps:number|null, transfer?:string, hasAudio:boolean, audio?:string, sampleRate:number|null
+  }>
   uploadMedia(file: File, assetType: string, projectId?: string): Promise<MediaAssetRecord>
   updateSegment(segmentId: string, payload: Payload): Promise<SegmentRecord>
   addSegmentCharacter(segmentId: string, projectCharacterId: string): Promise<SegmentRecord>
@@ -242,7 +231,7 @@ export interface AgentApi {
   decideAgentAction(id: string, actionId: string, decision: string, retryToken?: string, referenceKey?: string, portraitIds?: string[]): Promise<CreativeChatRecord>
 }
 
-export interface GenerationApi {
+export interface GenerationApi extends LegacyGeneration {
   generateStoryboards(episodeId: string): Promise<JobRecord>
   regenerateSegment(segmentId: string, chain?: boolean, payload?: Payload): Promise<JobRecord>
   approveFrame(segmentId: string): Promise<SegmentRecord>
@@ -254,8 +243,6 @@ export interface GenerationApi {
   generationHistory(params?: Record<string, string>): Promise<VideoPage>
   quickVideo(videoId: string): Promise<VideoTakeRecord>
   deleteQuickVideo(videoId: string): Promise<Deleted>
-  polishQuickVideo(payload: Payload, onEvent?: (event: Payload) => void): Promise<Payload>
-  quickVideoPolishAudits(params?: Record<string, string>): Promise<Payload>
   generateQuickVideo(payload: Payload): Promise<VideoTakeRecord>
   generateVideo(segmentId: string, payload: Payload): Promise<VideoTakeRecord>
   previewVideoPrompt(segmentId: string, payload: Payload): Promise<PromptPreview & {references: Array<Payload & {role: string}>}>
@@ -279,14 +266,11 @@ export interface GenerationApi {
   job(jobId: string): Promise<JobRecord>
 }
 
-export interface FilmApi {
+export interface FilmApi extends Pick<LegacyEditing,'exportManifest'> {
   exportStoryboardPreview(episodeId: string, settings: Payload): Promise<JobRecord>
-  previewFilmExport(episodeId: string, film: Payload): Promise<Payload & {duration:number,fps:number,exportMode:string}>
-  createVideoExport(episodeId: string, film?: Payload): Promise<JobRecord>
   addFilmSubtitles(episodeId: string, exportId: string): Promise<JobRecord>
   episodeCovers(episodeId: string): Promise<Items>
   generateEpisodeCover(episodeId: string, payload: Payload): Promise<JobRecord>
-  exportManifest(episodeId: string): Promise<Payload>
 }
 
 export interface StoryApi extends StudioApi, SettingsApi, StageApi, WorkbenchApi, EditingApi,

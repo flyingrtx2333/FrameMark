@@ -3,7 +3,8 @@
 const fsp = require('node:fs/promises')
 const path = require('node:path')
 const { randomUUID } = require('node:crypto')
-const { saveAppearances } = require('./shot-cast.cjs')
+const { workbenchRoute, workbenchRoutes } = require('../../shared/contracts/workbench.mjs')
+const { handleWorkbench } = require('./workbench-routes.cjs')
 const { packEpisode } = require('../../shared/contracts/episode-transfer.mjs')
 const { requireText, characterReferenceUrl } = require('../domain.cjs')
 const { appendProductionRules } = require('../production-rules.cjs')
@@ -250,90 +251,10 @@ function createEpisodesRoutes({
       }
       return domain.episode(id)
     }
+    const contract = workbenchRoute(method, parts)
+    contract?.validate(data)
     if (suffix === 'workbench') {
-      if (method === 'PUT' && parts[5] === 'characters' && parts[7] === 'appearances' && parts.length === 8) {
-        return saveAppearances({ store,domain,failure }, id, parts[6], data)
-      }
-      if (parts[5] === 'assets' && parts[6] === 'attach' && method === 'POST') {
-        const source = store.get(data.id)
-        let assetUrl
-        let media
-        if (data.category === 'character' && source) {
-          const versions = store.list('character-version', source.id)
-            .filter((item) => item.face_url || item.contact_sheet_url)
-            .sort((a, b) => b.version_no - a.version_no)
-          const version = data.variantId ? versions.find((item) => item.id === data.variantId) : versions[0]
-          assetUrl = version?.face_url || version?.contact_sheet_url
-          if (assetUrl && data.kind === 'character') return { url: assetUrl, characterVersionId: version.id }
-        } else if (data.category === 'scene' && source) {
-          assetUrl = source.reference_url
-        } else if (data.category === 'project-character' && source?.project_id === episode.project_id) {
-          const cast = domain.cast(source)
-          assetUrl = cast.face_url || cast.contact_sheet_url
-        } else if (['storyboard', 'media'].includes(data.category)) {
-          media = source
-        }
-        if (assetUrl) media = store.mediaForUrl(assetUrl)
-        if (!media?.url || !media.mime_type?.startsWith('image/')) throw failure('素材没有可用图片', 404)
-        return media
-      }
-      if (parts[5] === 'history') {
-        if (!parts[6]) {
-          const summary = url.searchParams.get('summary') === 'true'
-          if (method === 'POST') {
-            const saved = store.put('revision', {
-              ...data, episode_id: id, content: data.content || episode.script || '',
-              snapshot: domain.episode(id), workbench: store.get('workbench-' + id),
-            }, id)
-            return summary ? { id: saved.id } : saved
-          }
-          const scope = url.searchParams.get('scope')
-          return { items: summary ? store.revisionList(id, scope) : store.list('revision', id).filter((item) => !scope || item.scope === scope) }
-        }
-        const revision = domain.require(parts[6], 'revision')
-        if (revision.episode_id !== id) throw failure('历史记录不属于当前剧集', 422)
-        if (parts[7] === 'restore') {
-          if (revision.scope === 'shots' && revision.scene_layout) {
-            domain.applySceneLayout(id, revision.scene_layout)
-            return domain.episode(id)
-          }
-          if (!['script', 'shots', 'assets', 'film'].includes(revision.scope)) throw failure('此历史类型暂不支持恢复', 422)
-          if (revision.scope !== 'script' && !revision.snapshot) throw failure('此历史记录不包含可恢复快照', 422)
-          if (revision.scope === 'film' && !revision.workbench) throw failure('此历史记录不包含剪辑草稿', 422)
-          store.transaction(() => {
-            store.put('revision', {
-              episode_id: id, scope: revision.scope, label: '恢复前自动保存', content: episode.script || '',
-              snapshot: domain.episode(id), workbench: store.get('workbench-' + id),
-              include_shots: revision.include_shots, restore_target_duration: revision.restore_target_duration,
-            }, id)
-            if (revision.scope === 'script') domain.saveScript(id, { content: revision.content || revision.snapshot?.script || '' })
-            if (revision.scope === 'shots' || (revision.scope === 'script' && revision.include_shots)) {
-              for (const segment of store.list('segment', id)) store.delete(segment.id)
-              for (const segment of revision.snapshot.segments || []) store.put('segment', segment, id)
-            }
-            if (revision.restore_target_duration && revision.snapshot?.project?.target_duration_seconds != null) {
-              const project = domain.require(episode.project_id, 'project')
-              store.put('project', { ...project, target_duration_seconds: revision.snapshot.project.target_duration_seconds })
-            }
-            if (revision.scope === 'assets') {
-              for (const cast of store.list('cast', episode.project_id)) store.delete(cast.id)
-              for (const cast of revision.snapshot.cast || []) store.put('cast', cast, episode.project_id)
-              const project = domain.require(episode.project_id, 'project')
-              store.put('project', { ...project, active_style_version_id: revision.snapshot.project?.active_style_version_id || null })
-            }
-            if (revision.scope === 'assets' && revision.include_shots) {
-              const existing = new Set(store.list('segment', id).map((shot) => shot.id))
-              for (const shot of revision.snapshot.segments || []) if (existing.has(shot.id)) domain.saveSegment(shot.id, { characterIds: shot.character_ids || [], characterLookIds: shot.character_look_ids || {} })
-            }
-            if (revision.workbench) {
-              const current = store.get('workbench-' + id)
-              store.put('workbench', { ...revision.workbench, revision: (current?.revision || 0) + 1 }, id)
-            }
-          })
-          return domain.episode(id)
-        }
-        return revision
-      }
+      if (contract) return handleWorkbench({store, domain, failure, bindWorkbenchImage}, contract, episode, parts[6], url, data)
       if (parts[5] === 'voices' && parts[6] === 'upload') {
         if (!['.mp3', '.wav'].includes(data.extension) || data.bytes.length > 10 * 1024 * 1024) throw failure('请上传 10MB 以内的 MP3 或 WAV 音频')
         const source = await upload(data)
@@ -406,7 +327,6 @@ function createEpisodesRoutes({
           })),
         }
       }
-      if (parts[5] === 'images' && method === 'POST') return bindWorkbenchImage(id, parts[6], data)
     }
     if (suffix === 'covers') {
       if (method === 'GET') return { items: store.list('cover', id) }
@@ -460,7 +380,7 @@ function createEpisodesRoutes({
         return { ...source.result_json, ...subtitle, ...video }
       }, { ...source.payload_json, subtitleSourceId: source.id })
     }
-    if (suffix === 'export-preview' && method === 'POST') {
+    if (contract === workbenchRoutes.previewFilmExport) {
       const fullEpisode = domain.episode(id)
       try {
         return await require('../film.cjs').previewFilmExport({ episode: fullEpisode, film: data.film, store, directory, ffmpeg })
@@ -469,8 +389,7 @@ function createEpisodesRoutes({
         throw failure(error.message, 422)
       }
     }
-    if (suffix === 'exports') {
-      if (data.confirmExport !== true) throw failure('请确认导出', 422)
+    if (contract === workbenchRoutes.createVideoExport) {
       const snapshot = domain.episode(id)
       if (snapshot.jobs.some((item) => item.job_type === 'VIDEO_EXPORT' && item.payload_json?.subtitleSourceId
         && ['PENDING', 'RUNNING'].includes(item.status))) throw failure('正在添加字幕，请稍后重试', 409)

@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict'
 import { workbenchDocument } from '../src/studio/session/workbenchDocument.js'
+import { createWorkbenchClient, workbenchRoutes } from '../shared/contracts/workbench.mjs'
 import { createStudioClient, studioRoutes } from '../shared/contracts/studio.mjs'
 import { mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
@@ -110,11 +111,12 @@ test('Local HTTP server binds to 127.0.0.1 and enforces core project & security 
     assert.deepEqual(await segVideosRes.json(), [])
 
     // A legacy draft can lack episode_id. Opening it must not mutate it.
-    const client = createStudioClient(async (path, options) => {
+    async function request(path, options) {
       const response = await fetch(srv.origin + path, { ...options, headers:{'Content-Type':'application/json'} })
       if (!response.ok) throw Object.assign(new Error((await response.json()).detail), {status:response.status})
       return response.json()
-    })
+    }
+    const client = {...createStudioClient(request), ...createWorkbenchClient(request)}
     const entry = await client.projectEntry(projectId)
     assert.deepEqual(entry.episodes, [{ id:episodeId, segment_count:1 }])
     const id = 'workbench-' + episodeId
@@ -137,16 +139,7 @@ test('Local HTTP server binds to 127.0.0.1 and enforces core project & security 
     // Two editors and a queued film patch. No stale write can be replayed
     // using the revision fetched after a conflict.
     const state = {}
-    const editor = workbenchDocument(state, () => episodeId, {
-      ...client,
-      async saveWorkbenchAppearances(episode, cast, payload) {
-        const result = await fetch(srv.origin + '/api/story/episodes/' + episode + '/workbench/characters/' + cast + '/appearances', {
-          method:'PUT', headers:{'Content-Type':'application/json'}, body:JSON.stringify(payload),
-        })
-        assert.equal(result.status, 200)
-        return result.json()
-      },
-    })
+    const editor = workbenchDocument(state, () => episodeId, client)
     editor.attachDocument(await client.workbench(episodeId))
     await client.saveFilm(episodeId, 5, { fps:30 })
     const stale = editor.persist({props:[]})
@@ -159,6 +152,34 @@ test('Local HTTP server binds to 127.0.0.1 and enforces core project & security 
     assert.equal((await client.studioEntry(episodeId)).episode.segments[0].characters[0].id, cast.id)
     await editor.persist({...state.data, props:[]})
     assert.deepEqual((await client.workbench(episodeId)).data, {props:[], film:{fps:30}})
+
+    const backup = await client.saveWorkbenchRevision(episodeId, {scope:'film', label:'剪辑备份'})
+    const list = await client.workbenchHistory(episodeId, 'film')
+    assert.deepEqual(list.items.map(row => row.id), [backup.id])
+    assert.equal('snapshot' in list.items[0], false)
+    assert.equal((await client.workbenchRevision(episodeId, backup.id)).workbench.data.film.fps, 30)
+    await editor.persist({film:{fps:24}}, {filmOnly:true})
+    const restore = workbenchRoutes.restoreWorkbenchRevision.url(episodeId, backup.id)
+    assert.equal((await fetch(srv.origin + restore)).status, 404)
+    assert.equal((await client.workbench(episodeId)).data.film.fps, 24)
+    await client.restoreWorkbenchRevision(episodeId, backup.id)
+    assert.equal((await client.workbench(episodeId)).data.film.fps, 30)
+    await assert.rejects(request(workbenchRoutes.createVideoExport.url(episodeId), {method:'POST',body:'{}'}), {status:422})
+
+    // Pagination counts visible media before slicing. Both image binding response shapes must round-trip.
+    const media = srv.store.put('media', {url:'/media/one.png', mime_type:'image/png'})
+    srv.store.put('media', {url:'/media/preview.png', shot_image_preview:true})
+    srv.store.put('media', {url:'/media/two.png', mime_type:'image/png'})
+    const first = await request('/api/story/assets?category=all&limit=1')
+    const second = await request('/api/story/assets?category=all&limit=1&offset=1')
+    assert.equal(first.total, 2)
+    assert.equal(first.items.length, 1)
+    assert.deepEqual([...first.items,...second.items].map(item => item.url).sort(), ['/media/one.png','/media/two.png'])
+    const attached = await client.attachWorkbenchAsset(episodeId, {category:'media',id:media.id,kind:'prop'})
+    const position = await client.bindWorkbenchImage(episodeId, segId, {kind:'position',mediaId:attached.id})
+    assert.equal(position.data.images['position:' + segId].url, media.url)
+    const frame = await client.bindWorkbenchImage(episodeId, segId, {kind:'frame',mediaId:attached.id})
+    assert.equal(frame.frame_url, media.url)
 
     // 8. Delete project
     const delRes = await fetch(`${srv.origin}/api/story/projects/${projectId}`, { method: 'DELETE' })

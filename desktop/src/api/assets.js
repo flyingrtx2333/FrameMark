@@ -4,15 +4,13 @@ import { request } from './transport.js'
 
 /** @type {T.LibraryApi & T.MediaApi} */
 export const assetsApi = {
-  attachWorkbenchAsset: (episodeId, payload) => request(`/api/story/episodes/${episodeId}/workbench/assets/attach`, { method: 'POST', body: JSON.stringify(payload) }),
   workbenchImageSource: (episodeId, url) => url.startsWith('/media/') ? request(url, {responseType:'blob'}) : request(`/api/story/episodes/${episodeId}/workbench/image-source`, {method:'POST',body:JSON.stringify({url}),responseType:'blob'}),
-  bindWorkbenchImage: (episodeId, segmentId, payload) => request(`/api/story/episodes/${episodeId}/workbench/images/${segmentId}`, {method:'POST',body:JSON.stringify(payload)}),
   washShotFrame: (segmentId, url) => request(`/api/story/segments/${segmentId}/wash-frame`, { method: 'POST', body: JSON.stringify({ url }) }),
   setFrameWashTag: (mediaId, isWashed) => request(`/api/story/media/${mediaId}/wash-tag`, { method: 'PATCH', body: JSON.stringify({ isWashed }) }),
   workbenchMedia: (episodeId, payload) => request(`/api/story/episodes/${episodeId}/workbench/media`, { method: 'POST', body: JSON.stringify(payload) }),
   applyWorkbenchMedia: (episodeId, mediaId) => request(`/api/story/episodes/${episodeId}/workbench/media/${mediaId}/apply`, {method:'POST'}),
   cancelVideo: (projectId, segmentId, videoId) => request(`/api/story/projects/${projectId}/segments/${segmentId}/videos/${videoId}/cancel`, { method: 'POST', body: JSON.stringify({ reason: '用户取消视频生成' }) }),
-  assets: (params = {}) => request(`/api/story/assets?${new URLSearchParams(params)}`),
+  assets: (params = {}) => request(`/api/story/assets?${new URLSearchParams(Object.entries(params).map(([key,value]) => [key,String(value)]))}`),
   characters: ({ latestOnly = false } = {}) => request(`/api/story/characters?${new URLSearchParams({ latest_only: String(latestOnly), project_names_only: 'true' })}`),
   createCharacter: (payload) => request('/api/story/characters', { method: 'POST', body: JSON.stringify(payload) }),
   updateCharacter: (characterId, payload) =>

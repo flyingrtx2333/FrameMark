@@ -13,6 +13,8 @@ const recoveryWhere = `kind='video' AND (
   OR json_extract(body,'$.continuity_review.status')='pending'
   OR json_extract(body,'$.appearance_review.verdict')='pending')`
 
+const visibleMedia = "kind='media' AND NOT coalesce(json_extract(body,'$.shot_image_preview'),0)"
+
 class Store {
   /** @param {string} directory */
   constructor(directory) {
@@ -25,6 +27,7 @@ class Store {
       ON documents(json_extract(body, '$.project_id'), updated DESC) WHERE kind='video'`)
     this.db.exec(`
       CREATE INDEX IF NOT EXISTS documents_media_url ON documents(json_extract(body,'$.url'),updated DESC) WHERE kind='media';
+      CREATE INDEX IF NOT EXISTS documents_media_page ON documents(updated DESC) WHERE ${visibleMedia};
       CREATE INDEX IF NOT EXISTS documents_video_history ON documents(updated DESC,json_extract(body,'$.status'))
         WHERE kind='video' AND coalesce(json_extract(body,'$.copied_from_video_id'),'')='';
       CREATE INDEX IF NOT EXISTS documents_video_resume ON documents(updated DESC) WHERE ${recoveryWhere};
@@ -108,6 +111,13 @@ class Store {
   mediaForUrl(url) {
     const row = url && this.mediaByUrl.get(url)
     return row ? JSON.parse(String(row.body)) : null
+  }
+  /** @param {number} limit @param {number} offset */
+  mediaPage(limit, offset) {
+    const base = ' FROM documents INDEXED BY documents_media_page WHERE ' + visibleMedia
+    const total = Number(this.db.prepare('SELECT count(*) AS total' + base).get().total)
+    const rows = this.db.prepare('SELECT body' + base + ' ORDER BY updated DESC,rowid LIMIT ? OFFSET ?').all(limit, offset)
+    return { items:rows.map(row => JSON.parse(String(row.body))), total }
   }
   /** @param {string} id @param {string} scope */
   revisionList(id, scope) {

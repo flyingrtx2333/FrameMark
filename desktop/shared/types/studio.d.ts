@@ -41,12 +41,7 @@ export type Picker = Payload & {
   segment: Shot, previous?: Shot, selectedVideo: Video, videos: Video[], sourceRequestId: number,
   durationSeconds: number, timeSeconds: number, projectId: string, keyword: string
 }
-export type WorkbenchData = {
-  preferences?: {directorStyle?:string, adaptive?:boolean},
-  film?: FilmDraft, scenes?: Record<string, Payload>, props?: Array<{ id:string, name:string, url:string, mediaId?:string }>,
-  voices?: Record<string,{url:string}>, images?: Record<string,{url:string}>,
-  shotAssets?: Record<string,{props?:string[], voiceIds?:string[]}>
-}
+export type { WorkbenchData } from './workbench'
 type Workbench = UnwrapNestedRefs<ReturnType<typeof import('../../src/composables/useWorkbench.js').useWorkbench>>
 // Named ports keep dependencies explicit. No object contains the whole workspace.
 type SessionPort = {

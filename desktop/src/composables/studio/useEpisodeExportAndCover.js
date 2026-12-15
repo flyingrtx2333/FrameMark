@@ -196,7 +196,8 @@ export function useEpisodeExportAndCover({ session, drafts, status, jobs, film, 
     rifeComparison.value = result
   }
 
-  /** @param {T.Payload} exportRange */
+  /** @param {import('../../../shared/types/workbench').FilmRequest['exportRange']} exportRange
+   * @param {import('../../../shared/types/workbench').ExportOptions} [interpolation] */
   async function confirmVideoExport(exportRange, interpolation = {}) {
     const state = exportConfirmation.value
     if (!state || state.busy || state.episodeId !== episode.value?.id) return

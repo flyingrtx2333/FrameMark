@@ -346,7 +346,7 @@ function createAssetProduction({
     }
     const wb = store.get('workbench-' + episodeId) || { id: 'workbench-' + episodeId, revision: 0, data: {} }
     const images = { ...wb.data.images, [kind + ':' + segmentId]: { ...data, url: media.url } }
-    return store.put('workbench', { ...wb, revision: wb.revision + 1, data: { ...wb.data, images } }, episodeId)
+    return store.put('workbench', { ...wb, episode_id: episodeId, revision: wb.revision + 1, data: { ...wb.data, images } }, episodeId)
   }
 
   return {

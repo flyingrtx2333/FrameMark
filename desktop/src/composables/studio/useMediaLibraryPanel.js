@@ -1,4 +1,5 @@
 // @ts-check
+/** @import * as W from '../../../shared/types/workbench' */
 /** @import * as T from '../../../shared/types/studio.d.ts' */
 import { computed, nextTick, ref, watch } from 'vue'
 import { storyApi } from '@/api/story.js'
@@ -15,11 +16,15 @@ export function useMediaLibraryPanel({ session, drafts, catalog, script, pickers
   const { shotImageTarget, saveWorkbenchShotFrame, setShotImageReference } = frames
   const { openVideoReferencePicker } = references
   const { needsVideoPromptSave, openVideoConfirmation } = confirmation
-  const workbenchAssetKind = computed(() => ({ characters: 'character', scenes: 'scene', props: 'prop' })[assetTab.value])
+  /** @type {Record<string,W.AssetKind>} */
+  const assetKinds = { characters:'character', scenes:'scene', props:'prop' }
+  const workbenchAssetKind = computed(() => assetKinds[assetTab.value])
   const isMediaLibraryTab = computed(() => assetTab.value === 'frames' || assetTab.value === 'videos')
   const workbenchScenes = computed(() => [...filteredSceneGroups.value.map(item => ({ ...item, ...wb.data.scenes?.[item.sceneKey] })), ...Object.values(wb.data.scenes || {}).filter(item => item.custom)].filter(item => !item.hidden))
   const workbenchAssets = computed(() => assetTab.value === 'characters' ? filteredCast.value : assetTab.value === 'scenes' ? workbenchScenes.value : wb.props)
+  /** @type {import('vue').Ref<W.LibraryAsset[]>} */
   const libraryFrames = ref([])
+  /** @type {import('vue').Ref<W.LibraryAsset[]>} */
   const libraryVideos = ref([])
   const libraryMediaLoading = ref(false)
   const libraryProjectOnly = ref(true)
@@ -28,30 +33,29 @@ export function useMediaLibraryPanel({ session, drafts, catalog, script, pickers
   const libraryVideoPreview = ref(null)
   const referencingLibraryItem = ref(false)
 
-  async function loadMediaLibrary() {
+  watch([activeStep, () => episode.value?.id, assetTab], async ([step, id, tab], previous, onCleanup) => {
+    if (id !== previous?.[1]) {
+      libraryFrames.value = []
+      libraryVideos.value = []
+    }
+    libraryMediaLoading.value = false
+    if (step !== 'assets' || !id || !isMediaLibraryTab.value) return
+    let current = true
+    onCleanup(() => { current = false })
+    const frames = tab === 'frames'
+    const target = frames ? libraryFrames : libraryVideos
     libraryMediaLoading.value = true
     try {
-      const [framesRes, videosRes] = await Promise.all([
-        storyApi.assets({ category: 'frame' }),
-        storyApi.assets({ category: 'shot-video' }),
-      ])
-      libraryFrames.value = framesRes?.items || []
-      libraryVideos.value = videosRes?.items || []
-    } catch {
-      // Keep existing items if background refresh fails
+      const result = await storyApi.assets({category:frames ? 'frame' : 'shot-video'})
+      if (current) target.value = result.items
+    } catch (requestError) {
+      if (current) error.value = requestError.message || '素材加载失败'
     } finally {
-      libraryMediaLoading.value = false
+      if (current) libraryMediaLoading.value = false
     }
-  }
+  }, { immediate:true })
 
-  watch([activeStep, () => episode.value?.id], ([step, episodeId]) => {
-    if (step === 'assets' && episodeId) void loadMediaLibrary()
-  }, { immediate: true })
-  watch(assetTab, (tab) => {
-    if ((tab === 'frames' || tab === 'videos') && episode.value?.id) void loadMediaLibrary()
-  })
-
-  /** @param {T.Payload} item */
+  /** @param {W.LibraryAsset} item */
   function matchesLibraryFilters(item) {
     if (libraryProjectOnly.value && project.value?.id && item.project_id !== project.value.id) return false
     if (sceneFilter.value && item.scene_key !== sceneFilter.value) return false
@@ -106,7 +110,7 @@ export function useMediaLibraryPanel({ session, drafts, catalog, script, pickers
     })
   }
 
-  /** @param {T.Payload} item */
+  /** @param {W.LibraryAsset} item */
   function locateLibraryShot(item) {
     const target = segments.value.find(shot => shot.id === item?.segment_id)
     if (!target) return
@@ -202,7 +206,7 @@ export function useMediaLibraryPanel({ session, drafts, catalog, script, pickers
     }
   }
 
-  /** @param {T.Payload} item */
+  /** @param {W.LibraryAsset} item */
   async function selectWorkbenchLibrary(item) {
     await wb.guard(async () => {
       const attached = await storyApi.attachWorkbenchAsset(episode.value.id, { id: item.sourceId || item.id, category: item.sourceCategory || item.category, variantId: item.variantId || null, kind: wb.assetKind })
@@ -226,7 +230,7 @@ export function useMediaLibraryPanel({ session, drafts, catalog, script, pickers
     else source.saveError = wb.error || '图片保存失败，请重试'
   }
 
-  /** @param {T.Payload} source */
+  /** @param {W.ImageEditor} source */
   async function workbenchImageAi(source) {
     wb.openAsset(source.kind || 'prop', source.aiMode === 'generate' ? null : source.asset || null)
     if (source.aiMode === 'generate') wb.assetPrompt = ''
@@ -243,19 +247,20 @@ export function useMediaLibraryPanel({ session, drafts, catalog, script, pickers
     wb.modal = 'batch'
   }
 
-  /** @param {string} type */
+  /** @param {'asset'|'frame'|'video'|'position'|'storyboard'} type */
   async function generateWorkbenchBatch(type) {
     if (type === 'asset') {
-      if (wb.batchAssetKind === 'character' && agentPanel.value?.shortcutBusy) return
-      const assets = wb.batchAssets.filter(item => wb.selected.includes(item.id || item.sceneKey))
-      if (wb.batchAssetKind === 'character') {
+      const kind = wb.batchAssetKind
+      if (!kind || (kind === 'character' && agentPanel.value?.shortcutBusy)) return
+      const selected = new Set(wb.selected)
+      if (kind === 'character') {
         wb.modal = ''
-        generateCharacterImages(assets)
+        generateCharacterImages(episode.value.cast.filter(item => selected.has(item.id)))
         return
       }
+      const assets = wb.batchAssets.filter(item => selected.has(item.id || item.sceneKey))
       wb.ask('批量生成素材', `确认生成 ${assets.length} 个素材图片？费用由当前图片模型结算。`, async () => {
         for (const item of assets) {
-          const kind = wb.batchAssetKind
           const prompt = item.description || item.name || item.location
           const job = await storyApi.workbenchMedia(episode.value.id, { operation: 'image', name: item.name || item.location, prompt, aspectRatio: project.value.aspect_ratio, targetKind: kind, target: item.id || item.sceneKey, referenceVersionId: item.selectedScene?.id, idempotencyKey: crypto.randomUUID(), confirm: true })
           const result = await wb.waitJob(job)
@@ -317,7 +322,6 @@ export function useMediaLibraryPanel({ session, drafts, catalog, script, pickers
     librarySearch,
     libraryVideoPreview,
     referencingLibraryItem,
-    loadMediaLibrary,
     filteredLibraryFrames,
     filteredLibraryVideos,
     referenceLibraryFrameToShot,

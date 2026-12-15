@@ -23,6 +23,7 @@ export function useStudioSession({ callbacks }) {
   const episode = ref(null)
 
   const wb = useWorkbench({
+    signal,
     episode: () => episode.value,
     /** @param {string} value */
     error(value) { error.value = value },

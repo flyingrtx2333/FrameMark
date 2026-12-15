@@ -3,14 +3,16 @@ import { readdirSync, readFileSync } from 'node:fs'
 import { basename, dirname, join, relative, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { studioRoutes } from '../shared/contracts/studio.mjs'
+import { workbenchRoutes } from '../shared/contracts/workbench.mjs'
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), '..')
 const topics = {
-  api: /^(?:api\.d\.ts|transport\.js|story\.js|studio\.mjs|studio-entry\.cjs|server-contracts\.test\.mjs)$/,
+  api: /^(?:(?:legacy-)?api\.d\.ts|endpoint\.mjs|workbench\.mjs|workbench-routes\.cjs|transport\.js|story\.js|studio\.mjs|studio-entry\.cjs|server-contracts\.test\.mjs)$/,
   film: /FilmWorkspace|FilmDialogs|useFilmSession|^editing\.js|useFilmTimelineControls|useFilmClipMutations|useEpisodeExportAndCover|^film\.cjs|film-post-jobs|film-target|film\.d\.ts/i,
   generation: /ShotGeneration|useVideoInputs|useVideoConfirmation|useShotVideoExecution|useVideoHistoryAndEdit|video-orchestrator|video-(local|cloud|recovery)|^generation\.js/i,
   storyboard: /ShotWorkspace|ShotEditor|useShotCommands|useShotDrafts|restoreShotDrafts|useFilmstripDragDrop|ShotStrip|storyboard\.cjs|segments-routes|shot-prompt|storyboard\.d\.ts/i,
-  assets: /AssetWorkspace|useAssetCatalog|useAssetBindings|AssetLibraryNav|useMediaLibraryPanel|asset-production|library-routes|^assets\.js/i,
+  workbench: /^(?:useWorkbench(?:Jobs|History)?|useAssetEditor|useAssetLibrary|useShotAssets|workbenchDocument|workbench|workbench-routes|shot-cast)\./,
+  assets: /useAssetEditor|useAssetLibrary|useShotAssets|AssetWorkspace|useAssetCatalog|useAssetBindings|AssetLibraryNav|useMediaLibraryPanel|asset-production|library-routes|^assets\.js/i,
   script: /ScriptWorkspace|useScriptEditor|creative-script|creative-direction|episodes-routes|script\.d\.ts/i,
   home: /^(QuickHomeView|HomeCreation|HomeProjects|HomeResourcePicker|QuickGenerator|QuickConversation|useCreativeResources|useProjectCover|useHomeAttachments)\./,
   projects: /HomeProjects|QuickHomeView|ProjectDetailView|projects-and-quick|project-reads|domain\.cjs|store\.cjs|^projects\.js|store-domain/i,
@@ -29,11 +31,12 @@ const files = ['src','desktop','shared','tests'].flatMap(dir =>
   .filter(file => /\.(?:vue|[mc]?js|ts|py|schema\.json)$/.test(file)).sort()
 const filesByPath = new Set(files)
 if (topic === 'api') {
-  for (const [key,{method,path}] of Object.entries(studioRoutes)) console.log(key, method, '/api/story/' + path)
+  for (const [key,{method,path}] of Object.entries({...studioRoutes,...workbenchRoutes})) console.log(key, method, '/api/story/' + path)
 }
 let hits = 0
 for (const file of files) {
-  if (match && !match.test(basename(file)) && !(topic === 'api' && file.startsWith('src/api/'))) continue
+  if (match && !match.test(basename(file)) && !(topic === 'api' && file.startsWith('src/api/'))
+    && !(topic === 'workbench' && file === 'src/studio/workbench/types.d.ts')) continue
   const source = readFileSync(join(root,file), 'utf8')
   const lines = source.split('\n')
   const definitions = []

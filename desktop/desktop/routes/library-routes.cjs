@@ -129,6 +129,14 @@ function createLibraryRoutes({
     if (p === '/api/story/assets') {
       const category = url.searchParams.get('category')
       const projectFilter = url.searchParams.get('project_id') || ''
+      if (category === 'all' && url.searchParams.has('limit')) {
+        const limit = Number(url.searchParams.get('limit'))
+        const offset = Number(url.searchParams.get('offset'))
+        if (!Number.isSafeInteger(offset) || offset < 0 || !Number.isSafeInteger(limit) || limit < 1) {
+          throw failure('素材分页参数无效', 422)
+        }
+        return store.mediaPage(Math.min(limit, 200), offset)
+      }
       if (category === 'image-library') {
         const characters = domain.library('character').flatMap((character) => {
           const variants = /** @type {T.Doc[]} */ (character.versions).flatMap((version) => {

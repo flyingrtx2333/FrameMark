@@ -155,6 +155,7 @@ export interface JobRecord extends StoreDocument {
   error_message?: string
   payload_json?: Record<string, any> & { targets?: Array<{segmentId: string, videoId: string}> }
   result_json?: Record<string, any> & SubtitleSource & {
+    id?:string, url?:string, sceneId?:string, sceneVersionId?:string
     results?: Array<{segmentId: string, video_id: string, adopted?: boolean}>
     output_url?: string
     proposals?: Array<Record<string, unknown> & {segment_id:string}>
@@ -189,7 +190,7 @@ export interface MediaAssetRecord extends StoreDocument {
 export interface RevisionSummary {
   id: string
   scope: string
-  label: string
+  label: string | null
   version_no: number | null
   created_at: string | null
   updated_at: string

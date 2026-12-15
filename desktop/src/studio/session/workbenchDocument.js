@@ -1,5 +1,5 @@
 // @ts-check
-/** @typedef {import('../../../shared/types/studio').WorkbenchData} Data */
+/** @typedef {import('../../../shared/types/workbench').WorkbenchData} Data */
 /** @typedef {ReturnType<typeof import('../../../shared/contracts/studio.mjs').createStudioClient>} Studio */
 /** @typedef {Awaited<ReturnType<Studio['workbench']>>} Document */
 /** @typedef {Pick<Document,'revision'> & {data?:Data}} Saved */
