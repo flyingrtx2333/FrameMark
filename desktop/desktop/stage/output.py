@@ -218,7 +218,7 @@ def copy_frame(source, dest):
     os.replace(temp, dest)
 
 
-def deliver(root, scene, spec, mapping, source_animation, library=None):
+def deliver(root, scene, spec, mapping, source_animation, library=None, deferred=None):
     settings = spec['delivery']
     master = settings['master']
     dest = root / 'exr'
@@ -227,7 +227,8 @@ def deliver(root, scene, spec, mapping, source_animation, library=None):
     receipts.mkdir(exist_ok=True)
     revision = settings['fingerprint'] + '/' + bpy.app.version_string + '/' + spec['device']
     still_frame = spec.get('stillFrame', spec['end'] if spec['preroll'] else None)
-    total = 1 if still_frame is not None else spec['end'] + 1
+    lead = spec.get('clothLead', 0)
+    total = 1 if still_frame is not None else spec['end'] + 1 - lead
     selected = set(settings.get('only') or range(total))
     cloth = any(s.get('simulate') for n in spec['shot']['nodes'] for s in n.get('finishes') or [])
     tracks = hold_tracks(scene, spec, source_animation, cloth)
@@ -240,6 +241,7 @@ def deliver(root, scene, spec, mapping, source_animation, library=None):
         from reconstruction import Reconstruction
         temporal = Reconstruction(spec['resolution'])
     frames = []
+    measured = []
     fmt = scene.render.image_settings
     channels = None
     pending = None
@@ -260,6 +262,8 @@ def deliver(root, scene, spec, mapping, source_animation, library=None):
 
     def report(item, mode):
         frames.append(item)
+        if mode == 'rendered' and 'seconds' in item:
+            measured.append(item['seconds'])
         print('FM_FRAME', len(frames), len(selected), mode, item.get('historyFraction', -1),
               item.get('meanSamples', -1), item.get('futureFraction', -1), item.get('reconstruction', '-'),
               item.get('reconstructionMs', 0), flush=True)
@@ -295,11 +299,15 @@ def deliver(root, scene, spec, mapping, source_animation, library=None):
         pending = None
 
     for f in range(scene.frame_start, scene.frame_end + 1):
+        if deferred and f > scene.frame_start:
+            update = deferred[0](f)
+            if update:
+                print('FM_STATS ' + json.dumps(update), flush=True)
         if cloth:
             scene.frame_set(f)
         if still_frame is not None and f != still_frame + 1:
             continue
-        i = 0 if still_frame is not None else f - 1
+        i = 0 if still_frame is not None else f - 1 - lead
         if i not in selected:
             continue
         name = 'frame-%06d' % (i + 1)
@@ -385,6 +393,11 @@ def deliver(root, scene, spec, mapping, source_animation, library=None):
             temporal.reset()
         report(info, mode)
     finish()
+    if measured and any(n.get('air') for n in spec['shot']['nodes']):
+        warm = sorted(measured[1:] or measured)
+        print('FM_STATS ' + json.dumps({'firstFrameSeconds': measured[0],
+                                       'p95Seconds': warm[(95 * len(warm) - 1) // 100],
+                                       'renderSeconds': round(sum(measured), 3)}), flush=True)
     if master:
         write_json(dest / 'manifest.json', dict(frames=frames, channels=channels, objects=mapping,
                    blender=bpy.app.version_string, device=spec['device'], color='Linear Rec.709',

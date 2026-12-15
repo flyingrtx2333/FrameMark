@@ -1,5 +1,6 @@
 import { Matrix4, Quaternion, Vector3 } from 'three'
 import { act, actorProbe, beat } from './acting.mjs'
+import { gesture } from './gesture.mjs'
 import { directed } from './direction-schema.mjs'
 import { cameraAt, evaluate, localMatrix, rotation } from './timeline.mjs'
 
@@ -152,7 +153,7 @@ export function makeDirector(shot, models, simulation, aspect, revision = 2) {
   const probes = new Map()
   for (const n of subjects) {
     const source = models.get(n.asset)
-    if (source) probes.set(n.id, actorProbe(source, models))
+    if (source) probes.set(n.id, actorProbe(source, models, directed(n) && n.direction.gesture > 0))
   }
   const byId = new Map(shot.nodes.map((n) => [n.id, n]))
   const required = new Set()
@@ -212,6 +213,10 @@ export function makeDirector(shot, models, simulation, aspect, revision = 2) {
       const pose = directed(n)
         ? act(n, f, authored, n.direction.listen ? raw(Math.max(since, f - 4)).poses : authored, a, legacy)
         : a
+      if (a.arms?.length && pose.performance) {
+        const earlier = raw(Math.max(since, f-3)).poses.get(n.id)
+        gesture(n.direction, f, a.arms, earlier?.arms, pose.performance.joints)
+      }
       actors.set(n.id, pose)
     }
     const stops = new Map()

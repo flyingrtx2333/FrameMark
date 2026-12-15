@@ -1,3 +1,4 @@
+import { selectionBounds } from './selectionBounds.js'
 import { prepareAreaLights, stageLoaders } from './loaders.js'
 import * as T from 'three'
 import { irisMaps, irisSize } from '../../desktop/stage/iris.mjs'
@@ -23,6 +24,8 @@ import { characterFinishes, characterReport, activeSlot } from '../../desktop/st
 import { buildField } from './field.js'
 import { instancePages } from './pages.js'
 import { generators, fieldKey } from '../../desktop/stage/world.mjs'
+import { motionContext } from '../../desktop/stage/secondary.mjs'
+import { gestureControls } from '../../desktop/stage/gesture.mjs'
 import { performer } from '../../desktop/stage/pose.mjs'
 import { makeDirector, directionSubjects } from '../../desktop/stage/direction.mjs'
 import { lensPreview } from './lens.js'
@@ -155,14 +158,9 @@ function shapeKey(n, models, textures) {
     n.scratches,
     n.displacement,
     n.finishes?.map((s) => textureSlots.map((k) => !!s[k] && textures.has(s[k]))),
-    n.skin,
-    n.optics,
-    n.finishes,
-    n.characterLook,
-    n.count,
-    n.seed,
-    n.actions,
-    !!(n.direction || n.ik || n.bones || n.faces || n.drivers?.length),
+    n.skin, n.optics, n.finishes, n.characterLook,
+    n.count, n.seed, n.actions,
+    !!(n.direction || n.ik || n.bones || n.faces || n.drivers?.length || n.secondary),
     n.springs?.length ? [n.springs, n.keys, n.bones, n.ik, n.p, n.r, n.s] : null,
   ])
 }
@@ -218,7 +216,7 @@ export function viewport(canvas, events) {
   grid.material.opacity = 0.36
   grid.position.y = 0.005
   const tools = new T.Group(),
-    bounds = new T.BoxHelper(new T.Object3D(), 0x46d9ff)
+    updateBounds = selectionBounds(tools)
   const sunFill = new T.HemisphereLight(0xffffff, 0x70604b, 1)
   const ortho = new T.OrthographicCamera(-5, 5, 5, -5, 0.01, 20000)
   scene.add(tools, sunFill)
@@ -227,7 +225,7 @@ export function viewport(canvas, events) {
   editor.position.set(4, 3, 6)
   orbit.target.set(0, 1, 0)
   orbit.update()
-  tools.add(grid, control.getHelper(), bounds)
+  tools.add(grid, control.getHelper())
   let dirty = true,
     dead = false,
     loading,
@@ -266,7 +264,7 @@ export function viewport(canvas, events) {
   const solidGeometry = new Map()
   let instancesDirty = false,
     movingInstances = false,
-    motion, direct, directedActors
+    motion, direct, directedActors, dynamics
   function clearBatches() {
     geometry.clear()
     for (const { instanced, parts } of batches) {
@@ -852,7 +850,7 @@ export function viewport(canvas, events) {
         }
         if (v.isLight) v.visible = false
       })
-      if (n.direction || n.actions?.length || n.ik || n.bones || n.faces || n.drivers?.length || n.springs?.length)
+      if (n.direction || n.actions?.length || n.ik || n.bones || n.faces || n.drivers?.length || n.springs?.length || n.secondary?.chains.length)
         pose = performer({ ...gltf, scene: root }, models)
     } else if (Object.hasOwn(generators, n.kind)) {
       material = surface(n, own)
@@ -895,9 +893,7 @@ export function viewport(canvas, events) {
     const reflector = n.id === shot.mirror && (n.kind === 'water' || n.kind === 'plane')
     if (reflector) planar.attach(material, atmosphericFog)
     records.set(n.id, {
-      o,
-      n,
-      own,
+      o, n, own,
       marker,
       pose,
       lightTarget,
@@ -912,6 +908,7 @@ export function viewport(canvas, events) {
   function prepareMotion() {
     motion = motionSet(shot, records)
     direct = makeDirector(shot, models, sim, ratio)
+    dynamics = shot.nodes.some(n=>n.secondary) && motionContext(shot, sim, direct)
     const movers = new Set(motion.nodes.map((n) => records.get(n.id).o))
     movingRoots = new Set()
     shapesMove = lampsMove = false
@@ -992,7 +989,7 @@ export function viewport(canvas, events) {
         material.color.set(n.color)
         material.opacity = n.opacity
       }
-      pose?.(n, f, directed?.actors.get(n.id)?.performance)
+      pose?.(n, f, directed?.actors.get(n.id)?.performance, dynamics)
     }
     if (full || movingInstances) instancesDirty = true
     if (full || motion.nodes.length || shot.cuts?.length) renderer.shadowMap.needsUpdate = true
@@ -1015,7 +1012,7 @@ export function viewport(canvas, events) {
     for (const n of data.nodes) {
       if (hidden.has(n.id)) continue
       if (n.scatterAsset) originals.add(n.scatterAsset)
-      if (n.actions?.length || n.ik || n.bones || n.faces || n.drivers?.length || n.springs?.length) originals.add(n.asset)
+      if (n.actions?.length || n.ik || n.bones || n.faces || n.drivers?.length || n.springs?.length || n.secondary?.chains.length) originals.add(n.asset)
       for (const action of n.actions || []) originals.add(action.asset)
       for (const id of [
         ...textureSlots.map((k) => n[k]),
@@ -1170,15 +1167,13 @@ export function viewport(canvas, events) {
     if (!rebuild) return
     const info = {}
     for (const [id, gltf] of models) {
-      const face = new Set(),
-        joints = []
+      const face = new Set(), joints = []
       gltf.scene.traverse((o) => {
         if (o.isBone) joints.push(o.name)
         for (const k of Object.keys(o.morphTargetDictionary || {})) face.add(k)
       })
       info[id] = {
-        faces: [...face],
-        joints,
+        faces: [...face], joints, gestures: gestureControls(gltf.scene),
         materials: (gltf.parser.json.materials || []).map((m, i) => m.name || '材质 ' + (i + 1)),
         surfaces: inspectSurfaces(gltf.parser.json),
         character: characterReport(gltf.parser.json),
@@ -1223,11 +1218,7 @@ export function viewport(canvas, events) {
     ortho.left = (-5 * w) / h
     ortho.right = -ortho.left
     ortho.updateProjectionMatrix()
-    if (primary && !['camera', 'group'].includes(primary.kind)) {
-      const o = records.get(primary.id).o
-      bounds.setFromObject(o)
-      bounds.visible = !o.isLight
-    } else bounds.visible = false
+    updateBounds(primary, records.get(primary?.id)?.o)
     const single = mode === 'camera'
     if (!single) lens.cancel()
     const width = Math.min(w, h * ratio) * (single ? 1 : 0.32)
@@ -1372,6 +1363,8 @@ export function viewport(canvas, events) {
   }
   return {
     sync,
+    motionState: id => records.get(id)?.pose?.capture?.(frame),
+    record: id => records.get(id),
     async inspectEyes(id) {
       const camera = records.get(id)
       const d = camera?.n.direction

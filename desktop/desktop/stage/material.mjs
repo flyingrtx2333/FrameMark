@@ -1,8 +1,10 @@
+import { detailFields } from './environment-material.mjs'
 import { noise } from './world.mjs'
 
 // Sparse overrides. An untouched input keeps the imported material's value
 // and texture connection. Values are in metres and degrees in the editor.
 export const opticsFields = {
+  ...detailFields,
   roughness: ['粗糙度', 0, 1, 0.01, 0.5],
   metallic: ['金属度', 0, 1, 0.01, 0],
   coat: ['清漆', 0, 1, 0.01, 0],

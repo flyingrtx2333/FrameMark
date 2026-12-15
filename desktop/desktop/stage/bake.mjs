@@ -2,6 +2,10 @@ import { validateShotSpec } from '../../shared/schemas/validate-shot.mjs'
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js'
 import { Matrix4, Quaternion, Vector3 } from 'three'
 import { clock } from './delivery.mjs'
+import { handClearance, handEnvelope } from './hand-clearance.mjs'
+import { surfaceSlots } from './surface-physics.mjs'
+import { motionContext } from './secondary.mjs'
+import { motionCache } from './motion-cache.mjs'
 import { performer } from './pose.mjs'
 import { directionSubjects, makeDirector } from './direction.mjs'
 import { motionSet, evaluate, physics, cameraAt, rotation, terrain, scatter, fps, textureSlots } from './timeline.mjs'
@@ -19,7 +23,7 @@ import { binary, binaryHeader, parseAsset } from './glb.cjs'
 export { parseAsset }
 
 // Strip textures only from the CPU evaluator. Keep the original GPU asset intact.
-async function rig(data) {
+export async function rig(data) {
   const clone = structuredClone(data[0])
   delete clone.images
   delete clone.textures
@@ -28,7 +32,7 @@ async function rig(data) {
   const buf = binary(clone, data[1])
   return new GLTFLoader().parseAsync(buf.buffer.slice(buf.byteOffset, buf.byteOffset + buf.length), '')
 }
-async function bakeRig(n, source, files, start, end, tick, outputFps, take, models) {
+async function bakeRig(n, source, files, start, end, tick, outputFps, take, models, dynamics, total) {
   const data = parseAsset(await readFile(source)),
     [doc, bin] = data
   const gltf = await rig(data),
@@ -58,9 +62,20 @@ async function bakeRig(n, source, files, start, end, tick, outputFps, take, mode
       tracks.push({ index, channel, sample, original: sample().slice() })
     }
   })
+  const hands = handClearance(gltf, doc, n)
+  const active = n.secondary?.mix && n.secondary.chains.length
+  const entry = active && await dynamics.load(n)
+  const envelope = hands && active && n.secondary.version===3 && handEnvelope(i=>{
+    const at=tick(Math.max(0,Math.min(i,Math.max(end,Math.ceil(total/tick(1))-1))))
+    const view=dynamics.at(n.id,at)
+    pose(n,at,view.take,dynamics)
+    return hands(view.model.getMaxScaleOnAxis())
+  },tick(1))
   const times = []
   for (let frame = start; frame <= end; frame++) {
-    pose(n, tick(frame), take?.[frame-start])
+    const angles=envelope ? envelope(frame) : undefined
+    pose(n, tick(frame), take?.[frame-start], dynamics)
+    if (hands) hands(dynamics.at(n.id,tick(frame)).model.getMaxScaleOnAxis(),angles)
     times.push((frame - start) / outputFps)
     for (const t of tracks) {
       const sample = t.sample()
@@ -76,6 +91,7 @@ async function bakeRig(n, source, files, start, end, tick, outputFps, take, mode
       t.values.set(sample, offset)
     }
   }
+  if (active) await dynamics.save(n.id, entry, pose.motion(), Math.ceil(tick(end))+1)
   const parts = [],
     anim = { name: 'FrameMark', channels: [], samplers: [] }
   const append = (values, type, count, extra = {}) => {
@@ -127,9 +143,13 @@ export async function bake(
   profile = 'standard',
   delivery,
   directionRevision,
+  cacheOptions,
 ) {
   const shot = structuredClone(input)
-  for (const n of shot.nodes) if (n.direction?.enabled === false) delete n.direction
+  for (const n of shot.nodes) {
+    if (n.direction?.enabled === false) delete n.direction
+    if (n.color) delete n.surfacePhysics
+  }
   for (const n of shot.nodes)
     if (n.kind === 'model' && n.characterLook && !n.color) n.finishes = characterFinishes(n)
   // Resolve preset bindings from the current shot, including after a
@@ -163,15 +183,14 @@ export async function bake(
   // their rendered geometry, so constraints remain identical to the viewport.
   for (const id of hidden) for (const n of shot.nodes) if (n.parent === id) hidden.add(n.id)
   shot.nodes = shot.nodes.map((n) => {
-    if (hidden.has(n.id) && n.kind !== 'camera') return { ...n, kind: 'group', support: undefined, air: undefined }
+    if (hidden.has(n.id) && n.kind !== 'camera') return { ...n, kind: 'group', support: undefined, air: undefined, secondary: undefined, surfacePhysics: undefined }
     if (n.support && hidden.has(n.support.target)) return { ...n, support: undefined }
     return n
   })
-  // An isolated cloth preview needs the same simulation history as a take.
-  const preroll =
-    start === end &&
-    start > 0 &&
-    shot.nodes.some((n) => n.kind === 'model' && !n.color && n.finishes?.some((s) => s.style === 'cloth' && s.simulate))
+  // Simulated garments must see the same rig history on a range or a still.
+  const lead = start > 0 && shot.nodes.some(n => n.kind === 'model' && !n.color &&
+    (n.surfacePhysics?.drape || n.surfacePhysics?.lockDynamics || n.surfacePhysics?.fibreDynamics || n.finishes?.some(s => s.style === 'cloth' && s.simulate)))
+  const preroll = lead && start === end && delivery?.still !== false && !delivery?.outputRange
   // A still with an open shutter needs the same neighbouring poses as its
   // counterpart in the take, including skinned meshes and moving cameras.
   const still = start === end && delivery?.still && shot.blur
@@ -180,7 +199,7 @@ export async function bake(
     start = Math.max(0, start - 1)
     end = Math.min(total - 1, end + 1)
   }
-  if (preroll) start = 0
+  if (lead) start = 0
   const spec = {
     sceneVersion: 2,
     space: { units: 'm', up: 'Y', handedness: 'right', rotation: 'xyzw', lens: 'mm', color: 'sRGB' },
@@ -190,7 +209,8 @@ export async function bake(
     delivery,
     resolution,
     preroll,
-    stillFrame: still ? requested - start : undefined,
+    clothLead: lead && !preroll ? requested : undefined,
+    stillFrame: still || preroll ? requested - start : undefined,
     start: 0,
     end: end - start,
     device,
@@ -208,6 +228,10 @@ export async function bake(
     if (n.direction) takes.set(n.id, [])
   }
   const direct = makeDirector(shot, models, sim, resolution[0]/resolution[1], directionRevision)
+  const dynamics = shot.nodes.some(n=>n.secondary?.chains.length || n.surfacePhysics?.handLimit) && {
+    ...motionContext(structuredClone(shot), sim, direct),
+    ...motionCache(shot, delivery, cacheOptions, resolution[0]/resolution[1], directionRevision),
+  }
   for (let i = start; i <= end; i++) {
     const f = tick(i)
     cameras.push(cameraAt(shot, f))
@@ -275,24 +299,30 @@ export async function bake(
       n.tileId = tiles.get(key)
     }
     if (n.kind === 'model') {
-      const animated = n.direction || n.actions?.length || n.bones || n.faces || n.ik || n.drivers?.length || n.springs?.length
+      const animated = n.direction || n.actions?.length || n.bones || n.faces || n.ik || n.drivers?.length || n.springs?.length || n.secondary?.chains.length || n.surfacePhysics?.handLimit
       delete n.bakedAnimation
       const finishes = !n.color && n.finishes?.length
-      if (animated || finishes) {
+      if (animated || finishes || n.surfacePhysics) {
         n.bakedAnimation = !!animated
         // Static material variants can share a renamed GLB and a rigid
         // prototype. Simulated cloth and animated rigs need their own data.
-        const variant = !animated && !n.finishes.some((s) => s.simulate) && JSON.stringify([n.asset, n.finishes, n.characterLook])
+        const variant = !animated && !n.surfacePhysics && !n.finishes.some((s) => s.simulate) && JSON.stringify([n.asset, n.finishes, n.characterLook])
         if (variant && dressed.has(variant)) {
           n.asset = dressed.get(variant)
           continue
         }
         const name = 'rig-' + i + '.glb'
         const [model, bin, samples = Buffer.alloc(0)] = animated
-          ? await bakeRig(n, files[n.asset], files, start, end, tick, outputFps, takes.get(n.id), models)
+          ? await bakeRig(n, files[n.asset], files, start, end, tick, outputFps, takes.get(n.id), models, dynamics,total)
           : parseAsset(await readFile(files[n.asset]))
+        if (finishes && n.characterLook) patchCharacter(model, n.characterLook)
+        if (n.surfacePhysics) {
+          for (const slot of surfaceSlots(n.surfacePhysics)) {
+            if (!model.materials?.[slot]) throw Error('表面物理引用了无效材质槽')
+            model.materials[slot].name = 'FrameMarkSlot_' + slot
+          }
+        }
         if (finishes) {
-          if (n.characterLook) patchCharacter(model, n.characterLook)
           for (const f of n.finishes) {
             if (!model.materials?.[f.slot]) throw Error('材质槽不存在')
             const dome = delivery?.sampling === 'eyes' && model.asset.extras?.frameMarkEyes?.glass === f.slot

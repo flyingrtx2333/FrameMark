@@ -50,10 +50,12 @@ if 'convert' in spec:
                               export_animations=True, export_skins=True)
     sys.exit(0)
 
+import cloth_physics
+import surface_physics
 import cycles_setup
 import stage_composite
 from stage_motion import animate, cut_cameras, xyz
-from stage_lighting import environment, link_lights, receiver_branches
+from stage_lighting import air_regions, local_air, environment, link_lights, receiver_branches
 
 
 def restore_rig(name, record):
@@ -422,10 +424,8 @@ def surface_maps(n, tree, shader):
         medium = math_output(tree, 'MULTIPLY_ADD', contact, outside - 1., 1.)
         tree.links.new(math_output(tree, 'DIVIDE', inside, medium), ior)
     if wear is not None:
-        strength = n.get('scratches', .15)
-        if strength > 0:
-            scratch = math_output(tree, 'MULTIPLY', wear, strength)
-            apply_wear(tree, shader, scratch)
+        if n.get('scratches', .15) > 0:
+            apply_wear(tree, shader, math_output(tree, 'MULTIPLY', wear, n.get('scratches', .15)))
     elif n.get('scratches'):
         coord = tree.nodes.new('ShaderNodeTexCoord')
         scale = tree.nodes.new('ShaderNodeVectorMath')
@@ -441,7 +441,8 @@ def surface_maps(n, tree, shader):
         scratch = math_output(tree, 'SUBTRACT', noise.outputs[0], .66, clamp=True)
         scratch = math_output(tree, 'MULTIPLY', scratch, n['scratches']*8)
         apply_wear(tree, shader, scratch)
-
+    from surface_weather import surface_weather
+    surface_weather(shader, n.get('optics'), math_output)
 
 def apply_wear(tree, shader, scratch):
     rough = shader.inputs['Roughness']
@@ -718,7 +719,7 @@ def portrait_finish(bsdf, rule):
         graph.links.new(mix.outputs[0], socket)
 
 
-def finish_model(objects, finishes):
+def finish_model(objects, finishes, inertial):
     global hair_count
     slots = {'FrameMarkSlot_' + str(f['slot']): f for f in finishes}
     shaded = set()
@@ -740,7 +741,7 @@ def finish_model(objects, finishes):
                 collide = True
                 continue
             if style == 'cloth' and rule['simulate']:
-                cloth_slots[index] = rule['pin']
+                cloth_slots[index] = rule
             controls = rule.get('portrait') or {}
             if style == 'skin' and controls.get('zones'):
                 from portrait import skin_mask
@@ -782,61 +783,18 @@ def finish_model(objects, finishes):
                 portrait_finish(bsdf, rule)
             shaded.add(material)
             micro_geometry(rule, part, index)
-        if cloth_slots:
-            # Only vertices fully inside a garment may move. Keep borders
-            # shared with other materials pinned to the animated rig.
-            free, fixed = set(), set()
-            for polygon in part.data.polygons:
-                target = free if polygon.material_index in cloth_slots else fixed
-                target.update(polygon.vertices)
-            free.difference_update(fixed)
-            if not free:
-                raise ValueError('布料网格没有可模拟的内部顶点')
-            heights = {i: (part.matrix_world @ part.data.vertices[i].co).z for i in free}
-            low, high = min(heights.values()), max(heights.values())
-            cutoff = high - (high-low) * max(cloth_slots.values())
-            fixed.update(i for i, z in heights.items() if z >= cutoff)
-            if not free.difference(fixed):
-                raise ValueError('请选择有垂直高度的布料网格')
-            pin = part.vertex_groups.new(name='FrameMark Pin')
-            pin.add(list(fixed), 1., 'REPLACE')
-            sim = part.modifiers.new('Fabric', 'CLOTH')
-            sim.settings.vertex_group_mass = pin.name
-            sim.settings.use_dynamic_mesh = True
-            sim.settings.quality = 6
-            sim.settings.mass = .24
-            sim.settings.air_damping = 2
-            sim.collision_settings.distance_min = .006
-            sim.point_cache.frame_start = scene.frame_start
-            sim.point_cache.frame_end = scene.frame_end
-        elif collide:
-            part.modifiers.new('Collider', 'COLLISION')
+        if cloth_slots or collide:
+            cloth_physics.add_part(scene, part, cloth_slots, collide)
     if growth:
-        from portrait import grow
-        for pieces in growth.values():
-            pieces.sort(key=lambda item: (item[0].name, item[1]))
-            areas = [sum(f.area for f in part.data.polygons if f.material_index == index)
-                     for part, index, _, _ in pieces]
-            total = sum(areas)
-            if not total:
-                continue
-            budget = pieces[0][-1]['curves']
-            used = 0
-            for (part, index, material, controls), area in zip(pieces, areas):
-                bsdf = next((n for n in material.node_tree.nodes if n.type == 'BSDF_PRINCIPLED'), None)
-                if bsdf:
-                    used += grow(part, index, bsdf, controls, min(budget-used, round(budget*area/total)))
-            hair_count += used
-
-
-receiver_roots, linked_parts = receiver_branches(shot)
+        from portrait import grow_slots
+        hair_count += grow_slots(growth, inertial)
+receiver_roots, linked_parts = receiver_branches(spec)
 linked_copies = 0
-
 
 def place_model(n, o):
     global linked_copies
     key = model_key(n)
-    share = not matte and not n.get('color') and uses[key] > 1
+    share = not matte and not n.get('color') and not n.get('surfacePhysics') and uses[key] > 1
     if not share or key not in prototypes:
         before = set(scene.objects)
         actions = set(bpy.data.actions) if n.get('bakedAnimation') else None
@@ -857,7 +815,9 @@ def place_model(n, o):
             if m.type in ('LIGHT', 'CAMERA'):
                 m.hide_render = True
         if n.get('finishes') and not n.get('color'):
-            finish_model(added, n['finishes'])
+            finish_model(added, n['finishes'], (n.get('secondary') or {}).get('version') == 2)
+        if n.get('surfacePhysics'):
+            surface_physics.register(added, n['surfacePhysics'], n.get('secondary'))
         if key[2]:
             weather(added, key[2])
         if not share or not all(rigid(m) for m in added):
@@ -1080,45 +1040,6 @@ share_packed_textures()
 source_animation = bool(bpy.data.actions)
 mapping = output.identities(nodes, shot) if matte else {}
 fill_lamps = animate(spec, nodes, obj)
-
-
-def local_air(parent, options):
-    # A bounded participating medium. The group sets the ellipsoid axes;
-    # extinction is in world metres, independent of object scaling.
-    bpy.ops.mesh.primitive_ico_sphere_add(subdivisions=3, radius=.5)
-    envelope = bpy.context.object
-    envelope.parent = parent
-    envelope.name = parent.name + ' · Air'
-    medium = bpy.data.materials.new(envelope.name)
-    medium.use_nodes = True
-    graph = medium.node_tree
-    graph.nodes.remove(graph.nodes.get('Principled BSDF'))
-    coords = graph.nodes.new('ShaderNodeTexCoord')
-    radius = graph.nodes.new('ShaderNodeVectorMath')
-    radius.operation = 'DISTANCE'
-    radius.inputs[1].default_value = (.5, .5, .5)
-    graph.links.new(coords.outputs['Generated'], radius.inputs[0])
-    fade = graph.nodes.new('ShaderNodeMapRange')
-    fade.interpolation_type = 'SMOOTHSTEP'
-    fade.inputs['From Min'].default_value = .5 * (1 - options['falloff'])
-    fade.inputs['From Max'].default_value = .5
-    fade.inputs['To Min'].default_value = 1 / options['distance']
-    fade.inputs['To Max'].default_value = 0
-    graph.links.new(radius.outputs['Value'], fade.inputs['Value'])
-    scatter = graph.nodes.new('ShaderNodeVolumeScatter')
-    scatter.inputs['Anisotropy'].default_value = options['anisotropy']
-    absorb = graph.nodes.new('ShaderNodeVolumeAbsorption')
-    volume = graph.nodes.new('ShaderNodeAddShader')
-    # Scatter by albedo and absorb its complement. Changing tint therefore
-    # doesn't silently change the designated extinction distance.
-    for i, part in enumerate((scatter, absorb)):
-        part.inputs['Color'].default_value = rgba(options['color'])
-        graph.links.new(fade.outputs['Result'], part.inputs['Density'])
-        graph.links.new(part.outputs[0], volume.inputs[i])
-    graph.links.new(volume.outputs[0], graph.nodes.get('Material Output').inputs['Volume'])
-    envelope.data.materials.append(medium)
-
-
 has_contacts = any(n.get('support') for n in shot['nodes'])
 if has_contacts:
     from grounding import ground, meshes
@@ -1130,9 +1051,11 @@ if shot.get('fogHeight') and shot.get('fog'):
     for material in {s.material for o in bpy.data.objects if o.type == 'MESH' for s in o.material_slots if s.material}:
         low_mist(material, shot['fogHeight'], shot['fog'])
 
-for n in shot['nodes']:
-    if n.get('air'):
-        local_air(nodes[n['id']][0], n['air'])
+regions = list(air_regions(spec))
+for key, air, empty in regions:
+    local_air(nodes[key][0], air, rgba, math_output, empty)
+if regions:
+    print('FM_STATS ' + json.dumps({'airRegions': len(regions), 'emptyAirRegions': sum(v[2] for v in regions)}), flush=True)
 
 if shot.get('volume'):
     # A finite camera-centred atmosphere preserves illumination from the HDR
@@ -1160,6 +1083,7 @@ if shot.get('volume'):
                 constraint.keyframe_insert('influence', frame=i+1)
 
 cut_cameras(scene, spec, nodes)
+cloth_physics.assemble(scene, spec)
 if hair_count and delivery:
     from portrait import bake_sway, bind_guards
     guard_count = bind_guards(nodes, shot['nodes'])
@@ -1168,12 +1092,15 @@ if hair_count and delivery:
     peak_sway = bake_sway(scene, spec)
     if peak_sway is not None:
         print('FM_STATS ' + json.dumps({'hairLagPercent': peak_sway}), flush=True)
+deferred = []
+if surface_stats := surface_physics.assemble(scene, spec, root, deferred):
+    source_animation |= bool(deferred or surface_stats.get('simulationBytes'))
+    print('FM_STATS ' + json.dumps(surface_stats), flush=True)
 for action in bpy.data.actions:
     for curve in action.fcurves:
         for key in curve.keyframe_points:
             key.interpolation = 'LINEAR'
 if sampling == 'neural':
-    # Imported shaders and finish overrides are only available after assembly.
     from neural import configure_paths
     configure_paths(scene, spec, bpy.data.materials)
 render.filepath = str(root/'frame-######')
@@ -1181,13 +1108,11 @@ render.use_overwrite = any(n.get('finishes') and any(s.get('simulate') for s in 
                            for n in shot['nodes'] if n['kind']=='model')
 render.use_placeholder = False
 if delivery:
-    # Only the host launcher may supply a native library, never shot data.
-    extra = sys.argv[sys.argv.index('--')+2:]
-    library = extra[0] if device == 'METAL' and extra else None
+    library = next(iter(sys.argv[sys.argv.index('--')+2:]), None) if device == 'METAL' else None
     if film_filter in ('transport', 'guided'):
         transport.deliver(root, scene, spec, mapping)
     else:
-        output.deliver(root, scene, spec, mapping, source_animation, library)
+        output.deliver(root, scene, spec, mapping, source_animation, library, deferred)
 elif spec.get('preroll'):
     for f in range(scene.frame_start, scene.frame_end + 1):
         scene.frame_set(f)

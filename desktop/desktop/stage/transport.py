@@ -758,6 +758,9 @@ def deliver(root, scene, spec, mapping):
             pass_cache.save(i, full, inputs)
         return (*data, render_seconds, time.monotonic()-started, counts)
 
+    from cloth_physics import frame_reader
+    seek = frame_reader(scene, spec)
+
     def render(i, current):
         nonlocal peak, archive_passes, traced, primed
         if i in cache:
@@ -784,15 +787,14 @@ def deliver(root, scene, spec, mapping):
                 layer.use_pass_cryptomatte_object = layer.use_pass_cryptomatte_material = retain
             archive_passes = retain
         frame = spec.get('stillFrame', 0) if still else i
-        scene.frame_set(frame+1)
+        seek(frame+1)
         frame_updates.append(time.monotonic()-start)
         paths[i] = [root/('lobe-%04d.exr' % (frame+1))]
         if not guided:
             paths[i].insert(0, root/('raw-%06d.exr' % i))
         if refine:
             paths[i].append(root/('variance-%06d.npz' % i))
-        # Interrupted jobs may still have hard links to immutable passes.
-        # Always unlink before rendering, including after a partial restore.
+        # Never overwrite hard-linked restored passes.
         for path in paths[i]:
             path.unlink(missing_ok=True)
         eyes = None
@@ -808,9 +810,6 @@ def deliver(root, scene, spec, mapping):
                 if accumulator is not None:
                     adjacent = not still and i > 0 and cameras[i-1] == cameras[i]
                     if adjacent and accumulator.index != i-1:
-                        # A cropped range, resumed receipt or non-contiguous
-                        # repair needs exactly one preceding pilot pair. The
-                        # guide never contains estimates inherited from i-2.
                         accumulator.begin(i-1, False)
                         scene.frame_set(i)
                         try:

@@ -8,6 +8,7 @@ export const stageApi = {
   stageCornea: (project, asset, options) => request(`/api/story/projects/${project}/assets-3d/${asset}/cornea`, {
     method: 'POST', body: JSON.stringify(options),
   }),
+  stagePhysics: (project, asset) => request(`/api/story/projects/${project}/assets-3d/${asset}/physics`),
   stageCharacter: (project, asset) => request(`/api/story/projects/${project}/assets-3d/${asset}/character`),
   stageLibrary: (id, project = '') => request(`/api/story/episodes/${id}/stage3d/library${project ? '/' + project : ''}`),
   copyStageAsset: (id, project, itemId) => request(`/api/story/episodes/${id}/stage3d/library/${project}`, {method:'POST',body:JSON.stringify({itemId})}),

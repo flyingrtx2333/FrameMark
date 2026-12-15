@@ -5,8 +5,10 @@ const path = require('node:path')
 const { randomUUID, createHash } = require('node:crypto')
 const { mediaName } = require('../workspace-archive.cjs')
 const { frames, kinds, subtree, renderProfiles, textureSlots, opticalControls } = require('./timeline.mjs')
-const { anchorNames, lightPresets, lightSubjects, rigScopes } = require('./lighting.mjs')
+const { anchorNames, lightPresets, lightSubjects, lightTargets, rigScopes } = require('./lighting.mjs')
 const { validDirection } = require('./direction-schema.mjs')
+const { validSprings, validPhysics, validSurfaceSlots } = require('./physics-schema.mjs')
+const { validAir } = require('./air.mjs')
 const { operators, opticsFields } = require('./material.mjs')
 const { validEye } = require('./iris.mjs')
 const { inspectSurfaces, validPortrait } = require('./finish.mjs')
@@ -163,16 +165,11 @@ function checkSettings(
     check(Number.isInteger(frame) && frame >= 0 && frame < frames(targets[0]) && targets.length === 1)
 }
 function validate(shot, assets) {
-  const asset = (id, type) =>
-    check(
-      assets.some((a) => a.id === id && a.type === type),
-      '引用的三维素材不存在',
-    )
-  check(
-    shot && Array.isArray(shot.nodes) && shot.nodes.length <= 3000 && color(shot.sky) && Number.isFinite(shot.ambient),
-  )
-  check(!shot.haze || color(shot.haze))
-  for (const k of ['fog', 'exposure', 'wear', 'bloom']) check(shot[k] == null || Number.isFinite(shot[k]))
+  const asset = (id, type) => check(assets.some(a => a.id === id && a.type === type), '引用的三维素材不存在')
+  check(shot && Array.isArray(shot.nodes) && shot.nodes.length <= 3000 && color(shot.sky) && Number.isFinite(shot.ambient))
+  check((!shot.haze || color(shot.haze)) && ['fog', 'exposure', 'wear', 'bloom'].every(k => shot[k] == null || Number.isFinite(shot[k])))
+  check(validPhysics(shot), '角色物理或风场无效，请检查骨链、碰撞体和衣料')
+  check(require('./light-zones.mjs').validZones(shot), '分区布光参数无效')
   for (const [k, min, max] of [
     ['skyYaw', -360, 360],
     ['skyEV', -10, 10],
@@ -219,7 +216,7 @@ function validate(shot, assets) {
     if (n.receiver) {
       const receiver = byId.get(n.receiver)
       check(n.kind === 'area' && receiver && !receiver.lightRig &&
-        (lightSubjects.includes(receiver.kind) || receiver.kind === 'plane'), '面光受光对象无效')
+        lightTargets.includes(receiver.kind), '面光受光对象无效')
     }
     if (n.hideTransmission != null || n.reflectionGain != null)
       check(n.kind === 'area' && (n.hideTransmission == null || typeof n.hideTransmission === 'boolean') &&
@@ -235,13 +232,8 @@ function validate(shot, assets) {
         (shareLight === undefined || typeof shareLight === 'boolean'),
       '接触范围或锚点无效')
     }
-    if (n.air != null) {
-      const { color: tint, distance, falloff, anisotropy } = n.air
-      check(n.kind === 'group' && !n.lightRig && color(tint) &&
-        Number.isFinite(distance) && distance >= 0.05 && distance <= 10000 &&
-        Number.isFinite(falloff) && falloff >= 0.05 && falloff <= 1 &&
-        Number.isFinite(anisotropy) && Math.abs(anisotropy) <= 0.9, '局部体积光参数无效')
-    }
+    if (n.air != null) check(n.kind === 'group' && !n.lightRig && color(n.air.color) &&
+      validAir(n.air), '局部体积光参数无效')
     if (n.lightRig !== undefined) {
       const rig = n.lightRig
       const target = byId.get(n.track)
@@ -250,7 +242,7 @@ function validate(shot, assets) {
         Object.hasOwn(anchorNames, rig.source) && vec(rig.origin) && vec(n.offset) &&
         (rig.path === undefined || (Array.isArray(rig.path) && rig.path.length > 0 && rig.path.length <= 10000 && rig.path.every(vec))) &&
         Number.isFinite(rig.span) && rig.span >= 0.01 && rig.span <= 20 &&
-        (!n.track || (lightSubjects.includes(target.kind) && !target.lightRig)) &&
+        (!n.track || (lightTargets.includes(target.kind) && !target.lightRig)) &&
         (n.follow == null || typeof n.follow === 'boolean'), '灯组锚点无效')
     }
     if (n.lightMode !== undefined || n.roundLight !== undefined || n.spread !== undefined)
@@ -271,10 +263,10 @@ function validate(shot, assets) {
       check(n.blades === 0 || (Number.isInteger(n.blades) && n.blades >= 3 && n.blades <= 16), '光圈叶片数无效')
     check(validOptics(n.optics), '光学材质参数无效')
     if (n.kind === 'model') {
-      asset(n.asset, 'model')
-      if (n.characterLook != null)
-        check(validLook(n.characterLook, assets.find(a => a.id === n.asset)), '角色材质版本或源模型不匹配，请重新识别')
-      check(!assets.find((a) => a.id === n.asset)?.motionOnly, '动作素材只能绑定到角色')
+      const model = assets.find(a => a.id === n.asset && a.type === 'model')
+      check(model && !model.motionOnly, '找不到角色模型或仅包含动作')
+      if (n.characterLook != null) check(validLook(n.characterLook, model), '角色材质版本或源模型不匹配，请重新识别')
+      check(validSurfaceSlots(n.surfacePhysics, model), '表面物理引用了无效材质槽')
     }
     if (n.scatterAsset) {
       const model = assets.find((a) => a.id === n.scatterAsset && a.type === 'model')
@@ -377,22 +369,7 @@ function validate(shot, assets) {
         check(surfaces[f.slot]?.used && surfaces[f.slot].uv, '独立发丝需要带 UV0 的发片')
       }
     }
-    check(
-      !n.springs ||
-        (Array.isArray(n.springs) &&
-          n.springs.length <= 32 &&
-          n.springs.every(
-            (s) =>
-              typeof s.bone === 'string' &&
-              Number.isInteger(s.length) &&
-              range(s.length, 1, 16) &&
-              range(s.stiffness, 0.01, 1) &&
-              range(s.damping, 0, 1) &&
-              range(s.gravity, 0, 30) &&
-              range(s.wind, -30, 30),
-          )),
-      '骨链动力参数无效',
-    )
+    check(validSprings(n.springs), '骨链动力参数无效')
     check(
       !n.drivers ||
         (Array.isArray(n.drivers) &&
@@ -909,12 +886,16 @@ function stageService({ store, domain, directory, ffmpeg, saveMedia, nextVideoVe
       return corneaCopy(id, action, data)
     if (section === 'projects' && method === 'GET') {
       domain.require(id, 'project')
-      if (action && jobId === 'character') {
+      if (action && ['character','physics'].includes(jobId) && !op) {
         const model = assets(id).find(a => a.id === action && a.type === 'model')
         check(model && !model.motionOnly, '找不到角色模型')
         const name = path.basename(model.url)
         check(mediaName(name) && model.url === '/media/' + name && name.endsWith('.glb'), '模型地址无效')
         const file = path.join(mediaDir, name)
+        if (jobId === 'physics') {
+          check(model.size <= 256 * 1024 ** 2, '角色模型超过 256 MB')
+          return require('./rig-inspect.cjs').inspectRig(file).catch(e=>{throw failure(e.message)})
+        }
         return inspect(file, model.size).then(doc => {
           const report = characterReport(doc)
           return { report, ...proposeLook(report, model.sha) }

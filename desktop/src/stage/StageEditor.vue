@@ -1,23 +1,14 @@
 <script setup>
+import { useStageSelection } from './useStageSelection.js'
+import { useStageTimeline } from './useStageTimeline.js'
+
 import { useStageDelivery } from './useStageDelivery.js'
 import { useStageReview } from './useStageReview.js'
-import { computed, nextTick, onBeforeUnmount, onMounted, reactive, ref, shallowRef, watch } from 'vue'
+import { computed, nextTick, onBeforeUnmount, onMounted, provide, reactive, ref, shallowRef, watch } from 'vue'
 import { useRouter } from 'vue-router'
 import { storyApi as api } from '@/api/story.js'
 import { shotNumbers } from '../../desktop/shot-numbers.mjs'
-import {
-  at,
-  kinds,
-  upsertKey,
-  object3d,
-  blankShot,
-  frames,
-  renderProfiles,
-  cameraAt,
-  scatter,
-  instantiate,
-  subtree,
-} from '../../desktop/stage/timeline.mjs'
+import { at, kinds, object3d, blankShot, frames, renderProfiles, cameraAt, scatter, instantiate, subtree } from '../../desktop/stage/timeline.mjs'
 import { mixedAudio } from '../../desktop/film-tracks.mjs'
 import StoryCloseIcon from '@/components/StoryCloseIcon.vue'
 import StageTree from './StageTree.vue'
@@ -215,17 +206,46 @@ function recover(restore) {
   shot.value = draft.shot
   commit('恢复未保存的编辑')
 }
-let view,
-  original,
-  raf,
-  clock,
-  saveTimer,
+provide('stageRecord', id => view?.record(id))
+let view, original, saveTimer,
   messageTimer,
   jobTimer,
   writing,
   dead = false,
   serial = 0,
   refreshId = 0
+
+const { select, edit, movePin, addKey, useCamera } = useStageSelection({
+  shot,
+  selected,
+  frame,
+  node,
+  pose,
+  animated,
+  selectedKey,
+  auto,
+  clone,
+  getView: () => view,
+  commit,
+})
+const { pause, seek, changeShot, play, startTimeline, stopTimeline } = useStageTimeline({
+  router,
+  shots,
+  index,
+  total,
+  frame,
+  playing,
+  continuous,
+  loading,
+  skipped,
+  monitors,
+  audio,
+  getView: () => view,
+  isClosed: () => dead,
+  setScene,
+  save,
+})
+
 function issue(message) {
   error.value = message
 }
@@ -289,16 +309,7 @@ function refresh(align = false) {
     if (id === refreshId) loading.value = false
   })
 }
-function select(id, multi = false) {
-  selected.value = !id
-    ? []
-    : multi
-      ? selected.value.includes(id)
-        ? selected.value.filter((v) => v !== id)
-        : [...selected.value, id]
-      : [id]
-  view?.select(selected.value)
-}
+
 function setScene(id) {
   skipped.value = 0
   sid.value = id
@@ -397,58 +408,7 @@ function undo(redo = false) {
   select(shot.value.nodes.find((n) => n.id === selected.value.at(-1))?.id)
   commit(redo ? '重做' : '撤销', false)
 }
-function edit(patch, move = false) {
-  const n = node.value
-  if (!n || n.locked) return
-  const group = move ? shot.value.nodes.filter((o) => selected.value.includes(o.id) && !o.locked) : [n]
-  const previous = at(n, frame.value)
-  for (const obj of group) {
-    const sample = at(obj, frame.value),
-      keys = {}
-    for (const [field, value] of Object.entries(patch)) {
-      const v =
-        obj !== n && Array.isArray(value) && sample[field]
-          ? value.map((x, i) => sample[field][i] + x - previous[field][i])
-          : value
-      if (field === 's') for (let i = 0; i < v.length; i++) v[i] = Math.max(0.0001, v[i])
-      if (
-        animated.includes(field) &&
-        obj[field] != null &&
-        (auto.value || obj.keys?.some((k) => k[field] !== undefined))
-      ) {
-        if (frame.value > 0 && !obj.keys?.some((k) => k[field] !== undefined))
-          upsertKey(obj, 0, { [field]: obj[field] }, selectedKey.value)
-        keys[field] = v
-      } else obj[field] = v
-    }
-    if (Object.keys(keys).length) upsertKey(obj, frame.value, keys, selectedKey.value)
-  }
-  commit('调整' + n.name)
-}
-function movePin(i, p) {
-  const track = node.value?.ik?.[i]
-  if (!track || node.value.locked) return
-  upsertKey(track, frame.value, { p }, selectedKey.value)
-  commit('定位关键帧')
-}
-function addKey() {
-  const n = node.value
-  if (!n || n.locked) return
-  const values = Object.fromEntries(
-    animated.filter((key) => pose.value[key] != null).map((key) => [key, clone(pose.value[key])]),
-  )
-  upsertKey(n, frame.value, values, selectedKey.value)
-  commit('关键帧')
-}
-function useCamera() {
-  if (node.value?.kind !== 'camera') return
-  const s = shot.value
-  s.cuts = s.cuts.filter((k) => k.f !== frame.value)
-  if (!frame.value) s.camera = node.value.id
-  else s.cuts.push({ f: frame.value, id: node.value.id })
-  s.cuts.sort((a, b) => a.f - b.f)
-  commit('机位切换')
-}
+
 function placeLights(options) {
   const subject = node.value
   if (loading.value || !view || !subject || subject.locked) return
@@ -733,6 +693,7 @@ function swapModel(id) {
       delete rig.lightRig.path
       notices.push('请更新头部跟随')
     }
+    patch.secondary = patch.surfacePhysics = undefined
     if (notices.length) status(notices.join(' / '))
     edit(patch)
   })
@@ -773,26 +734,7 @@ function doImport(input, folder = false) {
     status('已导入')
   })
 }
-function pause() {
-  playing.value = false
-  for (const el of monitors.value) el?.pause()
-}
-function seek(f) {
-  pause()
-  frame.value = f
-  view?.seek(f)
-}
-async function changeShot(id, resume = false) {
-  pause()
-  if (!id || !(await save()) || dead) return
-  setScene(id)
-  if (!resume) router.replace({ query: { ...router.currentRoute.value.query, segment: id } })
-  else {
-    await nextTick()
-    clock = performance.now()
-    playing.value = true
-  }
-}
+
 async function createShot() {
   await guard(async () => {
     if (shot.value && !(await save())) return
@@ -803,40 +745,7 @@ async function createShot() {
     await save('新镜头', true)
   })
 }
-function play() {
-  if (playing.value) return pause()
-  if (frame.value >= total.value - 1) seek(0)
-  skipped.value = 0
-  clock = performance.now() - (frame.value * 1000) / 30
-  playing.value = true
-}
-function tick(now) {
-  if (dead) return
-  if (playing.value && !loading.value) {
-    const f = Math.floor(Math.max(0, (now - clock) * 0.03))
-    skipped.value += Math.max(0, Math.min(f, total.value - 1) - frame.value - 1)
-    if (f >= total.value) {
-      if (continuous.value && shots.value[index.value + 1]) changeShot(shots.value[index.value + 1].id, true)
-      else seek(total.value - 1)
-    } else {
-      if (frame.value !== f) {
-        frame.value = f
-        view.seek(f)
-      }
-      monitors.value.forEach((el, i) => {
-        const track = audio.value[i]
-        if (track && f >= track.from && f < track.to) {
-          const t = track.offsetSeconds + f / 30
-          el.volume = Math.max(0, Math.min(1, track.volume ?? 1))
-          if (Math.abs(el.currentTime - t) > 0.12) el.currentTime = t
-          if (el.paused) el.play().catch(() => {})
-        } else el.pause()
-      })
-    }
-  } else if (playing.value) clock = now - (frame.value * 1000) / 30
-  view?.draw(playing.value)
-  raf = requestAnimationFrame(tick)
-}
+
 async function openDialog(kind) {
   pause()
   if (kind === 'history' && !(await save())) return
@@ -992,7 +901,7 @@ onMounted(async () => {
       ready: (meta) => (info.value = meta),
     })
     view.configure(prefs)
-    raf = requestAnimationFrame(tick)
+    startTimeline()
     window.addEventListener('keydown', shortcuts)
     window.addEventListener('story:agent-updated', syncAgent)
     await load()
@@ -1002,13 +911,12 @@ onMounted(async () => {
   }
 })
 onBeforeUnmount(() => {
-  pause()
+  stopTimeline()
   dead = true
   if (dirty.value) save()
   clearTimeout(saveTimer)
   clearTimeout(messageTimer)
   clearTimeout(jobTimer)
-  cancelAnimationFrame(raf)
   view?.dispose()
   window.removeEventListener('keydown', shortcuts)
   window.removeEventListener('story:agent-updated', syncAgent)
@@ -1281,16 +1189,9 @@ onBeforeUnmount(() => {
       </section>
       <div class="s3-resize" @pointerdown="resize($event, 'right')"></div>
       <StageInspector
-        v-if="shot"
-        :shot="shot"
-        :node="node"
-        :pose="pose"
-        :frame="frame"
-        :assets="assets"
-        :info="info"
-        :cast="episode.cast"
-        :showBones="prefs.bones"
-        :pin="prefs.pin"
+        v-if="shot" :shot="shot" :node="node" :pose="pose" :frame="frame"
+        :assets="assets" :info="info" :cast="episode.cast" :project="pid"
+        :motion-state="id => view?.motionState(id)" :showBones="prefs.bones" :pin="prefs.pin"
         @bones="prefs.bones = !prefs.bones"
         @pin="prefs.pin = $event"
         @issue="issue"
@@ -1547,9 +1448,9 @@ onBeforeUnmount(() => {
               <button @click="jobAction(j, 'resume')">续渲</button></template
             >
             <div v-for="item in j.result_json?.items" :key="item.output_url" class="s3-row s3-result">
-              <button @click="result = item">
-                {{ labels.get(item.segment_id) }} · {{ item.adopted ? '已采用' : '预览' }}
-              </button>
+              <button @click="result = item">{{ labels.get(item.segment_id) }} · {{ item.adopted ? '已采用' : '预览' }}</button>
+              <span v-if="item.stats?.reviewCacheHit">复用审片 · {{ item.stats.resumed }} 帧</span>
+              <span v-if="item.stats?.emptyAirRegions">空雾区简化 · {{ item.stats.emptyAirRegions }}</span>
               <span v-if="item.stats?.meanSamples">平均 {{ item.stats.meanSamples }} 采样</span>
               <span v-if="item.stats?.restoredFrames">光追复用 {{ item.stats.restoredFrames }} 帧（含引导）</span>
               <span v-if="item.stats?.medianIntervalSeconds">出帧间隔 {{ item.stats.medianIntervalSeconds }} 秒</span>
@@ -1563,7 +1464,7 @@ onBeforeUnmount(() => {
                 :proxy="item.output_url"
                 @task="trackMaster"
               />
-              <details v-if="item.stats?.cycles || item.stats?.sceneReadyMs != null || item.stats?.lightSamplingStats" class="s3-timing">
+              <details v-if="item.stats?.surfaceMeshes || item.stats?.cycles || item.stats?.sceneReadyMs != null || item.stats?.lightSamplingStats" class="s3-timing">
                 <summary>{{ item.stats.lightSamplingStats ? '采样与耗时' : '耗时明细' }}</summary>
                 <div v-if="item.stats.lightSamplingStats">
                   达到 {{ item.stats.lightSamplingStats.ceiling }} 采样的像素 {{ item.stats.lightSamplingStats.cappedPercent }}%
@@ -1607,6 +1508,8 @@ onBeforeUnmount(() => {
                   <div>场景准备 {{ item.stats.cycles.syncSeconds }} 秒 · 路径采样 {{ item.stats.cycles.samplingSeconds }} 秒</div>
                   <div>节点合成 {{ item.stats.cycles.compositorSeconds }} 秒 · 原图写盘 {{ item.stats.cycles.saveSeconds }} 秒</div>
                 </template>
+                <div v-if="item.stats.secondarySolvedTicks != null">骨链 · 复用 {{ item.stats.secondaryCachedTicks }} · 新算 {{ item.stats.secondarySolvedTicks }}</div>
+                <div v-if="item.stats.surfaceMeshes">表面物理 {{ item.stats.surfaceMeshes }} · 褶皱网格 {{ item.stats.wrinkleMeshes }} · 避让发丝 {{ item.stats.contactStrands }}</div>
                 <div v-if="item.stats.hairCurves">
                   独立发丝 {{ item.stats.hairCurves.toLocaleString() }} 根
                   <template v-if="item.stats.hairLagPercent != null"> · 惯性平移峰值 {{ item.stats.hairLagPercent }}%</template>

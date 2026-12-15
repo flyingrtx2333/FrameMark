@@ -5,6 +5,7 @@ const path = require('node:path')
 const { sshArgs } = require('../local-h3.cjs')
 const { stageGpu } = require('../machine-defaults.cjs')
 const { cyclesProfile } = require('./cycles-profile.cjs')
+const { airReview, eligible } = require('./air-review.cjs')
 const { launch } = require('./remote-scene.cjs')
 const { masterReceiver } = require('./master-receiver.cjs')
 const { bake } = require('./bake.mjs')
@@ -116,7 +117,8 @@ async function convert(dir, input) {
   await fs.writeFile(path.join(dir, 'shot.json'), JSON.stringify({ convert: input }))
   await exec(localBlender, args, { cwd: dir, timeout: 180000 })
 }
-async function preflight({ directory, host, settings, signal }) {
+async function preflight({ directory, host, settings, shot, signal }) {
+  let reviewRuntime
   signal.throwIfAborted()
   const stat = await fs.statfs(directory)
   const available = stat.bavail * stat.bsize
@@ -126,13 +128,21 @@ async function preflight({ directory, host, settings, signal }) {
   let machine = settings.device === 'local' || !host ? null : remote(host, signal)
   if (machine) {
     try {
+      const review = stageGpu && shot && eligible(shot, settings)
       const result = await machine.run(
         "if (!(Test-Path '" +
           winBlender +
-          "')) {exit 1};nvidia-smi --query-gpu=memory.free,name --format=csv,noheader,nounits",
+          "')) {exit 1};nvidia-smi --query-gpu=memory.free,name" +
+          (review ? ',driver_version,uuid' : '') + ' --format=csv,noheader,nounits' +
+          (review ? "; (Get-Item -LiteralPath '" + winBlender + "').LastWriteTimeUtc.Ticks" : ''),
         { timeout: 12000 },
       )
       const cards = result.trim().split('\n')
+      if (review) {
+        const stamp = cards.pop()?.trim()
+        const [, gpu, driver, uuid] = cards[0]?.split(',').map(part => part.trim()) || []
+        if (stamp && driver && uuid) reviewRuntime = [host, winBlender, stamp, gpu, driver, uuid]
+      }
       if (stageGpu && (cards.length !== 1 || cards[0].split(',')[1]?.trim() !== stageGpu))
         throw Error('未确认 RTX 4080，已停止渲染')
       if (!(Number.parseInt(result, 10) >= 2300)) throw Error('显存不足')
@@ -145,7 +155,7 @@ async function preflight({ directory, host, settings, signal }) {
     await fs.access(localBlender).catch(() => {
       throw Error('找不到本机 Blender')
     })
-  return { machine, available, device: machine ? 'OPTIX' : localDevice }
+  return { machine, available, reviewRuntime, device: machine ? 'OPTIX' : localDevice }
 }
 function videoArguments(rate, count) {
   return [
@@ -211,7 +221,6 @@ async function render({
     openclFrames = 0,
     cpuFrames = 0
   const dir = path.join(directory, 'stage-cache', token)
-  await fs.mkdir(dir, { recursive: true })
   const { height, samples, frame, rate = '30', master = false, view = 'AgX', passes = [] } = settings
   const still = Number.isInteger(frame)
   const total = frames(segment),
@@ -221,6 +230,18 @@ async function render({
   const start = still ? frame : transport ? 0 : settings.outputRange?.[0] ?? 0
   const end = still ? frame : transport ? frameCount(segment, {rate}) - 1 : start + count - 1
   const resolution = frameSize(ratio, height)
+  const cache = !repair && machine && device === 'OPTIX' && backend.reviewRuntime &&
+    snapshot.fingerprint && eligible(shot, settings) && airReview(directory, snapshot, backend.reviewRuntime)
+  if (cache) {
+    const bytes = await cache.read()
+    signal.throwIfAborted()
+    if (bytes) {
+      progress(1, '已复用校验通过的体积光审片')
+      Object.assign(stats, { resumed: count, reviewCacheHit: true, elapsedMs: Date.now() - started, probeMs: backend.probeMs })
+      return { bytes, still, resolution, device, duration: count / clock(rate).fps, stats }
+    }
+  }
+  await fs.mkdir(dir, { recursive: true })
   const target = home + '/' + token
   const receiver = machine && transport && master && !repair && !still
     ? masterReceiver({
@@ -271,6 +292,7 @@ async function render({
     settings.profile,
     delivery,
     directionRevision,
+    {directory, stats, signal, version:snapshot.executor?.version},
   )
   // A linear repair uses the same neighbour pass as the original take.
   const kernels = delivery.linearGpu ? [...linearKernels] : delivery.sampling === 'neural' && !repair ? neuralKernels : []
@@ -281,7 +303,7 @@ async function render({
   }
   await copyEngine(dir)
   signal.throwIfAborted()
-  for (const name of kernels) await fs.copyFile(path.join(__dirname, name), path.join(dir, name))
+  for (const name of kernels) if (!engineFiles.includes(name)) await fs.copyFile(path.join(__dirname, name), path.join(dir, name))
   await fs.copyFile(output, path.join(dir, 'output.py'))
   if (shot.nodes.some(n => n.finishes?.some(f => f.portrait?.curves || f.portrait?.zones || f.portrait?.pigment)))
     await fs.copyFile(path.join(__dirname, 'portrait.py'), path.join(dir, 'portrait.py'))
@@ -319,6 +341,8 @@ async function render({
     const done = Number(current),
       total = Number(n)
     if (!Number.isInteger(done) || !Number.isInteger(total) || total < 1) return
+    if (done === 1) stats.firstReceiptMs = Date.now() - started
+    if (done === 2 && stats.firstReceiptMs != null) stats.secondReceiptGapMs = Date.now() - started - stats.firstReceiptMs
     if (mode === 'cached') stats.resumed++
     else if (mode === 'held') stats.held++
     else stats.rendered++
@@ -337,7 +361,8 @@ async function render({
     }
     progress(
       (0.93 * done) / total,
-      (machine ? '4080' : '本机') + ' · ' + (mode === 'rendered' ? '' : '复用 ') + current + ' / ' + n,
+      (machine ? '4080' : '本机') + ' · ' + (mode === 'rendered' ? '' : '复用 ') + current + ' / ' + n +
+        (done === 1 && stats.deferredPhysics ? ' · 解算角色动态' : ''),
     )
   }
   if (machine) {
@@ -353,18 +378,22 @@ async function render({
       stats.rigBytes = 0
       for (const name of inputs)
         if (name.startsWith('rig-')) stats.rigBytes += (await fs.stat(path.join(dir, name))).size
-      inputs.push(...kernels)
+      inputs.push(...kernels.filter(name=>!inputs.includes(name)))
       for (let i = 0; i < inputs.length; i += 32)
         await upload(
           inputs.slice(i, i + 32).map((name) => path.join(dir, name)),
           target + '/',
         )
+      // A standard review has no concurrent EXR receiver. Encode on the same
+      // connection after Blender succeeds, keeping exactly the same arguments.
+      const inlineEncode = cache && !still && !repair
       const command =
         "& '" +
         winBlender +
         "' " +
         [...args.slice(0, -1), target].join(' ') +
-        '; if ($LASTEXITCODE) {exit $LASTEXITCODE}'
+        '; if ($LASTEXITCODE) {exit $LASTEXITCODE}' +
+        (inlineEncode ? '; & ffmpeg ' + videoArgs.join(' ') + '; exit $LASTEXITCODE' : '')
       await launch({
         machine, target, assets, command, line,
         ready(cached, uploaded, uploadedBytes) {
@@ -379,7 +408,7 @@ async function render({
       })
       const encodeStart = Date.now()
       if (receiver) stats.pairsBeforeEncode = receiver.progress()
-      if (!still && !repair)
+      if (!still && !repair && !inlineEncode)
         await run("Set-Location '" + target + "'; & ffmpeg " + videoArgs.join(' ') + '; exit $LASTEXITCODE')
       if (prores) {
         await run("Set-Location '" + target + "'; & ffmpeg " + hqArgs.join(' ') + '; exit $LASTEXITCODE')
@@ -447,6 +476,7 @@ async function render({
     stats.openclFrames = openclFrames
     stats.cpuFrames = cpuFrames
   }
+  if (cache && !signal.aborted) await cache.write(bytes)
   const timings = profile?.summary()
   if (timings) stats.cycles = timings
   stats.elapsedMs = Date.now() - started

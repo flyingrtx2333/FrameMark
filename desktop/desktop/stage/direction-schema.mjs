@@ -6,11 +6,29 @@ export const focalPlanes = { both: '双人平衡', primary: '主体', partner: '
 export const directed = (n) => !!n.direction && n.direction.enabled !== false
 export const lightRoles = { key: '主光', fill: '补光', rim: '轮廓光' }
 
-export function validDirection(n, nodes) {
+const unit = (x) => x == null || (Number.isFinite(x) && x >= 0 && x <= 1)
+
+export function armAvailable(n, chain) {
+  return !n.ik?.some(t => chain.includes(t.tip)) && !chain.some(name => n.bones?.[name])
+}
+
+export function validPerformance(n) {
   const d = n.direction
   if (d == null) return true
   if (typeof d !== 'object' || Array.isArray(d)) return false
-  const unit = (x) => x == null || (Number.isFinite(x) && x >= 0 && x <= 1)
+  const weights = (state) => [state.support, state.leftCurl, state.rightCurl]
+  const controls = [d.eyes, d.torso, d.gesture, ...weights(d)]
+  if (n.kind !== 'model') return [d.cues, d.plant, ...controls].every(x => x == null)
+  return controls.every(unit) &&
+    (d.plant == null || typeof d.plant === 'boolean') &&
+    (d.cues == null || (Array.isArray(d.cues) && d.cues.length <= 2048 &&
+      d.cues.every(c => c && typeof c === 'object' && !Array.isArray(c) && weights(c).every(unit))))
+}
+
+export function validDirection(n, nodes) {
+  const d = n.direction
+  if (d == null) return true
+  if (!validPerformance(n)) return false
   const choice = (set, key) => typeof key === 'string' && Object.hasOwn(set, key)
   const target = (id) => id !== n.id && nodes.has(id)
   const model = (id) => target(id) && nodes.get(id).kind === 'model'
@@ -22,7 +40,6 @@ export function validDirection(n, nodes) {
   if (
     !unit(d.amount) ||
     (d.enabled != null && typeof d.enabled !== 'boolean') ||
-    (n.kind !== 'model' && d.cues != null) ||
     (n.kind !== 'camera' && d.racks != null)
   )
     return false

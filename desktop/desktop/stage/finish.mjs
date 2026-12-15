@@ -1,3 +1,4 @@
+import { environmentPresets, environmentOptics } from './environment-material.mjs'
 import { irisDefaults } from './iris.mjs'
 
 // Slots keep their original UVs, textures, animation and simulation settings.
@@ -52,14 +53,16 @@ export function validPortrait(rule) {
 }
 
 export function presetFinish(key, slot, previous, maps) {
-  const [, style, values, weight] = surfacePresets[key]
-  const optics = { ...values }
+  const environment = Object.hasOwn(environmentPresets, key)
+  const [, style, values, weight] = environment ? [null, 'optics'] : surfacePresets[key]
+  const optics = environment ? environmentOptics(key, maps, previous) : { ...values }
   // Preserve authored packed maps. Explicit scalar edits may override them.
   if (maps?.mr) {
     delete optics.metallic
     delete optics.roughness
   }
   const result = { ...previous, slot, style, optics }
+  if (style !== 'cloth') delete result.fabric
   delete result.portrait
   if (key === 'filmSkin' || key === 'filmHair')
     result.portrait = Object.fromEntries(Object.entries(portraitFields[style]).map(([k,v]) => [k, v[4]]))

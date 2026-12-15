@@ -3,10 +3,13 @@ import { computed, ref, watch } from 'vue'
 import { faceCapture } from '../../desktop/stage/capture.mjs'
 import OpticalEyes from './OpticalEyes.vue'
 import SurfaceSlots from './SurfaceSlots.vue'
+import CharacterPhysics from './CharacterPhysics.vue'
+import WindField from './WindField.vue'
 import CharacterLook from './CharacterLook.vue'
 import SurfaceDetail from './SurfaceDetail.vue'
 import SurfaceOptics from './SurfaceOptics.vue'
 import MaterialNodes from './MaterialNodes.vue'
+import StageZones from './StageZones.vue'
 import StageLighting from './StageLighting.vue'
 import StageDirection from './StageDirection.vue'
 import StageContact from './StageContact.vue'
@@ -14,18 +17,8 @@ import { fieldLimits, generators } from '../../desktop/stage/world.mjs'
 import { at, kinds, opticalControls, upsertKey } from '../../desktop/stage/timeline.mjs'
 
 const props = defineProps([
-  'node',
-  'shot',
-  'pose',
-  'assets',
-  'info',
-  'frame',
-  'total',
-  'cast',
-  'ease',
-  'showBones',
-  'pin',
-  'liveFocus',
+  'node', 'shot', 'pose', 'assets', 'info', 'frame', 'total', 'cast',
+  'ease', 'showBones', 'pin', 'liveFocus', 'project', 'motionState',
 ])
 const emit = defineEmits(['issue', 'edit', 'key', 'change', 'camera', 'capture', 'bones', 'pin', 'focus', 'restoreMap', 'previewLook', 'opticalEyes', 'swapModel', 'lighting', 'inspectEyes'])
 const captureRate = ref(60)
@@ -229,11 +222,7 @@ function override(e) {
     if (e.target.checked) Object.assign(props.node, { color: '#a5acb4', metal: 0, rough: 0.5, glow: 0, opacity: 1 })
     else
       for (const key of [
-        'color',
-        'metal',
-        'rough',
-        'glow',
-        'opacity',
+        'color', 'metal', 'rough', 'glow', 'opacity',
         'map',
         'normal',
         'roughMap',
@@ -314,10 +303,9 @@ const material = computed(() => props.node?.color && !['area', 'point', 'sun', '
         >
         <button class="s3-wide" @click="emit('key')">◇ 插入关键帧</button>
       </details>
-      <StageDirection :key="'direction-'+node.id" :node="node" :nodes="shot.nodes" :frame="frame"
+      <StageDirection :key="'direction-'+node.id" :node="node" :nodes="shot.nodes" :frame="frame" :gestures="info[node.asset]?.gestures"
         @edit="emit('edit', $event)" @inspect="emit('inspectEyes')" />
-      <StageLighting :key="node.id" :node="node" :nodes="shot.nodes"
-        @place="emit('lighting', $event)" @edit="emit('edit', $event)" />
+      <StageLighting :key="node.id" :node="node" :nodes="shot.nodes" @place="emit('lighting', $event)" @edit="emit('edit', $event)" />
       <StageContact :node="node" :nodes="shot.nodes" :shot="shot" :frame="frame"
         @edit="emit('edit', $event)" @issue="emit('issue', $event)" />
       <details v-if="generators[node.kind]" open>
@@ -523,7 +511,7 @@ const material = computed(() => props.node?.color && !['area', 'point', 'sun', '
       <details v-if="material && !['smoke', 'particles', 'forest', 'city', 'snow', 'rain'].includes(node.kind)">
         <summary>光学材质</summary>
         <SurfaceDetail :node="node" @change="emit('change', $event)" />
-        <SurfaceOptics :value="node.optics" @change="emit('edit', { optics: $event })" />
+        <SurfaceOptics :environment="!node.characterLook && !node.skin && !asset?.joints?.length" :source="node" :value="node.optics" @change="emit('edit', { optics: $event })" />
       </details>
       <CharacterLook
         v-if="node.kind === 'model' && !node.color && asset"
@@ -541,7 +529,7 @@ const material = computed(() => props.node?.color && !['area', 'point', 'sun', '
         :maps="maps"
         :materials="info[node.asset]?.materials || asset?.materials"
         :surfaces="info[node.asset]?.surfaces || asset?.surfaces"
-        :spare-maps="info[node.asset]?.spareMaps"
+        :spare-maps="info[node.asset]?.spareMaps" :environment="!node.characterLook && !asset?.joints?.length"
         @restore-map="emit('restoreMap', $event)"
         @change="emit('change', $event)"
       />
@@ -693,6 +681,8 @@ const material = computed(() => props.node?.color && !['area', 'point', 'sun', '
           /></label>
         </template>
       </details>
+      <CharacterPhysics v-if="node.kind==='model' && asset" :key="node.id + node.asset" :node="node"
+        :asset="asset" :project="project" :motion-state="motionState" @issue="emit('issue',$event)" @change="emit('change',$event)" />
       <details v-if="node.kind === 'model' && bones.length">
         <summary>骨链与形变</summary>
         <label
@@ -700,7 +690,7 @@ const material = computed(() => props.node?.color && !['area', 'point', 'sun', '
             <option v-for="b in bones" :key="b">{{ b }}</option>
           </select></label
         >
-        <button class="s3-wide" :disabled="node.springs?.some((r) => r.bone === bone)" @click="appendSpring">
+        <button class="s3-wide" :disabled="!!node.secondary || node.springs?.some((r) => r.bone === bone)" @click="appendSpring">
           ＋ 动力骨链
         </button>
         <section class="s3-clip" v-for="(s, i) in node.springs" :key="s.bone">
@@ -767,6 +757,9 @@ const material = computed(() => props.node?.color && !['area', 'point', 'sun', '
         </template>
       </details>
     </fieldset>
+    <WindField :shot="shot" @change="emit('change', $event)" />
+    <StageZones :node="node" :shot="shot" @edit="emit('edit', $event)"
+      @mix="apply('分区布光', () => (shot.lightMix = $event))" />
     <details :open="!node">
       <summary>世界环境</summary>
       <label>天空<input type="color" v-model="shot.sky" @change="emit('change', '天空')" /></label>

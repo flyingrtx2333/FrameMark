@@ -1,6 +1,6 @@
 <script setup>
-import { computed, ref } from 'vue'
-import { anchorNames, lightPresets, lightSubjects, rigScopes } from '../../desktop/stage/lighting.mjs'
+import { computed, ref, watch } from 'vue'
+import { anchorNames, environmentLights, lightPresets, lightTargets, rigScopes } from '../../desktop/stage/lighting.mjs'
 
 const props = defineProps(['node', 'nodes'])
 const scope = ref('scene')
@@ -10,7 +10,10 @@ const parentScope = computed(() => props.nodes.find(n => n.id === props.node.par
 const accentLights = computed(() => props.nodes.filter(n =>
   n.parent === props.node.id && n.kind === 'area' && (n.eyeLight || n.bounceLight)))
 const emit = defineEmits(['place', 'edit'])
-const preset = ref('soft')
+const preset = ref(props.node.kind === 'plane' ? 'street' : 'soft')
+const environment = computed(() => Object.hasOwn(environmentLights, preset.value))
+watch(environment, enabled => { scope.value = enabled ? 'subject' : 'scene' }, { immediate: true })
+const reflectionStops = ref(0)
 const side = ref('auto')
 const follow = ref(false)
 const manual = ref(false)
@@ -22,7 +25,8 @@ const offset = ref([0, 0, 0])
 function place() {
   const options = {
     preset: preset.value, follow: follow.value, side: side.value,
-    stops: stops.value, fillStops: fillStops.value, scope: scope.value, bounce: bounce.value, softEyes: softEyes.value,
+    stops: stops.value, fillStops: fillStops.value, scope: scope.value,
+    reflectionStops: reflectionStops.value, bounce: !environment.value && bounce.value, softEyes: !environment.value && softEyes.value,
   }
   if (manual.value) Object.assign(options, { span: span.value, offset: [...offset.value] })
   emit('place', options)
@@ -46,7 +50,7 @@ function place() {
       })">
         <option value="">{{ parentScope && parentScope !== 'scene' ? '跟随灯组' : '全场' }}</option>
         <template v-for="o in nodes" :key="o.id">
-          <option v-if="!o.lightRig && (lightSubjects.includes(o.kind) || o.kind === 'plane')" :value="o.id">{{ o.name }}</option>
+          <option v-if="!o.lightRig && lightTargets.includes(o.kind)" :value="o.id">{{ o.name }}</option>
         </template>
       </select>
     </label>
@@ -79,6 +83,10 @@ function place() {
       <span>补光</span>
       <button v-for="ev in [-0.5, 0.5]" :key="ev" @click="emit('place', { adjust: { fillStops: ev } })">{{ ev > 0 ? '+' : '' }}{{ ev }} EV</button>
     </div>
+    <div v-if="nodes.some(o => o.parent === node.id && o.lightMode === 'reflection')" class="s3-row">
+      <span>反射</span>
+      <button v-for="ev in [-0.5, 0.5]" :key="ev" @click="emit('place', { adjust: { reflectionStops: ev } })">{{ ev > 0 ? '+' : '' }}{{ ev }} EV</button>
+    </div>
     <label v-for="lamp in accentLights" :key="lamp.id">{{ lamp.name }}
       <input type="checkbox" :checked="!lamp.hidden" :disabled="lamp.locked" @change="emit('place', { panel: lamp.id })" />
     </label>
@@ -91,7 +99,7 @@ function place() {
       <select :value="node.track || ''" @change="emit('place', { subject: $event.target.value })">
         <option value="" disabled>未绑定</option>
         <template v-for="o in nodes" :key="o.id">
-          <option v-if="!o.lightRig && lightSubjects.includes(o.kind)" :value="o.id">{{ o.name }}</option>
+          <option v-if="!o.lightRig && lightTargets.includes(o.kind)" :value="o.id">{{ o.name }}</option>
         </template>
       </select>
     </label>
@@ -103,7 +111,7 @@ function place() {
       {{ node.lightRig.path ? '更新头部跟随' : '烘焙头部跟随' }}
     </button>
   </details>
-  <details v-else-if="lightSubjects.includes(node.kind)">
+  <details v-else-if="lightTargets.includes(node.kind)">
     <summary>电影布光</summary>
     <label>灯组
       <select v-model="preset">
@@ -122,10 +130,11 @@ function place() {
         <option v-for="(label, key) in rigScopes" :key="key" :value="key">{{ label }}</option>
       </select>
     </label>
-    <label>下方柔补<input type="checkbox" v-model="bounce" /></label>
-    <label>柔和眼神光<input type="checkbox" v-model="softEyes" /></label>
+    <label v-if="!environment">下方柔补<input type="checkbox" v-model="bounce" /></label>
+    <label v-if="!environment">柔和眼神光<input type="checkbox" v-model="softEyes" /></label>
     <label>整组 EV<input v-model.number="stops" type="number" min="-4" max="4" step="0.05" /></label>
     <label>补光 EV<input v-model.number="fillStops" type="number" min="-4" max="4" step="0.05" /></label>
+    <label>反射 EV<input v-model.number="reflectionStops" type="number" min="-4" max="4" step="0.05" /></label>
     <label>跟随位置<input v-model="follow" type="checkbox" /></label>
     <label>手动锚点<input v-model="manual" type="checkbox" /></label>
     <template v-if="manual">

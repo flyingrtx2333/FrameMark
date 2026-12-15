@@ -3,11 +3,10 @@ import math
 
 import bpy
 import numpy as np
+from surface_physics import binding_graph
+from fibre_motion import attach_motion, bake_sway, root_attributes
 
 
-# The amount is in fractions of the undeformed lock span. Only the
-# deformation of the source mesh drives the spring, never camera motion.
-_drivers = []
 _bindings = []
 
 
@@ -50,84 +49,6 @@ def bind_guards(nodes, items):
             limit(parts)
             count += len(parts)
     return count
-
-
-def bake_sway(scene, spec):
-    if not _drivers or spec['delivery'].get('still'):
-        return
-    fps = scene.render.fps/scene.render.fps_base
-    start, end = 0, spec['end']+1
-    delivery = spec['delivery']
-    if delivery.get('filmFilter') in ('guided', 'transport'):
-        start, end = delivery.get('outputRange', [start, end])
-        start, end = max(0, start-1), min(spec['end']+1, end+1)
-    # Impulse response of a damped spring to base acceleration. A fixed
-    # lookback makes out-of-order repairs independent of render history.
-    omega, damping = 27., 15.
-    time = (np.arange(math.ceil(.44*fps))+.5)/fps
-    kernel = -np.exp(-damping*time)*np.sin(omega*time)*fps/omega
-    history = [[] for _ in _drivers]
-    peak = 0.
-    original = scene.frame_current
-    try:
-        for frame in range(max(0, start-len(kernel)-1), end):
-            scene.frame_set(frame+1)
-            graph = bpy.context.evaluated_depsgraph_get()
-            for (part, indices, span, amount, sockets), sequence in zip(_drivers, history):
-                evaluated = part.evaluated_get(graph)
-                vertices = evaluated.data.vertices
-                world = np.asarray(evaluated.matrix_world)
-                local = np.array([vertices[j].co[:] for j in indices])
-                matrix = world[:3, :3]
-                sequence.append(local @ matrix.T + world[:3, 3])
-                if len(sequence) > len(kernel)+2:
-                    sequence.pop(0)
-                if frame < start:
-                    continue
-                pivot = local.mean(axis=0)
-                translation, turn = np.zeros(3), np.zeros(3)
-                if len(sequence) >= 3:
-                    accel = np.diff(sequence, n=2, axis=0)[::-1]
-                    response = np.einsum('i,ijk->jk', kernel[:len(accel)], accel)
-                    response = response @ np.linalg.pinv(matrix).T
-                    translation = response.mean(axis=0)
-                    arm = local - pivot
-                    moment = arm.T @ arm
-                    inertia = np.eye(3)*moment.trace() - moment
-                    turn = np.linalg.pinv(inertia) @ np.cross(arm, response-translation).sum(axis=0)
-                    # Soft limits keep abrupt cuts and teleports bounded.
-                    translation *= amount/(1.+np.linalg.norm(translation)/(.014*span))
-                    turn *= amount/(1.+np.linalg.norm(turn)/.028)
-                    peak = max(peak, np.linalg.norm(translation)/span)
-                for socket, value in zip(sockets, (pivot, turn, translation)):
-                    socket.default_value = tuple(value)
-                    socket.keyframe_insert('default_value', frame=frame+1)
-    finally:
-        scene.frame_set(original)
-    return round(peak*100., 4)
-
-
-def binding_graph(name):
-    graph = bpy.data.node_groups.new('FrameMark · '+name, 'GeometryNodeTree')
-    for direction in ('INPUT', 'OUTPUT'):
-        graph.interface.new_socket(name='Geometry', in_out=direction, socket_type='NodeSocketGeometry')
-    node, connect = graph.nodes.new, graph.links.new
-
-    def info(part):
-        obj = node('GeometryNodeObjectInfo')
-        obj.transform_space = 'RELATIVE'
-        obj.inputs['Object'].default_value = part
-        return obj
-
-    def vector(op, a, b=None):
-        calc = node('ShaderNodeVectorMath')
-        calc.operation = op
-        connect(a, calc.inputs[0])
-        if b is not None:
-            connect(b, calc.inputs['Scale' if op == 'SCALE' else 1])
-        return calc.outputs[0]
-
-    return graph, node, connect, info, vector
 
 
 def fit_cards(surface, mask, prop, parts, depth, skin):
@@ -190,9 +111,8 @@ def fit_cards(surface, mask, prop, parts, depth, skin):
     surface.modifiers.new('FrameMark · Hair fit', 'NODES').node_group = graph
 
 
-def attachment(obj, surface, sway, anchors, span, mask, depth):
+def attachment(obj, surface, sway, anchors, span, mask, depth, inertial):
     # Evaluate on the deformed mesh, including armatures and shape keys.
-    # Both objects use the source's local coordinates. No frame handlers.
     graph, node, connect, info, vector = binding_graph('Surface binding')
     source = node('GeometryNodeObjectInfo')
     source.inputs['Object'].default_value = surface
@@ -218,28 +138,13 @@ def attachment(obj, surface, sway, anchors, span, mask, depth):
     normal = vector('NORMALIZE', vector('CROSS_PRODUCT', u, v))
     weights = node('ShaderNodeSeparateXYZ')
     connect(field('fm_anchor', 'FLOAT_VECTOR'), weights.inputs[0])
-    point = a
+    origin = a
     for axis, weight in zip((u, v), weights.outputs):
-        point = vector('ADD', point, vector('SCALE', axis, weight))
-    origin = point
+        origin = vector('ADD', origin, vector('SCALE', axis, weight))
     point = vector('ADD', origin, vector('SCALE', normal, weights.outputs[2]))
     if sway:
-        # Keep the root fixed; response grows quadratically towards the tip.
-        arm = node('ShaderNodeVectorMath')
-        arm.operation = 'SUBTRACT'
-        connect(point, arm.inputs[0])
-        rotation = node('ShaderNodeVectorMath')
-        rotation.operation = 'CROSS_PRODUCT'
-        connect(arm.outputs[0], rotation.inputs[1])
-        drift = node('ShaderNodeVectorMath')
-        drift.operation = 'ADD'
-        connect(rotation.outputs[0], drift.inputs[0])
-        sockets = arm.inputs[1], rotation.inputs[0], drift.inputs[1]
-        for socket in sockets:
-            socket.default_value = (0., 0., 0.)
-        _drivers.append((surface, anchors, span, sway, sockets))
-        delta = vector('SCALE', drift.outputs[0], field('fm_flex', 'FLOAT'))
-        point = vector('ADD', point, delta)
+        point = attach_motion(surface, anchors, span, sway, point, field, node, connect, vector, inertial)
+    point = vector('ADD', point, field('fm_fibre_delta', 'FLOAT_VECTOR'))
     move = node('GeometryNodeSetPosition')
     connect(node('NodeGroupInput').outputs[0], move.inputs['Geometry'])
     connect(point, move.inputs['Position'])
@@ -475,7 +380,26 @@ def soften_cards(bsdf, signal, taper):
     link(op('MULTIPLY', coverage, original), alpha)
 
 
-def grow(part, slot, bsdf, controls, count):
+def grow_slots(growth, inertial=False):
+    total = 0
+    for slot_id, pieces in growth.items():
+        pieces.sort(key=lambda item: (item[0].name, item[1]))
+        areas = [sum(f.area for f in part.data.polygons if f.material_index == index)
+                 for part, index, _, _ in pieces]
+        coverage = sum(areas)
+        if not coverage:
+            continue
+        budget, used = pieces[0][-1]['curves'], 0
+        for (part, index, material, controls), area in zip(pieces, areas):
+            bsdf = next((n for n in material.node_tree.nodes if n.type == 'BSDF_PRINCIPLED'), None)
+            if bsdf:
+                count = min(budget-used, round(budget*area/coverage))
+                used += grow(part, index, bsdf, controls, count, slot_id, inertial)
+        total += used
+    return total
+
+
+def grow(part, slot, bsdf, controls, count, slot_id, inertial=False):
     mesh = part.data
     if not count or not mesh.uv_layers:
         return 0
@@ -602,12 +526,15 @@ def grow(part, slot, bsdf, controls, count):
     obj = bpy.data.objects.new(hair.name, hair)
     bpy.context.scene.collection.objects.link(obj)
     obj.parent = part
+    obj['fm_contact_slot'] = slot_id
     sway = controls.get('sway', 0.)
     if sway:
         ramp = np.square(np.linspace(0., 1., 7))
         roots = corners[::7, 0]
         flex = np.random.default_rng(1357+slot).uniform(.38, 1., len(roots))
         attribute('fm_flex', 'FLOAT', np.outer(flex, ramp).astype(np.float32))
+        if inertial:
+            root_attributes(attribute, coords, corners, values, span)
     anchors = np.unique(corners[::7, 0])
     indices = np.linspace(0, len(anchors)-1, min(48, len(anchors)), dtype=int)
     depth = span * controls.get('fit', 0.) * .01
@@ -620,7 +547,7 @@ def grow(part, slot, bsdf, controls, count):
         attr = mesh.attributes.new('fm_fit', 'BOOLEAN', 'POINT')
         attr.data.foreach_set('value', selected)
         mask = attr.name
-    attachment(obj, part, sway, anchors[indices].tolist(), span, mask, depth)
+    attachment(obj, part, sway, anchors[indices].tolist(), span, mask, depth, inertial)
     return len(values)//7
 
 

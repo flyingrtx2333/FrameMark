@@ -1,17 +1,24 @@
 <script setup>
 import { computed } from 'vue'
-import { reactions, vowels, framing, lightRoles, focalPlanes, directed } from '../../desktop/stage/direction-schema.mjs'
+import { reactions, vowels, framing, lightRoles, focalPlanes, directed, armAvailable } from '../../desktop/stage/direction-schema.mjs'
 
-const props = defineProps(['node', 'nodes', 'frame'])
+const props = defineProps(['node', 'nodes', 'frame', 'gestures'])
 const emit = defineEmits(['edit', 'inspect'])
 const d = computed(() => props.node.direction)
 const subjects = computed(() => props.nodes.filter((n) => n.id !== props.node.id && !n.hidden && n.kind === 'model'))
 const targets = computed(() => props.nodes.filter((n) => n.id !== props.node.id && !n.hidden))
+const arms = computed(() => props.gestures?.filter(a => armAvailable(props.node, a.chain)) ?? [])
+const hands = computed(() => arms.value.filter(a => a.curl).map(a =>
+  [a.side + 'Curl', a.side === 'left' ? '左手收拢' : '右手收拢']))
 const actor = computed(() => props.node.kind === 'model')
 const camera = computed(() => props.node.kind === 'camera')
 const tick = computed(() => Math.round(props.frame))
 const current = computed(() => d.value?.cues?.findLast((k) => k.f <= tick.value))
 const state = computed(() => current.value || d.value)
+function valueAt(key, initial) {
+  return d.value.cues?.findLast((c) => c.f <= tick.value && c[key] != null)?.[key] ?? d.value[key] ?? initial
+}
+const support = computed(() => valueAt('support', .5))
 const rack = computed(() => d.value?.racks?.findLast((k) => k.f <= tick.value))
 function setRack(focus) {
   const racks = (d.value.racks || []).filter((k) => k.f !== tick.value)
@@ -33,11 +40,11 @@ function enable(on) {
     )
 }
 function cue(patch) {
-  const { target, mood, vowel } = state.value
+  const { target, mood, vowel, support, leftCurl, rightCurl } = state.value
   const f = tick.value
   if (f === 0 && !current.value) return set(patch)
   const cues = (d.value.cues || []).filter((k) => k.f !== f)
-  if (patch) cues.push({ f, target, mood, vowel, ...patch })
+  if (patch) cues.push({ f, target, mood, vowel, support, leftCurl, rightCurl, ...patch })
   set({ cues: cues.sort((a, b) => a.f - b.f) })
 }
 function bind(target, mode = d.value.mode) {
@@ -75,15 +82,29 @@ function bind(target, mode = d.value.mode) {
         >
         <button v-if="current?.f === tick" class="s3-wide" @click="cue(null)">删除表演点 · {{ tick }}</button>
         <button v-else-if="tick" class="s3-wide" @click="cue({})">◇ 表演点 · {{ tick }}</button>
-        <label
-          >头部跟随<input
-            type="range"
-            min="0"
-            max="1"
-            step=".01"
-            :value="d.head ?? 0.42"
-            @change="set({ head: +$event.target.value })"
-        /></label>
+        <label v-for="[key, name, initial] in [
+          ['eyes', '视线幅度', 1], ['head', '头部跟随', .42], ['torso', '躯干跟随', 0]
+        ]" :key="key">{{ name }}
+          <input type="range" min="0" max="1" step=".01" :value="d[key] ?? initial"
+            @change="set({ [key]: +$event.target.value })" />
+        </label>
+        <label v-if="arms.length || d.gesture">手臂联动
+          <input type="range" min="0" max="1" step=".01" :value="d.gesture ?? 0"
+            @change="set({ gesture: +$event.target.value })" />
+        </label>
+        <template v-if="d.gesture">
+          <span v-if="gestures && !arms.length">{{ gestures.length ? '手臂已手动控制' : '缺少手臂骨链' }}</span>
+          <label v-for="[key, name] in hands" :key="key">
+            {{ name }}
+            <input type="range" min="0" max="1" step=".01" :value="valueAt(key, .32)"
+              @change="cue({ [key]: +$event.target.value })" />
+          </label>
+        </template>
+        <label>双脚定点<input type="checkbox" :checked="d.plant" @change="set({ plant: $event.target.checked })" /></label>
+        <label v-if="d.plant">左脚承重 {{ Math.round(support * 100) }}%
+          <input type="range" min="0" max="1" step=".01" :value="support"
+            @change="cue({ support: +$event.target.value })" />
+        </label>
         <label
           >自然眨眼<input type="checkbox" :checked="d.blink" @change="set({ blink: $event.target.checked })"
         /></label>

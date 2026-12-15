@@ -12,6 +12,7 @@ const { stageGpu } = require('../machine-defaults.cjs')
 // Both reconstruction paths share the OpenCL driver. Include it in both
 // digests, but keep review-only shaders outside the transport identity.
 const reviewFiles = [
+  'air-review.cjs',
   'reconstruction.py',
   'neural.py',
   ...cycles.neuralKernels.filter((name) => !cycles.linearKernels.includes(name)),
@@ -36,12 +37,12 @@ const inputs = [
   'bake.mjs',
   'lock-surface.mjs',
   'glb.cjs',
-  'pose.mjs',
+  'pose.mjs', 'stance.mjs', 'gesture.mjs',
   'direction-schema.mjs',
   'direction.mjs',
   'acting.mjs',
-  'lighting.mjs',
-  'dynamics.mjs',
+  'lighting.mjs', 'light-zones.mjs',
+  'dynamics.mjs', 'secondary.mjs', 'follow-motion.mjs', 'motion-cache.mjs', 'physics-schema.mjs', 'surface-physics.mjs', 'hand-clearance.mjs', 'rig-report.mjs',
   'timeline.mjs',
   'world.mjs',
   'material.mjs',
@@ -179,7 +180,7 @@ function resolveVersion(previous, settings, shot) {
   const hdr = ['guided', 'transport'].includes(settings?.filmFilter)
   if (hdr ? transportVersion === transportV27 && [transportV26, transportV25, transportV24].includes(previous) :
       version === reviewV27 && [reviewV26, reviewV25, reviewV24].includes(previous)) return previous
-  if (shot?.nodes?.some(n => n.direction)) return hdr ? transportVersion : version
+  if (shot?.nodes?.some(n => n.direction || n.surfacePhysics || n.secondary)) return hdr ? transportVersion : version
   if (hdr ? transportVersion === transportV27 && previous === transportV23 :
       version === reviewV27 && previous === reviewV23) return previous
   if (shot?.nodes?.some(n => n.hairGuard || n.finishes?.some(({ portrait: p }) =>

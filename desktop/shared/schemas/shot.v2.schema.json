@@ -3,6 +3,203 @@
   "$id": "https://framemark.local/schemas/stage/shot.v2.schema.json",
   "title": "FrameMark Stage3D Baked Shot Spec (sceneVersion 2)",
   "description": "Engine-agnostic baked scene exchange contract produced by desktop/desktop/stage/bake.mjs and consumed by desktop/desktop/stage/engine.py.",
+  "$defs": {
+    "unitWeight": {"type":"number","minimum":0,"maximum":1},
+    "direction": {
+      "type": "object",
+      "properties": {
+        "gesture": {"$ref":"#/$defs/unitWeight"},
+        "leftCurl": {"$ref":"#/$defs/unitWeight"},
+        "rightCurl": {"$ref":"#/$defs/unitWeight"},
+        "eyes": {"$ref":"#/$defs/unitWeight"},
+        "torso": {"$ref":"#/$defs/unitWeight"},
+        "plant": {"type":"boolean"},
+        "support": {"$ref":"#/$defs/unitWeight"},
+        "cues": {"type":"array","maxItems":2048,"items":{
+          "type":"object","properties":{
+            "support":{"$ref":"#/$defs/unitWeight"},
+            "leftCurl":{"$ref":"#/$defs/unitWeight"},
+            "rightCurl":{"$ref":"#/$defs/unitWeight"}
+          }
+        }}
+      }
+    },
+    "windField": {
+      "type": "object", "additionalProperties": false,
+      "required": ["velocity", "gust", "frequency", "phase"],
+      "properties": {
+        "velocity": {"type": "array", "minItems": 3, "maxItems": 3, "items": {"type": "number", "minimum": -30, "maximum": 30}},
+        "gust": {"type": "number", "minimum": 0, "maximum": 1},
+        "frequency": {"type": "number", "minimum": 0, "maximum": 5},
+        "phase": {"type": "number", "minimum": -3600, "maximum": 3600}
+      }
+    },
+    "motionChain": {
+      "type": "object", "additionalProperties": false,
+      "required": ["kind", "bones", "layer", "radius", "stiffness", "damping", "gravity", "drag"],
+      "properties": {
+        "kind": {"enum": ["hair", "cloth", "trim"]},
+        "bones": {"type": "array", "minItems": 2, "maxItems": 16, "items": {"type": "string", "minLength": 1, "maxLength": 256}},
+        "layer": {"type": "integer", "minimum": 0, "maximum": 7},
+        "radius": {"type": "number", "minimum": 0.001, "maximum": 0.25},
+        "stiffness": {"type": "number", "minimum": 0.01, "maximum": 1},
+        "damping": {"type": "number", "minimum": 0, "maximum": 1},
+        "gravity": {"type": "number", "minimum": 0, "maximum": 30},
+        "drag": {"type": "number", "minimum": 0, "maximum": 5},
+        "friction": {"type": "number", "minimum": 0, "maximum": 1}
+      }
+    },
+    "bodyCapsule": {
+      "type": "object", "additionalProperties": false,
+      "required": ["a", "b", "radius"],
+      "properties": {
+        "a": {"type": "string", "minLength": 1, "maxLength": 256},
+        "b": {"type": "string", "minLength": 1, "maxLength": 256},
+        "radius": {"type": "number", "minimum": 0.001, "maximum": 1}
+      }
+    },
+    "motionEntry": {
+      "type": "object", "additionalProperties": false,
+      "required": ["bones", "state"],
+      "properties": {
+        "bones": {"type": "array", "minItems": 2, "maxItems": 192, "items": {"type": "string", "minLength": 1, "maxLength": 256}},
+        "state": {"type": "array", "minItems": 12, "maxItems": 1152, "items": {"type": "number", "minimum": -10000, "maximum": 10000}}
+      }
+    },
+    "secondary": {
+      "type": "object", "additionalProperties": false,
+      "required": ["version", "mix", "iterations", "selfCollision", "chains", "colliders"],
+      "properties": {
+        "version": {"type": "integer", "minimum": 1, "maximum": 3},
+        "mix": {"type": "number", "minimum": 0, "maximum": 1},
+        "iterations": {"type": "integer", "minimum": 1, "maximum": 12},
+        "selfCollision": {"type": "boolean"},
+        "chains": {"type": "array", "minItems": 1, "maxItems": 64, "items": {"$ref": "#/$defs/motionChain"}},
+        "colliders": {"type": "array", "minItems": 0, "maxItems": 32, "items": {"$ref": "#/$defs/bodyCapsule"}},
+        "entry": {"$ref": "#/$defs/motionEntry"}
+      }
+    },
+    "surfaceSlots": {
+      "type": "array", "minItems": 0, "maxItems": 128, "uniqueItems": true,
+      "items": {"type": "integer", "minimum": 0, "maximum": 65535}
+    },
+    "layerContact": {
+      "type": "object", "additionalProperties": false, "required": ["thickness", "friction"],
+      "properties": {
+        "thickness": {"type":"number", "minimum":0.1, "maximum":6},
+        "friction": {"type":"number", "minimum":0, "maximum":1}
+      }
+    },
+    "lockDynamics": {
+      "type": "object", "additionalProperties": false, "required": ["strength", "gap", "friction"],
+      "properties": {
+        "strength": {"type":"number", "minimum":0.01, "maximum":1},
+        "gap": {"type":"number", "minimum":0, "maximum":8},
+        "flex": {"type":"number", "minimum":0, "maximum":1},
+        "twist": {"type":"number", "minimum":0, "maximum":1},
+        "friction": {"type":"number", "minimum":0, "maximum":1}
+      }
+    },
+    "drape": {
+      "type": "object", "additionalProperties": false,
+      "required": ["pin", "travel", "bend", "damping", "drag", "quality", "follow"],
+      "properties": {
+        "pin": {"type":"number", "minimum":0.01, "maximum":0.9},
+        "travel": {"type":"number", "minimum":1, "maximum":120},
+        "bend": {"type":"number", "minimum":0, "maximum":1},
+        "damping": {"type":"number", "minimum":0, "maximum":1},
+        "drag": {"type":"number", "minimum":0, "maximum":3},
+        "quality": {"type":"integer", "minimum":2, "maximum":16},
+        "follow": {"$ref":"#/$defs/surfaceSlots"},
+        "selfCollision": {"$ref":"#/$defs/layerContact"},
+        "anchors": {"$ref":"#/$defs/surfaceSlots"}
+      }
+    },
+    "surfacePhysics": {
+      "type": "object", "additionalProperties": false,
+      "required": ["skin", "hair", "cloth", "gap", "reach", "strands", "wrinkle", "wavelength"],
+      "properties": {
+        "skin": { "$ref": "#/$defs/surfaceSlots" },
+        "hair": { "$ref": "#/$defs/surfaceSlots" },
+        "cloth": { "$ref": "#/$defs/surfaceSlots" },
+        "gap": {"type": "number", "minimum": 0.1, "maximum": 6},
+        "reach": {"type": "number", "minimum": 2, "maximum": 60},
+        "strands": {"type": "boolean"},
+        "lockDynamics": {"$ref":"#/$defs/lockDynamics"},
+        "fibreCollision": {"type":"boolean"},
+        "fibreDynamics": {"type":"number","minimum":0,"maximum":1},
+        "drape": {"$ref":"#/$defs/drape"},
+        "handLimit": {"type": "number", "minimum": 0, "maximum": 20},
+        "wrinkle": {"type": "number", "minimum": 0, "maximum": 1},
+        "wavelength": {"type": "number", "minimum": 4, "maximum": 80}
+      }
+    },
+    "fabric": {
+      "type": "object", "additionalProperties": false,
+      "required": ["layer", "mass", "bending", "friction", "gap", "selfCollision", "quality"],
+      "properties": {
+        "layer": {"type": "integer", "minimum": 0, "maximum": 7},
+        "mass": {"type": "number", "minimum": 0.01, "maximum": 5},
+        "bending": {"type": "number", "minimum": 0, "maximum": 100},
+        "friction": {"type": "number", "minimum": 0, "maximum": 80},
+        "gap": {"type": "number", "minimum": 0.001, "maximum": 0.05},
+        "selfCollision": {"type": "boolean"},
+        "quality": {"type": "integer", "minimum": 3, "maximum": 24},
+        "pinBone": {"type": "string", "minLength": 1, "maxLength": 256}
+      }
+    },
+    "zonePair": {
+      "type": "array", "minItems": 2, "maxItems": 2,
+      "items": { "type": "number", "minimum": -4, "maximum": 4 }
+    },
+    "zoneOverride": {
+      "type": "object", "additionalProperties": false,
+      "properties": {
+        "subject": { "$ref": "#/$defs/zonePair" },
+        "prop": { "$ref": "#/$defs/zonePair" },
+        "foreground": { "$ref": "#/$defs/zonePair" },
+        "background": { "$ref": "#/$defs/zonePair" }
+      }
+    },
+    "lightMix": {
+      "type": "object", "required": ["enabled"], "additionalProperties": false,
+      "properties": {
+        "enabled": { "type": "boolean" },
+        "subject": { "$ref": "#/$defs/zonePair" },
+        "prop": { "$ref": "#/$defs/zonePair" },
+        "foreground": { "$ref": "#/$defs/zonePair" },
+        "background": { "$ref": "#/$defs/zonePair" }
+      }
+    },
+    "localAir": {
+      "type": "object",
+      "required": ["color", "distance", "falloff", "anisotropy"],
+      "properties": {
+        "shape": { "enum": ["ellipsoid", "box"] },
+        "color": { "type": "string", "minLength": 7, "maxLength": 7 },
+        "distance": { "type": "number", "minimum": 0.05, "maximum": 10000 },
+        "falloff": { "type": "number", "minimum": 0.05, "maximum": 1 },
+        "anisotropy": { "type": "number", "minimum": -0.9, "maximum": 0.9 },
+        "heightFade": { "type": "number", "minimum": 0, "maximum": 1 },
+        "clearNear": { "type": "number", "minimum": 0, "maximum": 10000 },
+        "transition": { "type": "number", "minimum": 0.01, "maximum": 1000 },
+        "variation": { "type": "number", "minimum": 0, "maximum": 1 },
+        "frequency": { "type": "number", "minimum": 0.1, "maximum": 100 },
+        "seed": { "type": "number", "minimum": 0, "maximum": 9999 }
+      }
+    },
+    "environmentOptics": {
+      "type": "object",
+      "properties": {
+        "grain": { "type": "number", "minimum": 0, "maximum": 1 },
+        "dust": { "type": "number", "minimum": 0, "maximum": 1 },
+        "wetness": { "type": "number", "minimum": 0, "maximum": 1 },
+        "edgeWear": { "type": "number", "minimum": 0, "maximum": 1 },
+        "detailScale": { "type": "number", "minimum": 0.05, "maximum": 50 },
+        "detailSeed": { "type": "number", "minimum": 0, "maximum": 9999 }
+      }
+    }
+  },
   "oneOf": [
     {
       "title": "Asset Conversion Mode",
@@ -70,6 +267,8 @@
           "type": "object",
           "required": ["nodes"],
           "properties": {
+            "windField": { "$ref": "#/$defs/windField" },
+            "lightMix": { "$ref": "#/$defs/lightMix" },
             "nodes": {
               "type": "array",
               "items": {
@@ -77,7 +276,19 @@
                 "required": ["id", "kind"],
                 "properties": {
                   "id": { "type": "string", "minLength": 1 },
-                  "kind": { "type": "string", "minLength": 1 }
+                  "kind": { "type": "string", "minLength": 1 },
+                  "direction": { "$ref": "#/$defs/direction" },
+                  "surfacePhysics": { "$ref": "#/$defs/surfacePhysics" },
+                  "secondary": { "$ref": "#/$defs/secondary" },
+                  "lightZone": { "enum": ["neutral", "subject", "prop", "foreground", "background"] },
+                  "zoneOverride": { "$ref": "#/$defs/zoneOverride" },
+                  "bypassZones": { "type": "boolean" },
+                  "air": { "$ref": "#/$defs/localAir" },
+                  "optics": { "$ref": "#/$defs/environmentOptics" },
+                  "finishes": { "type": "array", "items": { "type": "object", "properties": {
+                    "fabric": { "$ref": "#/$defs/fabric" },
+                    "optics": { "$ref": "#/$defs/environmentOptics" }
+                  } } }
                 }
               }
             },
@@ -106,6 +317,7 @@
           "minItems": 2,
           "maxItems": 2
         },
+        "clothLead": { "type": "integer", "minimum": 0 },
         "preroll": { "type": "boolean" },
         "stillFrame": { "type": "integer", "minimum": 0 },
         "start": { "type": "integer", "minimum": 0 },

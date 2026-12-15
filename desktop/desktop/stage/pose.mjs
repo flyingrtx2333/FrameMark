@@ -1,5 +1,7 @@
 import { Quaternion, Vector3, Euler, AnimationMixer, LoopOnce } from 'three'
+import { secondarySolver } from './secondary.mjs'
 import { springSolver } from './dynamics.mjs'
+import { bindStance } from './stance.mjs'
 import { at, rad, fps } from './timeline.mjs'
 
 // Sample absolute time so seeking and scrubbing give the same pose as playback.
@@ -48,6 +50,7 @@ export function performer(gltf, library = new Map()) {
     actions.set(c, a)
     return a
   }
+  let stance
   function sample(n, frame) {
     mixer.stopAllAction()
     for (const [o, p, q, s, weights] of rest) {
@@ -56,6 +59,8 @@ export function performer(gltf, library = new Map()) {
       o.scale.copy(s)
       if (weights) o.morphTargetInfluences.splice(0, weights.length, ...weights)
     }
+    const plant = n.direction?.plant && n.direction.enabled !== false
+    if (plant && stance === undefined) stance = bindStance(names)
     for (const c of n.actions || []) {
       const t = frame - (c.start || 0),
         left = (c.end ?? Infinity) - frame
@@ -86,6 +91,7 @@ export function performer(gltf, library = new Map()) {
         if (o.morphTargetDictionary?.[name] !== undefined)
           o.morphTargetInfluences[o.morphTargetDictionary[name]] = at(track, frame).value
     }
+    if (plant) stance?.(n, frame)
     // Targets are in the model's local coordinates. Limit reach to the selected chain.
     for (const track of n.ik || []) {
       const tip = names.get(track.tip)
@@ -113,8 +119,8 @@ export function performer(gltf, library = new Map()) {
     }
   }
   const original = new Map(rest.map(([o, , q]) => [o, q]))
-  let springs
-  return (n, frame, performance) => {
+  let springs, solver, lastContext
+  function authored(n, frame, performance) {
     if (n.springs?.length) {
       springs ??= springSolver(root, names, n.springs)
       springs(n, frame, sample)
@@ -130,6 +136,21 @@ export function performer(gltf, library = new Map()) {
         }
       }
     }
+  }
+  function pose(n, frame, performance, context) {
+    if (context && n.secondary?.mix && n.secondary.chains.length) {
+      if (lastContext !== context) {
+        // Reset to bind pose before measuring terminal segments on a re-sync.
+        for (const [o,p,q,s] of rest) {
+          o.position.copy(p)
+          o.quaternion.copy(q)
+          o.scale.copy(s)
+        }
+        solver = secondarySolver(root, names, n.secondary, context, n.id, authored)
+        lastContext = context
+      }
+      solver.apply(n, frame, performance)
+    } else authored(n, frame, performance)
     // Corrective shapes use the joint rotation after IK and secondary motion.
     for (const driver of n.drivers || []) {
       const joint = names.get(driver.bone)
@@ -142,4 +163,7 @@ export function performer(gltf, library = new Map()) {
       }
     }
   }
+  pose.capture = frame => solver?.capture(frame)
+  pose.motion = () => solver
+  return pose
 }

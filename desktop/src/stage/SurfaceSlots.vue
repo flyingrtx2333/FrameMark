@@ -1,9 +1,11 @@
 <script setup>
 import { computed, ref, watch } from 'vue'
+import ClothControls from './ClothControls.vue'
 import SurfaceOptics from './SurfaceOptics.vue'
 import SurfaceDetail from './SurfaceDetail.vue'
 import { surfacePresets, presetFinish, portraitFields } from '../../desktop/stage/finish.mjs'
-const props = defineProps(['node', 'materials', 'maps', 'surfaces', 'spareMaps'])
+import { environmentPresets } from '../../desktop/stage/environment-material.mjs'
+const props = defineProps(['environment', 'node', 'materials', 'maps', 'surfaces', 'spareMaps'])
 const emit = defineEmits(['change', 'restoreMap'])
 const slot = ref(0)
 watch(
@@ -30,6 +32,7 @@ function changeStyle(event) {
   const style = event.target.value
   if (!style) return replace()
   const next = { replaceMaps: true, ...finish.value, slot: slot.value, style }
+  delete next.fabric
   delete next.portrait
   delete next.iris
   delete next.glint
@@ -42,7 +45,8 @@ function changeStyle(event) {
   replace(next)
 }
 function applyPreset(event) {
-  const next = presetFinish(event.target.value, slot.value, finish.value, mapsInfo.value)
+  const key = event.target.value
+  const next = presetFinish(key, slot.value, finish.value, mapsInfo.value)
   if (!finish.value) next.replaceMaps = true
   replace(next)
   event.target.value = ''
@@ -69,6 +73,9 @@ function changeOptics(optics) {
     </template>
     <label>预设<select value="" @change="applyPreset">
       <option value="" disabled>选择材质</option>
+      <optgroup v-if="environment" label="环境材质">
+        <option v-for="([title], key) in environmentPresets" :key="key" :value="key">{{ title }}</option>
+      </optgroup>
       <option v-for="([title], key) in surfacePresets" :key="key" :value="key">{{ title }}</option>
     </select></label>
     <label
@@ -120,7 +127,8 @@ function changeOptics(optics) {
       <label v-if="finish.style === 'cloth'"
         >离线布料<input type="checkbox" v-model="finish.simulate" @change="emit('change', '布料模拟')"
       /></label>
-      <label v-if="finish.simulate"
+      <ClothControls v-if="finish.simulate" :finish="finish" @change="emit('change','衣料约束')" />
+      <label v-if="finish.simulate && !finish.fabric?.pinBone"
         >顶部固定<input
           type="range"
           min=".01"
@@ -132,7 +140,7 @@ function changeOptics(optics) {
     </template>
     <template v-if="finish && finish.style !== 'collision'">
       <SurfaceDetail :node="finish" :maps="maps" @change="emit('change', $event)" />
-      <SurfaceOptics :value="finish.optics" :imported="true" @change="changeOptics" />
+      <SurfaceOptics :environment="environment && finish.style === 'optics' && !finish.iris && finish.glint == null" :value="finish.optics" :imported="true" @change="changeOptics" />
     </template>
   </details>
 </template>

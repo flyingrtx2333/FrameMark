@@ -1,7 +1,9 @@
 import { Euler, Quaternion, Vector3 } from 'three'
 import { clone } from 'three/addons/utils/SkeletonUtils.js'
 import { landmarks, measureLightAnchor } from './lighting.mjs'
+import { gestureProbe } from './gesture.mjs'
 import { performer } from './pose.mjs'
+import { jointKey } from './rig-report.mjs'
 import { rad } from './timeline.mjs'
 
 const shapes = {
@@ -25,11 +27,16 @@ const vowels = ['a', 'i', 'u', 'e', 'o']
 
 // Detached rig, in model coordinates. Do not mutate loaded clips or share
 // a skeleton with the viewport. Track axes relative to the imported bind pose.
-export function actorProbe(gltf, models) {
+export function actorProbe(gltf, models, withGestures = false) {
   const scene = clone(gltf.scene)
   const { head, a, b } = landmarks(scene)
   const centre = !head && !(a && b) ? measureLightAnchor(scene)?.offset : undefined
-  const joints = [head, a, b].filter(Boolean)
+  const torso = []
+  for (let j = head?.parent; j?.isBone; j = j.parent) {
+    if (!['neck', '首', 'chest', 'upperchest', 'spine2', '上半身2'].includes(jointKey(j))) break
+    torso.unshift(j)
+  }
+  const joints = [head, a, b, ...torso].filter(Boolean)
   const rest = new Map(joints.map((j) => [j, j.getWorldQuaternion(new Quaternion()).invert()]))
   const morphs = new Map(),
     meshes = []
@@ -49,6 +56,7 @@ export function actorProbe(gltf, models) {
     const sides = ['left', 'right'].map((s) => morphs.get(prefix + s))
     if (!bindings[key] && sides.every(Boolean)) bilateral[key] = sides
   }
+  const arms = withGestures && gestureProbe(scene)
   const solve = performer({ ...gltf, scene }, models)
   return (actor, tick, matrix) => {
     solve(actor, tick)
@@ -70,7 +78,7 @@ export function actorProbe(gltf, models) {
         const i = mesh.morphTargetDictionary[bindings[v]]
         if (i != null) speech = Math.max(speech, mesh.morphTargetInfluences[i])
       }
-    return { bindings, bilateral, skull, eyes, origin, point, span, speech, matrix, facing: skull?.facing }
+    return { bindings, bilateral, skull, arms: arms ? arms(actor) : undefined, torso: actor.direction?.torso ? torso.map(joint) : [], eyes, origin, point, span, speech, matrix, facing: skull?.facing }
   }
 }
 
@@ -122,9 +130,9 @@ export function act(n, tick, raw, before, actor, legacy = false) {
   const add = (joint, delta, q = joint.q) => {
     joints.set(joint.name, q.clone().invert().multiply(delta).multiply(q))
   }
-  const turn = (point, facing, head) => {
+  const turn = (point, facing, gain, delay, duration, yaw, pitch) => {
     const q = new Quaternion()
-    for (const [cue, w] of beat(d, tick, head ? 3 : 0, head ? 7 : 3, legacy)) {
+    for (const [cue, w] of beat(d, tick, delay, duration, legacy)) {
       const aim = raw.get(cue.target)
       if (!aim || !w) continue
       const target = aim.point.clone().applyMatrix4(inverse)
@@ -132,16 +140,33 @@ export function act(n, tick, raw, before, actor, legacy = false) {
         point,
         facing,
         target,
-        amount * (head ? (d.head ?? 0.42) : 1),
-        head ? 55 : 24,
-        head ? 30 : 16,
+        amount * gain,
+        yaw,
+        pitch,
         d.reverse,
       )
       q.multiply(new Quaternion().slerp(delta, w))
     }
     return q
   }
-  const rotation = skull ? turn(origin, skull.facing, true) : new Quaternion()
+  // Compose turns around each actual pivot, then aim the child from its
+  // updated pose. A single model-space transform also drives focus and lights.
+  const net = new Quaternion(), offset = new Vector3()
+  const move = (p) => p.clone().applyQuaternion(net).add(offset)
+  function apply(joint, delta) {
+    add(joint, delta, joint.q.clone().premultiply(net))
+    const pivot = move(joint.point)
+    offset.sub(pivot).applyQuaternion(delta).add(pivot)
+    net.premultiply(delta)
+  }
+  if (skull && actor.torso?.length && d.torso) {
+    const body = turn(origin, skull.facing, d.torso, 6, 12, 38, 15)
+    const share = new Quaternion().slerp(body, 1 / actor.torso.length)
+    for (const joint of actor.torso) apply(joint, share)
+  }
+  const rotation = skull
+    ? turn(move(origin), skull.facing.clone().premultiply(net), d.head ?? .42, 3, 7, 55, 30)
+    : new Quaternion()
   const names = (shape) => actor.bilateral[shape] || [bindings[shape]]
   const respond = (shape, value) => {
     for (const name of names(shape))
@@ -165,13 +190,11 @@ export function act(n, tick, raw, before, actor, legacy = false) {
     const t = ((tick + phase) % 109) - ((phase * 17 + cycle * 23 + 11) % 37)
     respond('blink', ease(t / 2) * ease((6 - t) / 3))
   }
-  if (skull) add(skull, rotation)
-  const pivot = skull?.point || origin
-  const move = (p) => p.clone().sub(pivot).applyQuaternion(rotation).add(pivot)
+  if (skull) apply(skull, rotation)
   for (const eye of eyes) {
-    const facing = eye.facing.clone().premultiply(rotation)
-    add(eye, turn(move(eye.point), facing, false), eye.q.clone().premultiply(rotation))
+    const facing = eye.facing.clone().premultiply(net)
+    add(eye, turn(move(eye.point), facing, d.eyes ?? 1, 0, 3, 24, 16), eye.q.clone().premultiply(net))
   }
-  const facing = (skull?.facing.clone() || new Quaternion()).premultiply(rotation)
+  const facing = (skull?.facing.clone() || new Quaternion()).premultiply(net)
   return { ...actor, point: move(origin).applyMatrix4(matrix), facing, performance: { joints, faces } }
 }

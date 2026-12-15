@@ -3,10 +3,12 @@ import { clone } from 'three/addons/utils/SkeletonUtils.js'
 import { performer } from './pose.mjs'
 import { cameraAt, deg, evaluate, localMatrix, object3d } from './timeline.mjs'
 
-export const lightPresets = { soft: '柔光人像', edge: '冷暖逆光', night: '夜景人像' }
+export const environmentLights = { window: '室内窗光', street: '雨夜街景', studio: '展品轮廓' }
+export const lightPresets = { ...environmentLights, soft: '柔光人像', edge: '冷暖逆光', night: '夜景人像' }
 export const rigScopes = { scene: '全场', subject: '仅主体', branch: '主体所在组' }
 export const anchorNames = { eyes: '双眼', head: '头部', bounds: '包围盒', manual: '手动' }
 export const lightSubjects = ['group', 'model', 'box', 'sphere', 'cylinder', 'torus']
+export const lightTargets = [...lightSubjects, 'plane']
 const clampSpan = (v) => Math.max(0.01, Math.min(20, v))
 
 export function landmarks(root) {
@@ -92,16 +94,43 @@ export function captureSupportPin(shot, id, frame, simulation) {
     .applyMatrix4(worldMatrix(nodes, target).invert()).toArray()
 }
 
+// Distances are multiples of the lit span. Bounces illuminate diffuse surfaces
+// only, so adjusting the strip reflection does not move the shadow floor.
+function environmentPanels(preset, panel) {
+  const fill = { indirectOnly: true, fillLight: true, bounceLight: true }
+  const strip = { lightMode: 'reflection' }
+  if (preset === 'window') return [
+    panel('窗侧漫射', .68, .44, .24, .54, .88, 3.8, '#a8cfff', 94, { reflectionGain: .28 }),
+    panel('暖墙回光', -.42, .25, .32, .54, .41, .73, '#ffba80', 122, fill),
+    panel('窗框反射', .31, .32, -.26, .31, .49, .75, '#b1d6ff', 108, strip),
+  ]
+  if (preset === 'street') return [
+    panel('冷色侧逆光', .63, .59, -.43, .32, .55, 7, '#72beff', 78, { reflectionGain: .35 }),
+    panel('临街暖光', -.62, .33, .21, .38, .56, 2.3, '#ffad62', 106, fill),
+    panel('远处灯带倒影', -.29, .14, -.55, .31, .052, 1.15, '#ffad67', 100, strip),
+    panel('天光倒影', .22, .17, -.66, .46, .075, 1.55, '#72caff', 100, strip),
+  ]
+  return [
+    panel('顶部柔光', .16, .91, .12, .94, .38, 4.5, '#f6f4ff', 112, { reflectionGain: .22 }),
+    panel('侧面回光', -.72, .22, .47, .62, .75, 1.55, '#ffe7c9', 115, fill),
+    panel('竖向轮廓反射', .73, .26, -.28, .13, .97, 2.4, '#d5eaff', 112, strip),
+    panel('横向轮廓反射', -.38, .5, .53, .69, .078, 1.05, '#fff4dc', 104, strip),
+  ]
+}
+
 export function createLightRig(shot, id, frame, options = {}, simulation) {
   const { preset = 'soft', follow = false, side = 'auto', offset = [0, 0, 0], source = 'manual' } = options
-  const { stops = 0, fillStops = 0, scope = 'scene', bounce = false } = options
+  const environment = Object.hasOwn(environmentLights, preset)
+  const { stops = 0, fillStops = 0, reflectionStops = 0, scope = environment ? 'subject' : 'scene', bounce = false } = options
   const { softEyes = false } = options
   if (!Object.hasOwn(rigScopes, scope) || typeof bounce !== 'boolean' || typeof softEyes !== 'boolean') throw Error('灯组范围无效')
-  if (![stops, fillStops].every(v => Number.isFinite(v) && Math.abs(v) <= 4)) throw Error('灯光调整范围为 ±4 EV')
+  if (![stops, fillStops, reflectionStops].every(v => Number.isFinite(v) && Math.abs(v) <= 4)) throw Error('灯光调整范围为 ±4 EV')
   const nodes = new Map(evaluate(shot, frame, simulation).map((n) => [n.id, n]))
   const actor = nodes.get(id)
   const camera = nodes.get(cameraAt(shot, frame))
-  if (!actor || !lightSubjects.includes(actor.kind) || actor.lightRig || !camera) throw Error('请选择布光对象和机位')
+  if (!actor || !lightTargets.includes(actor.kind) || actor.lightRig || !camera) throw Error('请选择布光对象和机位')
+  if (environment && (actor.characterLook || actor.skin || softEyes || bounce || ['eyes', 'head'].includes(source)))
+    throw Error('环境灯组请选择布景或道具')
   const world = worldMatrix(nodes, actor)
   const span = options.span ?? clampSpan(world.getMaxScaleOnAxis())
   if (!Object.hasOwn(lightPresets, preset) || !Object.hasOwn(anchorNames, source) ||
@@ -141,6 +170,12 @@ export function createLightRig(shot, id, frame, options = {}, simulation) {
       size: w * span, areaHeight: h * span, power: watts * span * span, color, spread, ...extras,
     }
   }
+  if (environment) {
+    group.lightRig.scope = scope
+    const lights = [group, ...environmentPanels(preset, panel)]
+    adjustLightRig(group, lights, { stops, fillStops, reflectionStops })
+    return lights
+  }
   // Preserve the scene's practicals. The narrow blue strip is reflected
   // by glossy surfaces while the broader fill shapes the shadow side.
   const parts = preset === 'night' ? [
@@ -179,19 +214,20 @@ export function createLightRig(shot, id, frame, options = {}, simulation) {
     parts.push(panel('下方柔补', 0.18, -0.78, 2.7, 2.3, 0.91, 11, '#ffead9', 92,
       { indirectOnly: true, bounceLight: true }))
   }
-  adjustLightRig(group, parts, { stops, fillStops })
+  adjustLightRig(group, parts, { stops, fillStops, reflectionStops })
   return parts
 }
 
 // Store effective lamp values. No extra multiplier is needed in either
 // renderer. A locked panel and its animated power curve stay untouched.
-export function adjustLightRig(group, nodes, { stops = 0, fillStops = 0, span = group.lightRig.span }) {
-  if (group.locked || ![stops, fillStops].every(v => Number.isFinite(v) && Math.abs(v) <= 4) ||
+export function adjustLightRig(group, nodes, { stops = 0, fillStops = 0, reflectionStops = 0, span = group.lightRig.span }) {
+  if (group.locked || ![stops, fillStops, reflectionStops].every(v => Number.isFinite(v) && Math.abs(v) <= 4) ||
       !Number.isFinite(span) || span !== clampSpan(span)) throw Error('无法调整灯组')
   const ratio = span / group.lightRig.span
   for (const lamp of nodes) {
     if (lamp.parent !== group.id || lamp.kind !== 'area' || lamp.locked) continue
-    const power = ratio ** 2 * 2 ** (stops + (lamp.fillLight ? fillStops : 0))
+    const trim = lamp.lightMode === 'reflection' ? reflectionStops : lamp.fillLight ? fillStops : 0
+    const power = ratio ** 2 * 2 ** (stops + trim)
     for (const key of [lamp, ...(lamp.keys || [])]) {
       if (ratio !== 1) {
         for (const prop of ['p', 'target']) if (key[prop]) key[prop] = key[prop].map(v => v * ratio)

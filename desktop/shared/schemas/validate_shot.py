@@ -12,13 +12,126 @@ import sys
 from pathlib import Path
 from typing import Any
 
-FIELDS = json.loads(Path(__file__).with_name("shot.v2.schema.json").read_text("utf8"))["oneOf"][1]["properties"]
+CONTRACT = json.loads(Path(__file__).with_name("shot.v2.schema.json").read_text("utf8"))
+AIR = CONTRACT["$defs"]["localAir"]
+DETAIL_RULES = CONTRACT["$defs"]["environmentOptics"]["properties"]
+FIELDS = CONTRACT["oneOf"][1]["properties"]
 VALID_PROFILES = FIELDS["profile"]["enum"]
 EXPECTED_SPACE = {k: FIELDS["space"]["properties"][k]["const"] for k in FIELDS["space"]["required"]}
 POSE = FIELDS["motion"]["additionalProperties"]["items"]
 VECTORS = {k: POSE["properties"][k]["minItems"] for k in POSE["required"]}
 SCALARS = tuple(k for k, rule in POSE["properties"].items() if rule["type"] == "number")
 SHA256_RE = re.compile(r"^[a-f0-9]{64}$")
+
+
+def _physics_field(value, rule):
+    if '$ref' in rule:
+        return _physics_field(value, CONTRACT['$defs'][rule['$ref'].split('/')[-1]])
+    if 'enum' in rule:
+        return value in rule['enum']
+    if 'const' in rule:
+        return _is_num(value) and value == rule['const']
+    kind = rule['type']
+    if kind == 'object':
+        fields = rule['properties']
+        return (isinstance(value, dict) and all(k in value for k in rule['required']) and
+                all(k in fields and _physics_field(v, fields[k]) for k, v in value.items()))
+    if kind == 'array':
+        return (isinstance(value, list) and rule['minItems'] <= len(value) <= rule['maxItems']
+                and all(_physics_field(item, rule['items']) for item in value))
+    if kind == 'string':
+        return isinstance(value, str) and rule['minLength'] <= len(value) <= rule['maxLength']
+    if kind == 'boolean':
+        return isinstance(value, bool)
+    return ((_is_int if kind == 'integer' else _is_num)(value)
+            and rule['minimum'] <= value <= rule['maximum'])
+
+
+def _valid_performance(node):
+    d = node.get('direction')
+    if d is None:
+        return True
+    if not isinstance(d, dict):
+        return False
+    fields = CONTRACT['$defs']['direction']['properties']
+    if node.get('kind') != 'model':
+        return all(d.get(k) is None for k in fields)
+    if any(d.get(k) is not None and not _physics_field(d[k], rule)
+           for k, rule in fields.items() if k != 'cues'):
+        return False
+    cues = d.get('cues')
+    if cues is None:
+        return True
+    cue_fields = fields['cues']['items']['properties']
+    return (isinstance(cues, list) and len(cues) <= fields['cues']['maxItems']
+            and all(isinstance(c, dict) and all(c.get(k) is None or _physics_field(c[k], rule)
+                    for k, rule in cue_fields.items()) for c in cues))
+
+
+def _valid_physics(node):
+    if node.get('finishes') is not None and not isinstance(node['finishes'], list):
+        return False
+    for f in node.get('finishes') or []:
+        if isinstance(f, dict) and 'fabric' in f and (
+                f.get('style') != 'cloth' or not _physics_field(f['fabric'], CONTRACT['$defs']['fabric'])):
+            return False
+    if 'surfacePhysics' in node:
+        config = node['surfacePhysics']
+        if node.get('kind') != 'model' or not _physics_field(config, CONTRACT['$defs']['surfacePhysics']):
+            return False
+        if config.get('lockDynamics'):
+            rig = node.get('secondary')
+            if (not config['hair'] or not isinstance(rig, dict) or not isinstance(rig.get('chains'), list)
+                    or not any(isinstance(c, dict) and c.get('kind') == 'hair' for c in rig['chains'])):
+                return False
+        drape = config.get('drape')
+        cloth = config['cloth'] + (drape['follow'] + drape.get('anchors', []) if drape else [])
+        if drape and (not config['cloth'] or any(f.get('simulate') and f.get('slot') in cloth
+                for f in node.get('finishes') or [] if isinstance(f, dict))):
+            return False
+        if config.get('fibreCollision') and not config.get('fibreDynamics'):
+            return False
+        if config.get('fibreDynamics') and not any(
+                isinstance(f, dict) and f.get('style') == 'hair' and f.get('slot') in config['hair']
+                and isinstance(f.get('portrait'), dict) and _is_int(f['portrait'].get('curves'))
+                and f['portrait']['curves'] > 0 for f in node.get('finishes') or []):
+            return False
+        slots = config['skin'] + config['hair'] + cloth
+        if len(slots) > 128 or len(slots) != len(set(slots)) or config['gap'] >= config['reach']:
+            return False
+        if config.get('handLimit') and not (config['skin'] and config['cloth']):
+            return False
+        if not (config['hair'] or config['cloth']):
+            return False
+        if not config['skin'] and (config['hair'] or not (config['wrinkle'] or drape)):
+            return False
+    if 'secondary' not in node:
+        return True
+    s = node['secondary']
+    if node.get('kind') != 'model' or node.get('springs') or not _physics_field(s, CONTRACT['$defs']['secondary']):
+        return False
+    names = [b for c in s['chains'] for b in c['bones']]
+    used = set(names)
+    if len(names) > 192 or len(used) != len(names) or any(c['a'] in used or c['b'] in used for c in s['colliders']):
+        return False
+    return 'entry' not in s or (s['entry']['bones'] == names and len(s['entry']['state']) == 6*len(names))
+
+
+def _valid_air(air):
+    if not isinstance(air, dict) or air.get("shape", "ellipsoid") not in AIR["properties"]["shape"]["enum"]:
+        return False
+    color = air.get("color")
+    if not isinstance(color, str) or len(color) != 7 or not color.startswith("#"):
+        return False
+    if not all(c in "0123456789abcdef" for c in color[1:].lower()):
+        return False
+    for key, rule in AIR["properties"].items():
+        if rule.get("type") != "number" or (key not in air and key not in AIR["required"]):
+            continue
+        value = air.get(key)
+        if not _is_num(value) or not rule["minimum"] <= value <= rule["maximum"]:
+            return False
+    return True
 
 
 def _is_int(value: Any) -> bool:
@@ -84,6 +197,16 @@ def validate_shot_spec(spec: Any) -> tuple[bool, list[str]]:
         if (not isinstance(time, dict) or not _is_int(time.get("first")) or not _is_int(time.get("last"))
                 or time["last"] - time["first"] + 1 != count):
             errors.append("time range does not match frame count")
+        mix = shot.get('lightMix', {'enabled': False})
+        roles = CONTRACT['$defs']['lightMix']['properties'].keys() - {'enabled'}
+        if (not isinstance(mix, dict) or not isinstance(mix.get('enabled'), bool) or
+                any(k not in roles or not _is_vec(pair, 2) or any(abs(v) > 4 for v in pair)
+                    for k, pair in mix.items() if k != 'enabled')):
+            errors.append('shot.lightMix invalid')
+        if 'windField' in shot and not _physics_field(shot['windField'], CONTRACT['$defs']['windField']):
+            errors.append('shot.windField invalid')
+        if 'clothLead' in spec and not (_is_int(spec['clothLead']) and 0 <= spec['clothLead'] < count):
+            errors.append('clothLead invalid')
         nodes = {}
         motion = spec.get("motion")
         for idx, node in enumerate(shot["nodes"]):
@@ -93,6 +216,36 @@ def validate_shot_spec(spec: Any) -> tuple[bool, list[str]]:
                 continue
             if not isinstance(node.get("kind"), str) or not node["kind"]:
                 errors.append(f"shot.nodes[{idx}].kind is missing")
+            if not _valid_performance(node):
+                errors.append(f'shot.nodes[{idx}].direction invalid')
+            if not _valid_physics(node):
+                errors.append(f'shot.nodes[{idx}] physics invalid')
+            if 'lightZone' in node and (node['lightZone'] not in [*roles, 'neutral'] or
+                    node.get('kind') not in ('model', 'box', 'sphere', 'plane', 'torus', 'cylinder', 'group')
+                    or node.get('lightRig') or node.get('air')):
+                errors.append(f'shot.nodes[{idx}].lightZone invalid')
+            overrides = node.get('zoneOverride', {})
+            if ('zoneOverride' in node and (node.get('kind') != 'area' or not isinstance(overrides, dict)
+                    or any(k not in roles or not _is_vec(pair, 2) or any(abs(v) > 4 for v in pair)
+                           for k, pair in overrides.items()))):
+                errors.append(f'shot.nodes[{idx}].zoneOverride invalid')
+            if 'bypassZones' in node and (node.get('kind') != 'area' or not isinstance(node['bypassZones'], bool)):
+                errors.append(f'shot.nodes[{idx}].bypassZones invalid')
+            if node.get("air") is not None and (node.get("kind") != "group" or node.get("lightRig") or
+                                                not _valid_air(node["air"])):
+                errors.append(f"shot.nodes[{idx}].air invalid")
+            slots = node.get("finishes")
+            for surface in [node] + (slots if isinstance(slots, list) else []):
+                if not isinstance(surface, dict) or "optics" not in surface:
+                    continue
+                optics = surface["optics"]
+                if not isinstance(optics, dict):
+                    errors.append(f"shot.nodes[{idx}].optics must be an object")
+                    continue
+                for key, rule in DETAIL_RULES.items():
+                    v = optics.get(key)
+                    if key in optics and (not _is_num(v) or not rule["minimum"] <= v <= rule["maximum"]):
+                        errors.append(f"shot.nodes[{idx}].optics.{key} out of range")
             nodes[node["id"]] = node.get("kind")
             if not isinstance(motion, dict) or node["id"] not in motion:
                 errors.append(f'missing motion.{node["id"]}')

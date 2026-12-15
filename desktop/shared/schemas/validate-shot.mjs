@@ -4,9 +4,16 @@
  * Keeps Node (bake.mjs / service.cjs) and Python (engine.py) aligned on one contract.
  */
 
+import { validPerformance } from '../../desktop/stage/direction-schema.mjs'
+import { validPhysics } from '../../desktop/stage/physics-schema.mjs'
+import { validZones } from '../../desktop/stage/light-zones.mjs'
 import { readFileSync } from 'node:fs'
 
-const schema = JSON.parse(readFileSync(new URL('./shot.v2.schema.json', import.meta.url), 'utf8')).oneOf[1]
+const contract = JSON.parse(readFileSync(new URL('./shot.v2.schema.json', import.meta.url), 'utf8'))
+const schema = contract.oneOf[1]
+const airSpec = contract.$defs.localAir
+const airNumbers = Object.entries(airSpec.properties).filter(([, r]) => r.type === 'number')
+const detailRules = Object.entries(contract.$defs.environmentOptics.properties)
 const fields = schema.properties
 const VALID_PROFILES = new Set(fields.profile.enum)
 const pose = fields.motion.additionalProperties.items
@@ -71,6 +78,10 @@ export function validateShotSpec(spec) {
   if (!isObj(spec.shot) || !Array.isArray(spec.shot.nodes)) {
     errors.push('shot.nodes must be an array')
   } else {
+    if (!validPhysics(spec.shot)) errors.push('shot physics invalid')
+    if (spec.clothLead !== undefined && !(Number.isInteger(spec.clothLead) && spec.clothLead >= 0 && spec.clothLead <= spec.end))
+      errors.push('clothLead invalid')
+    if (!validZones(spec.shot)) errors.push('shot.lightMix or lightZone invalid')
     const count = spec.end - spec.start + 1
     if (count !== spec.time?.last - spec.time?.first + 1) errors.push('time range does not match frame count')
     const nodes = new Map()
@@ -80,6 +91,26 @@ export function validateShotSpec(spec) {
         continue
       }
       if (typeof node.kind !== 'string' || !node.kind) errors.push(`shot.nodes[${idx}].kind is missing`)
+      if (!validPerformance(node)) errors.push(`shot.nodes[${idx}].direction invalid`)
+      if (node.air != null) {
+        const air = node.air
+        if (node.kind !== 'group' || node.lightRig || !isObj(air) ||
+            typeof air.color !== 'string' || air.color.length !== 7 || !air.color.startsWith('#') ||
+            ![...air.color.slice(1)].every(c => '0123456789abcdef'.includes(c.toLowerCase())) ||
+            (air.shape !== undefined && !airSpec.properties.shape.enum.includes(air.shape)) ||
+            airNumbers.some(([key, r]) => (air[key] !== undefined || airSpec.required.includes(key)) &&
+              (!Number.isFinite(air[key]) || air[key] < r.minimum || air[key] > r.maximum)))
+          errors.push(`shot.nodes[${idx}].air invalid`)
+      }
+      for (const surface of [node, ...(Array.isArray(node.finishes) ? node.finishes : [])]) {
+        if (surface?.optics === undefined) continue
+        if (!isObj(surface.optics)) errors.push(`shot.nodes[${idx}].optics must be an object`)
+        else for (const [key, rule] of detailRules) {
+          const value = surface.optics[key]
+          if (value !== undefined && (!Number.isFinite(value) || value < rule.minimum || value > rule.maximum))
+            errors.push(`shot.nodes[${idx}].optics.${key} out of range`)
+        }
+      }
       nodes.set(node.id, node.kind)
       if (!isObj(spec.motion) || !Object.hasOwn(spec.motion, node.id)) errors.push(`missing motion.${node.id}`)
     }
