@@ -148,7 +148,7 @@ async function startServer({
     store.put('style', { ...preset, id, preset_key: preset.key, preset_category: preset.category, is_preset: true })
     store.put('style-version', { id: id + '-v1', style_id: id, version_no: 1, prompt: preset.prompt, reference_url: preset.preview_url, status: 'LOCKED' }, id)
   }
-  for (const existingJob of store.list('job').filter((item) => item.job_type !== 'STAGE_RENDER' && !item.payload_json?.production && ['PENDING', 'RUNNING'].includes(item.status))) {
+  for (const existingJob of store.projectReads.interruptedJobs()) {
     store.put('job', {
       ...existingJob, status: 'FAILED',
       error_message: existingJob.job_type === 'VIDEO_EXPORT' && existingJob.payload_json?.film_revision
@@ -158,7 +158,7 @@ async function startServer({
   }
 
   const frameLibrary = createFrameLibrary(store)
-  frameLibrary.backfill()
+  frameLibrary.backfill(true)
   backfillScenes(store, domain)
 
   const getProfile = () => ({

@@ -4,6 +4,9 @@ export type { Asset, AssetKind, LibraryAsset, Prop, Revision, RevisionInput, Var
 
 export type Context = {
   signal:AbortSignal, episode():EpisodeView | null, error(message:string):void, notice(message:string):void,
+  refreshCast(id:string,selected?:string[]):Promise<void>
+  applyChanges(patch:import('../../../shared/types/workbench').ShotChanges):void
+  invalidateScenes():void
   reload():Promise<void>, openEpisode(id:string):Promise<unknown>, selectShot(id:string):void
 }
 export type Action = () => unknown
@@ -18,8 +21,8 @@ export type State = {
   voiceTab:string, voiceSearch:string, voiceGender:string, voiceAge:string, voiceSelection:{url:string} | null,
   presetTab:string, presetSearch:string, presetSelection:string[],
   imageEditor:ImageEditor | null, filmEditor:boolean, fullPrompt:boolean,
-  library:LibraryAsset[], libraryFavorites:LibraryAsset[], libraryFocus:LibraryAsset | null,
-  libraryCategory:string, librarySearch:string, libraryScope:string, libraryOffset:number, libraryTotal:number,
+  libraryFocus:LibraryAsset | null,
+  libraryCategory:string, librarySearch:string, libraryScope:string,
   modelSearch:string, modelTab:string, modelName:string, resolution:string, duration:number,
   sceneScope:string, pendingJobs:JobRecord[], appearanceSelection:string[]
 }

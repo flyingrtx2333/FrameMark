@@ -1,9 +1,10 @@
 // @ts-check
 /** @import * as W from '../../../shared/types/workbench' */
-/** @import * as T from '../../../shared/types/studio.d.ts' */
+/** @import * as T from '@/studio/ports' */
 import { computed, nextTick, ref, watch } from 'vue'
 import { storyApi } from '@/api/story.js'
-import { isFavorite, libraryFavoriteId } from '@/composables/assetFavorites.js'
+import { useAssetPages } from '@/studio/assets/useAssetPages.js'
+import { favoriteIds } from '@/composables/assetFavorites.js'
 
 /** @param {T.MediaLibraryPanelDeps} deps */
 export function useMediaLibraryPanel({ session, drafts, catalog, script, pickers, frames, references, confirmation }) {
@@ -22,53 +23,22 @@ export function useMediaLibraryPanel({ session, drafts, catalog, script, pickers
   const isMediaLibraryTab = computed(() => assetTab.value === 'frames' || assetTab.value === 'videos')
   const workbenchScenes = computed(() => [...filteredSceneGroups.value.map(item => ({ ...item, ...wb.data.scenes?.[item.sceneKey] })), ...Object.values(wb.data.scenes || {}).filter(item => item.custom)].filter(item => !item.hidden))
   const workbenchAssets = computed(() => assetTab.value === 'characters' ? filteredCast.value : assetTab.value === 'scenes' ? workbenchScenes.value : wb.props)
-  /** @type {import('vue').Ref<W.LibraryAsset[]>} */
-  const libraryFrames = ref([])
-  /** @type {import('vue').Ref<W.LibraryAsset[]>} */
-  const libraryVideos = ref([])
-  const libraryMediaLoading = ref(false)
   const libraryProjectOnly = ref(true)
   const libraryFavoritesOnly = ref(false)
   const librarySearch = ref('')
   const libraryVideoPreview = ref(null)
   const referencingLibraryItem = ref(false)
 
-  watch([activeStep, () => episode.value?.id, assetTab], async ([step, id, tab], previous, onCleanup) => {
-    if (id !== previous?.[1]) {
-      libraryFrames.value = []
-      libraryVideos.value = []
-    }
-    libraryMediaLoading.value = false
-    if (step !== 'assets' || !id || !isMediaLibraryTab.value) return
-    let current = true
-    onCleanup(() => { current = false })
-    const frames = tab === 'frames'
-    const target = frames ? libraryFrames : libraryVideos
-    libraryMediaLoading.value = true
-    try {
-      const result = await storyApi.assets({category:frames ? 'frame' : 'shot-video'})
-      if (current) target.value = result.items
-    } catch (requestError) {
-      if (current) error.value = requestError.message || '素材加载失败'
-    } finally {
-      if (current) libraryMediaLoading.value = false
-    }
-  }, { immediate:true })
-
-  /** @param {W.LibraryAsset} item */
-  function matchesLibraryFilters(item) {
-    if (libraryProjectOnly.value && project.value?.id && item.project_id !== project.value.id) return false
-    if (sceneFilter.value && item.scene_key !== sceneFilter.value) return false
-    const query = librarySearch.value.trim().toLocaleLowerCase('zh-CN')
-    if (!query) return true
-    return [item.title, item.label, item.location, item.prompt, item.project_title, item.model_name, item.segment_index ? `镜头 ${item.segment_index}` : '']
-      .some(value => String(value || '').toLocaleLowerCase('zh-CN').includes(query))
-  }
-
-  const filteredLibraryFrames = computed(() => libraryFrames.value.filter(item => matchesLibraryFilters(item)
-    && (!libraryFavoritesOnly.value || isFavorite('frame', libraryFavoriteId(item)))))
-  const filteredLibraryVideos = computed(() => libraryVideos.value.filter(item => matchesLibraryFilters(item)
-    && (!libraryFavoritesOnly.value || isFavorite('video', libraryFavoriteId(item)))))
+  const pages = useAssetPages(()=>{
+    if (activeStep.value !== 'assets' || !episode.value?.id || !isMediaLibraryTab.value) return null
+    const category = assetTab.value === 'frames' ? 'frame' : 'video'
+    return {category, projectId:libraryProjectOnly.value ? project.value.id : undefined,
+      keyword:librarySearch.value.trim(), sceneKey:sceneFilter.value || undefined,
+      favorites:libraryFavoritesOnly.value ? favoriteIds(category) : undefined}
+  })
+  const filteredLibraryFrames = computed(()=>assetTab.value === 'frames' ? pages.items.value : [])
+  const filteredLibraryVideos = computed(()=>assetTab.value === 'videos' ? pages.items.value : [])
+  watch(pages.error,message=>{ if (message) error.value = message })
 
   /** @param {T.LibraryReference} input */
   async function referenceLibraryFrameToShot({ item, shot }) {
@@ -314,9 +284,9 @@ export function useMediaLibraryPanel({ session, drafts, catalog, script, pickers
     isMediaLibraryTab,
     workbenchScenes,
     workbenchAssets,
-    libraryFrames,
-    libraryVideos,
-    libraryMediaLoading,
+    libraryMediaLoading:pages.loading,
+    libraryHasMore:pages.more,
+    moreLibraryMedia:pages.next,
     libraryProjectOnly,
     libraryFavoritesOnly,
     librarySearch,

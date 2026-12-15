@@ -1,6 +1,6 @@
 // @ts-check
 import { drawVideoFrame } from './useFilmstripDragDrop.js'
-/** @import * as T from '../../../shared/types/studio.d.ts' */
+/** @import * as T from '@/studio/ports' */
 import { nextTick, onBeforeUnmount } from 'vue'
 import { storyApi } from '../../api/story'
 

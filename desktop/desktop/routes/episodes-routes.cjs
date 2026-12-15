@@ -1,9 +1,10 @@
 // @ts-check
-/** @import * as T from '../../shared/types/services.d.ts' */
+/** @import * as T from '../services/types' */
 const fsp = require('node:fs/promises')
 const path = require('node:path')
 const { randomUUID } = require('node:crypto')
 const { workbenchRoute, workbenchRoutes } = require('../../shared/contracts/workbench.mjs')
+const { selectedShots } = require('./studio-entry.cjs')
 const { handleWorkbench } = require('./workbench-routes.cjs')
 const { packEpisode } = require('../../shared/contracts/episode-transfer.mjs')
 const { requireText, characterReferenceUrl } = require('../domain.cjs')
@@ -249,6 +250,7 @@ function createEpisodesRoutes({
           for (const shot of shots) bindSceneReference(shot, sceneVersionId)
         })
       }
+      if (url.searchParams.get('changes') === 'true') return selectedShots({store,domain,failure},id,data.segmentIds)
       return domain.episode(id)
     }
     const contract = workbenchRoute(method, parts)

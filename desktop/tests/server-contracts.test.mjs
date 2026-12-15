@@ -153,6 +153,16 @@ test('Local HTTP server binds to 127.0.0.1 and enforces core project & security 
     await editor.persist({...state.data, props:[]})
     assert.deepEqual((await client.workbench(episodeId)).data, {props:[], film:{fps:30}})
 
+    const changes = await client.studioChanges(episodeId, {segmentIds:[segId],cast:true})
+    assert.equal(changes.cast[0].id,cast.id)
+    assert.deepEqual(changes.segments.map(item=>item.id),[segId])
+    assert.equal('jobs' in changes,false)
+    srv.store.put('job',{job_type:'ARCHIVED',status:'DONE',result_json:{description:'x'.repeat(512)}},episodeId)
+    const active = srv.store.put('job',{job_type:'VIDEO_EDIT',status:'RUNNING'},episodeId)
+    assert.deepEqual((await client.studioEntry(episodeId)).episode.jobs.map(item=>item.id),[active.id])
+    const refreshed = await client.studioEpisode(episodeId)
+    assert.deepEqual(refreshed.jobs.map(job=>job.id),[active.id])
+    assert.equal(refreshed.segments[0].characters[0].id,cast.id)
     const backup = await client.saveWorkbenchRevision(episodeId, {scope:'film', label:'剪辑备份'})
     const list = await client.workbenchHistory(episodeId, 'film')
     assert.deepEqual(list.items.map(row => row.id), [backup.id])
@@ -161,8 +171,19 @@ test('Local HTTP server binds to 127.0.0.1 and enforces core project & security 
     await editor.persist({film:{fps:24}}, {filmOnly:true})
     const restore = workbenchRoutes.restoreWorkbenchRevision.url(episodeId, backup.id)
     assert.equal((await fetch(srv.origin + restore)).status, 404)
+    await assert.rejects(request(restore,{method:'POST',body:'{}'}),{status:422})
     assert.equal((await client.workbench(episodeId)).data.film.fps, 24)
-    await client.restoreWorkbenchRevision(episodeId, backup.id)
+    const props = [{id:'new-prop'}]
+    const shotAssets = {[segId]:{props:['new-prop']}}
+    await editor.persist({...state.data, props, shotAssets})
+    await assert.rejects(client.restoreWorkbenchRevision(episodeId,backup.id,state.revision-1), {status:409})
+    assert.equal((await client.workbenchHistory(episodeId,'film')).items.length,1)
+    await editor.restoreDocument(backup.id)
+    assert.deepEqual(state.data,{props,shotAssets,film:{fps:30}})
+    const rollback = (await client.workbenchHistory(episodeId,'film')).items.find(row=>row.id!==backup.id)
+    const undo = await client.workbenchRevision(episodeId,rollback.id)
+    assert.deepEqual(undo.workbench.data,{film:{fps:24}})
+    assert.equal(undo.snapshot,undefined)
     assert.equal((await client.workbench(episodeId)).data.film.fps, 30)
     await assert.rejects(request(workbenchRoutes.createVideoExport.url(episodeId), {method:'POST',body:'{}'}), {status:422})
 
@@ -180,6 +201,23 @@ test('Local HTTP server binds to 127.0.0.1 and enforces core project & security 
     assert.equal(position.data.images['position:' + segId].url, media.url)
     const frame = await client.bindWorkbenchImage(episodeId, segId, {kind:'frame',mediaId:attached.id})
     assert.equal(frame.frame_url, media.url)
+
+    const catalog = filters=>request('/api/story/assets/query',{method:'POST',body:JSON.stringify({category:'all',...filters})})
+    assert.deepEqual((await catalog({category:'frame',projectId})).items.map(item=>item.id),[media.id])
+    const added = Array.from({length:49},(_,i)=>srv.store.put('media',{
+      created_at:'2020-01-01',mime_type:'image/png',url:'/media/sample'+i+'.png',name:'候选'+i,
+    }))
+    const start = await catalog({})
+    assert.equal(start.items.length,48)
+    srv.store.put('media',{mime_type:'image/png',url:'/media/new.png'})
+    const rest = await catalog({cursor:start.nextCursor})
+    assert.equal(rest.nextCursor,null)
+    assert.equal(new Set([...start.items,...rest.items].map(row=>row.id)).size,51)
+    const target = added[48]
+    assert.deepEqual((await catalog({keyword:'候选48'})).items.map(item=>item.id),[target.id])
+    srv.store.put('media',{...target,shot_image_preview:true})
+    assert.equal((await catalog({favorites:[target.id]})).items.length,0)
+    assert.equal((await catalog({favorites:[]})).items.length,0)
 
     // 8. Delete project
     const delRes = await fetch(`${srv.origin}/api/story/projects/${projectId}`, { method: 'DELETE' })

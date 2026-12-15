@@ -65,7 +65,7 @@ export function useShotAssets({ state, context, guard }, persist, persistAppeara
   async function saveAppearances() {
     await guard(async () => {
       await persistAppearances(state.asset.id, state.appearanceSelection)
-      await context.reload()
+      await context.refreshCast(state.asset.id,state.appearanceSelection)
       state.modal = 'asset'
       context.notice('出镜场次已保存')
     })

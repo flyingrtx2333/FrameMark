@@ -164,6 +164,8 @@ export interface JobRecord extends StoreDocument {
   }
 }
 
+export type TakeTarget = { segmentId: string, videoId: string, historyOnly?: boolean }
+
 export interface EpisodeView extends StoreDocument {
   project_id: string
   episode_no?: number

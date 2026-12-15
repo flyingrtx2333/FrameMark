@@ -4,6 +4,7 @@ const { shotImageMention } = require('../shot-image-mention.mjs')
 const { conciseShotGuidance, storyboardFieldsGuidance } = require('../shot-prompt.cjs')
 const { projectTitleGuidance } = require('../creative-script.cjs')
 const stageAssistant = require('../stage/assistant.cjs')
+const { workspaceForPrompt, directoryForPrompt } = require('./context-budget.cjs')
 const { availableToolEntries } = require('./tools.cjs')
 
 /**
@@ -12,7 +13,7 @@ const { availableToolEntries } = require('./tools.cjs')
  *    (zero per-turn dynamic values -> maximizes LLM KV Prompt Cache hits).
  * 2. `dynamicSuffix`: models, durations, actionLimit, research preview,
  *    current workspace, memory summary, history, and user message.
- * @param {import('../../shared/types/services.d.ts').PromptInput} input
+ * @param {import('../services/types').PromptInput} input
  */
 function buildTurnPromptParts({
   context,
@@ -81,7 +82,7 @@ function buildTurnPromptParts({
     '无操作的答复必须给出 replyType：普通答复为 answer，询问是否确认、是否执行为 confirm（自动提供确认和取消），选择题为 choose 并填 choices 数组（2至4个简短可直接发送的选项）。询问整幕重构时附 scenePlan={scene,shotCount,targetSeconds,syncScript}，用户同意后按此目标生成完整预览。有操作卡时直接使用卡上的确认按钮。',
     '当向用户展示、核对、对比或反问如何修改某张现有图片（如分镜图、角色图、场景图、底图）时，用 images 把对应图片发给用户直接查看。可用格式：分镜图 {"kind":"shot","shot":"2-4","imageNumber":1}；角色图 {"kind":"character","name":"角色名"}（可选 look）；场景图 {"kind":"scene","shot":"2-4"} 或 {"kind":"scene","name":"场景名"}；附图或对话最近图片 {"kind":"attachment"} / {"kind":"previous"}。',
     hasEpisode && '只更新剧本文字、或向尚未拆镜的剧集保存剧本时，使用 apply_script。使用原文时填 scriptSource=message，不复述正文；消息同时含说明时，可用 scriptStart 和 scriptEnd 各填一小段逐字相同的开头和结尾，边界会一起保留。整条消息就是剧本时省略边界。未拆分的剧集保存后自动生成分镜，已有分镜时仅更新剧本。用户明确只保存时填 splitStoryboard=false。自动拆分时无需另发 storyboard。',
-    hasResearch && '你能主动检索本项目所有剧集、历史对话与素材版本。未选中镜头时仍按用户给出的镜头号定位。以用户最新要求、项目剧本和已接受的版本为依据。新镜头按角色动作和当前状态选择合适场景，先前空镜中的无人要求只用于那张空镜。项目目录只列了部分候选，缺资料要先查询。只读查询直接返回 JSON {"lookup":{"kinds":["scene","memory"],"terms":["对象或状态"],"offset":0}}。kinds 可选 script、shot、scene、character、prop、frame、memory、upload、result；terms 是可选的若干独立检索词。读原文或看图时返回 {"lookup":{"ids":["目录条目 id 或 imageId"],"offset":0}}，可同时看多张。每次返回结果后继续完成用户要求。',
+    hasResearch && '你能主动检索本项目所有剧集、历史对话与素材版本。未选中镜头时仍按用户给出的镜头号定位。以用户最新要求、项目剧本和已接受的版本为依据。新镜头按角色动作和当前状态选择合适场景，先前空镜中的无人要求只用于那张空镜。工作区只列部分镜头、剧本和字幕。跨镜、逐字改写或缺资料时先查原文。scriptLookup.id 可读本集剧本，字幕可按台词查编号。只读查询直接返回 JSON {"lookup":{"kinds":["scene","memory"],"terms":["对象或状态"],"offset":0}}。kinds 可选 script、shot、scene、character、prop、frame、memory、upload、result、subtitle、stage；terms 是可选的若干独立检索词。读原文或看图时返回 {"lookup":{"ids":["目录条目 id 或 imageId"],"offset":0}}，可同时看多张。每次返回结果后继续完成用户要求。',
     hasResearch && '项目图片在 actions 的 source、sceneReference、editReference 或展示用 images 中填 {"kind":"project","imageId":"候选的实际 imageId","purpose":"scene"}。当地已有素材时直接取用。按场景状态和用户修订选定版本，需区分相似的图时先看图。只有查过仍有多个同样合适的必需底图时，展示候选让用户指明。没有必需底图的新分镜可从剧本直接生成。只要求查看时用 images 并标明场景、版本和来源。',
     '历史助手提议不等于用户要求。CANCELLED 和 REJECTED 的方案已撤销，PROPOSED 仅为待确认草案；不能据此决定本轮媒介、剧情或人物身份。以本轮用户要求及工作台当前采用素材为准。',
     queryGuide,
@@ -96,11 +97,8 @@ function buildTurnPromptParts({
       modelName: m.model_name, name: m.display_name, resolutions: m.resolutions,
     }))),
     hasSegments && `新增镜头可选秒数：${durations.join('、')}。`,
-    hasResearch && '项目场景与最近项目对话（完整资料可通过 lookup 调取）：' + JSON.stringify({
-      scenes: context.research.search({ kinds: ['scene'] }).items.slice(0, 8),
-      memory: context.research.search({ kinds: ['memory'] }).items.slice(0, 6),
-    }),
-    `当前工作区：${JSON.stringify(context.summary || { project: null })}`,
+    hasResearch && '项目场景与最近项目对话（完整资料可通过 lookup 调取）：' + JSON.stringify(directoryForPrompt(context.research, history.length)),
+    `当前工作区：${JSON.stringify(workspaceForPrompt(context))}`,
     context.episode?.project?.ai_writer_instruction && '本项目的创作要求（仅用于写作，本轮明确修改的事项优先）：' + context.episode.project.ai_writer_instruction,
     memory?.text && `较早对话的摘要（续聊资料。当前工作区、最近对话及本轮要求优先）：${JSON.stringify(memory.text)}`,
     `最近对话：${JSON.stringify(history)}`,

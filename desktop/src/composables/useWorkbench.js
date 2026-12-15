@@ -20,11 +20,11 @@ export function useWorkbench(context) {
     voiceTab: 'library', voiceSearch: '', voiceGender: '', voiceAge: '', voiceSelection: null,
     presetTab: '光影', presetSearch: '', presetSelection: [],
     imageEditor: null, filmEditor: false, fullPrompt: false, confirm: null,
-    library: [], libraryFavorites: [], libraryFocus: null, libraryCategory: 'all', librarySearch: '', libraryScope: 'project', libraryOffset: 0, libraryTotal: 0,
+    libraryFocus: null, libraryCategory: 'all', librarySearch: '', libraryScope: 'project',
     modelSearch: '', modelTab: 'all', modelName: '', resolution: '', duration: 8,
     sceneScope: '', pendingJobs: [], appearanceSelection: [],
   })
-  const { persist, loadDocument, attachDocument, persistAppearances } = workbenchDocument(state, () => context.episode()?.id, storyApi)
+  const { persist, loadDocument, attachDocument, persistAppearances, restoreDocument } = workbenchDocument(state, () => context.episode()?.id, storyApi)
   /** @param {W.Action} action */
   async function guard(action) {
     if (state.busy) return
@@ -54,7 +54,7 @@ export function useWorkbench(context) {
 
   const session = { state, context, episodeId, projectId, guard, ask }
   const jobs = useWorkbenchJobs(session)
-  const history = useWorkbenchHistory(session, loadDocument)
+  const history = useWorkbenchHistory(session, restoreDocument)
   const editor = useAssetEditor(session, persist)
   const library = useAssetLibrary(session)
   const shots = useShotAssets(session, persist, persistAppearances)
@@ -62,6 +62,6 @@ export function useWorkbench(context) {
   // Existing templates bind directly to wb.* and rely on Vue's ref unwrapping.
   return reactive(Object.assign(state, {
     ...jobs, ...history, ...editor, ...library, ...shots,
-    guard, persist, loadDocument, attachDocument, close, toggleMenu, ask, confirmAction:confirm,
+    guard, persist, loadDocument, attachDocument, restoreDocument, close, toggleMenu, ask, confirmAction:confirm,
   }))
 }

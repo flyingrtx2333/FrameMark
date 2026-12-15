@@ -1,5 +1,5 @@
 // @ts-check
-/** @import * as T from '../../../shared/types/studio.d.ts' */
+/** @import * as T from '@/studio/ports' */
 import { isCompshareVideo } from '@/composables/studio/useShotVideoExecution.js'
 import { isCompshareH3Enabled } from '@/api/story.js'
 

@@ -1,5 +1,6 @@
 // @ts-check
-/** @import * as T from '../../shared/types/services.d.ts' */
+const { saveRevision } = require('../revisions.cjs')
+/** @import * as T from '../services/types' */
 const { requireText, shotLayout, characterReferenceUrl, snake } = require('../domain.cjs')
 const { shotNumbers } = require('../shot-numbers.mjs')
 const { sceneScript } = require('../agent-scene-revision.cjs')
@@ -27,10 +28,7 @@ function createExecutor({
 }) {
   /** @param {T.Episode} episode @param {string} scope */
   function snapshot(episode, scope) {
-    store.put('revision', {
-      episode_id: episode.id, scope, label: 'AI Agent 修改前', content: episode.script || '',
-      include_shots: scope === 'shots', snapshot: episode,
-    }, episode.id)
+    saveRevision(store, episode, {scope, label:'AI Agent 修改前', include_shots:scope === 'shots'})
   }
 
   /** @param {T.Action} action @param {(created: T.Episode) => void} checkpoint @returns {Promise<Partial<T.Action>>} */

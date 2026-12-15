@@ -1,8 +1,8 @@
 <script setup>
 import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
-import { storyApi } from '@/api/story.js'
 import AssetFavoriteButton from '@/components/AssetFavoriteButton.vue'
-import { isFavorite, libraryFavoriteId } from '@/composables/assetFavorites.js'
+import { useAssetPages } from '@/studio/assets/useAssetPages.js'
+import { favoriteIds, libraryFavoriteId } from '@/composables/assetFavorites.js'
 
 const props = defineProps({
   projectId: { type: String, default: '' },
@@ -14,32 +14,19 @@ const props = defineProps({
 const emit = defineEmits(['select'])
 const categories = { scene: '场景图', frame: '分镜图' }
 const category = ref(props.pickerCategory || 'frame')
-const items = ref([])
 const keyword = ref('')
 const favoritesOnly = ref(false)
 const projectOnly = ref(Boolean(props.projectId))
-const loading = ref(true)
-const error = ref('')
-const visible = computed(() => {
-  const query = keyword.value.trim().toLocaleLowerCase('zh-CN')
-  return items.value.filter(item => (!favoritesOnly.value || isFavorite(item.category, libraryFavoriteId(item)))
-    && (!props.pickerCategory || item.category === category.value)
-    && (!projectOnly.value || (item.project_ids || [item.project_id]).includes(props.projectId))
-    && (!query || [item.title, item.description, item.prompt, item.project_title].some(value =>
-      String(value || '').toLocaleLowerCase('zh-CN').includes(query))))
-})
+const {items:visible,loading,error,refresh:load,more,next} = useAssetPages(()=>({
+  category:category.value,
+  projectId:projectOnly.value ? props.projectId : undefined,
+  keyword:keyword.value.trim(),
+  favorites:favoritesOnly.value ? favoriteIds(category.value) : undefined,
+}))
 const searchLabel = computed(() => props.pickerCategory ? '搜索素材或项目' : '搜索分镜或项目')
 
 function selected(item) {
   return item.category === 'scene' && props.selectedId ? item.id === props.selectedId : item.url === props.selectedUrl
-}
-
-async function load() {
-  loading.value = true
-  error.value = ''
-  try { items.value = (await storyApi.assets({ category: props.pickerCategory ? 'shot-image' : 'frame' })).items || [] }
-  catch (reason) { error.value = reason.message }
-  finally { loading.value = false }
 }
 
 function refresh(event) {
@@ -47,7 +34,6 @@ function refresh(event) {
 }
 
 onMounted(() => {
-  void load()
   window.addEventListener('story:agent-updated', refresh)
   window.addEventListener('story:frame-library-updated', load)
 })
@@ -72,7 +58,7 @@ onBeforeUnmount(() => {
       <input v-model="keyword" type="search" :placeholder="searchLabel" :aria-label="searchLabel" />
     </div>
     <div v-if="error" class="library-error" role="alert">{{ error }}<button type="button" @click="load()">重试</button></div>
-    <p v-else-if="loading" class="frame-library-empty" role="status">正在读取{{ pickerCategory ? '素材' : '分镜图' }}…</p>
+    <p v-else-if="loading && !visible.length" class="frame-library-empty" role="status">正在读取{{ pickerCategory ? '素材' : '分镜图' }}…</p>
     <div v-else-if="visible.length" class="frame-library-grid">
       <article v-for="item in visible" :key="item.id" class="asset-favorite-card">
         <button type="button"
@@ -87,6 +73,7 @@ onBeforeUnmount(() => {
         </button>
         <AssetFavoriteButton :kind="item.category" :asset-id="libraryFavoriteId(item)" :title="item.title" />
       </article>
+      <button v-if="more" type="button" :disabled="loading" @click="next">加载更多</button>
     </div>
     <p v-else class="frame-library-empty">{{ favoritesOnly && !keyword.trim() ? '暂无收藏' : `${keyword.trim() ? '没有匹配的' : '暂无'}${categories[category]}` }}</p>
   </div>

@@ -1,7 +1,7 @@
 import type { VideoTakeRecord, EpisodeView, ProjectRecord, MediaAssetRecord, SegmentRecord, JobRecord, CastMemberRecord, CreativeChatRecord } from './domain'
 import type { LibraryAsset, MediaTask, VoicePreview } from './workbench'
 import type { LegacyAuth, LegacyEditing, LegacyAssets, LegacyGeneration } from './legacy-api'
-import type { TakeTarget } from './services'
+import type { TakeTarget } from './domain'
 
 type Payload = Record<string, unknown>
 export type H3Input = Payload & {
@@ -122,6 +122,7 @@ export interface MediaApi extends Pick<LegacyAssets,'applyWorkbenchMedia'> {
   setFrameWashTag(mediaId: string, isWashed: boolean): Promise<MediaAssetRecord>
   workbenchMedia(episodeId: string, payload: MediaTask): Promise<JobRecord>
   cancelVideo(projectId: string, segmentId: string, videoId: string): Promise<VideoTakeRecord>
+  assetPage(query:import('./workbench').AssetQuery):Promise<import('./workbench').AssetPage>
   assets(params?: {category?:'all'|'image-library'|'frame'|'shot-image'|'shot-video', project_id?:string, limit?:number, offset?:number}): Promise<Items<LibraryAsset>>
 }
 
@@ -212,7 +213,7 @@ export interface SegmentsApi {
   addSegmentCharacter(segmentId: string, projectCharacterId: string): Promise<SegmentRecord>
   removeSegmentCharacter(segmentId: string, projectCharacterId: string): Promise<SegmentRecord>
   bindSegmentScene(segmentId: string, sceneVersionId: string, mediaId?: string): Promise<SegmentRecord>
-  bindEpisodeSegmentScenes(episodeId: string, segmentIds: string[], sceneVersionId: string, mediaId?: string): Promise<EpisodeView>
+  bindEpisodeSegmentScenes(episodeId: string, segmentIds: string[], sceneVersionId: string, mediaId?: string): Promise<import('./workbench').ShotChanges>
   createSegment(episodeId: string, afterSegmentId?: string, durationSeconds?: number): Promise<EpisodeView>
   deleteSegment(segmentId: string): Promise<EpisodeView>
   reorderSegments(episodeId: string, segmentIds: string[], expectedOrder: string[]): Promise<EpisodeView>

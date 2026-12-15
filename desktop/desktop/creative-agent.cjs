@@ -1,8 +1,9 @@
 // @ts-check
-/** @import * as T from '../shared/types/services.d.ts' */
+/** @import * as T from './services/types' */
 const { randomUUID } = require('node:crypto')
 const { requireText, characterReferenceUrl } = require('./domain.cjs')
 const { shotNumbers } = require('./shot-numbers.mjs')
+const { shotWindow } = require('./creative-agent/context-budget.cjs')
 const { sceneRanges } = require('./scene-layout.cjs')
 const { shotImageMention, shotImageMentionNameFor } = require('./shot-image-mention.mjs')
 const { characterNameIndex } = require('./shot-prompt.cjs')
@@ -169,8 +170,9 @@ function creativeAgent({ store, domain, ai, invoke, job, failure, imageAsset, im
           return review ? [{shot:row.number,verdict:review.verdict,note:limit(review.note,180)}] : []
         }).slice(-8),
       }} : {}),
-      script: limit(data.scriptDraft || episode.script, 14000),
-      characters: episode.cast.map(item => ({
+      script: limit(data.scriptDraft ?? episode.script, 14000),
+      scriptLength: (data.scriptDraft ?? episode.script ?? '').length,
+      characters: episode.cast.slice(0,30).map(item => ({
         id: item.id, name: item.extracted_name, libraryName: item.library_name,
         aliases: item.aliases?.slice(0, 10),
         role: item.role_type,
@@ -183,9 +185,9 @@ function creativeAgent({ store, domain, ai, invoke, job, failure, imageAsset, im
             hasReference: Boolean(look.face_url),
           })).slice(0, 6),
         } : {}),
-      })).slice(0, 30),
+      })),
       sceneRanges: sceneRanges(episode.segments, labels),
-      shots: episode.segments.map(item => ({
+      shots: shotWindow(episode.segments,episode.segments.indexOf(shot)).map(item => ({
         number: labels.get(item.id),
         ...(item.independent_opening ? { independentOpening:true } : {}),
         ...(item.video?.output_url ? { selectedVideoVersion:item.video.version_no } : {}),
@@ -195,8 +197,8 @@ function creativeAgent({ store, domain, ai, invoke, job, failure, imageAsset, im
         shotImages: shotImages(item),
         cast: shotCast(item),
         prompt: limit(shot?.id === item.id ? data.sourcePrompt || item.video_prompt : item.video_prompt, 420),
-      })).slice(0, 50),
-      currentShot: shot ? { number: labels.get(shot.id), plannedDuration: shot.duration_seconds, cast: shotCast(shot), shotImages: shotImages(shot),
+      })),
+      currentShot: shot ? { number: labels.get(shot.id), scene:[shot.location,shot.time_of_day].filter(Boolean).join(' '), plannedDuration: shot.duration_seconds, cast: shotCast(shot), shotImages: shotImages(shot),
         videoVersions:store.list('video',shot.id).filter(video=>video.output_url && ['SUCCEEDED','STALE'].includes(video.status))
           .sort((a,b)=>a.version_no-b.version_no).slice(-8).map(video=>({version:video.version_no,selected:video.id===shot.current_video_id,
             resolution:video.resolution,duration:video.duration_seconds,

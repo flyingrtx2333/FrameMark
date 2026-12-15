@@ -1,5 +1,5 @@
 // @ts-check
-/** @import * as T from '../../../shared/types/studio.d.ts' */
+/** @import * as T from '@/studio/ports' */
 import { computed, nextTick } from 'vue'
 import { storyApi } from '@/api/story.js'
 import { isFilmClipIncluded } from '../../../desktop/film-shot-participation.mjs'

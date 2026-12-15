@@ -1,5 +1,5 @@
 // @ts-check
-/** @import * as T from '../../../shared/types/studio.d.ts' */
+/** @import * as T from '@/studio/ports' */
 import { formatVideoEditSecond } from '@/composables/studio/useVideoHistoryAndEdit.js'
 import { formatExportTimecode } from '@/composables/studio/useEpisodeExportAndCover.js'
 import { clearPromptFrameRoles } from '@/composables/studio/useContinuityFrameModal.js'

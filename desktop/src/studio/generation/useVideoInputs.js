@@ -1,5 +1,5 @@
 // @ts-check
-/** @import * as T from '../../../shared/types/studio.d.ts' */
+/** @import * as T from '@/studio/ports' */
 import { characterReferenceUrl } from '../../../desktop/character-reference.mjs'
 import { computed } from 'vue'
 

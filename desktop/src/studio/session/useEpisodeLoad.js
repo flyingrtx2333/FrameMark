@@ -1,5 +1,5 @@
 // @ts-check
-/** @import * as T from '../../../shared/types/studio.d.ts' */
+/** @import * as T from '@/studio/ports' */
 import { onMounted, nextTick } from 'vue'
 import { storyApi } from '@/api/story.js'
 import { restoreShotDrafts } from '../shots/restoreShotDrafts.js'
@@ -36,7 +36,7 @@ export function useEpisodeLoad({ session, drafts, status, catalog, script, resum
     try {
       resolvingProvider = true
       const [view, videoOptionsPayload, frameOptions] = await Promise.all([
-        wb.ready ? storyApi.episode(id).then(episode => ({ episode, workbench:/** @type {null} */ (null) })) : storyApi.studioEntry(id),
+        wb.ready ? storyApi.studioEpisode(id).then(episode => ({ episode, workbench:/** @type {null} */ (null) })) : storyApi.studioEntry(id),
         storyApi.videoOptions().catch(() => videoOptions.value),
         storyApi.imageOptions().catch(() => imageOptions.value),
         storyApi.compshareH3Provider().catch(() => {}),

@@ -1,5 +1,5 @@
 // @ts-check
-/** @import * as T from '../../../shared/types/studio.d.ts' */
+/** @import * as T from '@/studio/ports' */
 import { computed, ref, shallowRef, watch } from 'vue'
 
 /** @param {Pick<T.Modules, 'session' | 'drafts' | 'status' | 'catalog'>} deps */

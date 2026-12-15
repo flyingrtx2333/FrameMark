@@ -16,4 +16,18 @@ function cacheUsage(usage) {
   return requests ? { requests, totalRequests: usage.length, inputTokens, cachedTokens } : undefined
 }
 
-module.exports = { cacheUsage }
+// A provider may report input without breaking down the cache hits. Never
+// mix estimates with measured requests or infer a zero hit rate.
+/** @param {Parameters<typeof cacheUsage>[0]} usage */
+function plannerUsage(usage) {
+  let requests = 0, inputTokens = 0
+  for (const row of usage) {
+    const input = row?.prompt_tokens ?? row?.input_tokens
+    if (!Number.isSafeInteger(input) || input <= 0) continue
+    requests++
+    inputTokens += input
+  }
+  return requests ? { requests, totalRequests: usage.length, inputTokens } : undefined
+}
+
+module.exports = { cacheUsage, plannerUsage }

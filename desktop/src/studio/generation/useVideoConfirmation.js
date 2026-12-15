@@ -1,5 +1,5 @@
 // @ts-check
-/** @import * as T from '../../../shared/types/studio.d.ts' */
+/** @import * as T from '@/studio/ports' */
 import { characterReferenceUrl } from '../../../desktop/character-reference.mjs'
 import { trustedFrameReady } from '@/composables/studio/useContinuityFrameModal.js'
 import { usesArkCharacterAssets } from '@/utils/videoCharacterReferences.js'

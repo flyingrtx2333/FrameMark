@@ -1,5 +1,5 @@
 // @ts-check
-/** @import * as T from '../../shared/types/services.d.ts' */
+/** @import * as T from '../services/types' */
 const { randomUUID } = require('node:crypto')
 const { readLightCut } = require('../film-light-cut.cjs')
 const { requireText, shotLayout, projectAspectRatios } = require('../domain.cjs')

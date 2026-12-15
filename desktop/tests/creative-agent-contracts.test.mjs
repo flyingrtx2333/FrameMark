@@ -130,3 +130,32 @@ test('createActionBuilder + createExecutor plan, execute, and rollback set_proje
     rmSync(env.dir, { recursive: true, force: true })
   }
 })
+
+test('Planner keeps the selected shot and can retrieve omitted draft text, subtitles and distant shots', () => {
+  const { projectResearch } = require('../desktop/agent-project-research.cjs')
+  const { workspaceForPrompt } = require('../desktop/creative-agent/context-budget.cjs')
+  const { plannerUsage } = require('../desktop/creative-agent/cache-usage.cjs')
+  const { dir, store, episode } = createTestEnv()
+  try {
+    const shots = Array.from({length:60}, (_,i)=>({number:'1-'+(i+1),prompt:'镜头内容'.repeat(70)}))
+    const cues = Array.from({length:170}, (_,i)=>({number:i+1,text:'第'+(i+1)+'句'}))
+    const scriptDraft = '未保存剧本'.repeat(1000) + '尾声'
+    const research = projectResearch({store,episode,chat:{messages:[]},scriptDraft,cues,readable:()=>false})
+    const currentShot = {...shots[56],prompt:'当前未保存的镜头'}
+    const summary = {script:scriptDraft,shots,currentShot,filmSubtitles:{cues,count:cues.length}}
+    const view = workspaceForPrompt({episode:{...episode,segments:shots},research,summary})
+    assert.deepEqual(view.shots.map(row=>row.number),['1-55','1-56','1-58','1-59'])
+    assert.equal(view.currentShot.prompt,currentShot.prompt)
+    assert.equal(view.shotCount,60)
+    assert.equal(summary.filmSubtitles.cues.length,170)
+    assert.ok(JSON.stringify(view).length < JSON.stringify(summary).length / 4)
+    assert.equal(research.read([view.scriptLookup.id])[0].text,scriptDraft)
+    assert.equal(research.search({kinds:['subtitle'],terms:['第169句']}).items[0].source.number,169)
+    assert.ok(research.read([episode.segments[0].id])[0].text.includes('推门'))
+    assert.deepEqual(plannerUsage([{prompt_tokens:110},null,{input_tokens:90}]),
+      {requests:2,totalRequests:3,inputTokens:200})
+  } finally {
+    store.close()
+    rmSync(dir,{recursive:true,force:true})
+  }
+})

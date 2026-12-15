@@ -57,7 +57,7 @@ export const projectsApi = {
       method: 'PUT', body: JSON.stringify({ sceneVersionId: sceneVersionId || null, mediaId }),
     }),
   bindEpisodeSegmentScenes: (episodeId, segmentIds, sceneVersionId, mediaId) =>
-    request(`/api/story/episodes/${episodeId}/segment-scenes`, {
+    request(`/api/story/episodes/${episodeId}/segment-scenes?changes=true`, {
       method: 'PUT',
       body: JSON.stringify({ segmentIds, sceneVersionId: sceneVersionId || null, mediaId }),
     }),

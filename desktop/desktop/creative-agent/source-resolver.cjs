@@ -1,5 +1,5 @@
 // @ts-check
-/** @import * as T from '../../shared/types/services.d.ts' */
+/** @import * as T from '../services/types' */
 const { characterReferenceUrl } = require('../domain.cjs')
 const { describeCue } = require('../subtitle-cues.cjs')
 const { normalizeShotNumber, scriptLimit, limit } = require('./tools.cjs')

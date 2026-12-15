@@ -19,6 +19,9 @@ const active = `kind='video' AND json_extract(body,'$.status') IN ('PENDING','SU
 class ProjectReads {
   /** @param {import('node:sqlite').DatabaseSync} db */
   constructor(db) {
+    const {studioJobReader,interruptedJobs} = require('./studio-jobs.cjs')
+    this.studioJobs = studioJobReader(db)
+    this.interruptedJobs = () => interruptedJobs(db)
     db.exec(`
       CREATE INDEX IF NOT EXISTS documents_shot_summary ON documents(parent,
         json_extract(body,'$.segment_index'),updated,id,json_extract(body,'$.duration_seconds'),

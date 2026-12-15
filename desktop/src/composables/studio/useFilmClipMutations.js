@@ -1,5 +1,5 @@
 // @ts-check
-/** @import * as T from '../../../shared/types/studio.d.ts' */
+/** @import * as T from '@/studio/ports' */
 import { nextTick } from 'vue'
 import { isFilmClipIncluded } from '../../../desktop/film-shot-participation.mjs'
 import { filmTargetEdge, defaultFilmFps } from '../../../desktop/film-target.mjs'

@@ -1,5 +1,5 @@
 // @ts-check
-/** @import * as T from '../../shared/types/services.d.ts' */
+/** @import * as T from '../services/types' */
 const fsp = require('node:fs/promises')
 const path = require('node:path')
 const { cacheAccess } = require('../storage.cjs')
@@ -126,6 +126,16 @@ function createLibraryRoutes({
       }
       return store.put('media', { ...media, is_washed: data.isWashed })
     }
+    if (p === '/api/story/assets/query' && method === 'POST') {
+      const {category,limit=48,cursor,favorites} = data
+      if (!['all','character','scene','frame','video'].includes(category) || !Number.isSafeInteger(limit) || limit < 1 || limit > 200 ||
+          [data.projectId,data.keyword,data.sceneKey].some(value=>value!=null && typeof value !== 'string') ||
+          (cursor != null && (typeof cursor.created !== 'string' || typeof cursor.id !== 'string')) ||
+          (favorites != null && (!Array.isArray(favorites) || favorites.some(value=>typeof value !== 'string')))) {
+        throw failure('素材筛选参数无效',422)
+      }
+      return frameLibrary.page(data)
+    }
     if (p === '/api/story/assets') {
       const category = url.searchParams.get('category')
       const projectFilter = url.searchParams.get('project_id') || ''
@@ -137,60 +147,14 @@ function createLibraryRoutes({
         }
         return store.mediaPage(Math.min(limit, 200), offset)
       }
-      if (category === 'image-library') {
-        const characters = domain.library('character').flatMap((character) => {
-          const variants = /** @type {T.Doc[]} */ (character.versions).flatMap((version) => {
-            const url = version.face_url || version.contact_sheet_url
-            return url ? [{ id: version.id, url, title: `第 ${version.version_no} 版` }] : []
-          }).sort((a, b) => b.title.localeCompare(a.title, 'zh-CN', { numeric: true }))
-          return variants.length ? [{ id: character.id, category: 'character', title: character.name, url: variants[0].url, variants }] : []
-        })
-        const frames = frameLibrary.listShotImages().map((item) => ({
-          ...item, category: item.category === 'frame' ? 'storyboard' : item.category,
-        }))
-        const items = [...characters, ...frames]
-        return { items, total: items.length }
-      }
-      if (category === 'shot-video') {
-        const items = store.list('video')
-          .filter((item) => item.status === 'SUCCEEDED' && item.output_url && !item.copied_from_video_id)
-          .map((item) => {
-            const shot = item.segment_id ? store.get(item.segment_id) : null
-            const episodeId = item.episode_id || shot?.episode_id || null
-            const sourceEpisode = episodeId ? store.get(episodeId) : null
-            const projectId = item.project_id || shot?.project_id || sourceEpisode?.project_id || null
-            const sourceProject = projectId ? store.get(projectId) : null
-            return {
-              id: item.id,
-              url: item.output_url,
-              output_url: item.output_url,
-              thumbnail_url: item.thumbnail_url || shot?.frame_url || '',
-              created_at: item.created_at || '',
-              duration_seconds: Number(item.duration_seconds || 0),
-              version_no: Number(item.version_no || 1),
-              model_name: item.model_name || '',
-              prompt: item.prompt || shot?.video_prompt || '',
-              project_id: projectId,
-              project_title: sourceProject?.title || '',
-              episode_id: episodeId,
-              episode_no: sourceEpisode?.episode_no || null,
-              segment_id: item.segment_id || null,
-              segment_index: shot?.segment_index || null,
-              scene_key: shot ? String(shot.scene_key || shot.location || '') : '',
-              location: shot?.location || '',
-              is_current: Boolean(shot && shot.current_video_id === item.id),
-              label: shot ? `镜头 ${shot.segment_index}` : String(item.prompt || '快速生成').slice(0, 24),
-            }
-          })
-          .filter((item) => !projectFilter || item.project_id === projectFilter)
-          .sort((a, b) => String(b.created_at || '').localeCompare(String(a.created_at || '')))
-        return { items, total: items.length }
-      }
-      const items = category === 'shot-image'
-        ? frameLibrary.listShotImages()
-        : category === 'frame'
-          ? frameLibrary.list()
-          : store.list('media').filter((item) => !item.shot_image_preview)
+      let items
+      if (category === 'shot-video') items = frameLibrary.list('video',projectFilter)
+      else if (category === 'frame') items = frameLibrary.list('frame',projectFilter)
+      else if (category === 'shot-image' || category === 'image-library') {
+        const frames = [...frameLibrary.list('scene',projectFilter), ...frameLibrary.list('frame',projectFilter)]
+        items = category === 'shot-image' ? frames : [...frameLibrary.list('character',projectFilter),
+          ...frames.map(item=>'category' in item && item.category === 'frame' ? {...item,category:'storyboard'} : item)]
+      } else items = store.list('media').filter(item=>!item.shot_image_preview)
       return { items, total: items.length }
     }
     return UNHANDLED

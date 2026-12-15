@@ -1,5 +1,5 @@
 // @ts-check
-/** @import * as T from '../../shared/types/services.d.ts' */
+/** @import * as T from './types' */
 const { createHash } = require('node:crypto')
 const { requireText } = require('../domain.cjs')
 const { providerFor, videoPlan } = require('../cloud-h3.cjs')

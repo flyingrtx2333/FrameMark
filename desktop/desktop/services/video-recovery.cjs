@@ -1,6 +1,6 @@
 // @ts-check
 /**
- * @param {import('../../shared/types/services').VideoLocalServiceDeps['store']} store
+ * @param {import('./types').VideoLocalServiceDeps['store']} store
  * @param {Pick<ReturnType<typeof import('./video-local.cjs').createVideoLocalService>,
  *   'reviewCompletedCut'|'reviewCandidate'|'videoPending'|'runLocalVideo'>} videoLocal
  * @param {Pick<ReturnType<typeof import('./video-cloud.cjs').createVideoCloudService>, 'runCloudVideo'>} videoCloud

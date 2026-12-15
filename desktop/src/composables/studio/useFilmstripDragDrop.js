@@ -1,6 +1,6 @@
 // @ts-check
 import { onBeforeUnmount } from 'vue'
-/** @import * as T from '../../../shared/types/studio.d.ts' */
+/** @import * as T from '@/studio/ports' */
 import { storyApi } from '@/api/story.js'
 import { draggedFilmstripPreview, filmstripReferenceMime as filmstripMime } from '@/composables/creativeAgent.js'
 

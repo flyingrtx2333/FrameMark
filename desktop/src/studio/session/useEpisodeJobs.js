@@ -1,5 +1,6 @@
 // @ts-check
-/** @import * as T from '../../../shared/types/studio.d.ts' */
+/** @import * as T from '@/studio/ports' */
+import { episodeChanges } from './episodeChanges.js'
 import { previewHidden } from '@/composables/previewVisibility.js'
 import { onBeforeUnmount, watch } from 'vue'
 import { storyApi } from '@/api/story.js'
@@ -9,7 +10,8 @@ export function useEpisodeJobs({ session, drafts, callbacks }) {
   const { pollVideo } = callbacks
   const { signal, activeJob, refreshCreatorProfile, notice, load, currentShot, segments, route, comicPreparation,
     error, episode, activeStep, jobRunning, preparingJob, backgroundJobId, wb } = session
-  const { recentlyAiWritten, segmentDrafts, segmentSettings, aiPromptHistory, aiPromptProposalDialog } = drafts
+  const {refreshChanges,refreshCast,applyChanges,applyEpisodePayloadInPlace,refreshEpisodeInPlace} = episodeChanges({session,drafts})
+  const { recentlyAiWritten, aiPromptHistory, aiPromptProposalDialog } = drafts
 
   let comicPollId = ''
   onBeforeUnmount(() => { comicPollId = '' })
@@ -81,40 +83,6 @@ export function useEpisodeJobs({ session, drafts, callbacks }) {
     }
   }
 
-  /** @param {T.EpisodeView} payload */
-  function applyEpisodePayloadInPlace(payload) {
-    if (!payload) return
-    if (!episode.value) {
-      episode.value = payload
-      return
-    }
-    const current = episode.value
-    const currentSegments = new Map((current.segments || []).map((segment) => [segment.id, segment]))
-    const mergedSegments = (payload.segments || []).map((segment) => {
-      const existing = currentSegments.get(segment.id)
-      if (!existing) return segment
-      const draft = segmentDrafts.value[segment.id]
-      if (draft && draft.videoPrompt === existing.video_prompt) draft.videoPrompt = segment.video_prompt
-      const settings = segmentSettings.value[segment.id]
-      if (settings && segment.duration_seconds > 0) settings.durationSeconds = Number(segment.duration_seconds)
-      Object.assign(existing, segment)
-      return existing
-    })
-    const currentProject = current.project || {}
-    Object.assign(currentProject, payload.project || {})
-    Object.assign(current, payload, {
-      project: currentProject,
-      segments: mergedSegments,
-    })
-  }
-
-  async function refreshEpisodeInPlace() {
-    const id = episode.value?.id
-    if (!id || signal.aborted) return
-    const payload = await storyApi.episode(id)
-    if (!signal.aborted && episode.value?.id === id) applyEpisodePayloadInPlace(payload)
-  }
-
   watch(() => !previewHidden.value && activeStep.value === 'shots' && episode.value?.id, (id, _, onCleanup) => {
     if (!id) return
     let stopped = false
@@ -125,16 +93,17 @@ export function useEpisodeJobs({ session, drafts, callbacks }) {
         const states = await storyApi.shotVideoState(id)
         if (stopped) return
         const shots = new Map(segments.value.map(shot => [shot.id, shot]))
-        let needsRefresh = false
+        const changed = []
         for (const { segment_id, active_id, current_id, duration_seconds } of states) {
           const shot = shots.get(segment_id)
           if (!shot) continue
           const taskId = active_id || shot.pending_local_video?.id
           if (taskId) void pollVideo(taskId, segment_id)
           if ((shot.current_video_id || null) !== current_id
-            || duration_seconds != null && Number(shot.duration_seconds) !== Number(duration_seconds)) needsRefresh = true
+            || duration_seconds != null && Number(shot.duration_seconds) !== Number(duration_seconds)) changed.push(segment_id)
         }
-        if (needsRefresh) await refreshEpisodeInPlace()
+        if (states.length !== shots.size || states.some(item=>!shots.has(item.segment_id))) await refreshEpisodeInPlace()
+        else if (changed.length) await refreshChanges({segmentIds:changed})
       } catch { /* Retry on the next pass while the shot workspace is open. */ }
       finally { if (!stopped) timer = window.setTimeout(sync, 2500) }
     }
@@ -171,7 +140,7 @@ export function useEpisodeJobs({ session, drafts, callbacks }) {
   }
 
   return {
-    run, applyEpisodePayloadInPlace, trackComicPreparation, refreshEpisodeInPlace,
+    run, refreshChanges, refreshCast, applyChanges, applyEpisodePayloadInPlace, trackComicPreparation, refreshEpisodeInPlace,
     openAiPromptProposal, retryComicPreparation,
   }
 }

@@ -1,5 +1,5 @@
 // @ts-check
-/** @import * as T from '../../shared/types/services.d.ts' */
+/** @import * as T from '../services/types' */
 const { projectAspectRatios, snake } = require('../domain.cjs')
 const { estimateTokens } = require('../estimate-tokens.mjs')
 const stageAssistant = require('../stage/assistant.cjs')

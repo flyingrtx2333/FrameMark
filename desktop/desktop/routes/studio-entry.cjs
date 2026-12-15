@@ -1,5 +1,5 @@
 // @ts-check
-/** @import * as T from '../../shared/types/services.d.ts' */
+/** @import * as T from '../services/types' */
 const { studioRoutes, studioRoute } = require('../../shared/contracts/studio.mjs')
 const { packEpisode } = require('../../shared/contracts/episode-transfer.mjs')
 
@@ -18,6 +18,11 @@ function handleStudioRoute(method, parts, data, { store, domain, failure }) {
     return studioRoutes.projectEntry.read({ id, title, active_step, episodes:store.entryEpisodes(id) })
   }
 
+  if (contract === studioRoutes.studioChanges) {
+    contract.validate(data)
+    return selectedShots({store,domain,failure}, id, data.segmentIds, data.cast)
+  }
+  if (contract === studioRoutes.studioEpisode) return contract.read(packEpisode(domain.episode(id, true)))
   const key = 'workbench-' + id
   // Earlier image bindings wrote a workbench without its episode_id.
   const document = () => ({ revision:0, data:{}, ...store.get(key, 'workbench'), id:key, episode_id:id })
@@ -45,4 +50,19 @@ function handleStudioRoute(method, parts, data, { store, domain, failure }) {
   })
 }
 
-module.exports = { handleStudioRoute }
+/**
+ * @param {Pick<T.EpisodesRoutesDeps,'store'|'domain'|'failure'>} deps
+ * @param {string} id @param {string[]} segmentIds @param {boolean} [includeCast]
+ */
+function selectedShots({store, domain, failure}, id, segmentIds, includeCast = false) {
+  const episode = domain.require(id,'episode')
+  const shots = [...new Set(segmentIds)].map(key => domain.require(key,'segment'))
+  if (shots.some(shot => shot.episode_id !== id)) throw failure('镜头不属于当前剧集',422)
+  const cast = domain.projectCast(episode.project_id)
+  const context = {cast, castById:new Map(cast.map(item=>[item.id,item])),
+    shotAssets:store.get('workbench-'+id)?.data?.shotAssets}
+  const takes = store.projectReads.shotVideos(shots)
+  return {id, ...(includeCast && {cast}), segments:shots.map(shot => domain.segment(shot,undefined,context,takes.get(shot.id)))}
+}
+
+module.exports = { handleStudioRoute, selectedShots }

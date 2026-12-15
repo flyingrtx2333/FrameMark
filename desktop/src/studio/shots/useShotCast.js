@@ -1,5 +1,5 @@
 // @ts-check
-/** @import * as T from '../../../shared/types/studio.d.ts' */
+/** @import * as T from '@/studio/ports' */
 import { recognizePromptMentions } from '../../../desktop/prompt-mentions.mjs'
 import { hasShotImageMention, shotImageMentionNameFor } from '../../../desktop/shot-image-mention.mjs'
 import { characterReferenceUrl, characterLookOptions } from '../../../desktop/character-reference.mjs'

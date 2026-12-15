@@ -1,12 +1,12 @@
 // @ts-check
-/** @import * as T from '../../../shared/types/studio.d.ts' */
+/** @import * as T from '@/studio/ports' */
 import { ref } from 'vue'
 import { storyApi } from '@/api/story.js'
 
 /** @param {Pick<T.Modules, 'session' | 'drafts' | 'jobs'>} deps */
 export function useLocalMedia({ session, drafts, jobs }) {
   const { currentShot, project, notice, error, segments, wb, episode } = session
-  const { refreshEpisodeInPlace } = jobs
+  const { refreshChanges } = jobs
   const { segmentSettings } = drafts
 
   const localVideoInput = ref(null)
@@ -27,7 +27,7 @@ export function useLocalMedia({ session, drafts, jobs }) {
       })
       const media = await storyApi.uploadMedia(file, 'segment_video', target.project_id)
       await storyApi.importSegmentVideo(target.id, { outputUrl: media.url, durationSeconds })
-      await refreshEpisodeInPlace()
+      await refreshChanges({segmentIds:[target.id]})
       notice.value = '本机视频已导入'
     } catch (reason) {
       error.value = reason.message

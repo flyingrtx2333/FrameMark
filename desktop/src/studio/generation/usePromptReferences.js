@@ -1,5 +1,5 @@
 // @ts-check
-/** @import * as T from '../../../shared/types/studio.d.ts' */
+/** @import * as T from '@/studio/ports' */
 import { clearPromptFrameRoleForKey, clearPromptFrameRoles, promptFrameRoleSettings } from '@/composables/studio/useContinuityFrameModal.js'
 import { storyApi } from '@/api/story.js'
 

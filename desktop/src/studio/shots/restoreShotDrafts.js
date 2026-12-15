@@ -1,5 +1,5 @@
 // @ts-check
-/** @import * as T from '../../../shared/types/studio.d.ts' */
+/** @import * as T from '@/studio/ports' */
 import { normalizeVideoModelName } from '../../../desktop/vgenv-model.mjs'
 
 // Local edits win over saved settings. Preserve explicit empty references when changing versions.

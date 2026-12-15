@@ -2,7 +2,7 @@
 import { shotNumbers } from '../../desktop/shot-numbers.mjs'
 import WorkbenchIcon from './WorkbenchIcon.vue'
 import AssetFavoriteButton from './AssetFavoriteButton.vue'
-import { isFavorite, libraryFavoriteId } from '@/composables/assetFavorites.js'
+import { libraryFavoriteId } from '@/composables/assetFavorites.js'
 import StoryLoading from './StoryLoading.vue'
 import { computed, ref, watch } from 'vue'
 import WorkbenchOverlay from './WorkbenchOverlay.vue'
@@ -20,16 +20,7 @@ const libraryCategories = [
   { key: 'all', label: '全部' }, { key: 'character', label: '角色' }, { key: 'scene', label: '场景' },
   { key: 'prop', label: '道具' }, { key: 'storyboard', label: '分镜图' },
 ]
-const visibleLibrary = computed(() => {
-  const { library, libraryFavorites, libraryScope, librarySearch, libraryCategory } = props.wb
-  const query = librarySearch.trim().toLocaleLowerCase('zh-CN')
-  return (libraryScope === 'favorites' ? libraryFavorites : library).filter(item =>
-    (!query || item.title?.toLocaleLowerCase('zh-CN').includes(query))
-    && (libraryScope !== 'favorites' || isFavorite(item.category, libraryFavoriteId(item)))
-    && (libraryScope !== 'project' || item.project_title === props.episode.project.title)
-    && (libraryScope !== 'mine' || item.owned)
-    && (libraryCategory === 'all' || item.category === libraryCategory))
-})
+const visibleLibrary = computed(() => props.wb.library)
 const uploadInput = ref(null)
 const importInput = ref(null)
 const presets = computed(() => (shotPresets[props.wb.presetTab] || []).filter(item => item[0].includes(props.wb.presetSearch)))
@@ -162,12 +153,12 @@ function selectPreset(item) { const index = props.wb.presetSelection.findIndex(v
           :kind="item.category" :asset-id="libraryFavoriteId(item)" :title="item.title" />
       </article>
     </div>
-    <div v-else-if="!wb.error" class="wb-empty">{{ wb.busy ? '正在加载素材…' : wb.libraryScope === 'favorites' ? '暂无匹配的收藏' : '暂无素材' }}</div>
-    <p v-if="wb.error" class="wb-error" role="alert">{{ wb.error }}
-      <button v-if="wb.libraryScope === 'favorites'" type="button" :disabled="wb.busy" @click="wb.loadLibraryFavorites">重试</button>
+    <div v-else-if="!wb.libraryError" class="wb-empty">{{ wb.libraryLoading ? '正在加载素材…' : wb.libraryScope === 'favorites' ? '暂无匹配的收藏' : '暂无素材' }}</div>
+    <p v-if="wb.error || wb.libraryError" class="wb-error" role="alert">{{ wb.error || wb.libraryError }}
+      <button v-if="wb.libraryError" type="button" :disabled="wb.busy" @click="wb.loadLibraryFavorites">重试</button>
     </p>
-    <template v-if="wb.libraryScope !== 'favorites' && !wb.libraryFocus && wb.libraryOffset < wb.libraryTotal" #footer>
-      <button type="button" :disabled="wb.busy" @click="wb.loadMoreLibrary">{{ wb.busy ? '正在加载…' : '加载更多素材' }}</button>
+    <template v-if="!wb.libraryFocus && wb.libraryMore" #footer>
+      <button type="button" :disabled="wb.libraryLoading" @click="wb.loadMoreLibrary">{{ wb.libraryLoading ? '正在加载…' : '加载更多素材' }}</button>
     </template>
   </WorkbenchOverlay>
 

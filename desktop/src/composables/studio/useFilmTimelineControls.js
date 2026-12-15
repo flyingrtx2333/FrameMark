@@ -1,5 +1,5 @@
 // @ts-check
-/** @import * as T from '../../../shared/types/studio.d.ts' */
+/** @import * as T from '@/studio/ports' */
 import { computed, nextTick, ref, watch } from 'vue'
 import { defaultFilmFps } from '../../../desktop/film-target.mjs'
 import { filmMediaKey } from '@/utils/filmMedia.js'

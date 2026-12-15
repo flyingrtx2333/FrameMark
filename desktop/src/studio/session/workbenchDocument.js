@@ -9,7 +9,7 @@
  * include previous optimistic edits, so invalidate the whole tail on failure.
  * @param {{data:Data, revision:number, ready:boolean, syncError:string}} state
  * @param {() => string | undefined} episodeId
- * @param {Studio & Pick<import('../../../shared/types/api').WorkbenchApi,'saveWorkbenchAppearances'>} api
+ * @param {Studio & Pick<import('../../../shared/types/api').WorkbenchApi,'saveWorkbenchAppearances'|'restoreWorkbenchRevision'>} api
  */
 export function workbenchDocument(state, episodeId, api) {
   let generation = 0, readId = 0, writeId = 0
@@ -63,7 +63,7 @@ export function workbenchDocument(state, episodeId, api) {
    * @param {Data} [optimistic]
    * @param {Data['film']} [film]
    */
-  async function write(send, optimistic, film) {
+  async function write(send, optimistic, film, restoring = false) {
     const id = episodeId()
     if (!state.ready || !id || attached !== id) throw new Error('工作台数据尚未同步，请重试')
     const batch = generation, order = ++writeId
@@ -77,7 +77,8 @@ export function workbenchDocument(state, episodeId, api) {
         if (result.revision !== state.revision + 1) throw new Error('工作台版本不匹配')
         confirmed = result.data ?? { ...confirmed, film }
         state.revision = result.revision
-        if (order === writeId) state.data = confirmed
+        if (restoring) generation++
+        if (restoring || order === writeId) state.data = confirmed
         return result
       } catch (error) {
         if (current()) {
@@ -112,5 +113,10 @@ export function workbenchDocument(state, episodeId, api) {
     return write((id, revision) => api.saveWorkbenchAppearances(id, characterId, { revision, segmentIds }))
   }
 
-  return { attachDocument, loadDocument, persist, persistAppearances }
+  /** @param {string} item */
+  function restoreDocument(item) {
+    return write((id, revision) => api.restoreWorkbenchRevision(id, item, revision), undefined, undefined, true)
+  }
+
+  return { attachDocument, loadDocument, persist, persistAppearances, restoreDocument }
 }

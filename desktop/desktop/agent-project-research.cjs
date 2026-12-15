@@ -20,7 +20,7 @@ function projectTurns(chat, episodeIds) {
   return turns
 }
 
-function projectResearch({ store, episode, chat, scriptDraft, readable }) {
+function projectResearch({ store, episode, chat, scriptDraft, readable, cues = [], stage = null }) {
   const episodes = new Map(store.list('episode', episode.project_id).map(item => [item.id, item]))
   const episodeIds = new Set(episodes.keys())
   const rows = []
@@ -39,8 +39,16 @@ function projectResearch({ store, episode, chat, scriptDraft, readable }) {
     rows.push(row)
   }
 
+  for (const cue of cues) {
+    add('subtitle', 'cue:'+cue.number, '字幕 '+cue.number, cue.text, episode.id, null,
+      {number:cue.number, startSeconds:cue.startSeconds, endSeconds:cue.endSeconds})
+  }
+  for (const layout of stage?.layouts || []) {
+    add('stage', 'layout:'+layout.shot, '三维镜头 '+layout.shot, JSON.stringify(layout), episode.id)
+  }
+  for (const asset of stage?.assets || []) add('stage',asset.id,asset.name,JSON.stringify(asset),episode.id)
   for (const ep of episodes.values()) {
-    add('script', ep.id, ep.title, ep.id === episode.id ? scriptDraft || ep.script : ep.script, ep.id)
+    add('script', ep.id, ep.title, ep.id === episode.id ? scriptDraft ?? ep.script : ep.script, ep.id)
     const shots = store.list('segment', ep.id).sort((a,b) => a.segment_index - b.segment_index)
     const labels = shotNumbers(shots)
     for (const shot of shots) {
@@ -130,6 +138,7 @@ function projectResearch({ store, episode, chat, scriptDraft, readable }) {
       .slice(0, 8).map(term => term.trim().toLowerCase()) : []
     const offset = Math.max(0, Number.isSafeInteger(request.offset) ? request.offset : 0)
     const matches = rows.filter(row => !kinds.length || kinds.includes(row.kind)).map(row => {
+      if (!terms.length) return {row,score:0}
       const text = [row.title, row.episode, row.body].join(' ').toLowerCase()
       return { row, score: terms.filter(term => text.includes(term)).length }
     }).filter(match => !terms.length || match.score).sort((a,b) => {
@@ -155,7 +164,8 @@ function projectResearch({ store, episode, chat, scriptDraft, readable }) {
       const row = rows.find(row => row.id === id) || rows.find(row => row.imageId === id)
       if (!row) return { id, missing: true }
       const { body, ...meta } = row
-      return { ...meta, length: body.length, text: body.slice(start, start + 3500) }
+      const size = row.kind === 'script' ? 14000 : row.kind === 'shot' ? 4500 : 3500
+      return { ...meta, length: body.length, text: body.slice(start, start + size) }
     })
   }
   return { search, read, images, currentMessages: currentTurns.flatMap(turn => [turn.user, turn.reply].filter(Boolean)) }

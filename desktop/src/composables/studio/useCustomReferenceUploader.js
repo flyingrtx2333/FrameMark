@@ -1,5 +1,5 @@
 // @ts-check
-/** @import * as T from '../../../shared/types/studio.d.ts' */
+/** @import * as T from '@/studio/ports' */
 import { storyApi } from '@/api/story.js'
 import { nextShotImageNumber } from '../../../desktop/shot-image-mention.mjs'
 

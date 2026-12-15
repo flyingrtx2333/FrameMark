@@ -1,5 +1,5 @@
 // @ts-check
-/** @import * as T from '../../shared/types/services.d.ts' */
+/** @import * as T from '../services/types' */
 const { shotNumbers } = require('../shot-numbers.mjs')
 const { sceneScript } = require('../agent-scene-revision.cjs')
 const { hasCutCandidate } = require('../agent-film-production.cjs')
@@ -300,7 +300,7 @@ function createPresentation({ store, domain, executing, chatSummary }) {
       const maxTokens = storedUsage.maxTokens || defaultContextWindow
       const usedTokens = Math.max(0, storedUsage.usedTokens)
       const { inputTokens, historyCount, imageCount } = storedUsage
-      contextUsage = { usedTokens, maxTokens, cache: storedUsage.cache, source: storedUsage.source || 'estimated', inputTokens, historyCount, imageCount }
+      contextUsage = { usedTokens, maxTokens, cache: storedUsage.cache, planner: storedUsage.planner, source: storedUsage.source || 'estimated', inputTokens, historyCount, imageCount }
     } else {
       const activeMessages = chat.messages.slice(Math.max(messageCount, chat.messages.length - recentMessageCount))
       const recentUserIds = new Set(activeMessages.filter((item) => item.role === 'user').slice(-3).map((item) => item.id))

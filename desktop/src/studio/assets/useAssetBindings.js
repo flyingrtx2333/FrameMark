@@ -1,5 +1,5 @@
 // @ts-check
-/** @import * as T from '../../../shared/types/studio.d.ts' */
+/** @import * as T from '@/studio/ports' */
 import { storyApi } from '@/api/story.js'
 import { styleLabel } from '@/utils/labels.js'
 
@@ -26,7 +26,7 @@ export function useAssetBindings({ session, drafts, status, catalog, jobs }) {
     error.value = ''
     try {
       await storyApi.bindCast(project.value.id, cast.id, versionId)
-      await load()
+      await jobs.refreshCast(cast.id)
       activeStep.value = 'assets'
       notice.value = '角色绑定已更新'
       return true

@@ -380,8 +380,7 @@ async function restoreDraft() {
     const item = restoreCandidate.value
     await save()
     if (error.value) return
-    await storyApi.restoreWorkbenchRevision(props.episode.id,item.id)
-    await props.wb.loadDocument()
+    await props.wb.restoreDocument(item.id)
     if (!props.wb.ready) throw new Error(props.wb.syncError)
     loadLatestFilm()
     restoreCandidate.value = null

@@ -97,10 +97,11 @@ export function useAssetEditor({ state, context, episodeId, projectId, guard, as
         sceneId = created.id
         sceneVersionId = created.versions?.[0]?.id || created.id
         await storyApi.lockScene(sceneVersionId)
+        context.invalidateScenes()
         // A save retry can reuse the already locked version.
         state.assetMedia = { ...media, sceneId, sceneVersionId }
       }
-      if (asset?.segments?.length) await storyApi.bindEpisodeSegmentScenes(episodeId(), asset.segments.map(item => item.id), sceneVersionId)
+      if (asset?.segments?.length) context.applyChanges(await storyApi.bindEpisodeSegmentScenes(episodeId(), asset.segments.map(item => item.id), sceneVersionId))
       selectedScene = { id:sceneVersionId, sceneId, sceneName:name, reference_url:media.url }
     }
     const sceneKey = asset?.sceneKey || `custom:${crypto.randomUUID()}`
@@ -132,7 +133,7 @@ export function useAssetEditor({ state, context, episodeId, projectId, guard, as
             ? { ...item, prompt:state.assetPrompt, name:state.assetVariantName || name } : { ...item, name }
         })
       await ({ character:saveCharacter, scene:saveScene, prop:saveProp })[state.assetKind](variants)
-      await context.reload()
+      if (state.assetKind === 'character') await context.refreshCast(state.asset?.id)
       state.modal = ''
       context.notice('素材已保存')
     })
@@ -149,12 +150,12 @@ export function useAssetEditor({ state, context, episodeId, projectId, guard, as
         }
         await persist({ ...data, props:(data.props || []).filter(item => item.id !== asset.id), shotAssets })
       } else {
-        if (asset.segments?.length) await storyApi.bindEpisodeSegmentScenes(episodeId(), asset.segments.map(item => item.id), null)
+        if (asset.segments?.length) context.applyChanges(await storyApi.bindEpisodeSegmentScenes(episodeId(), asset.segments.map(item => item.id), null))
         const scenes = { ...state.data.scenes }
         scenes[asset.sceneKey] = { ...scenes[asset.sceneKey], hidden:true }
         await persist({ ...state.data, scenes })
       }
-      await context.reload()
+      if (kind === 'character') await context.refreshCast(asset.id)
       context.notice('素材已删除')
     }, true)
   }

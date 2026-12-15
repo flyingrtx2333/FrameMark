@@ -1,6 +1,6 @@
 // @ts-check
 /** @import * as W from '../types/workbench' */
-/** @import {EpisodeView, RevisionSummary, SegmentRecord, JobRecord} from '../types/domain' */
+/** @import {RevisionSummary, SegmentRecord, JobRecord} from '../types/domain' */
 import { clientFor, endpoint, object, requireInput } from './endpoint.mjs'
 import { document } from './studio.mjs'
 
@@ -11,8 +11,6 @@ const revision = value => identified(value) && typeof value.scope === 'string' &
 /** @param {unknown} value @returns {value is {items:RevisionSummary[]}} */
 const history = value => object(value) && Array.isArray(value.items) && value.items.every(item =>
   identified(item) && typeof item.scope === 'string' && typeof item.updated_at === 'string')
-/** @param {unknown} value @returns {value is EpisodeView} */
-const episode = value => identified(value) && Array.isArray(value.segments) && object(value.project)
 /** @param {unknown} value @returns {value is {url:string, id?:string, characterVersionId?:string}} */
 const attachment = value => object(value) && typeof value.url === 'string' && (identified(value) || typeof value.characterVersionId === 'string')
 /** @param {unknown} value @returns {value is SegmentRecord} */
@@ -39,7 +37,9 @@ export const workbenchRoutes = {
       && (body.label == null || typeof body.label === 'string')
       && (body.content == null || typeof body.content === 'string'), '历史版本参数无效')
   }),
-  restoreWorkbenchRevision: endpoint('POST', base + 'history/:item/restore', episode),
+  restoreWorkbenchRevision: endpoint('POST', base + 'history/:item/restore', document, body => {
+    requireInput(object(body) && Number.isSafeInteger(body.revision) && Number(body.revision) >= 0, '请提供当前工作台版本')
+  }),
   saveWorkbenchAppearances: endpoint('PUT', base + 'characters/:item/appearances', document, body => {
     requireInput(object(body) && Number.isSafeInteger(body.revision) && Number(body.revision) >= 0
       && Array.isArray(body.segmentIds) && body.segmentIds.every(id => typeof id === 'string' && id), '分镜选择无效')
@@ -82,8 +82,8 @@ export function createWorkbenchClient(request) {
     workbenchRevision: (id, item) => call(routes.workbenchRevision, id, {item}),
     /** @param {string} id @param {W.RevisionInput} body */
     saveWorkbenchRevision: (id, body) => call(routes.saveWorkbenchRevision, id, {body, query:{summary:'true'}}),
-    /** @param {string} id @param {string} item */
-    restoreWorkbenchRevision: (id, item) => call(routes.restoreWorkbenchRevision, id, {item}),
+    /** @param {string} id @param {string} item @param {number} revision */
+    restoreWorkbenchRevision: (id, item, revision) => call(routes.restoreWorkbenchRevision, id, {item,body:{revision},query:{document:'true'}}),
     /** @param {string} id @param {string} item @param {{revision:number,segmentIds:string[]}} body */
     saveWorkbenchAppearances: (id, item, body) => call(routes.saveWorkbenchAppearances, id, {item,body}),
     /** @param {string} id @param {W.Attachment} body */

@@ -2,8 +2,8 @@
 /** @import * as W from './types' */
 import { storyApi } from '@/api/story.js'
 
-/** @param {W.Session} session @param {W.DocumentActions['loadDocument']} loadDocument */
-export function useWorkbenchHistory({ state, context, episodeId, projectId, guard, ask }, loadDocument) {
+/** @param {W.Session} session @param {W.DocumentActions['restoreDocument']} restoreDocument */
+export function useWorkbenchHistory({ state, context, episodeId, projectId, guard, ask }, restoreDocument) {
   let request = 0
 
   /** @param {W.RevisionInput['scope']} scope @param {string} label */
@@ -43,18 +43,11 @@ export function useWorkbenchHistory({ state, context, episodeId, projectId, guar
     }
   }
 
-  /** @param {string} id */
-  async function restore(id) {
-    await storyApi.restoreWorkbenchRevision(episodeId(), id)
-    await context.reload()
-    await loadDocument()
-    if (!state.ready) throw new Error(state.syncError || '工作台数据尚未同步')
-  }
-
   /** @param {W.Revision} item */
   function restoreHistory(item) {
-    ask('恢复历史版本', item.scene_layout ? '仅恢复分场和镜号，保留当前镜头内容和剪辑。' : '将当前内容替换为所选版本？当前分镜会先保存到历史版本。', async () => {
-      await restore(item.id)
+    ask('恢复历史版本', item.scene_layout ? '仅恢复分场和镜号，保留当前镜头内容和剪辑。' : '恢复所选版本？当前版本会自动备份。', async () => {
+      await restoreDocument(item.id)
+      if (item.scope !== 'film') await context.reload()
       state.modal = ''
       context.notice('历史版本已恢复')
     })
@@ -82,7 +75,8 @@ export function useWorkbenchHistory({ state, context, episodeId, projectId, guar
 
   async function undoImport() {
     await guard(async () => {
-      await restore(state.importUndoId)
+      await restoreDocument(state.importUndoId)
+      await context.reload()
       state.importUndoId = ''
       context.notice('已撤销导入')
     })

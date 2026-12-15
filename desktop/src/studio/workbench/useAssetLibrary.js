@@ -1,93 +1,56 @@
 // @ts-check
 /** @import * as W from './types' */
-import { storyApi } from '@/api/story.js'
-import { isFavorite, libraryFavoriteId } from '@/composables/assetFavorites.js'
+import { computed } from 'vue'
+import { favoriteIds } from '@/composables/assetFavorites.js'
+import { useAssetPages } from '../assets/useAssetPages.js'
 
 /** @param {W.Session} session */
-export function useAssetLibrary({ state, context, episodeId, guard }) {
-  /** @type {W.LibraryAsset[] | null} */
-  let images = null
-  const mediaIds = new Set()
-  let pageLoaded = false
-
-  async function openLibrary() {
+export function useAssetLibrary({state,context}) {
+  /** @type {Record<string,'character'|'scene'|'frame'|'all'>} */
+  const categories = {character:'character',scene:'scene',storyboard:'frame',all:'all'}
+  const pages = useAssetPages(()=>{
+    const {libraryScope:scope,libraryCategory:kind} = state
+    if (state.modal !== 'library' || scope === 'mine' || kind === 'prop') return null
+    return {
+      category:categories[kind], keyword:state.librarySearch.trim(),
+      projectId:scope === 'project' ? context.episode().project.id : undefined,
+      favorites:scope === 'favorites' ? favoriteIds('character','scene','frame') : undefined,
+    }
+  })
+  /** @returns {W.LibraryAsset[]} */
+  function owned() {
     const episode = context.episode()
+    if (!episode || state.modal !== 'library' || state.libraryScope === 'favorites') return []
+    const query = state.librarySearch.trim().toLocaleLowerCase('zh-CN')
+    return [
+      ...episode.cast.filter(item=>item.face_url).map(item=>({
+        id:item.id, favorite_id:item.character_id, category:'character',sourceCategory:'project-character',
+        media_type:'image',url:item.face_url,title:item.extracted_name,project_title:episode.project.title,owned:true,
+      })),
+      ...(state.data.props || []).filter(item=>item.mediaId && item.url).map(item=>({
+        ...item,title:item.name,category:'prop',sourceCategory:'media',sourceId:item.mediaId,
+        media_type:'image',project_title:episode.project.title,owned:true,
+      })),
+    ].filter(item=>(state.libraryCategory === 'all' || item.category === state.libraryCategory)
+      && (!query || item.title?.toLocaleLowerCase('zh-CN').includes(query)))
+  }
+  const library = computed(()=>{
+    const local = owned()
+    const media = new Set(local.map(item=>item.sourceId).filter(Boolean))
+    const remote = pages.items.value.filter(item=>!media.has(item.id)).map(item=>
+      item.category === 'frame' ? {...item,category:'storyboard'} : item)
+    return [...local,...remote]
+  })
+  function openLibrary() {
     state.modal = 'library'
     state.menu = ''
     state.libraryFocus = null
-    images = null
-    pageLoaded = false
-    mediaIds.clear()
-    state.libraryFavorites = []
-    state.libraryOffset = state.libraryTotal = 0
-    state.library = [
-      ...episode.cast.filter(item => item.face_url).map(item => ({
-        id:item.id, favorite_id:item.character_id, category:'character', sourceCategory:'project-character',
-        media_type:'image', url:item.face_url, title:item.extracted_name, project_title:episode.project.title, owned:true,
-      })),
-      ...(state.data.props || []).filter(item => item.mediaId && item.url).map(item => ({
-        ...item, title:item.name, category:'prop', sourceCategory:'media', sourceId:item.mediaId,
-        media_type:'image', project_title:episode.project.title, owned:true,
-      })),
-    ]
-    for (const item of state.library) if (item.sourceId) mediaIds.add(item.sourceId)
-    if (state.libraryScope === 'favorites') await loadLibraryFavorites()
-    else await loadMoreLibrary()
   }
-
   /** @param {string} scope */
-  async function selectLibraryScope(scope) {
-    if (state.libraryScope === scope) return
-    state.libraryScope = scope
+  function selectLibraryScope(scope) {
     state.libraryFocus = null
-    if (scope === 'favorites') await loadLibraryFavorites()
-    else if (!pageLoaded) await loadMoreLibrary()
+    state.libraryScope = scope
   }
-
-  // One image catalogue per opening. Pagination only fetches the next media page.
-  async function imageLibrary() {
-    return images ?? (await storyApi.assets({ category:'image-library' })).items
-  }
-
-  /** @param {W.LibraryAsset[]} items */
-  function includeImages(items) {
-    if (images) return
-    images = items
-    for (const item of images) {
-      if (item.media_id) mediaIds.add(item.media_id)
-      state.library.push(item)
-    }
-  }
-
-  async function loadLibraryFavorites() {
-    await guard(async () => {
-      const target = episodeId()
-      const items = await imageLibrary()
-      if (target !== episodeId() || state.modal !== 'library') return
-      includeImages(items)
-      state.libraryFavorites = items.filter(item => item.url && isFavorite(item.category, libraryFavoriteId(item)))
-    })
-  }
-
-  async function loadMoreLibrary() {
-    await guard(async () => {
-      const target = episodeId(), offset = state.libraryOffset
-      const [result, catalog] = await Promise.all([
-        storyApi.assets({ limit:48, offset, category:'all' }), imageLibrary(),
-      ])
-      if (target !== episodeId() || state.modal !== 'library') return
-      includeImages(catalog)
-      pageLoaded = true
-      for (const item of result.items) {
-        if (!item.url || item.media_type === 'video' || (item.mime_type && !item.mime_type.startsWith('image/'))) continue
-        if (mediaIds.has(item.id)) continue
-        mediaIds.add(item.id)
-        state.library.push({...item, sourceCategory:'media'})
-      }
-      state.libraryOffset += result.items.length
-      state.libraryTotal = result.items.length ? result.total ?? state.libraryOffset : state.libraryOffset
-    })
-  }
-
-  return { openLibrary, selectLibraryScope, loadLibraryFavorites, loadMoreLibrary }
+  return {openLibrary, selectLibraryScope, library, libraryLoading:pages.loading, libraryError:pages.error,
+    libraryMore:pages.more, loadMoreLibrary:pages.next, loadLibraryFavorites:pages.refresh}
 }

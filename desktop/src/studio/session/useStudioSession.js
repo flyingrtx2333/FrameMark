@@ -1,11 +1,11 @@
 // @ts-check
-/** @import * as T from '../../../shared/types/studio.d.ts' */
+/** @import * as T from '@/studio/ports' */
 import { useWorkbench } from '@/composables/useWorkbench.js'
 import { computed, inject, nextTick, ref, watch, onMounted, onBeforeUnmount } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { clearStorySession, saveStoryCreatorProfile, storyApi, storyCreatorProfile } from '@/api/story.js'
 
-/** @param {{callbacks:{load:T.Ports['session']['load']}}} deps */
+/** @param {{callbacks:{load:T.Ports['session']['load']} & Pick<import('../workbench/types').Context,'refreshCast'|'applyChanges'|'invalidateScenes'>}} deps */
 export function useStudioSession({ callbacks }) {
   const { load } = callbacks
 
@@ -29,6 +29,7 @@ export function useStudioSession({ callbacks }) {
     error(value) { error.value = value },
     /** @param {string} value */
     notice(value) { notice.value = value },
+    ...callbacks,
     reload: () => load(),
     /** @param {string} id */
     openEpisode(id) { return router.push({ name: 'studio', params: { episodeId: id } }) },

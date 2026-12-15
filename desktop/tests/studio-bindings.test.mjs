@@ -11,28 +11,40 @@ const names = pattern => pattern.properties.map(property => property.key.name)
 // Compare actual provider returns with the names consumed in SFCs. A stale
 // destructuring assignment otherwise compiles cleanly and returns undefined.
 function studioBindings() {
-  const root = statements(read('studio/useStudio.js'))
-  const files = new Map(root.filter(n => n.type === 'ImportDeclaration')
-    .flatMap(n => n.specifiers.map(s => [s.local.name, n.source.value.replace('@/', '')])))
-  const body = root.find(n => n.declaration?.id?.name === 'useStudio').declaration.body.body
   const modules = new Map()
-  for (const { id, init } of declarations(body)) {
-    const name = init.callee.name
-    const deps = init.arguments[0]
-    assert.ok(deps.type === 'ObjectExpression' && deps.properties.length <= 8, name + ' needs narrower dependencies')
-    const factory = statements(read(files.get(name))).find(n => n.declaration?.id?.name === name).declaration
-    assert.deepEqual(names(deps).sort(), names(factory.params[0]).sort(), name)
-    const result = factory.body.body.at(-1).argument
-    if (result.type === 'ObjectExpression') modules.set(id.name, new Set(names(result)))
-  }
   const providers = new Map()
-  for (const { expression } of body) {
-    if (expression?.callee?.name !== 'provide') continue
-    const [key, value] = expression.arguments
-    assert.ok(modules.has(value.name), value.name)
-    providers.set(key.name, modules.get(value.name))
+  function visit(file, entry, args) {
+    const root = statements(read(file))
+    const files = new Map(root.filter(n => n.type === 'ImportDeclaration')
+      .flatMap(n => n.specifiers.map(s => [s.local.name, n.source.value.replace('@/', '')])))
+    const factory = root.find(n => n.declaration?.id?.name === entry).declaration
+    if (args) assert.deepEqual(names(args).sort(), names(factory.params[0]).sort(), entry)
+    const body = factory.body.body
+    for (const { id, init } of declarations(body)) {
+      const name = init.callee.name
+      const deps = init.arguments[0]
+      assert.ok(deps.type === 'ObjectExpression' && deps.properties.length <= 8, name + ' needs narrower dependencies')
+      if (id.type === 'ObjectPattern') {
+        const returned = visit(files.get(name), name, deps)
+        assert.deepEqual(names(id).sort(), [...returned].sort(), name)
+        continue
+      }
+      const leaf = statements(read(files.get(name))).find(n => n.declaration?.id?.name === name).declaration
+      assert.deepEqual(names(deps).sort(), names(leaf.params[0]).sort(), name)
+      const result = leaf.body.body.at(-1).argument
+      assert.ok(!modules.has(id.name), 'duplicate module ' + id.name)
+      if (result.type === 'ObjectExpression') modules.set(id.name, new Set(names(result)))
+    }
+    for (const { expression } of body) {
+      if (expression?.callee?.name !== 'provide') continue
+      const [key, value] = expression.arguments
+      assert.ok(modules.has(value.name), value.name)
+      assert.ok(!providers.has(key.name), 'duplicate provider ' + key.name)
+      providers.set(key.name, modules.get(value.name))
+    }
+    return new Set(names(body.at(-1).argument))
   }
-  return { providers, modules, exposed: new Set(names(body.at(-1).argument)) }
+  return { providers, modules, exposed: visit('studio/useStudio.js', 'useStudio') }
 }
 
 test('Studio templates, element refs and injected helpers resolve to their owners', () => {

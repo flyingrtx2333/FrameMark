@@ -11,11 +11,12 @@ const props = defineProps({
   currentShot: { type: Object, default: null },
   episodeId: { type: String, default: '' },
   loading: Boolean,
+  more: Boolean,
   favoritesOnly: Boolean,
   busy: Boolean,
 })
 
-const emit = defineEmits(['preview', 'reference', 'locate', 'edit'])
+const emit = defineEmits(['more', 'preview', 'reference', 'locate', 'edit'])
 
 function menuKey(item) {
   return `media-lib-ref-${props.kind}-${item.id}`
@@ -136,5 +137,6 @@ function chooseTargetShot(item, shot) {
         </div>
       </footer>
     </article>
+    <button v-if="more" type="button" :disabled="loading" @click="emit('more')">加载更多</button>
   </div>
 </template>

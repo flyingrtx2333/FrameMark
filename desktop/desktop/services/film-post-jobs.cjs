@@ -1,5 +1,5 @@
 // @ts-check
-/** @import * as T from '../../shared/types/services.d.ts' */
+/** @import * as T from './types' */
 const fsp = require('node:fs/promises')
 const path = require('node:path')
 const { requireText } = require('../domain.cjs')

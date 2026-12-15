@@ -1,5 +1,5 @@
 // @ts-check
-/** @import * as T from '../../../shared/types/studio.d.ts' */
+/** @import * as T from '@/studio/ports' */
 import { bypassedFilmShotIds } from '../../../desktop/film-shot-participation.mjs'
 import { localVideoThumbnailUrl } from '@/utils/videoThumbnail.js'
 import { computed, ref } from 'vue'

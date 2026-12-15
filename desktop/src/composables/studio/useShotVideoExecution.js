@@ -1,5 +1,5 @@
 // @ts-check
-/** @import * as T from '../../../shared/types/studio.d.ts' */
+/** @import * as T from '@/studio/ports' */
 import { isCompshareH3Enabled, storyApi } from '@/api/story.js'
 import { formatShotFrameMentions, formatShotImageMention } from '../../../desktop/shot-image-mention.mjs'
 import { characterReferenceUrl } from '../../../desktop/character-reference.mjs'

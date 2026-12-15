@@ -6,7 +6,7 @@ const { normalizeVideoModelName } = require('../vgenv-model.mjs')
 const { normalizeShotImageMention } = require('../shot-image-mention.mjs')
 const { shotVideoInputs } = require('./tools.cjs')
 
-/** @param {import('../../shared/types/services.d.ts').ActionEnricherDeps} deps */
+/** @param {import('../services/types').ActionEnricherDeps} deps */
 function createActionEnricher({
   store,
   ai,
@@ -17,7 +17,7 @@ function createActionEnricher({
   sampleImageVideo,
   fetchPublic,
 }) {
-  /** @param {import('../../shared/types/services.d.ts').EnrichmentInput} input */
+  /** @param {import('../services/types').EnrichmentInput} input */
   async function enrichActions({
     actions,
     reply,

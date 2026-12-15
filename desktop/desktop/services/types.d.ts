@@ -1,16 +1,16 @@
-import type { Store } from '../../desktop/store.cjs'
-import type { Domain } from '../../desktop/domain.cjs'
-import type { JobRecord, MediaAssetRecord, EpisodeView, SegmentRecord, VideoTakeRecord, CreativeChatRecord } from './domain'
+import type { Store } from '../store.cjs'
+import type { Domain } from '../domain.cjs'
+import type { TakeTarget, JobRecord, MediaAssetRecord, EpisodeView, SegmentRecord, VideoTakeRecord, CreativeChatRecord } from '../../shared/types/domain'
 
 type Fields = Record<string, unknown>
 type Media = MediaAssetRecord & { name: string }
-type VideoLocal = ReturnType<typeof import('../../desktop/services/video-local.cjs').createVideoLocalService>
-type Assets = ReturnType<typeof import('../../desktop/services/asset-production.cjs').createAssetProduction>
-type Direction = ReturnType<typeof import('../../desktop/services/creative-direction.cjs').createCreativeDirection>
-type FilmPost = ReturnType<typeof import('../../desktop/services/film-post-jobs.cjs').createFilmPostJobs>
-type VideoCloud = ReturnType<typeof import('../../desktop/services/video-cloud.cjs').createVideoCloudService>
-type VideoOrchestrator = ReturnType<typeof import('../../desktop/services/video-orchestrator.cjs').createVideoOrchestrator>
-type Comic = ReturnType<typeof import('../../desktop/services/comic-pipeline.cjs').createComicPipeline>
+type VideoLocal = ReturnType<typeof import('./video-local.cjs').createVideoLocalService>
+type Assets = ReturnType<typeof import('./asset-production.cjs').createAssetProduction>
+type Direction = ReturnType<typeof import('./creative-direction.cjs').createCreativeDirection>
+type FilmPost = ReturnType<typeof import('./film-post-jobs.cjs').createFilmPostJobs>
+type VideoCloud = ReturnType<typeof import('./video-cloud.cjs').createVideoCloudService>
+type VideoOrchestrator = ReturnType<typeof import('./video-orchestrator.cjs').createVideoOrchestrator>
+type Comic = ReturnType<typeof import('./comic-pipeline.cjs').createComicPipeline>
 
 // Concrete entry points shared by the HTTP routes and application services.
 // The composition root passes a subset to each factory.
@@ -31,22 +31,22 @@ interface Server {
   rulesFor(stage: string, prompt: string, segment?: Fields): { instruction: string }[]
   saveMedia(bytes: Uint8Array, extension: string, type: string, metadata?: Fields): Promise<Media>
   upload(data: Fields): Promise<Media & { asset_id: string, filename: string }>
-  ai: ReturnType<typeof import('../../desktop/ai.cjs').aiClient>
-  frameLibrary: ReturnType<typeof import('../../desktop/frame-library.cjs').createFrameLibrary>
-  scheduler: ReturnType<typeof import('../../desktop/media-scheduler.cjs').mediaScheduler>
-  storage: ReturnType<typeof import('../../desktop/storage.cjs').storageCenter>
-  proxies: ReturnType<typeof import('../../desktop/film-proxy.cjs').previewProxies>
-  h3: ReturnType<typeof import('../../desktop/local-h3.cjs').createLocalH3>
-  cloudH3: ReturnType<typeof import('../../desktop/cloud-h3.cjs').createCloudH3>
-  minimaxContextIr: ReturnType<typeof import('../../desktop/minimax-context-ir.cjs').createMinimaxContextIr>
-  filmProduction: ReturnType<typeof import('../../desktop/agent-film-production.cjs').createFilmProduction>
+  ai: ReturnType<typeof import('../ai.cjs').aiClient>
+  frameLibrary: ReturnType<typeof import('../frame-library.cjs').createFrameLibrary>
+  scheduler: ReturnType<typeof import('../media-scheduler.cjs').mediaScheduler>
+  storage: ReturnType<typeof import('../storage.cjs').storageCenter>
+  proxies: ReturnType<typeof import('../film-proxy.cjs').previewProxies>
+  h3: ReturnType<typeof import('../local-h3.cjs').createLocalH3>
+  cloudH3: ReturnType<typeof import('../cloud-h3.cjs').createCloudH3>
+  minimaxContextIr: ReturnType<typeof import('../minimax-context-ir.cjs').createMinimaxContextIr>
+  filmProduction: ReturnType<typeof import('../agent-film-production.cjs').createFilmProduction>
   mediaController: AbortController
   pendingThumbnails: Map<string, Promise<string>>
   getVideoHelpers(): VideoLocal
   getAssetProduction(): Assets
   getExportComicWhenReady(): Comic['exportComicWhenReady']
-  getAgent(): Pick<ReturnType<typeof import('../../desktop/creative-agent.cjs').creativeAgent>, 'trackUpscale'>
-  scheduledExport(options: Fields): ReturnType<typeof import('../../desktop/film.cjs').exportFilm>
+  getAgent(): Pick<ReturnType<typeof import('../creative-agent.cjs').creativeAgent>, 'trackUpscale'>
+  scheduledExport(options: Fields): ReturnType<typeof import('../film.cjs').exportFilm>
   comicOptions(): { vision: boolean, edit: boolean }
   cloudPollMs: number
   sameProvider(a: string, b: string): boolean
@@ -68,12 +68,12 @@ interface ProjectContext {
   shot: SegmentRecord
   selectedCharacters: Array<{castId: string, lookId: string | null, name: string}>
   labels: Map<string, string>
-  castByName?: Map<string, import('./domain').CastMemberRecord>
+  castByName?: Map<string, import('../../shared/types/domain').CastMemberRecord>
   byNumber: Map<string, SegmentRecord>
   draft: string
   unsavedScript?: boolean
   continuations?: Map<string, string>
-  research?: ReturnType<typeof import('../../desktop/agent-project-research.cjs').projectResearch>
+  research?: ReturnType<typeof import('../agent-project-research.cjs').projectResearch>
   subtitleTrack?: Awaited<ReturnType<FilmPost['readFilmSubtitles']>>
   summary: Fields & { currentShot?: { number: string } }
 }
@@ -86,7 +86,7 @@ interface AgentBoundary {
   imageAsset: Direction['shotReferenceImage']
   imageInput: Direction['shotImageInput']
   invoke(path: '/api/story/comic-projects', data: Fields): Promise<EpisodeView>
-  invoke(path: `/api/story/projects/${string}/cast`, data: Fields): Promise<import('./domain').CastMemberRecord>
+  invoke(path: `/api/story/projects/${string}/cast`, data: Fields): Promise<import('../../shared/types/domain').CastMemberRecord>
   invoke(path: string, data: Fields, options?: Fields): Promise<Media>
   projectStyle: Direction['projectVisualStyle']
   saveCover(bytes: Uint8Array, ratio: string): Promise<Media>
@@ -98,12 +98,12 @@ interface AgentBoundary {
   conversationImages(messages: Fields[], attachments: Fields[]): Array<{ id: string, url: string, label: string }>
 }
 
-type SourceResolver = ReturnType<typeof import('../../desktop/creative-agent/source-resolver.cjs').createSourceResolver>
-type Presentation = ReturnType<typeof import('../../desktop/creative-agent/presentation.cjs').createPresentation>
-type Executor = ReturnType<typeof import('../../desktop/creative-agent/executor.cjs').createExecutor>
+type SourceResolver = ReturnType<typeof import('../creative-agent/source-resolver.cjs').createSourceResolver>
+type Presentation = ReturnType<typeof import('../creative-agent/presentation.cjs').createPresentation>
+type Executor = ReturnType<typeof import('../creative-agent/executor.cjs').createExecutor>
 type Agent = Services & AgentBoundary & SourceResolver & Presentation & Executor
-  & ReturnType<typeof import('../../desktop/creative-agent/action-builder.cjs').createActionBuilder>
-  & ReturnType<typeof import('../../desktop/creative-agent/decision-handler.cjs').createDecisionHandler>
+  & ReturnType<typeof import('../creative-agent/action-builder.cjs').createActionBuilder>
+  & ReturnType<typeof import('../creative-agent/decision-handler.cjs').createDecisionHandler>
 
 export type AssetProductionDeps = Pick<Server & Direction,
   'store' | 'domain' | 'ffmpeg' | 'types' | 'settings' | 'isClosing' | 'ai' | 'saveMedia' | 'frameLibrary' |
@@ -224,7 +224,7 @@ export type PromptInput = Turn & {
   rawAttachmentIds: string[]
 }
 export type EnrichmentInput = Turn & {
-  actions: import('./domain').CreativeAction[]
+  actions: import('../../shared/types/domain').CreativeAction[]
   reply: string
   data: { context?: { episodeId?: string, reviewShot?: boolean, shotSettings?: Record<string, string>, scriptDraft?: string } }
 }
@@ -246,7 +246,7 @@ export type ShotTake = {
   segment: SegmentRecord, source: VideoTakeRecord, output: string, duration: number,
   edit: Fields, adopt?: boolean, review?: boolean
 }
-export type TakeTarget = { segmentId: string, videoId: string, historyOnly?: boolean }
+export type { TakeTarget } from '../../shared/types/domain'
 export type RifeRequest = { targets: TakeTarget[], fps: number }
 export type UpscaleInput = { source: VideoTakeRecord, file: string }
 export type UpscaleRequest = { targets: TakeTarget[], targetHeight: number, adopt?: boolean, chatId?: string }
@@ -257,7 +257,7 @@ export type { JobRecord as Job, MediaAssetRecord as MediaAsset, EpisodeView as E
   SegmentRecord as Shot, VideoTakeRecord as Video, CreativeChatRecord as Chat,
   CreativeAction as Action, CreativeChatMessage as Message, StoreDocument as Doc,
   DocumentInput as Input, CastMemberRecord as Cast, ProjectRecord as Project,
-  CharacterLookRecord as Look, ShotImageRef } from './domain'
+  CharacterLookRecord as Look, ShotImageRef } from '../../shared/types/domain'
 export type CreativeAgentDeps = ExecutorDeps & Pick<Services & AgentBoundary,
   'savePhotoReference' | 'directShotPrompt' | 'directInsertedShots' | 'sampleImageVideo' |
   'bindGeneratedFrame' | 'queueCastPortrait' | 'readFilmSubtitles' | 'fetchPublic' | 'readableImage'>
@@ -267,15 +267,15 @@ export type Workspace = {
   selectedCharacters?: ProjectContext['selectedCharacters'], stage3d?: Fields
 }
 
-export type { StoryboardInput, OrderInput, SceneRevision, ProductionShot, CastInput, ShotDraft } from './domain'
+export type { StoryboardInput, OrderInput, SceneRevision, ProductionShot, CastInput, ShotDraft } from '../../shared/types/domain'
 export type ChatHistory = Partial<CreativeChatRecord> & Pick<CreativeChatRecord, 'messages'>
-export type VisibleAction = import('./domain').CreativeAction & {
+export type VisibleAction = import('../../shared/types/domain').CreativeAction & {
   asset?: { id: string, url: string, mediaType: string }, portraits?: Array<{status: string}>
 }
-export type AgentPlan = import('./domain').DocumentInput & {
+export type AgentPlan = import('../../shared/types/domain').DocumentInput & {
   tool?: string, mergeBefore?: string[], splitBefore?: string[], actions?: AgentPlan[]
 }
-export type VideoInput = import('./domain').DocumentInput & {
+export type VideoInput = import('../../shared/types/domain').DocumentInput & {
   previousFrameAssetIds?: string[], referenceAssetIds?: string[], referenceQuickVideoIds?: string[], shotImageReferenceIds?: string[]
 }
 export type Portrait = {id: string, name: string, versionId?: string, instruction?: string}
@@ -283,10 +283,10 @@ export type SubtitleCue = {number: number, startSeconds: number, endSeconds: num
 
 
 export type ComicCheckpoint = {
-  panels: Array<import('./domain').DocumentInput & {
+  panels: Array<import('../../shared/types/domain').DocumentInput & {
     id: string, cast: string[], dialogue: Array<{speaker: string, text: string}>
   }>
-  characters: Array<import('./domain').DocumentInput & {id: string, name: string}>
+  characters: Array<import('../../shared/types/domain').DocumentInput & {id: string, name: string}>
   summaries: string[]
   referenceAssets?: Record<string, Record<string, {url: string, segment_id: string}>>
 }
@@ -298,7 +298,7 @@ export type AgentSource = {
 }
 export type SceneSource = {shotId: string, videoId: string, start?: number, end?: number}
 export type CloudModel = {model_name: string, provider_key: string}
-export type { SubtitleSource } from './domain'
+export type { SubtitleSource } from '../../shared/types/domain'
 export type ShotLayout = Pick<EpisodeView, 'title' | 'segments'> & { labels: Map<string, string> }
 export type LocalVideoRequest = {
   referenceImageUrls: string[], referenceVideoUrl?: string, aspectRatio: string, durationSeconds: number, useOriginalPrompt?: boolean

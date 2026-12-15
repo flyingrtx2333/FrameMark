@@ -1,5 +1,5 @@
 // @ts-check
-/** @import * as T from '../../../shared/types/studio.d.ts' */
+/** @import * as T from '@/studio/ports' */
 import { hasShotImageMention, normalizeShotImageMention, removeShotImageMention, shotImageMentionNameFor } from '../../../desktop/shot-image-mention.mjs'
 import { clearPromptFrameRoleForKey } from '@/composables/studio/useContinuityFrameModal.js'
 import { computed, ref } from 'vue'

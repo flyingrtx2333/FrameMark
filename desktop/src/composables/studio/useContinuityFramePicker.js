@@ -2,7 +2,7 @@
 import { onBeforeUnmount } from 'vue'
 import { storyApi } from '../../api/story'
 
-/** @param {import('../../../shared/types/studio.d.ts').ContinuityFramePickerDeps} deps */
+/** @param {import('@/studio/ports').ContinuityFramePickerDeps} deps */
 export function useContinuityFramePicker({ session, pickers }) {
   const { continuityFramePicker } = pickers
   const { error } = session

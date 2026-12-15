@@ -1,5 +1,5 @@
 // @ts-check
-/** @import * as T from '../../shared/types/services.d.ts' */
+/** @import * as T from '../services/types' */
 const { snake, requireText } = require('../domain.cjs')
 const { cloudProviderForModel } = require('../cloud-h3.cjs')
 const { vgenvTierForModel } = require('../vgenv-model.mjs')

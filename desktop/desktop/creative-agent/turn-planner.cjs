@@ -1,5 +1,5 @@
 // @ts-check
-/** @import * as T from '../../shared/types/services.d.ts' */
+/** @import * as T from '../services/types' */
 const { randomUUID } = require('node:crypto')
 const { projectResearch } = require('../agent-project-research.cjs')
 const { requireText, characterReferenceUrl } = require('../domain.cjs')
@@ -11,7 +11,7 @@ const {
   estimateTokens,
   contextWindowFor,
 } = require('./tools.cjs')
-const { cacheUsage } = require('./cache-usage.cjs')
+const { cacheUsage, plannerUsage } = require('./cache-usage.cjs')
 const { buildTurnPromptParts } = require('./prompt.cjs')
 const { createActionEnricher } = require('./action-enricher.cjs')
 
@@ -92,12 +92,13 @@ function createTurnPlanner({
     const context = projectContext({ ...data.context, episodeId })
     if (context.episode) {
       context.unsavedScript = typeof data.context?.scriptDraft === 'string' && data.context.scriptDraft !== (context.episode.script || '')
-      context.research = projectResearch({ store, episode: context.episode, chat, scriptDraft: data.context?.scriptDraft, readable: readableImage })
       context.subtitleTrack = await readFilmSubtitles(context.episode.id)
       const track = context.subtitleTrack
+      context.research = projectResearch({ store, episode:context.episode, chat, scriptDraft:data.context?.scriptDraft,
+        readable:readableImage, cues:track?.cues, stage:context.summary.stage3d })
       context.summary.filmSubtitles = track && {
         durationSeconds: track.durationSeconds, count: track.cues.length, error: track.error,
-        cues: track.cues.slice(0, 160),
+        cues: track.cues,
       }
     }
     const scopedMessages = context.research?.currentMessages || chat.messages
@@ -410,14 +411,14 @@ function createTurnPlanner({
         ...(images.length ? { images } : {}), actions, ...(autoConfirm ? { confirmationMode: 'all' } : {}),
       },
     ]
-    const promptTokens = Number(apiUsage?.prompt_tokens)
-    const completionTokens = Number(apiUsage?.completion_tokens)
+    const promptTokens = Number(apiUsage?.prompt_tokens ?? apiUsage?.input_tokens)
+    const completionTokens = Number(apiUsage?.completion_tokens ?? apiUsage?.output_tokens)
     const totalTokens = Number(apiUsage?.total_tokens)
     const hasApiUsage = Number.isFinite(totalTokens) && totalTokens > 0 || (Number.isFinite(promptTokens) && promptTokens > 0)
     const usedTokens = Number.isFinite(totalTokens) && totalTokens > 0 ? totalTokens
       : Number.isFinite(promptTokens) && promptTokens > 0
         ? promptTokens + (Number.isFinite(completionTokens) && completionTokens > 0 ? completionTokens : estimateTokens(answer))
-        : estimateTokens(prompt) + estimateTokens(answer)
+        : estimateTokens([prompt, ...notes].join('\n')) + estimateTokens(answer)
     return store.put(kind, {
       ...latest, title: latest.messages.length ? latest.title : text.slice(0, 24), messages,
       project_id: chatProject(latest).projectId || context.episode?.project_id || null,
@@ -426,7 +427,7 @@ function createTurnPlanner({
         usedTokens, maxTokens: contextWindowFor(modelName), messageCount: messages.length,
         source: hasApiUsage ? 'api' : 'estimated',
         inputTokens: promptTokens > 0 && Number.isFinite(promptTokens) ? promptTokens : undefined,
-        cache: cacheUsage(usage),
+        cache: cacheUsage(usage), planner: plannerUsage(usage),
         historyCount: history.length, imageCount: visualImages.length,
       },
     })

@@ -141,7 +141,7 @@ for (const full of files) {
   }
 
   // Lower layers can be loaded without a UI or a particular workbench.
-  if (rel.startsWith('shared/contracts/') || rel.startsWith('src/api/')) {
+  if (rel.startsWith('shared/contracts/') || rel.startsWith('shared/types/') || rel.startsWith('src/api/')) {
     for (const [, specifier] of content.matchAll(/(?:from\s*|(?:import|require)\(\s*)['"]([@.][^'"]+)['"]/g)) {
       const path = specifier.startsWith('@/') ? 'src/' + specifier.slice(2)
         : relative(project, resolve(dirname(full), specifier)).replaceAll('\\', '/')

@@ -11,13 +11,13 @@ const topics = {
   film: /FilmWorkspace|FilmDialogs|useFilmSession|^editing\.js|useFilmTimelineControls|useFilmClipMutations|useEpisodeExportAndCover|^film\.cjs|film-post-jobs|film-target|film\.d\.ts/i,
   generation: /ShotGeneration|useVideoInputs|useVideoConfirmation|useShotVideoExecution|useVideoHistoryAndEdit|video-orchestrator|video-(local|cloud|recovery)|^generation\.js/i,
   storyboard: /ShotWorkspace|ShotEditor|useShotCommands|useShotDrafts|restoreShotDrafts|useFilmstripDragDrop|ShotStrip|storyboard\.cjs|segments-routes|shot-prompt|storyboard\.d\.ts/i,
-  workbench: /^(?:useWorkbench(?:Jobs|History)?|useAssetEditor|useAssetLibrary|useShotAssets|workbenchDocument|workbench|workbench-routes|shot-cast)\./,
-  assets: /useAssetEditor|useAssetLibrary|useShotAssets|AssetWorkspace|useAssetCatalog|useAssetBindings|AssetLibraryNav|useMediaLibraryPanel|asset-production|library-routes|^assets\.js/i,
+  workbench: /^(?:useWorkbench(?:Jobs|History)?|useAssetEditor|useAssetLibrary|useShotAssets|workbenchDocument|revisions|workbench|workbench-routes|shot-cast)\./,
+  assets: /asset-index|frame-library|useAssetPages|useAssetEditor|useAssetLibrary|useShotAssets|AssetWorkspace|useAssetCatalog|useAssetBindings|AssetLibraryNav|useMediaLibraryPanel|asset-production|library-routes|^assets\.js/i,
   script: /ScriptWorkspace|useScriptEditor|creative-script|creative-direction|episodes-routes|script\.d\.ts/i,
   home: /^(QuickHomeView|HomeCreation|HomeProjects|HomeResourcePicker|QuickGenerator|QuickConversation|useCreativeResources|useProjectCover|useHomeAttachments)\./,
   projects: /HomeProjects|QuickHomeView|ProjectDetailView|projects-and-quick|project-reads|domain\.cjs|store\.cjs|^projects\.js|store-domain/i,
-  studio: /StudioView|^useStudio\.js|^studio\.mjs|useWorkbench\.js|workbenchDocument|shot-cast|useStudioSession|useEpisodeLoad|studio\.d\.ts|studio-bindings|studio-entry/i,
-  assistant: /CreativeAgent\.vue|creative-agent\.cjs|turn-planner|action-builder|^executor\.cjs|creative-agent-.*test|agent\.d\.ts/i,
+  studio: /compose(?:Session|Film|Shots)|^ports\.d\.ts|episodeChanges|studio-jobs|StudioView|^useStudio\.js|^studio\.mjs|useWorkbench\.js|workbenchDocument|shot-cast|useStudioSession|useEpisodeLoad|studio\.d\.ts|studio-bindings|studio-entry/i,
+  assistant: /context-budget|cache-usage|agent-project-research|^prompt\.cjs|CreativeAgent\.vue|creative-agent\.cjs|turn-planner|action-builder|^executor\.cjs|creative-agent-.*test|agent\.d\.ts/i,
   stage: /StageEditor|^stage\.js|useStageDelivery|^viewport\.js|^executors\.cjs|^engine\.py|^shot\.v2|stage-contract|stage\.d\.ts/i,
 }
 const [topic, detail] = process.argv.slice(2)
@@ -62,6 +62,7 @@ for (const file of files) {
     for (const [,id] of source.matchAll(/(?:from\s*|(?:import|require)\(\s*)['"]([@.][^'"]+)['"]/g)) {
       const dep = id.startsWith('@/') ? 'src/' + id.slice(2) : relative(root,resolve(root,dirname(file),id)).replaceAll('\\','/')
       if (filesByPath.has(dep)) deps.add(dep)
+      else if (filesByPath.has(dep + '.d.ts')) deps.add(dep + '.d.ts')
     }
     if (deps.size) console.log('  → ' + [...deps].join('  '))
   }

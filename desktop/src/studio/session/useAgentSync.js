@@ -1,5 +1,5 @@
 // @ts-check
-/** @import * as T from '../../../shared/types/studio.d.ts' */
+/** @import * as T from '@/studio/ports' */
 import { creativeAgentContext } from '@/composables/creativeAgent.js'
 import { onBeforeUnmount, onMounted, watchEffect } from 'vue'
 
@@ -9,7 +9,7 @@ export function useAgentSync({ session, drafts, jobs, script, pickers, shots }) 
   const { scriptDraft } = script
   const { storyboardPromptText, segmentSettings, segmentDraftChanged, segmentDrafts } = drafts
   const { aiWriterSegmentContext } = shots
-  const { refreshEpisodeInPlace } = jobs
+  const { refreshEpisodeInPlace, refreshChanges } = jobs
   const { shotImageTab, selectedShotImageNumber } = pickers
 
   watchEffect(() => {
@@ -63,7 +63,9 @@ export function useAgentSync({ session, drafts, jobs, script, pickers, shots }) 
     const framingBefore = segment?.framing
     const angleBefore = segment?.camera_angle
     try {
-      await refreshEpisodeInPlace()
+      if (segment && ['apply_shot_prompt','shot_image','post_shot'].includes(action.tool)) {
+        await refreshChanges({segmentIds:[segment.id]})
+      } else await refreshEpisodeInPlace()
       if (route.params.episodeId !== id) return
       if (action.tool === 'regroup_shots') sceneFilter.value = ''
       if (action.tool === 'scene' && action.reviewStatus === 'ACCEPTED') await wb.loadDocument()

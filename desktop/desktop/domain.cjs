@@ -3,6 +3,7 @@
 const { randomUUID } = require('node:crypto')
 const { removeShotReferenceIds, shotPromptDialogue, readStoredShotDialogue, shotPromptMentionedCharacterIds, shotPromptCharacterIds, characterNameIndex } = require('./shot-prompt.cjs')
 const { characterReferenceUrl } = require('./character-reference.mjs')
+const { saveRevision } = require('./revisions.cjs')
 const { sceneLayout } = require('./scene-layout.cjs')
 const projectAspectRatios = ['16:9', '9:16', '1:1']
 const shotReferenceKinds = new Set(['media','cast','character','character-version','scene','scene-version','segment','video'])
@@ -141,9 +142,9 @@ class Domain {
     const shots = this.store.list('segment', id).sort((a,b) => a.segment_index - b.segment_index)
     const takes = this.store.projectReads.shotVideos(shots)
     const segments = shots.map(item => this.segment(item, undefined, context, takes.get(item.id)))
-    const jobs = this.store.list('job', id)
+    const jobs = compact ? this.store.projectReads.studioJobs(id) : this.store.list('job', id)
     return {...episode, project, cast:project.cast, styles:project.styles, segments, jobs, storyboards:[],
-      cover_posters:this.store.list('cover', id).reverse(), generation_gate:{ready:true, reasons:[]},
+      latest_cover_job:jobs.findLast(item=>item.job_type==='COVER_POSTER'), cover_posters:this.store.list('cover', id).reverse(), generation_gate:{ready:true, reasons:[]},
       latest_export:jobs.findLast(item=>item.job_type==='VIDEO_EXPORT' && (!item.payload_json?.export_range || ['PENDING','RUNNING'].includes(item.status))) || null}
   }
   /** @param {string} episodeId @param {string} mediaId @param {T.CoverOptions} [input] */ bindEpisodeCover(episodeId, mediaId, { title = undefined, frameTime = undefined } = {}) {
@@ -278,7 +279,7 @@ class Domain {
   /** @param {string} episodeId @param {T.CastInput[]} characters @param {string} adjustment */ applyCastReview(episodeId, characters, adjustment) {
     const episode = this.require(episodeId,'episode')
     return this.store.transaction(() => {
-      this.store.put('revision',{episode_id:episodeId,scope:'assets',label:'调整角色设定前',snapshot:this.episode(episodeId),include_shots:true},episodeId)
+      saveRevision(this.store,episode,{scope:'assets',label:'调整角色设定前',include_shots:true})
       const cast = this.mergeCast(episode.project_id, characters)
       const reviewedLooks = new Map(characters.filter(item=>item.looks?.length).flatMap(item=>{
         const person = cast.find(value=>castNames(value).includes(item.name))
@@ -306,12 +307,8 @@ class Domain {
     const episode=this.require(episodeId,'episode')
     const segments=splitScript(body.content||episode.script,body.segmentDurationSeconds)
     this.store.transaction(()=>{
-      const previous=this.episode(episodeId)
-      this.store.put('revision',{
-        episode_id:episodeId,scope:'script',content:previous.script,snapshot:previous,
-        title:'拆分前的剧本',include_shots:true,workbench:this.store.get('workbench-'+episodeId),
-      },episodeId)
-      for(const segment of previous.segments)this.store.delete(segment.id)
+      saveRevision(this.store, episode, {scope:'script',label:'拆分前的剧本',include_shots:true})
+      for(const segment of this.store.list('segment',episodeId))this.store.delete(segment.id)
       const cast=this.store.list('cast',episode.project_id)
       for(const segment of segments){
         const names=segment.dialogue.split('\n').map(line=>line.match(/^([^：:]+)[：:]/)?.[1]).filter(name=>name&&name!=='台词')
@@ -342,12 +339,10 @@ class Domain {
           throw Object.assign(new Error('本集有生成任务正在进行，完成后可重试'), {status:409})
         }
       }
-      this.store.put('revision',{
-        episode_id:episodeId,scope:rewritesScript||expected?'script':'shots',content:previous.script,snapshot:previous,
+      saveRevision(this.store, previous, {
+        scope:rewritesScript||expected?'script':'shots',include_shots:true,restore_target_duration:!!expected,
         label:expected?'整集重做前的剧本与分镜':rewritesScript?'AI 创作前的剧本与分镜':'重新提取前的分镜',
-        ...(expected ? {restore_target_duration:true} : {}),
-        include_shots:true,workbench:this.store.get('workbench-'+episodeId),
-      },episodeId)
+      })
       const cast = rewritesScript ? this.mergeCast(projectId,characters) : previous.cast
       const byName = characterNameIndex(cast)
       const sceneKey = /** @param {string} location @param {string} time */ (location, time) => (location + (time || '')).replace(/[\s/／·]+/gu, '')
@@ -401,8 +396,7 @@ class Domain {
     })
   }
   /** @param {T.EpisodeView} previous @param {string} label */ snapshotShots(previous, label) {
-    this.store.put('revision', { episode_id:previous.id, scope:'shots', content:previous.script,
-      snapshot:previous, label, include_shots:true, workbench:this.store.get('workbench-'+previous.id) }, previous.id)
+    saveRevision(this.store, previous, {scope:'shots',label,include_shots:true})
   }
   // Caller owns the transaction, revision and timeline policy.
   /** @param {T.EpisodeView} previous @param {number} anchorIndex @param {T.ShotDraft[]} drafts */ insertShotRows(previous, anchorIndex, drafts) {
@@ -459,8 +453,8 @@ class Domain {
       return insertedIds
     })
   }
-  /** @param {string} episodeId @param {T.StoreDocument[]} after @param {T.StoreDocument[]} [before] */ applySceneLayout(episodeId, after, before) {
-    return this.store.transaction(() => {
+  /** @param {string} episodeId @param {T.StoreDocument[]} after @param {T.StoreDocument[]} [before] */ applySceneLayout(episodeId, after, before, inTransaction = false) {
+    const apply = () => {
       const shots = this.store.list('segment', episodeId).sort((a, b) => a.segment_index - b.segment_index)
       const current = sceneLayout(shots)
       if (!Array.isArray(after) || after.length !== shots.length || shots.some((shot, i) => shot.id !== after[i]?.id)) {
@@ -480,7 +474,8 @@ class Domain {
           this.store.put('segment', { ...shot, scene_key, scene_order }, episodeId)
         }
       }
-    })
+    }
+    return inTransaction ? apply() : this.store.transaction(apply)
   }
   /** @param {string} episodeId @param {T.OrderInput} input */ reorderSegments(episodeId, { segmentIds, expectedOrder }) {
     return this.store.transaction(() => {
@@ -497,10 +492,7 @@ class Domain {
         || new Set(segmentIds).size !== shots.length || segmentIds.some(id => !byId.has(id))) {
         throw Object.assign(new Error('分镜顺序无效'), { status: 422 })
       }
-      this.store.put('revision', {
-        episode_id: episodeId, scope: 'shots', label: '调整分镜顺序前', content: current.script,
-        snapshot: this.episode(episodeId), include_shots: true, workbench: this.store.get('workbench-' + episodeId),
-      }, episodeId)
+      saveRevision(this.store, current, {scope:'shots',label:'调整分镜顺序前'})
       for (const [index, id] of segmentIds.entries()) {
         const shot = byId.get(id)
         if (shot.segment_index !== index + 1) this.store.put('segment', { ...shot, segment_index: index + 1 }, episodeId)

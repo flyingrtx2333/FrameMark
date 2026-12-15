@@ -1,5 +1,5 @@
 // @ts-check
-/** @import * as T from '../../shared/types/services.d.ts' */
+/** @import * as T from './types' */
 const { snake, characterReferenceUrl } = require('../domain.cjs')
 const { renderScene } = require('../scene-images.cjs')
 const { prepareCharacterSheet } = require('../character-sheet.cjs')

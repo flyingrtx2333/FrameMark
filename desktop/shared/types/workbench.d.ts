@@ -1,6 +1,8 @@
-import type { EpisodeView, RevisionSummary, SegmentRecord } from './domain'
+import type { CastMemberRecord, EpisodeView, RevisionSummary, SegmentRecord } from './domain'
 import type { FilmDraft } from './studio'
 
+export type ShotQuery = {segmentIds:string[], cast?:boolean}
+export type ShotChanges = {id:string, segments:SegmentRecord[], cast?:CastMemberRecord[], stale_video_ids?:string[]}
 export type AssetKind = 'character' | 'scene' | 'prop'
 export type Variant = {
   id?:string, url?:string, name?:string, prompt?:string, characterVersionId?:string, sceneVersionId?:string,
@@ -14,6 +16,12 @@ export type Asset = {
   selectedScene?:{id?:string, sceneId?:string, sceneName?:string, reference_url?:string, reference_media_id?:string}
 }
 export type Prop = Asset & {id:string, name:string, url:string}
+export type AssetCursor = {created:string,id:string}
+export type AssetQuery = {
+  category:'all'|'character'|'scene'|'frame'|'video', limit?:number, cursor?:AssetCursor,
+  projectId?:string, keyword?:string, sceneKey?:string, favorites?:string[]
+}
+export type AssetPage = {items:LibraryAsset[], nextCursor:AssetCursor|null}
 export type LibraryAsset = {
   id:string, url:string, sourceCategory?:string, sourceId?:string, title?:string, category?:string, variantId?:string,
   media_type?:string, mime_type?:string, favorite_id?:string, project_title?:string, owned?:boolean, variants?:Variant[],
@@ -26,7 +34,7 @@ export type RevisionInput = {scope:'script'|'shots'|'assets'|'film', label:strin
 export type Revision = Pick<RevisionSummary,'id'|'scope'> & Partial<RevisionSummary> & {
   episode_id:string, title?:string,
   data?:{segments?:SegmentRecord[], document?:{data:WorkbenchData}},
-  content?:string, script?:string, scene_layout?:unknown, snapshot?:EpisodeView, workbench?:{data:WorkbenchData}
+  content?:string, script?:string, scene_layout?:unknown, snapshot?:Partial<Pick<EpisodeView,'segments'|'cast'|'script'>> & {project?:Partial<EpisodeView['project']>}, workbench?:{data:WorkbenchData}
 }
 export type WorkbenchData = {
   preferences?:{directorStyle?:string, adaptive?:boolean}, film?:FilmDraft,

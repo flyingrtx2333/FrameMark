@@ -1,5 +1,5 @@
 // @ts-check
-/** @import * as T from '../../../shared/types/studio.d.ts' */
+/** @import * as T from '@/studio/ports' */
 import { storyApi } from '@/api/story.js'
 import { isFavorite } from '@/composables/assetFavorites.js'
 import { lockedStyleVersions } from '@/utils/styleVersions.js'
@@ -53,14 +53,15 @@ export function useAssetCatalog({ session, drafts }) {
 
   const currentStyle = computed(() => (episode.value?.styles || []).find((item) => item.id === project.value.active_style_version_id) || null)
   // A failed optional library must not block the editor. Retry on the next open.
-  const revision = ref(0)
-  function invalidateLibraries() { revision.value++ }
+  const revision = ref(0), sceneRevision = ref(0)
+  function invalidateScenes() { sceneRevision.value++ }
+  function invalidateLibraries() { revision.value++; invalidateScenes() }
 
   /** @param {import('vue').Ref<T.LibraryItem[]>} target @param {() => boolean} needed @param {() => Promise<T.LibraryItem[]>} fetchItems */
-  function loadWhenNeeded(target, needed, fetchItems) {
+  function loadWhenNeeded(target, needed, fetchItems, version = revision) {
     let requested = -1
     const load = async () => {
-      const stamp = requested = revision.value
+      const stamp = requested = version.value
       try {
         const items = await fetchItems()
         if (requested === stamp) target.value = items
@@ -70,8 +71,8 @@ export function useAssetCatalog({ session, drafts }) {
         error.value = reason.message
       }
     }
-    watch([revision, needed], ([version, visible]) => {
-      if (visible && requested !== version) void load()
+    watch([version, needed], ([stamp, visible]) => {
+      if (visible && requested !== stamp) void load()
     }, { flush:'post' })
     onBeforeUnmount(() => { requested = -1 })
   }
@@ -79,7 +80,7 @@ export function useAssetCatalog({ session, drafts }) {
   loadWhenNeeded(characters, () => Boolean(castPicker.value), storyApi.characters)
   loadWhenNeeded(styleLibrary, () => Boolean(stylePicker.value || drafts.videoConfirmation.value), storyApi.styleLibrary)
   loadWhenNeeded(sceneLibrary, () => ['shots', 'assets'].includes(activeStep.value)
-    || Boolean(scenePicker.value || sceneGenerator.value || session.wb.fullPrompt), storyApi.sceneLibrary)
+    || Boolean(scenePicker.value || sceneGenerator.value || session.wb.fullPrompt), storyApi.sceneLibrary, sceneRevision)
 
   const styleVersions = computed(() => lockedStyleVersions(styleLibrary.value))
   const videoStyleOptions = computed(() => [
@@ -178,7 +179,7 @@ export function useAssetCatalog({ session, drafts }) {
     bindingStyleVersionId, styleVersions, sceneSelections, bindingSceneId, availableScenes,
     scenePicker, referenceActionMenuSegmentId, sceneGenerator, sceneGroups, sceneLibrary,
     currentStyle, savingSegmentCharacterId, segmentCharacterPicker, segmentCharacterSearch,
-    shotImageTask, invalidateLibraries, assetTab, filteredCast, filteredSceneGroups,
+    shotImageTask, invalidateLibraries, invalidateScenes, assetTab, filteredCast, filteredSceneGroups,
     lockedVersions, sceneFilterOptions, videoStyleOptions, segmentCharacterFavoritesOnly,
     filteredSegmentCharacters, castFavoritesOnly, filteredCastVersions,
   }

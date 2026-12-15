@@ -1,5 +1,5 @@
 // @ts-check
-/** @typedef {import('../../shared/types/services.d.ts').EpisodesRoutesDeps} Deps */
+/** @typedef {import('../services/types').EpisodesRoutesDeps} Deps */
 
 /** @param {import('../../shared/types/domain.d.ts').SegmentRecord} shot @param {string[]} exclusions
  * @param {string} castId @param {boolean} visible */
@@ -20,7 +20,7 @@ function shotCastPatch(shot, exclusions, castId, visible) {
 }
 
 /** @param {Pick<Deps,'store'|'domain'|'failure'>} deps @param {string} id @param {string} castId
- * @param {import('../../shared/types/services.d.ts').Input} data */
+ * @param {import('../services/types').Input} data */
 function saveAppearances({store,domain,failure}, id, castId, data) {
   return store.transaction(() => {
     const episode = domain.require(id, 'episode')
