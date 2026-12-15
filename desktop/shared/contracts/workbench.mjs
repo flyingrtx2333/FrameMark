@@ -28,8 +28,22 @@ function validateFilm(body) {
     && (body.film.clips == null || Array.isArray(body.film.clips)))), '剪辑草稿无效')
 }
 
+/** @param {unknown} value @returns {value is {rows:W.ShotImport[],base:string,removed:string[]}} */
+const sheetPreview = value => object(value) && Array.isArray(value.rows) && typeof value.base === 'string' && Array.isArray(value.removed)
+/** @param {unknown} value @returns {value is {undoRevisionId:string}} */
+const imported = value => object(value) && typeof value.undoRevisionId === 'string'
+/** @param {unknown} value @returns {value is JobRecord} */
+const cancelled = value => identified(value) && value.status === 'CANCELLED' && typeof value.message === 'string'
 const base = 'episodes/:id/workbench/'
 export const workbenchRoutes = {
+  shotTemplate: endpoint('GET', 'workbench/import-template', value => value instanceof Blob),
+  previewShotImport: endpoint('POST', base+'import/preview', sheetPreview),
+  importShots: endpoint('POST', base+'import', imported, body=>{
+    requireInput(object(body) && body.confirmReplace===true && Array.isArray(body.rows)
+      && typeof body.base === 'string' && Number.isSafeInteger(body.revision),'请重新预览并确认导入')
+  }),
+  cancelWorkbenchMedia: endpoint('POST', base+'media-jobs/:item/cancel', cancelled),
+  applyWorkbenchMedia: endpoint('POST', base+'media/:item/apply', identified),
   workbenchHistory: endpoint('GET', base + 'history', history),
   workbenchRevision: endpoint('GET', base + 'history/:item', revision),
   saveWorkbenchRevision: endpoint('POST', base + 'history', identified, body => {
@@ -76,6 +90,18 @@ export function createWorkbenchClient(request) {
   }
   return {
     bindWorkbenchImage,
+    /** @param {string} id @param {File} file */
+    previewShotImport(id,file) {
+      const body = new FormData()
+      body.append('file',file)
+      return call(routes.previewShotImport,id,{body})
+    },
+    /** @param {string} id @param {W.ShotImport[]} rows @param {string} base @param {number} revision */
+    importShots: (id,rows,base,revision)=>call(routes.importShots,id,{body:{rows,base,revision,confirmReplace:true}}),
+    /** @param {string} id @param {string} item */
+    cancelWorkbenchMedia: (id,item)=>call(routes.cancelWorkbenchMedia,id,{item}),
+    /** @param {string} id @param {string} item */
+    applyWorkbenchMedia: (id,item)=>call(routes.applyWorkbenchMedia,id,{item}),
     /** @param {string} id @param {string} scope */
     workbenchHistory: (id, scope) => call(routes.workbenchHistory, id, {query:{scope:scope ?? '', summary:'true'}}),
     /** @param {string} id @param {string} item */

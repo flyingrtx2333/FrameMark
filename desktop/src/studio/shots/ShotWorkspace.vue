@@ -23,7 +23,7 @@ const { videoOptions } = inject(draftsKey)
       <button type="button" :disabled="!segments.length || !wb.ready" @click="storyboardPreviewOpen = true"><WorkbenchIcon name="play" /><span>分镜预演</span></button>
       <button type="button" :disabled="!segments.length" @click="copyEpisodeStoryboard"><WorkbenchIcon name="copy" /><span>复制整集分镜</span></button>
       <button type="button" :disabled="jobRunning" @click="wb.modal = 'reextract'" aria-label="↶ 重新提取分镜脚本"><WorkbenchIcon name="reset" /><span>重新提取分镜脚本</span></button>
-      <button type="button" @click="wb.modal = 'import'" aria-label="⇧ 导入分镜脚本"><WorkbenchIcon name="import" /><span>导入分镜脚本</span></button>
+      <button type="button" @click="wb.openImport" aria-label="⇧ 导入分镜脚本"><WorkbenchIcon name="import" /><span>导入分镜脚本</span></button>
       <button type="button" @click="wb.openHistory('shots')" aria-label="◷ 历史版本"><WorkbenchIcon name="history" /><span>历史版本</span></button>
       <div class="wb-menu-wrap" data-wb-menu><button type="button" :aria-expanded="wb.menu === 'batch'" @click="wb.toggleMenu('batch')" aria-label="☷ 批量生成 ﹀"><WorkbenchIcon name="batch" /><span>批量生成</span><WorkbenchIcon name="chevron" /></button><div v-if="wb.menu === 'batch'" class="wb-menu" role="menu"><button v-for="item in [{key:'video',label:'视频'},{key:'frame',label:'分镜图'},{key:'position',label:'站位图'}]" :key="item.key" type="button" role="menuitem" @click="wb.openBatch(item.key)">{{ item.label }}</button></div></div>
     </div>

@@ -15,7 +15,7 @@ export function useWorkbench(context) {
   const state = reactive({
     data: {}, revision: 0, ready: false, syncError: '', busy: false, confirming: false, error: '', modal: '', menu: '',
     historyScope: 'shots', history: [], historyPreview: null, historyLoading: false,
-    batchAssetKind: '', batchAssets: [], importRows: [], importFilename: '', importUndoId: '', selected: [], batchType: 'video',
+    batchAssetKind: '', batchAssets: [], importBase:'', importRemoved:[], importRows: [], importFilename: '', importUndoId: '', selected: [], batchType: 'video',
     asset: null, assetKind: 'character', assetVariantName: '', assetName: '', assetPrompt: '', assetMedia: null,
     voiceTab: 'library', voiceSearch: '', voiceGender: '', voiceAge: '', voiceSelection: null,
     presetTab: '光影', presetSearch: '', presetSelection: [],
@@ -32,7 +32,8 @@ export function useWorkbench(context) {
     state.error = ''
     try { return await action() }
     catch (error) {
-      if (error.message === '用户已取消') context.notice('生成已取消')
+      if (error.code === 'JOB_CANCELLED') context.notice(error.message)
+      else if (error.message === '用户已取消') context.notice('生成已取消')
       else { state.error = error.message; context.error(error.message) }
     }
     finally { state.busy = false }
@@ -48,7 +49,13 @@ export function useWorkbench(context) {
     const action = state.confirm?.action
     if (!action || state.confirming) return
     state.confirming = true; state.error = ''
-    try { await action(); if (!state.error) state.confirm = null } catch (error) { state.error = error.message; context.error(error.message) }
+    try {
+      await action()
+      if (!state.error && state.confirm?.action === action) state.confirm = null
+    } catch (error) {
+      if (error.code === 'JOB_CANCELLED') context.notice(error.message)
+      else { state.error = error.message; context.error(error.message) }
+    }
     finally { state.confirming = false }
   }
 

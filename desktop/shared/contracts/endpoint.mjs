@@ -55,6 +55,6 @@ export function clientFor(request) {
   return async function call(route, id, {item, query, body} = {}) {
     route.validate(body)
     const url = route.url(id, item) + (query ? '?' + new URLSearchParams(query) : '')
-    return route.read(await request(url, {method:route.method, body:JSON.stringify(body)}))
+    return route.read(await request(url, {method:route.method, body:body instanceof FormData ? body : JSON.stringify(body)}))
   }
 }

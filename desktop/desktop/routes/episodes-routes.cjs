@@ -42,7 +42,7 @@ function createEpisodesRoutes({
   produceSceneImage,
   selectedCastImage,
   generateCharacterSheet,
-  bindWorkbenchImage,
+  bindWorkbenchImage, nextVideoVersion,
   submitShotRife,
   submitVideoUpscale,
   startComicAnalysis,
@@ -256,11 +256,14 @@ function createEpisodesRoutes({
     const contract = workbenchRoute(method, parts)
     contract?.validate(data)
     if (suffix === 'workbench') {
-      if (contract) return handleWorkbench({store, domain, failure, bindWorkbenchImage}, contract, episode, parts[6], url, data)
+      if (contract) return handleWorkbench({store, domain, failure, bindWorkbenchImage, nextVideoVersion}, contract, episode, parts[6], url, data)
       if (parts[5] === 'voices' && parts[6] === 'upload') {
         if (!['.mp3', '.wav'].includes(data.extension) || data.bytes.length > 10 * 1024 * 1024) throw failure('请上传 10MB 以内的 MP3 或 WAV 音频')
         const source = await upload(data)
         return require('../film.cjs').extractAudio({ url: source.url, store, directory, ffmpeg })
+      }
+      if (parts.length === 6 && parts[5] === 'media' && method === 'POST' && data.operation === 'remove_subtitles') {
+        return require('../region-edit.cjs').processRegion({store,domain,failure,job,ffmpeg,directory,h3Asset},episode,data)
       }
       if (parts[5] === 'media' && method === 'POST' && data.operation === 'extract_audio') {
         const video = domain.require(data.videoId, 'video')

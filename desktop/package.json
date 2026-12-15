@@ -21,6 +21,7 @@
     "locate": "node scripts/locate.mjs"
   },
   "dependencies": {
+    "@e965/xlsx": "0.20.3",
     "cannon-es": "^0.20.0",
     "mmd-parser": "1.1.4",
     "tar": "^7.5.23",

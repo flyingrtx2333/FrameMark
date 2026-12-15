@@ -285,7 +285,7 @@ function createSegmentsRoutes({
         && (!append || item.payload_json.append !== true))
       if (inProgress) throw failure('当前分镜图正在生成', 409)
       const expectedUrl = append ? undefined : segment.frame_url || ''
-      return job(segment.episode_id, 'STORYBOARD_FIRST_FRAME', async () => {
+      return job(segment.episode_id, 'STORYBOARD_FIRST_FRAME', async (_task,_update,signal) => {
         const references = await Promise.all(characterReferences.map(characterSourceImage))
         const inputs = await Promise.all(inputImages.map(shotImageInput))
         const media = await ai.image(prompt, {
@@ -293,6 +293,7 @@ function createSegmentsRoutes({
           references: edit ? [...inputs, ...references] : [...references, ...inputs],
           persist: deferFrameBinding ? /** @type {typeof saveMedia} */ ((bytes, extension, type) => saveMedia(bytes, extension, type, { shot_image_preview: true })) : undefined,
         })
+        signal.throwIfAborted()
         if (!deferFrameBinding) bindGeneratedFrame(segment.episode_id, id, media.id, { append, expectedUrl })
         return { id: media.id, url: media.url }
       }, {

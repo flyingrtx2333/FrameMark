@@ -53,19 +53,31 @@ export function useWorkbenchHistory({ state, context, episodeId, projectId, guar
     })
   }
 
+  function openImport() {
+    state.error = state.importFilename = state.importBase = ''
+    state.importRows = []
+    state.importRemoved = []
+    state.modal = 'import'
+  }
+
   /** @param {File} file */
   async function previewImport(file) {
     if (!file) return
     await guard(async () => {
-      const result = await storyApi.previewShotImport(episodeId(), file)
+      openImport()
+      const target = episodeId()
+      const result = await storyApi.previewShotImport(target, file)
+      if (context.signal.aborted || context.episode()?.id !== target) return
+      state.importBase = result.base
+      state.importRemoved = result.removed
       state.importRows = result.rows
       state.importFilename = file.name
     })
   }
 
   function importShots() {
-    ask('导入分镜脚本', `将覆盖对应场次原有分镜，共 ${state.importRows.length} 个镜头。`, async () => {
-      const result = await storyApi.importShots(episodeId(), state.importRows)
+    ask('导入分镜脚本', `将覆盖对应场次原有分镜，共 ${state.importRows.length} 个镜头。${state.importRemoved.length ? '将移除 '+state.importRemoved.join('、')+'。' : ''}`, async () => {
+      const result = await storyApi.importShots(episodeId(), state.importRows, state.importBase, state.revision)
       state.importUndoId = result.undoRevisionId
       await context.reload()
       state.modal = ''
@@ -106,6 +118,6 @@ export function useWorkbenchHistory({ state, context, episodeId, projectId, guar
     })
   }
 
-  return { saveRevision, openHistory, previewHistory, restoreHistory, previewImport, importShots,
+  return { saveRevision, openHistory, previewHistory, restoreHistory, openImport, previewImport, importShots,
     undoImport, newEpisode, createEpisode, copyShot }
 }

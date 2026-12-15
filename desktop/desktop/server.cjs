@@ -176,7 +176,7 @@ async function startServer({
   }
 
   function notifyAgentJob(jobId, status, errorMessage) {
-    for (const chat of store.list('creative-agent-chat')) {
+    for (const chat of require('./project-research-reads.cjs').researchReads(store).jobs(jobId)) {
       for (const message of chat.messages || []) {
         const matched = (message.actions || []).find((item) => item.task?.kind === 'job' && item.task?.id === jobId)
         if (matched) {
@@ -190,32 +190,14 @@ async function startServer({
     }
   }
 
-  const job = (episodeId, type, action, payload) => {
-    const initial = store.put('job', { episode_id: episodeId, job_type: type, status: 'PENDING', progress: 0, message: '等待处理', payload_json: payload }, episodeId || null)
-    const update = (fields) => {
-      const current = !closing && store.get(initial.id)
-      if (current) return store.put('job', { ...current, ...fields }, episodeId || null)
-    }
-    setImmediate(async () => {
-      try {
-        if (!update({ status: 'RUNNING', message: '正在处理' })) return
-        const result = await action(initial, update)
-        update({ status: 'DONE', progress: 100, message: '处理完成', result_json: result })
-        notifyAgentJob(initial.id, 'DONE')
-      } catch (error) {
-        update({ status: 'FAILED', error_message: error.message, message: error.message, ...(error.providerError ? { provider_error: error.providerError } : {}) })
-        notifyAgentJob(initial.id, 'FAILED', error.message)
-      }
-    })
-    return initial
-  }
+  const job = require('./local-jobs.cjs').createJobs(store,isClosing,notifyAgentJob)
 
-  async function body(req) {
+  async function body(req, sheet) {
     const chunks = []
     let size = 0
     for await (const chunk of req) {
       size += chunk.length
-      if (size > 512 * 1024 * 1024) throw failure('文件不能超过 512MB', 413)
+      if (size > (sheet ? 9 : 512) * 1024 * 1024) throw failure(sheet ? '分镜表不能超过 8MB' : '文件不能超过 512MB', 413)
       chunks.push(chunk)
     }
     const bytes = Buffer.concat(chunks)
@@ -225,7 +207,8 @@ async function startServer({
       const file = form.get('file')
       if (!file || typeof file.arrayBuffer !== 'function') throw failure('请选择文件', 422)
       const extension = path.extname(file.name).toLowerCase()
-      if (!['.png', '.jpg', '.jpeg', '.webp', '.gif', '.mp4', '.webm', '.json', '.txt', '.md'].includes(extension) && !Object.hasOwn(filmAudioTypes, extension)) throw failure('不支持此文件格式', 422)
+      if (sheet && !['.xls','.xlsx'].includes(extension)) throw failure('请选择 Excel 分镜表',422)
+      if (!sheet && !['.png', '.jpg', '.jpeg', '.webp', '.gif', '.mp4', '.webm', '.json', '.txt', '.md'].includes(extension) && !Object.hasOwn(filmAudioTypes, extension)) throw failure('不支持此文件格式', 422)
       return { file, bytes: Buffer.from(await file.arrayBuffer()), extension }
     }
     if (!bytes.length) return {}
@@ -387,7 +370,7 @@ async function startServer({
     h3, cloudH3, cloudKey: videoCloud.cloudKey, ai, storage, scheduler, frameLibrary, checkUpdate, performanceSnapshot, failure,
   })
   const handleLibraryRoute = createLibraryRoutes({
-    UNHANDLED, store, domain, directory, ffmpeg, styleFamilies, selectedCastImage: assets.selectedCastImage, updateEntity,
+    UNHANDLED, store, domain, directory, ffmpeg, filmAudioTypes, styleFamilies, selectedCastImage: assets.selectedCastImage, updateEntity,
     job, projectVisualStyle: direction.projectVisualStyle, generateCharacterSheet: assets.generateCharacterSheet,
     characterSourceImage: assets.characterSourceImage, produceSceneImage: assets.produceSceneImage,
     ai, upload, h3Asset: videoLocal.h3Asset, proxies, frameLibrary, isClosing, failure,
@@ -410,7 +393,7 @@ async function startServer({
     directShotPrompt: direction.directShotPrompt, queueCastPortrait: assets.queueCastPortrait,
     sceneVersionForImage: assets.sceneVersionForImage, bindSceneReference: assets.bindSceneReference,
     produceSceneImage: assets.produceSceneImage, selectedCastImage: assets.selectedCastImage,
-    generateCharacterSheet: assets.generateCharacterSheet, bindWorkbenchImage: assets.bindWorkbenchImage,
+    generateCharacterSheet: assets.generateCharacterSheet, bindWorkbenchImage: assets.bindWorkbenchImage, nextVideoVersion:videoLocal.nextVideoVersion,
     submitShotRife: filmPost.submitShotRife, submitVideoUpscale: filmPost.submitVideoUpscale,
     startComicAnalysis: comic.startComicAnalysis, requireFilmExport: filmPost.requireFilmExport,
     filmSubtitleSource: filmPost.filmSubtitleSource, hasSavedFilmSubtitles: filmPost.hasSavedFilmSubtitles,
@@ -431,6 +414,7 @@ async function startServer({
     }
     if (parts[2] === 'creative-agent') {
       const [, , , chatId, action, actionId] = parts
+      if (chatId === 'prompt-budget' && !action && method === 'GET') return require('./creative-agent/tool-guide.cjs').prefixEstimates()
       if (chatId === 'submissions' && !action && method === 'POST') return agent.submit(data)
       if (!chatId) {
         if (method === 'GET') return agent.list()
@@ -539,12 +523,14 @@ async function startServer({
         if (req.method === 'GET' && parts.length === 8 && parts[1] === 'story' && parts[2] === 'episodes' && parts[4] === 'stage3d' && parts[5] === 'masters' && parts[7] === 'archive') {
           return await stage.archive(parts[3], parts[6], res)
         }
+        const {workbenchRoutes} = require('../shared/contracts/workbench.mjs')
+        if (workbenchRoutes.shotTemplate.matches(req.method,parts)) return require('./shot-sheet.cjs').template(res)
         const isStageUpload = req.method === 'POST' && parts.length === 5 && parts[1] === 'story' && parts[2] === 'projects' && parts[4] === 'assets-3d'
         if (url.pathname === '/api/local/backup' && req.method === 'GET' && url.searchParams.get('format') === 'archive') return await archives.download(directory, store, res, url.searchParams.get('project'))
         if (url.pathname === '/api/local/backup' && req.method === 'GET') return await archives.downloadJson(directory, res)
         const isArchive = url.pathname === '/api/local/restore' && req.method === 'POST' && url.searchParams.get('confirm') === 'archive'
         const result = isArchive ? await archives.restore(directory, req, (backup, importMedia) => route('POST', url, { backup, confirm: true }, { importMedia }))
-          : isStageUpload ? await stage.upload(req, url, parts[3]) : await route(req.method, url, ['GET', 'HEAD'].includes(req.method) ? {} : await body(req), { response: res })
+          : isStageUpload ? await stage.upload(req, url, parts[3]) : await route(req.method, url, ['GET', 'HEAD'].includes(req.method) ? {} : await body(req,workbenchRoutes.previewShotImport.matches(req.method,parts)), { response: res })
         res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store' })
         return res.end(JSON.stringify(result))
       }

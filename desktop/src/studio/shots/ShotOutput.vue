@@ -37,6 +37,7 @@ function taskLabel(video) {
             @click="wb.ask(`超分到 ${videoUpscaleTargets(segment.video)[0]}P`, `将镜头 ${wb.shotLabel(segment)} 当前视频超分辨率到 ${videoUpscaleTargets(segment.video)[0]}P，并自动设为当前采用版本？`, () => { void runBatchUpscale([segment], videoUpscaleTargets(segment.video)[0]) })">
             <WorkbenchIcon name="sparkles" />
           </button>
+          <button type="button" aria-label="去除字幕" title="去除字幕" @click="wb.videoRegion = segment"><WorkbenchIcon name="erase" /></button>
           <button type="button" aria-label="剪辑视频" title="剪辑视频" @click="openVideoHistory(segment)"><WorkbenchIcon name="scissors" /></button>
           <button type="button" aria-label="提取音频片段" title="提取音频片段" @click="wb.ask('提取音频片段', '提取当前分镜开头最多 5 秒的音频？', () => wb.mediaOperation('extract_audio', segment))"><WorkbenchIcon name="audio" /></button>
           <button type="button" aria-label="重新生成视频" :title="videoGenerationBlockReason(segment) || '重新生成视频'" :disabled="Boolean(videoGenerationBlockReason(segment))" @click="openVideoConfirmation(segment)"><WorkbenchIcon name="reset" /></button>

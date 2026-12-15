@@ -1,6 +1,6 @@
 // @ts-check
 /** @import * as T from '../services/types' */
-/** @typedef {Pick<T.EpisodesRoutesDeps,'store'|'domain'|'failure'|'bindWorkbenchImage'>} Deps */
+/** @typedef {Pick<T.EpisodesRoutesDeps,'store'|'domain'|'failure'|'bindWorkbenchImage'|'nextVideoVersion'>} Deps */
 const { workbenchRoutes:routes } = require('../../shared/contracts/workbench.mjs')
 const { saveRevision, restoreRevision } = require('../revisions.cjs')
 const { saveAppearances } = require('./shot-cast.cjs')
@@ -13,6 +13,10 @@ const { saveAppearances } = require('./shot-cast.cjs')
 function handleWorkbench(deps, contract, episode, item, url, data) {
   const {store, domain, failure, bindWorkbenchImage} = deps
   const id = episode.id
+  if (contract === routes.previewShotImport) return require('../shot-import.cjs').previewImport(deps,episode,data)
+  if (contract === routes.importShots) return require('../shot-import.cjs').importShots(deps,episode,data)
+  if (contract === routes.cancelWorkbenchMedia) return require('../local-jobs.cjs').cancelMedia(deps,id,item)
+  if (contract === routes.applyWorkbenchMedia) return require('../region-edit.cjs').applyMedia(deps,id,item)
   if (contract === routes.saveWorkbenchAppearances) return saveAppearances(deps, id, item, data)
   if (contract === routes.attachWorkbenchAsset) return attachAsset(deps, episode, data)
   if (contract === routes.bindWorkbenchImage) return bindWorkbenchImage(id, item, data)

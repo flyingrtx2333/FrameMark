@@ -15,7 +15,7 @@ export type State = {
   data:WorkbenchData, revision:number, ready:boolean, syncError:string,
   busy:boolean, confirming:boolean, error:string, modal:string, menu:string, confirm:Confirmation | null,
   historyScope:string, history:RevisionSummary[], historyPreview:Revision | null, historyLoading:boolean,
-  importRows:ShotImport[], importFilename:string, importUndoId:string,
+  importBase:string, importRemoved:string[], importRows:ShotImport[], importFilename:string, importUndoId:string,
   batchAssetKind:AssetKind | '', batchAssets:Asset[], selected:string[], batchType:string,
   asset:Asset | null, assetKind:AssetKind, assetVariantName:string, assetName:string, assetPrompt:string, assetMedia:Variant | null,
   voiceTab:string, voiceSearch:string, voiceGender:string, voiceAge:string, voiceSelection:{url:string} | null,

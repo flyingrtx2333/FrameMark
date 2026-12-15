@@ -2,6 +2,7 @@
 defineProps({ name: { type: String, required: true } })
 const paths = {
   capture: 'M3 9V4h5m8 0h5v5m0 6v5h-5m-8 0H3v-5m7-7 6 4-6 4Z',
+  erase: 'M3 15 14 4l7 7-10 10H9l-6-6ZM8 10l7 7M9 21h12',
   volume: 'M11 4 6 9H3v6h3l5 5ZM15 9a4 4 0 0 1 0 6M18 6a8 8 0 0 1 0 12',
   mute: 'M11 4 6 9H3v6h3l5 5ZM16 10l5 5m0-5-5 5',
   eye: 'M2 12Q12-4 22 12 12 28 2 12ZM15 12a3 3 0 1 1-6 0 3 3 0 1 1 6 0',
