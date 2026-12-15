@@ -4,6 +4,8 @@ const fsp = require('node:fs/promises')
 const path = require('node:path')
 const { randomUUID } = require('node:crypto')
 const { Store } = require('./store.cjs')
+const { resumeVideos } = require('./services/video-recovery.cjs')
+const { handleStudioRoute } = require('./routes/studio-entry.cjs')
 const { storageCenter, cacheAccess } = require('./storage.cjs')
 const archives = require('./workspace-archive.cjs')
 const { Domain, snake, characterReferenceUrl } = require('./domain.cjs')
@@ -163,11 +165,7 @@ async function startServer({
     id: 'local-user', creator_id: 'LOCAL', user_name: '本机工作区', tenant_id: 1, tenant_name: '本机创作空间', is_developer: true,
     nickname: store.get('local-profile')?.nickname || '本机创作者',
     avatar_key: store.get('local-profile')?.avatar_key || 'creator-avatar-01.webp',
-    stats: {
-      projects: store.list('project').length, characters: store.list('character').length,
-      styles: store.list('style').filter((item) => !item.is_preset).length,
-      generations: store.list('video').filter((video) => !video.copied_from_video_id).length,
-    },
+    stats: store.profileCounts(),
     wallet: { available_cny: '0', frozen_cny: '0', available_credits: '0', frozen_credits: '0' },
     daily_spending: [],
   })
@@ -454,6 +452,8 @@ async function startServer({
       if (chatId && action === 'actions' && actionId && method === 'POST') return agent.decide(chatId, actionId, data.decision, data.retryToken, data.referenceKey, data.portraitIds)
       throw failure('对话操作不存在', 404)
     }
+    const studio = handleStudioRoute(method, parts, data, { store, domain, failure })
+    if (studio !== undefined) return studio
     const settingsResult = await handleSettingsRoute(method, p, data, { importMedia })
     if (settingsResult !== UNHANDLED) return settingsResult
     const projectResult = await handleProjectsRoute(method, url, p, parts, data)
@@ -564,20 +564,7 @@ async function startServer({
 
   await new Promise((resolve, reject) => { server.once('error', reject); server.listen(port, '127.0.0.1', resolve) })
   origin = 'http://127.0.0.1:' + server.address().port
-  for (const video of store.list('video').filter((v) => v.status === 'SUCCEEDED')) {
-    if (video.continuity_source && video.continuity_review?.status === 'pending') void videoLocal.reviewCompletedCut(video)
-    if (video.candidate_only && video.appearance_review?.verdict === 'pending') void videoLocal.reviewCandidate(video)
-  }
-  for (const video of store.list('video').filter((item) => item.local_h3_config && videoLocal.videoPending(item)).reverse()) videoLocal.runLocalVideo(video)
-  for (const video of store.list('video').filter((item) => item.cloud_h3_provider && videoLocal.videoPending(item))) {
-    if (video.provider_task_id) void videoCloud.runCloudVideo(video)
-    else {
-      store.put('video', {
-        ...video, status: 'FAILED',
-        error_message: video.status === 'SUBMITTING' ? '提交结果待核对，请先查看云平台任务记录再重试' : '提交前应用已退出，请重新生成',
-      }, video.segment_id || 'quick')
-    }
-  }
+  resumeVideos(store, videoLocal, videoCloud)
   for (const project of store.list('project').filter((item) => item.entry_mode === 'COMIC')) {
     for (const episode of store.list('episode', project.id)) comic.exportComicWhenReady(episode.id)
   }

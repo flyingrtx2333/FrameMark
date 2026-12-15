@@ -17,59 +17,24 @@ export function isCompshareVideo(video) {
 }
 
 /** @param {T.ShotVideoExecutionDeps} deps */
-export function useShotVideoExecution({
-  project,
-  episode,
-  segments,
-  segmentSettings,
-  styleVersions,
-  currentStyle,
-  completedVideos,
-  videoConfirmation,
-  pollingVideoIds,
-  persistingCompshareVideoIds,
-  creatingAllCharacterAssets,
-  pastingPromptImages,
-  savingCombatId,
-  savingSegmentId,
-  savingSegmentDurationId,
-  savingVideoModelId,
-  savingShotImageReference,
-  addingFilmstripFrame,
-  aiWritingScope,
-  error,
-  notice,
-  wb,
-  modelForSegment,
-  supportedVideoDurations,
-  supportsFrameInputs,
-  supportsVideoReference,
-  usesCloudVideo,
-  usesCompshareH3Direct,
-  shotVideoProcessing,
-  segmentDraftChanged,
-  previousSegment,
-  hasSelectedPreviousFrame,
-  segmentMissingReferenceCharacters,
-  videoReferenceCount,
-  previousTailReady,
-  h3ProviderSucceeded,
-  characterReferenceReady,
-  promptPreviousFrameReferences,
-  promptFrameInput,
-  directReferenceImageUrls,
-  directReferenceAssets,
-  storyboardPromptText,
-  shotImages,
-  videoRequestSettings,
-  videoUsesPreviousTail,
-  videoHasPlayableOutput,
-  openVideoConfirmation,
-  refreshCreatorProfile,
-  refreshProjectVideoStats,
-  pollExportJob,
-  load,
-}) {
+export function useShotVideoExecution({ session, drafts, status, catalog, pickers, inputs, delivery, confirmation }) {
+  const { signal, project, episode, segments, creatingAllCharacterAssets, error, notice, wb, refreshCreatorProfile,
+    load } = session
+  const { segmentSettings, videoConfirmation, savingCombatId, savingSegmentId, savingSegmentDurationId,
+    savingVideoModelId, aiWritingScope, modelForSegment, supportedVideoDurations,
+    supportsFrameInputs, supportsVideoReference, usesCloudVideo, usesCompshareH3Direct,
+    segmentDraftChanged, previousSegment, segmentMissingReferenceCharacters,
+    characterReferenceReady, storyboardPromptText } = drafts
+  const { styleVersions, currentStyle } = catalog
+  const { completedVideos, pollingVideoIds, persistingCompshareVideoIds, shotVideoProcessing,
+    previousTailReady, h3ProviderSucceeded, videoUsesPreviousTail, videoHasPlayableOutput,
+    refreshProjectVideoStats } = status
+  const { pastingPromptImages, savingShotImageReference, addingFilmstripFrame, promptPreviousFrameReferences,
+    shotImages } = pickers
+  const { hasSelectedPreviousFrame, videoReferenceCount, promptFrameInput, directReferenceImageUrls,
+    directReferenceAssets, videoRequestSettings } = inputs
+  const { openVideoConfirmation } = confirmation
+  const { pollExportJob } = delivery
   /** @param {T.Shot} segment */
   function videoInputSummary(segment) {
     const settings = segmentSettings.value[segment.id]
@@ -148,6 +113,7 @@ export function useShotVideoExecution({
       let jobs = Array.isArray(result.jobs) ? result.jobs : []
       while (jobs.some((job) => ['PENDING', 'RUNNING'].includes(job.status))) {
         await new Promise((resolve) => window.setTimeout(resolve, 1400))
+        if (signal.aborted) return
         jobs = await Promise.all(jobs.map((job) => (
           ['PENDING', 'RUNNING'].includes(job.status) ? storyApi.job(job.id) : job
         )))
@@ -289,7 +255,7 @@ export function useShotVideoExecution({
 
   /** @param {string} videoId @param {string} segmentId */
   async function pollVideo(videoId, segmentId) {
-    if (pollingVideoIds.value.includes(videoId)) return
+    if (signal.aborted || pollingVideoIds.value.includes(videoId)) return
     pollingVideoIds.value = [...pollingVideoIds.value, videoId]
     const episodeId = episode.value?.id
     const target = segments.value.find(item => item.id === segmentId)
@@ -309,8 +275,10 @@ export function useShotVideoExecution({
           else segment.video = video
         }
         await new Promise((resolve) => window.setTimeout(resolve, 3000))
+        if (signal.aborted) return
         video = await storyApi.video(videoId)
       }
+      if (signal.aborted) return
       const segment = segments.value.find((item) => item.id === segmentId)
       if (directCompshare && segment) {
         video = await storyApi.syncCompshareH3SegmentVideo(segmentId, video)
@@ -372,6 +340,7 @@ export function useShotVideoExecution({
     try {
       for (let attempt = 0; attempt < 24; attempt += 1) {
         await new Promise((resolve) => window.setTimeout(resolve, 2500))
+        if (signal.aborted) return
         const persisted = await storyApi.video(storedVideoId)
         // The worker writes the continuity tail before it finishes transferring
         // the complete MP4. Keep the in-memory segment fresh so the next card

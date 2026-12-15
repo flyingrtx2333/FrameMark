@@ -2,17 +2,20 @@
 
 | 修改目标 | 入口与下游 |
 |---|---|
-| 启动、安全、设置 | desktop/main.cjs → server.cjs → routes/settings-routes.cjs |
-| 本机 HTTP | src/api/story.js（会话 session.js、视频 compshare-h3.js）→ desktop/server.cjs → routes/ 下的 projects-and-quick、episodes、segments、library 各 *-routes.cjs |
-| 持久化 | desktop/domain.cjs → store.cjs，SQLite WAL，按 parent 查询文档 |
-| 工作台 | src/App.vue → router.js → views/StudioView.vue。先按功能读 src/composables/studio/use*.js，组件在 src/components/ |
-| 视频 | useShotVideoExecution、useVideoHistoryAndEdit → desktop/services/video-orchestrator.cjs → video-local / video-cloud。供应商在 desktop/*-h3.cjs |
-| 剪辑 | useFilmTimelineControls、useFilmClipMutations、useEpisodeExportAndCover → desktop/film.cjs、film-*、services/film-post-jobs.cjs |
-| 剧本与分镜 | desktop/creative-script.cjs、storyboard.cjs、shot-prompt.cjs、services/creative-direction.cjs |
+| 启动与恢复 | desktop/main.cjs → server.cjs → services/video-recovery.cjs。store.cjs 按索引读待恢复视频，统计缓存在写入时失效 |
+| 本机 HTTP | src/api/story.js 保留公共入口，按功能读同目录的 projects、assets、generation、editing、stage。transport.js 管理网络、会话错误和流式响应。服务端在 desktop/routes/ |
+| 进入项目 | ProjectDetailView.vue → projectEntry，按剧集顺序定位 → studio/session/useEpisodeLoad.js → studioEntry。路由、校验及客户端见 shared/contracts/studio.mjs，实现见 desktop/routes/studio-entry.cjs |
+| 工作台组装 | src/views/StudioView.vue 负责布局。src/studio/useStudio.js 组装模块，keys.js 定义注入键。子组件只取用到的模块。切换剧集时重建会话 |
+| 剧本与分镜 | src/studio/script、shots → useShotDrafts、restoreShotDrafts、useShotCommands → desktop/creative-script.cjs、storyboard.cjs、shot-prompt.cjs |
+| 素材与角色 | src/studio/assets、shots/useShotCast.js → src/composables/studio/useMediaLibraryPanel.js → desktop/routes/library-routes.cjs |
+| 视频 | src/studio/generation → src/composables/studio/useShotVideoExecution、useVideoHistoryAndEdit → desktop/services/video-orchestrator.cjs → video-local / video-cloud |
+| 剪辑 | src/studio/film/FilmWorkspace.vue、useFilmSession.js → src/composables/studio/useFilmTimelineControls、useFilmClipMutations、useEpisodeExportAndCover → desktop/film.cjs、services/film-post-jobs.cjs |
 | 创作助手 | /api/story/creative-agent → desktop/creative-agent.cjs。进入同名目录，turn-planner 编排，tools 与 prompt 描述能力，source-resolver 解析引用，action-builder / action-enricher 组装，decision-handler 确认，executor 执行，presentation 展示 |
-| 校验 | shared/types/domain.d.ts 数据、api.d.ts 请求参数、services.d.ts 服务注入、studio.d.ts 界面注入。tsconfig.json 已启用 noImplicitAny。按工厂名称查 *Deps。tsconfig.json、scripts/check-architecture.mjs、tests/。新增 routes/services/creative-agent 与工作台 composable 启用 @ts-check，前端不导入 Node/CJS |
+| 校验 | shared/types/ 中 domain 管数据，api 管请求与响应，services 管服务依赖，studio 管工作台依赖。脚本启用 @ts-check。tests/studio-bindings.test.mjs 检查模板、注入和组装，每个工厂至多八组直接依赖 |
 
-分包见 vite.config.js。工作台弹窗随入口加载，三维模型、HDR 环境与面光源查找表由 src/stage/loaders.js 按需加载。核对构建时同时看单包和入口静态依赖总量。
+在 desktop/ 运行 `npm run locate -- film` 查看文件、行数和大小，`npm run locate -- saveFilm` 定位符号，`npm run locate -- api` 查看接口分组与共享路由。追加 `--deps` 展开直接依赖。优先只读当前功能，改跨模块行为再查 useStudio.js。脚本直接读取源码。
+
+分包见 vite.config.js。剧本、素材、剪辑、三维与生成确认界面按需加载。核对构建时同时看单包和入口静态依赖总量。
 
 助手缓存见 creative-agent/cache-usage.cjs。仅累计有服务商回执的规划请求，查询与返修合并，最近一次请求单独用于上下文占用。
 

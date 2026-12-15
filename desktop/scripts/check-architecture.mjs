@@ -133,15 +133,28 @@ for (const full of files) {
   }
 
   // 4. Renderer isolation (src/ must never import server .cjs or node:* builtins)
-  if (rel.startsWith('src/')) {
-    const forbidden = content.match(/(?:from\s+['"]|require\(\s*['"])([^'"]+\.cjs|node:[^'"]+)['"]/g)
+  if (rel.startsWith('src/') || rel.startsWith('shared/contracts/')) {
+    const forbidden = content.match(/(?:from\s+['"]|(?:require|import)\(\s*['"])([^'"]+\.cjs|node:[^'"]+)['"]/g)
     if (forbidden) {
       failures.push(`${rel}: renderer must not import Node/CJS modules (${forbidden.join(', ')})`)
     }
   }
 
+  // Lower layers can be loaded without a UI or a particular workbench.
+  if (rel.startsWith('shared/contracts/') || rel.startsWith('src/api/')) {
+    for (const [, specifier] of content.matchAll(/(?:from\s*|(?:import|require)\(\s*)['"]([@.][^'"]+)['"]/g)) {
+      const path = specifier.startsWith('@/') ? 'src/' + specifier.slice(2)
+        : relative(project, resolve(dirname(full), specifier)).replaceAll('\\', '/')
+      const api = rel.startsWith('src/api/') && path.startsWith('src/api/')
+      if (!api && !path.startsWith('shared/')) failures.push(rel + ' imports ' + path + ' outside its layer')
+    }
+  }
+  if (rel.startsWith('src/studio/') && /fetch\s*\(\s*['"`]\/api\//.test(content)) {
+    failures.push(rel + ' must use src/api for HTTP routes')
+  }
+
   // 4b. TypeScript @ts-check coverage on vertical-slice directories
-  if (/^(?:shared\/schemas|desktop\/(?:routes|services|creative-agent)|src\/(?:api|composables\/studio))\/[^/]+\.(?:cjs|mjs|js)$/.test(rel)) {
+  if (/^(?:shared\/(?:schemas|contracts)|desktop\/(?:routes|services|creative-agent)|src\/(?:api|studio(?:\/[^/]+)*|composables\/studio))\/[^/]+\.(?:cjs|mjs|js)$/.test(rel)) {
     if (!content.startsWith('// @ts-check')) {
       failures.push(`${rel}: vertical-slice modules must start with "// @ts-check" for npm run check:types`)
     }

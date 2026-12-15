@@ -1,4 +1,4 @@
-import type { VideoTakeRecord } from './domain'
+import type { VideoTakeRecord, EpisodeView, ProjectRecord, MediaAssetRecord, SegmentRecord, JobRecord, CastMemberRecord, CreativeChatRecord, RevisionSummary } from './domain'
 import type { TakeTarget } from './services'
 
 type Payload = Record<string, unknown>
@@ -21,207 +21,273 @@ export type H3Request = (path: string, options?: RequestInit) => Promise<Partial
   task_id?: string, task?: H3Task, id?: string, version_no?: number, status?: string
 }>
 
-// Contextual argument types. @satisfies keeps the implementation's inferred return values.
-type Response = Promise<unknown>
+type Item = Payload & { id: string }
+type Items<T = Item> = { items: T[], total?: number }
+type Deleted = { deleted: boolean }
+type Creator = { id: string, nickname: string, avatar_key: string, tenant_name: string, stats: Record<string,number>, wallet: Record<string,string> }
+export type LibraryVersion = Item & {status: string, version_no: number, preset_key?:string, description?: string, reference_url?: string, role_type?: string}
+export type LibraryItem = Item & {name: string, description?: string, preview_url?:string, preset_key?:string, versions: LibraryVersion[]}
+type FilmAsset = MediaAssetRecord & { kind:string, duration?: number, name:string }
+type VideoPage = Items<VideoTakeRecord> & { total: number }
+type PromptPreview = Payload & { prompt:string, signature?:string, segment?:SegmentRecord }
+type StageDocument = { revision:number, shots: Record<string,Payload> }
+type Credentials = { configured:boolean, enabled:boolean, credential_mode:string, validation_status?:string }
+type Login = { access_token:string, tenant_id?:string | number, user?:Creator }
+type AiSettings = Payload & {
+  imageBackend:string, imageBaseUrl:string, imagePort:number, imageHost:string, minimaxBaseUrl:string, useMinimaxIr:boolean,
+  vgenvTier:string, upscaleHost:string, rifeHost:string, rifeDevice:string, maskedKeys:Record<string,string>,
+  hasApiKey:boolean, hasImageApiKey:boolean, hasVideoApiKey:boolean, hasCompshareApiKey:boolean, hasVgenvApiKey:boolean
+}
+type MasterManifest = Payload & {
+  frames:Array<{bytes:number, samples?:number}>, resolution:[number,number], proxy:string,
+  objects?:Record<string,Payload>, auxiliary?:string[]
+}
+type ModelList<T> = { models: T[], default_model: string }
+export type VideoModel = {
+  model_name: string, display_name: string, provider_key?: string, default_resolution: string,
+  supports_audio: boolean, aspect_ratios?: string[], resolutions: string[], duration_seconds?: number[],
+  supports_video_reference?: boolean, supports_first_last_frame?: boolean
+}
+export type ImageOptions = ModelList<{model_name:string, display_name:string, seedance_text_to_image_compatible?:boolean}>
+export type VideoOptions = ModelList<VideoModel> & {default_resolution:string, duration_seconds:number}
+type ProductionRules = { revision:number, rules:Payload[] }
+type StudioApi = ReturnType<typeof import('../contracts/studio.mjs').createStudioClient>
 
 export interface AuthApi {
-  login(userName: string, password: string): Response
-  register(payload: Payload): Response
-  sendStoryLoginSms(phone: string): Response
-  storySmsLogin(phone: string, smsCode: string): Response
-  me(): Response
-  resetPassword(newPassword: string): Response
-  storyMcpTokens(): Response
-  createStoryMcpToken(payload: Payload): Response
-  storyMcpTokenSecret(tokenId: string): Response
-  updateStoryMcpTokenExpiry(tokenId: string, expiresInDays: number): Response
-  revokeStoryMcpToken(tokenId: string): Response
+  login(userName: string, password: string): Promise<Login>
+  register(payload: Payload): Promise<Payload>
+  sendStoryLoginSms(phone: string): Promise<{retry_after_seconds:number}>
+  storySmsLogin(phone: string, smsCode: string): Promise<Login>
+  me(): Promise<Creator>
+  resetPassword(newPassword: string): Promise<Payload>
+  storyMcpTokens(): Promise<Payload>
+  createStoryMcpToken(payload: Payload): Promise<Payload>
+  storyMcpTokenSecret(tokenId: string): Promise<Payload>
+  updateStoryMcpTokenExpiry(tokenId: string, expiresInDays: number): Promise<Payload>
+  revokeStoryMcpToken(tokenId: string): Promise<Payload>
 }
 
-export interface StoryApi {
-  aiSettings(): Response
-  saveAiSettings(payload: Payload): Response
-  listAiModels(connection: Payload): Response
-  readAiKey(kind: string): Response
-  testTextConnection(connection?: Payload): Response
-  testVgenvConnection(vgenvApiKey: string): Response
-  productionRules(): Response
-  saveProductionRules(payload: Payload): Response
-  stage3d(id: string): Response
-  stageCornea(project: string, asset: string, options: Payload): Response
-  stageCharacter(project: string, asset: string): Response
-  stageLibrary(id: string, project?: string): Response
-  copyStageAsset(id: string, project: string, itemId: string): Response
-  saveStage(id: string, payload: Payload): Response
-  stageBackends(id: string): Response
-  stageMaster(id: string, key: string): Response
-  processMaster(id: string, key: string, action: string, data: Payload): Response
-  stageHistory(id: string): Response
-  restoreStage(id: string, version: string | number, payload: Payload): Response
-  uploadStageAsset(projectId: string, file: File): Response
-  saveStagePrefab(id: string, payload: Payload): Response
-  deleteStagePrefab(id: string, item: string): Response
-  renderStage(id: string, payload: Payload): Response
-  controlStageRender(id: string, job: string, action: string): Response
-  workbenchVoices(): Response
-  workbenchVoicePreview(id: string, payload: Payload): Response
-  workbenchVoiceUpload(id: string, file: File): Response
-  workbench(episodeId: string): Response
-  saveFilm(episodeId: string, revision: string | number, film: Payload): Response
-  saveWorkbench(episodeId: string, payload: Payload): Response
-  saveWorkbenchAppearances(episodeId: string, characterId: string, payload: Payload): Response
-  workbenchRemoveBackground(episodeId: string, file: File): Response
-  workbenchFilmAssets(episodeId: string): Response
-  workbenchFilmExports(episodeId: string, scope?: string): Response
-  uploadWorkbenchFilmAsset(episodeId: string, file: File, kind?: string): Response
-  cancelWorkbenchMedia(episodeId: string, jobId: string): Response
-  workbenchHistory(episodeId: string, scope: string): Response
-  workbenchRevision(episodeId: string, id: string): Response
-  saveWorkbenchRevision(episodeId: string, payload: Payload): Response
-  restoreWorkbenchRevision(episodeId: string, id: string): Response
-  previewShotImport(episodeId: string, file: File): Response
-  importShots(episodeId: string, rows: Payload[]): Response
-  copySegment(segmentId: string): Response
-  createEpisode(projectId: string, title: string): Response
-  renameProjectCast(projectId: string, id: string, name: string, description: string): Response
-  projectCast(projectId: string): Response
-  createProjectCast(projectId: string, payload: Payload): Response
-  updateProjectCast(projectId: string, id: string, payload: Payload): Response
-  deleteProjectCast(projectId: string, id: string): Response
-  attachWorkbenchAsset(episodeId: string, payload: Payload): Response
-  workbenchImageSource(episodeId: string, url: string): Response
-  bindWorkbenchImage(episodeId: string, segmentId: string, payload: Payload): Response
-  washShotFrame(segmentId: string, url: string): Response
-  setFrameWashTag(mediaId: string, isWashed: boolean): Response
-  workbenchMedia(episodeId: string, payload: Payload): Response
-  applyWorkbenchMedia(episodeId: string, mediaId: string): Response
-  cancelVideo(projectId: string, segmentId: string, videoId: string): Response
-  assets(params?: Record<string, string>): Response
-  profile(): Response
-  updateProfile(payload: Payload): Response
-  compshareH3Provider(): Response
-  aiCredentials(): Response
-  saveAiCredentials(payload: Payload): Response
-  verifyAiCredentials(): Response
-  setAiCredentialMode(enabled: boolean): Response
-  deleteAiCredentials(): Response
-  wallet(): Response
-  walletTransactions(limit?: number): Response
-  videoCostEstimate(payload: Payload): Response
-  bootstrap(): Response
-  projects(keyword?: string): Response
-  projectCards(keyword?: string): Response
-  projectNavigation(): Response
-  project(projectId: string): Response
-  episode(episodeId: string): Response
-  shotVideoState(episodeId: string): Response
-  createProject(payload: Payload): Response
-  createComicProject(payload: Payload): Response
-  comicOptions(): Response
-  retryComicAnalysis(episodeId: string): Response
-  updateProject(projectId: string, payload: Payload): Response
-  deleteProject(projectId: string): Response
-  saveScript(episodeId: string, content: string): Response
-  analyzeScript(episodeId: string, payload: Payload): Response
-  generateScript(episodeId: string, payload: Payload): Response
-  generateStoryboard(episodeId: string, payload: Payload): Response
-  reviewScriptCast(episodeId: string, payload: Payload): Response
-  characters(options?: { latestOnly?: boolean }): Response
-  createCharacter(payload: Payload): Response
-  updateCharacter(characterId: string, payload: Payload): Response
-  updateArkPresetPreview(characterId: string, payload: Payload): Response
-  deleteCharacter(characterId: string): Response
-  importArkPresetCharacter(payload: Payload): Response
-  createCharacterVersion(characterId: string, payload: Payload): Response
-  updateCharacterVersion(versionId: string, payload: Payload): Response
-  generateCharacterView(versionId: string, view: string, projectId?: string): Response
-  lockCharacterVersion(versionId: string, options?: { createVirtualAsset?: boolean }): Response
-  createCharacterVirtualAsset(versionId: string): Response
-  createAllCharacterVirtualAssets(): Response
-  migrateCharacterVirtualAssets(): Response
-  setCharacterArkAsset(versionId: string, payload: Payload): Response
-  removeCharacterArkAsset(versionId: string): Response
-  stylePresets(): Response
-  styleLibrary(keyword?: string): Response
-  createLibraryStyle(payload: Payload): Response
-  updateLibraryStyle(styleId: string, payload: Payload): Response
-  deleteLibraryStyle(styleId: string): Response
-  createStyleVersion(styleId: string, payload: Payload): Response
-  bindProjectStyle(projectId: string, styleVersionId: string): Response
-  bindCast(projectId: string, castId: string, characterVersionId: string): Response
-  generateCastCharacter(episodeId: string, castId: string, lookId?: string): Response
-  createStyle(projectId: string, payload: Payload): Response
-  updateStyle(styleId: string, payload: Payload): Response
-  generateStyle(styleId: string): Response
-  lockStyle(styleId: string): Response
-  sceneLibrary(keyword?: string): Response
-  createLibraryScene(payload: Payload): Response
-  updateLibraryScene(sceneId: string, payload: Payload): Response
-  deleteLibraryScene(sceneId: string): Response
-  createSceneVersion(sceneId: string, payload: Payload): Response
-  updateSceneVersion(versionId: string, payload: Payload): Response
-  deleteSceneVersion(versionId: string): Response
-  generateScene(versionId: string, options?: Payload): Response
-  lockScene(versionId: string): Response
-  previewProxy(url: string, signal?: AbortSignal): Response
-  videoInfo(url: string): Response
-  uploadMedia(file: File, assetType: string, projectId?: string): Response
-  updateSegment(segmentId: string, payload: Payload): Response
-  addSegmentCharacter(segmentId: string, projectCharacterId: string): Response
-  removeSegmentCharacter(segmentId: string, projectCharacterId: string): Response
-  bindSegmentScene(segmentId: string, sceneVersionId: string, mediaId?: string): Response
-  bindEpisodeSegmentScenes(episodeId: string, segmentIds: string[], sceneVersionId: string, mediaId?: string): Response
-  createSegment(episodeId: string, afterSegmentId?: string, durationSeconds?: number): Response
-  deleteSegment(segmentId: string): Response
-  reorderSegments(episodeId: string, segmentIds: string[], expectedOrder: string[]): Response
-  mergeSegment(segmentId: string, direction: string): Response
-  aiWriteSegments(episodeId: string, payload: Payload): Response
-  agentChats(): Response
-  submitAgentTask(payload: Payload): Response
-  createAgentChat(context?: Payload): Response
-  pollAgentChat(id: string, since?: string): Response
-  agentChat(id: string): Response
-  sendAgentMessage(id: string, payload: Payload): Response
-  compactAgentChat(id: string): Response
-  decideAgentAction(id: string, actionId: string, decision: string, retryToken?: string, referenceKey?: string, portraitIds?: string[]): Response
-  generateStoryboards(episodeId: string): Response
-  regenerateSegment(segmentId: string, chain?: boolean, payload?: Payload): Response
-  approveFrame(segmentId: string): Response
-  imageOptions(): Response
-  videoOptions(): Response
-  quickVideos(limit?: number): Response
-  quickVideoConversation(options?: { limit?: number, cursor?: { created_at: string, id: string } }): Response
-  quickVideoHistory(params?: Record<string, string>): Response
-  generationHistory(params?: Record<string, string>): Response
-  quickVideo(videoId: string): Response
-  deleteQuickVideo(videoId: string): Response
-  polishQuickVideo(payload: Payload, onEvent?: (event: Payload) => void): Response
-  quickVideoPolishAudits(params?: Record<string, string>): Response
-  generateQuickVideo(payload: Payload): Response
-  generateVideo(segmentId: string, payload: Payload): Response
-  previewVideoPrompt(segmentId: string, payload: Payload): Response
-  optimizeVideoPrompt(segmentId: string, payload: Payload): Response
-  generateCompshareH3Video(payload: H3Input): Response
-  syncCompshareH3SegmentVideo(segmentId: string, task: VideoTakeRecord): Response
-  selectContinuityFrame(segmentId: string, payload: Payload): Response
-  continuityVideos(segmentId: string, options?: { projectId?: string, keyword?: string }): Response
-  referenceVideos(segmentId: string, options?: { projectId?: string, keyword?: string }): Response
-  selectReferenceVideoClip(segmentId: string, payload: Payload): Response
-  updateSegmentVideoSettings(segmentId: string, payload: Payload): Response
-  segmentVideoHistory(segmentId: string): Response
-  saveVideoNote(segmentId: string, videoId: string, note: string): Response
-  selectSegmentVideo(segmentId: string, videoId: string): Response
-  interpolateSegmentVideo(segmentId: string, videoId: string, fps: number, historyOnly?: boolean): Response
-  interpolateEpisodeVideos(episodeId: string, targets: TakeTarget[], fps: number): Response
-  submitVideoUpscale(episodeId: string, payload: Payload): Response
-  editSegmentVideo(segmentId: string, videoId: string, payload: Payload): Response
-  video(videoId: string): Response
-  job(jobId: string): Response
-  exportStoryboardPreview(episodeId: string, settings: Payload): Response
-  previewFilmExport(episodeId: string, film: Payload): Response
-  createVideoExport(episodeId: string, film?: Payload): Response
-  addFilmSubtitles(episodeId: string, exportId: string): Response
-  episodeCovers(episodeId: string): Response
-  generateEpisodeCover(episodeId: string, payload: Payload): Response
-  exportManifest(episodeId: string): Response
+export interface SettingsApi {
+  aiSettings(): Promise<AiSettings>
+  saveAiSettings(payload: Payload): Promise<{ saved:boolean }>
+  listAiModels(connection: Payload): Promise<{ models:string[] }>
+  readAiKey(kind: string): Promise<{ key:string }>
+  testTextConnection(connection?: Payload): Promise<{ ok:boolean }>
+  testVgenvConnection(vgenvApiKey: string): Promise<{ ok:boolean }>
+  productionRules(): Promise<ProductionRules>
+  saveProductionRules(payload: Payload): Promise<ProductionRules>
 }
+
+export interface StageApi {
+  stage3d(id: string): Promise<StageDocument & { backends:Payload[], prefabs:Item[], assets:Item[], jobs:JobRecord[] }>
+  stageCornea(project: string, asset: string, options: Payload): Promise<Item>
+  stageCharacter(project: string, asset: string): Promise<{report: Payload, look?:Payload}>
+  stageLibrary(id: string, project?: string): Promise<Items>
+  copyStageAsset(id: string, project: string, itemId: string): Promise<{item:Item, assets:Item[]}>
+  saveStage(id: string, payload: Payload): Promise<StageDocument>
+  stageBackends(id: string): Promise<Items<Payload> & { available:number }>
+  stageMaster(id: string, key: string): Promise<MasterManifest>
+  processMaster(id: string, key: string, action: string, data: Payload): Promise<JobRecord>
+  stageHistory(id: string): Promise<Items>
+  restoreStage(id: string, version: string | number, payload: Payload): Promise<StageDocument>
+  uploadStageAsset(projectId: string, file: File): Promise<Item>
+  saveStagePrefab(id: string, payload: Payload): Promise<Item>
+  deleteStagePrefab(id: string, item: string): Promise<Deleted>
+  renderStage(id: string, payload: Payload): Promise<JobRecord | {revision:number, job:JobRecord}>
+  controlStageRender(id: string, job: string, action: string): Promise<JobRecord | {cancelled:boolean}>
+}
+
+export interface WorkbenchApi {
+  workbenchVoices(): Promise<Items>
+  workbenchVoicePreview(id: string, payload: Payload): Promise<{output_url?:string, url?:string, voice?:string, speechRate?:number, pitchRate?:number}>
+  workbenchVoiceUpload(id: string, file: File): Promise<MediaAssetRecord>
+  saveWorkbenchAppearances(episodeId: string, characterId: string, payload: Payload): Promise<Pick<Awaited<ReturnType<StudioApi['workbench']>>, 'revision'|'data'>>
+  workbenchRemoveBackground(episodeId: string, file: File): Promise<Blob>
+}
+
+export interface EditingApi {
+  workbenchFilmAssets(episodeId: string): Promise<Items<FilmAsset>>
+  workbenchFilmExports(episodeId: string, scope?: string): Promise<Items<FilmAsset>>
+  uploadWorkbenchFilmAsset(episodeId: string, file: File, kind?: string): Promise<FilmAsset>
+  cancelWorkbenchMedia(episodeId: string, jobId: string): Promise<Payload>
+  workbenchHistory(episodeId: string, scope: string): Promise<Items<RevisionSummary>>
+  workbenchRevision(episodeId: string, id: string): Promise<Item>
+  saveWorkbenchRevision(episodeId: string, payload: Payload): Promise<{id:string}>
+  restoreWorkbenchRevision(episodeId: string, id: string): Promise<EpisodeView>
+  previewShotImport(episodeId: string, file: File): Promise<{rows:Payload[]}>
+  importShots(episodeId: string, rows: Payload[]): Promise<EpisodeView>
+  copySegment(segmentId: string): Promise<SegmentRecord>
+}
+
+export interface ProjectCastApi {
+  createEpisode(projectId: string, title: string): Promise<EpisodeView>
+  renameProjectCast(projectId: string, id: string, name: string, description: string): Promise<CastMemberRecord>
+  projectCast(projectId: string): Promise<CastMemberRecord[]>
+  createProjectCast(projectId: string, payload: Payload): Promise<CastMemberRecord>
+  updateProjectCast(projectId: string, id: string, payload: Payload): Promise<CastMemberRecord>
+  deleteProjectCast(projectId: string, id: string): Promise<Deleted>
+}
+
+export interface MediaApi {
+  attachWorkbenchAsset(episodeId: string, payload: Payload): Promise<{url:string,characterVersionId?:string}>
+  workbenchImageSource(episodeId: string, url: string): Promise<Blob>
+  bindWorkbenchImage(episodeId: string, segmentId: string, payload: Payload): Promise<SegmentRecord>
+  washShotFrame(segmentId: string, url: string): Promise<{media:MediaAssetRecord}>
+  setFrameWashTag(mediaId: string, isWashed: boolean): Promise<MediaAssetRecord>
+  workbenchMedia(episodeId: string, payload: Payload): Promise<JobRecord>
+  applyWorkbenchMedia(episodeId: string, mediaId: string): Promise<Payload>
+  cancelVideo(projectId: string, segmentId: string, videoId: string): Promise<VideoTakeRecord>
+  assets(params?: Record<string, string>): Promise<Items<Item & {url:string}>>
+}
+
+export interface AccountApi {
+  profile(): Promise<Creator>
+  updateProfile(payload: Payload): Promise<Creator>
+  compshareH3Provider(): Promise<H3Status>
+  aiCredentials(): Promise<Credentials>
+  saveAiCredentials(payload: Payload): Promise<Credentials>
+  verifyAiCredentials(): Promise<Credentials>
+  setAiCredentialMode(enabled: boolean): Promise<Credentials>
+  deleteAiCredentials(): Promise<Credentials>
+  wallet(): Promise<Record<string,string>>
+  walletTransactions(limit?: number): Promise<Payload[]>
+  videoCostEstimate(payload: Payload): Promise<Payload & {sufficient:boolean, billing_mode:string, model_tier?:string}>
+}
+
+export interface ProjectsApi {
+  bootstrap(): Promise<{activeEpisode:EpisodeView|null}>
+  projects(keyword?: string): Promise<ProjectRecord[]>
+  projectCards(keyword?: string): Promise<Array<Partial<ProjectRecord> & {id:string,title:string,first_episode_id?:string,episode_count:number,segment_count:number}>>
+  projectNavigation(): Promise<Array<Pick<ProjectRecord, 'id' | 'title'>>>
+  project(projectId: string): Promise<ProjectRecord & {episodes:Array<Item & {segment_count:number}>, cast:CastMemberRecord[]}>
+  episode(episodeId: string): Promise<EpisodeView>
+  shotVideoState(episodeId: string): Promise<Array<{segment_id:string,active_id:string|null,current_id:string|null,duration_seconds:number|null}>>
+  createProject(payload: Payload): Promise<EpisodeView>
+  createComicProject(payload: Payload): Promise<EpisodeView>
+  comicOptions(): Promise<{vision:boolean, edit:boolean}>
+  retryComicAnalysis(episodeId: string): Promise<JobRecord>
+  updateProject(projectId: string, payload: Payload): Promise<ProjectRecord>
+  deleteProject(projectId: string): Promise<Deleted>
+  saveScript(episodeId: string, content: string): Promise<{content:string,saved:boolean}>
+  analyzeScript(episodeId: string, payload: Payload): Promise<JobRecord>
+  generateScript(episodeId: string, payload: Payload): Promise<JobRecord>
+  generateStoryboard(episodeId: string, payload: Payload): Promise<JobRecord>
+  reviewScriptCast(episodeId: string, payload: Payload): Promise<JobRecord>
+}
+
+export interface LibraryApi {
+  characters(options?: { latestOnly?: boolean }): Promise<LibraryItem[]>
+  createCharacter(payload: Payload): Promise<LibraryItem>
+  updateCharacter(characterId: string, payload: Payload): Promise<Item & {name:string}>
+  updateArkPresetPreview(characterId: string, payload: Payload): Promise<{versionNo:number}>
+  deleteCharacter(characterId: string): Promise<Deleted>
+  importArkPresetCharacter(payload: Payload): Promise<Payload>
+  createCharacterVersion(characterId: string, payload: Payload): Promise<Item>
+  updateCharacterVersion(versionId: string, payload: Payload): Promise<Item>
+  generateCharacterView(versionId: string, view: string, projectId?: string): Promise<JobRecord>
+  lockCharacterVersion(versionId: string, options?: { createVirtualAsset?: boolean }): Promise<Item>
+  createCharacterVirtualAsset(versionId: string): Promise<JobRecord>
+  createAllCharacterVirtualAssets(): Promise<{jobs:JobRecord[]}>
+  migrateCharacterVirtualAssets(): Promise<{jobs:JobRecord[]}>
+  setCharacterArkAsset(versionId: string, payload: Payload): Promise<Item>
+  removeCharacterArkAsset(versionId: string): Promise<Item>
+  stylePresets(): Promise<Payload[]>
+  styleLibrary(keyword?: string): Promise<LibraryItem[]>
+  createLibraryStyle(payload: Payload): Promise<LibraryItem>
+  updateLibraryStyle(styleId: string, payload: Payload): Promise<Item & {name:string}>
+  deleteLibraryStyle(styleId: string): Promise<Deleted>
+  createStyleVersion(styleId: string, payload: Payload): Promise<Item>
+  bindProjectStyle(projectId: string, styleVersionId: string): Promise<ProjectRecord>
+  bindCast(projectId: string, castId: string, characterVersionId: string): Promise<CastMemberRecord>
+  generateCastCharacter(episodeId: string, castId: string, lookId?: string): Promise<JobRecord>
+  createStyle(projectId: string, payload: Payload): Promise<Payload>
+  updateStyle(styleId: string, payload: Payload): Promise<Payload>
+  generateStyle(styleId: string): Promise<JobRecord>
+  lockStyle(styleId: string): Promise<Item>
+  sceneLibrary(keyword?: string): Promise<LibraryItem[]>
+  createLibraryScene(payload: Payload): Promise<LibraryItem>
+  updateLibraryScene(sceneId: string, payload: Payload): Promise<Item & {name:string}>
+  deleteLibraryScene(sceneId: string): Promise<Deleted>
+  createSceneVersion(sceneId: string, payload: Payload): Promise<Item>
+  updateSceneVersion(versionId: string, payload: Payload): Promise<Item>
+  deleteSceneVersion(versionId: string): Promise<Deleted>
+  generateScene(versionId: string, options?: Payload): Promise<JobRecord>
+  lockScene(versionId: string): Promise<Item>
+}
+
+export interface SegmentsApi {
+  previewProxy(url: string, signal?: AbortSignal): Promise<{url:string|null}>
+  videoInfo(url: string): Promise<Payload & {width:number,height:number,duration:number,size:number,format:string}>
+  uploadMedia(file: File, assetType: string, projectId?: string): Promise<MediaAssetRecord>
+  updateSegment(segmentId: string, payload: Payload): Promise<SegmentRecord>
+  addSegmentCharacter(segmentId: string, projectCharacterId: string): Promise<SegmentRecord>
+  removeSegmentCharacter(segmentId: string, projectCharacterId: string): Promise<SegmentRecord>
+  bindSegmentScene(segmentId: string, sceneVersionId: string, mediaId?: string): Promise<SegmentRecord>
+  bindEpisodeSegmentScenes(episodeId: string, segmentIds: string[], sceneVersionId: string, mediaId?: string): Promise<EpisodeView>
+  createSegment(episodeId: string, afterSegmentId?: string, durationSeconds?: number): Promise<EpisodeView>
+  deleteSegment(segmentId: string): Promise<EpisodeView>
+  reorderSegments(episodeId: string, segmentIds: string[], expectedOrder: string[]): Promise<EpisodeView>
+  mergeSegment(segmentId: string, direction: string): Promise<EpisodeView>
+  aiWriteSegments(episodeId: string, payload: Payload): Promise<JobRecord>
+}
+
+export interface AgentApi {
+  agentChats(): Promise<Array<Item & {title:string,projectId?:string}>>
+  submitAgentTask(payload: Payload): Promise<CreativeChatRecord>
+  createAgentChat(context?: Payload): Promise<CreativeChatRecord>
+  pollAgentChat(id: string, since?: string): Promise<{stamp:string,chat?:CreativeChatRecord}>
+  agentChat(id: string): Promise<CreativeChatRecord>
+  sendAgentMessage(id: string, payload: Payload): Promise<CreativeChatRecord>
+  compactAgentChat(id: string): Promise<CreativeChatRecord>
+  decideAgentAction(id: string, actionId: string, decision: string, retryToken?: string, referenceKey?: string, portraitIds?: string[]): Promise<CreativeChatRecord>
+}
+
+export interface GenerationApi {
+  generateStoryboards(episodeId: string): Promise<JobRecord>
+  regenerateSegment(segmentId: string, chain?: boolean, payload?: Payload): Promise<JobRecord>
+  approveFrame(segmentId: string): Promise<SegmentRecord>
+  imageOptions(): Promise<ImageOptions>
+  videoOptions(): Promise<VideoOptions>
+  quickVideos(limit?: number): Promise<VideoTakeRecord[]>
+  quickVideoConversation(options?: { limit?: number, cursor?: { created_at: string, id: string } }): Promise<Items<VideoTakeRecord> & {has_more:boolean,next_cursor:Payload|null}>
+  quickVideoHistory(params?: Record<string, string>): Promise<VideoPage>
+  generationHistory(params?: Record<string, string>): Promise<VideoPage>
+  quickVideo(videoId: string): Promise<VideoTakeRecord>
+  deleteQuickVideo(videoId: string): Promise<Deleted>
+  polishQuickVideo(payload: Payload, onEvent?: (event: Payload) => void): Promise<Payload>
+  quickVideoPolishAudits(params?: Record<string, string>): Promise<Payload>
+  generateQuickVideo(payload: Payload): Promise<VideoTakeRecord>
+  generateVideo(segmentId: string, payload: Payload): Promise<VideoTakeRecord>
+  previewVideoPrompt(segmentId: string, payload: Payload): Promise<PromptPreview & {references: Array<Payload & {role: string}>}>
+  optimizeVideoPrompt(segmentId: string, payload: Payload): Promise<PromptPreview>
+  generateCompshareH3Video(payload: H3Input): Promise<VideoTakeRecord>
+  syncCompshareH3SegmentVideo(segmentId: string, task: VideoTakeRecord): Promise<VideoTakeRecord>
+  selectContinuityFrame(segmentId: string, payload: Payload): Promise<MediaAssetRecord & {time_seconds:number,source_video_id:string,source_segment_index:number}>
+  continuityVideos(segmentId: string, options?: { projectId?: string, keyword?: string }): Promise<VideoTakeRecord[]>
+  referenceVideos(segmentId: string, options?: { projectId?: string, keyword?: string }): Promise<Array<NonNullable<import('./studio').VideoPicker['selectedSource']>>>
+  selectReferenceVideoClip(segmentId: string, payload: Payload): Promise<MediaAssetRecord>
+  updateSegmentVideoSettings(segmentId: string, payload: Payload): Promise<SegmentRecord>
+  importSegmentVideo(segmentId: string, payload: {outputUrl: string, durationSeconds: number}): Promise<VideoTakeRecord>
+  segmentVideoHistory(segmentId: string): Promise<VideoTakeRecord[]>
+  saveVideoNote(segmentId: string, videoId: string, note: string): Promise<{note:string}>
+  selectSegmentVideo(segmentId: string, videoId: string): Promise<VideoTakeRecord>
+  interpolateSegmentVideo(segmentId: string, videoId: string, fps: number, historyOnly?: boolean): Promise<JobRecord>
+  interpolateEpisodeVideos(episodeId: string, targets: TakeTarget[], fps: number): Promise<JobRecord>
+  submitVideoUpscale(episodeId: string, payload: Payload): Promise<JobRecord>
+  editSegmentVideo(segmentId: string, videoId: string, payload: Payload): Promise<JobRecord>
+  video(videoId: string): Promise<VideoTakeRecord>
+  job(jobId: string): Promise<JobRecord>
+}
+
+export interface FilmApi {
+  exportStoryboardPreview(episodeId: string, settings: Payload): Promise<JobRecord>
+  previewFilmExport(episodeId: string, film: Payload): Promise<Payload & {duration:number,fps:number,exportMode:string}>
+  createVideoExport(episodeId: string, film?: Payload): Promise<JobRecord>
+  addFilmSubtitles(episodeId: string, exportId: string): Promise<JobRecord>
+  episodeCovers(episodeId: string): Promise<Items>
+  generateEpisodeCover(episodeId: string, payload: Payload): Promise<JobRecord>
+  exportManifest(episodeId: string): Promise<Payload>
+}
+
+export interface StoryApi extends StudioApi, SettingsApi, StageApi, WorkbenchApi, EditingApi,
+  ProjectCastApi, MediaApi, AccountApi, ProjectsApi, LibraryApi, SegmentsApi, AgentApi, GenerationApi, FilmApi {}

@@ -30,7 +30,7 @@ onBeforeUnmount(() => window.removeEventListener('story:unauthorized', handleUna
 </script>
 
 <template>
-  <RouterView />
+  <RouterView :key="route.name === 'studio' ? route.params.episodeId : undefined" />
   <CreativeAgent ref="agentPanel" />
   <AiSettingsDialog v-if="aiSettingsOpen || legacyAiSettings" @close="closeAiSettings" />
 </template>

@@ -20,7 +20,7 @@ export function promptFrameRoleSettings(settings) {
   }
 }
 
-/** @param {T.Settings} settings @param {string} key */
+/** @param {T.FrameRoles} settings @param {string} key */
 export function clearPromptFrameRoleForKey(settings, key) {
   if (!settings || !key) return
   if (settings.firstFrameKey === key) {
@@ -65,21 +65,12 @@ export function continuityVideoPoster(video) {
 }
 
 /** @param {T.ContinuityFrameModalDeps} deps */
-export function useContinuityFrameModal({
-  project,
-  segments,
-  segmentSettings,
-  continuityFramePicker,
-  continuityFrameVideo,
-  error,
-  notice,
-  supportsFrameInputs,
-  promptPreviousFrameReferences,
-  shotImageKey,
-  previousSegment,
-  syncLegacyPreviousFrameFields,
-  closeContinuityFramePicker,
-}) {
+export function useContinuityFrameModal({ session, drafts, pickers, continuity }) {
+  const { project, segments, error, notice } = session
+  const { segmentSettings, supportsFrameInputs, previousSegment } = drafts
+  const { continuityFramePicker, continuityFrameVideo, promptPreviousFrameReferences, shotImageKey,
+    syncLegacyPreviousFrameFields } = pickers
+  const { closeContinuityFramePicker } = continuity
   /** @param {T.Shot} segment @param {string} key @param {string} role */
   function frameRoleActive(segment, key, role) {
     const settings = segmentSettings.value[segment.id]

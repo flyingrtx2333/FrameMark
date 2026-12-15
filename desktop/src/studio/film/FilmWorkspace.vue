@@ -1,0 +1,181 @@
+<script setup>
+import StoryVideoPlayer from '@/components/StoryVideoPlayer.vue'
+import WorkbenchIcon from '@/components/WorkbenchIcon.vue'
+import FilmUpscaleButton from '@/components/FilmUpscaleButton.vue'
+import FilmTimelineTracks from '@/components/FilmTimelineTracks.vue'
+import FilmPreviewCaptions from '@/components/FilmPreviewCaptions.vue'
+import FilmTimelineRuler from '@/components/FilmTimelineRuler.vue'
+import { defaultFilmFps } from '../../../desktop/film-target.mjs'
+import FilmQualityWarning from '@/components/FilmQualityWarning.vue'
+import FilmSourceInfo from '@/components/FilmSourceInfo.vue'
+import FilmRifeButton from '@/components/FilmRifeButton.vue'
+import { formatVideoEditSecond } from '@/composables/studio/useVideoHistoryAndEdit.js'
+import FilmClipTrimHandles from '@/components/FilmClipTrimHandles.vue'
+import { filmSpeedPresets, filmTransitionInfo } from '@/utils/filmTimeline.js'
+import { defineAsyncComponent, inject } from 'vue'
+import StorySelect from '@/components/StorySelect.vue'
+import { sessionKey, catalogKey, filmKey, timelineKey, statusKey, historyKey, rifeKey, localKey,
+    deliveryKey, stripKey } from '@/studio/keys.js'
+
+const MasterPanel = defineAsyncComponent(() => import('@/stage/MasterPanel.vue'))
+const FilmLookFields = defineAsyncComponent(() => import('@/components/FilmLookFields.vue'))
+const FilmPostFields = defineAsyncComponent(() => import('@/components/FilmPostFields.vue'))
+const FilmTransitionFields = defineAsyncComponent(() => import('@/components/FilmTransitionFields.vue'))
+const { sceneFilter, segments, jobRunning, wb, project, openWorkbenchStep, episode } = inject(sessionKey)
+const { sceneFilterOptions } = inject(catalogKey)
+const { currentFilmClip, visibleFilmClips, previewExport, filmExportInfo, completedExport, rifeBusy,
+  subtitleBurning, exportRunning, rifeTask, startingRife, quickFilmSaving, filmTrim,
+  canAddFilmSubtitles, addFilmSubtitlesLabel, latestCoverPoster, filmTimeline, subtitleBurnError,
+  productionPreview, exportScreen, proxySource, proxyFallback, nextFilmVideo,
+  currentFilmPlaceholder, exportConfirmation, filmTrack, inlineFilmEnabled,
+  recordFilmSourceDuration, filmPlayback, quickFilmLook, activeFilmDraftClips, filmExportTime,
+  proxyEnabled, proxyStatus, missingFilmClipIds, filmSourceTime, filmPlayer, quickFilmSpeed,
+  quickFilmCutId, currentFilmClipHasPost, gradeChoices, filmFocusMonitor, filmShotVideoId,
+  shotRifeProgress, quickFilmError, filmSeekRevision, postClipIds, hasFilmSourceDuration,
+  filmSound } = inject(filmKey)
+const { filmClipTitle, filmMotion, displayLook, filmDissolve, updateFilmPreview, seekFilmPreview,
+  advanceFilmPreview, filmActiveCaptions, filmPlayheadOffset, syncFilmSound, openFilmInsert,
+  setInlineFilmDuration, editFilmShot, toggleFilmLookPanel, toggleInlineFilmMirror, lookPreview,
+  editInlineFilmLook, setInlineFilmSpeed, quickFilmCut, editInlineFilmCut, previewInlineFilmCut,
+  removeFilmItems, selectFilmClip, filmTrackEditDuration, filmTrackEditPosition, saveQuickFilm,
+  seekFilmRuler, startFilmScrub, finishFilmScrub, visibleFilmCuts, selectInlineFilmCut,
+  startFilmTrim, previewFilmTrim, finishFilmTrim } = inject(timelineKey)
+const { completedVideoSegments, batchUpscaling, videoUpscaleTarget, bypassedFilmShots } = inject(statusKey)
+const { batchUpscaleTargets, batchUpscaleHeight, batchUpscaleRows, confirmBatchUpscale } = inject(historyKey)
+const { startRife } = inject(rifeKey)
+const { exportWorkbenchDialogue } = inject(localKey)
+const { addFilmSubtitles, openCoverDesigner, openExportConfirmation, exportedFilmDownloadUrl } = inject(deliveryKey)
+const { onShotPosterError } = inject(stripKey)
+</script>
+
+<template>
+  <header class="workbench-toolbar film-workbench-toolbar">
+    <div class="workbench-toolbar-start">
+      <StorySelect v-model="sceneFilter" :options="sceneFilterOptions" aria-label="短片筛选场次" />
+      <span>{{ currentFilmClip ? filmClipTitle(currentFilmClip) : '镜头 —' }} / 共 {{ visibleFilmClips.length }} 个</span>
+      <span v-if="previewExport" :title="filmExportInfo">{{ filmExportInfo }}</span>
+      <span v-else-if="completedExport" role="status">成片待更新</span>
+    </div>
+    <div class="workspace-header-actions film-workbench-actions">
+      <span>{{ completedVideoSegments.length }}/{{ segments.length }} 已完成</span>
+      <FilmUpscaleButton v-if="batchUpscaleTargets.length || batchUpscaling" :height="batchUpscaleHeight"
+        :targets="batchUpscaleRows" :progress="batchUpscaling"
+        :disabled="rifeBusy || Boolean(batchUpscaling) || subtitleBurning || exportRunning || jobRunning" @confirm="confirmBatchUpscale" />
+      <FilmRifeButton :clips="visibleFilmClips" :task="rifeTask" @interpolate="startRife"
+        :disabled="startingRife || !wb.ready || quickFilmSaving || Boolean(filmTrim || batchUpscaling || videoUpscaleTarget) || subtitleBurning || exportRunning || jobRunning" />
+      <button type="button" :disabled="quickFilmSaving" @click="wb.filmEditor = true" aria-label="✂ 剪辑"><WorkbenchIcon name="scissors" /><span>剪辑</span></button>
+      <button type="button" @click="exportWorkbenchDialogue">导出台词</button>
+      <nav v-if="completedExport" class="episode-export-downloads" aria-label="成片操作">
+        <button v-if="canAddFilmSubtitles" class="film-add-subtitles" type="button"
+          :disabled="subtitleBurning || exportRunning || jobRunning" @click="addFilmSubtitles">{{ addFilmSubtitlesLabel }}</button>
+        <button v-if="previewExport" type="button" :aria-label="latestCoverPoster ? '重新生成封面' : '生成封面'" @click="openCoverDesigner">{{ latestCoverPoster ? '更新封面' : '生成封面' }}</button>
+        <button v-if="previewExport" type="button" :disabled="!filmTimeline.clips.length || subtitleBurning || exportRunning || jobRunning" @click="openExportConfirmation()">重新合并</button>
+        <a v-else :href="exportedFilmDownloadUrl(completedExport)" target="_blank" rel="noopener">下载已保存视频</a>
+      </nav>
+      <button class="primary" :disabled="!wb.ready || quickFilmSaving || (!previewExport && !filmTimeline.clips.length) || subtitleBurning || exportRunning || jobRunning" type="button" @click="openExportConfirmation(previewExport)">{{ exportRunning && !subtitleBurning ? '正在导出' : previewExport?.burned_subtitle_url ? '下载带字幕视频' : '导出视频' }}</button>
+    </div>
+  </header>
+  <p v-if="subtitleBurnError && !productionPreview" class="wb-error" role="alert">{{ subtitleBurnError }}</p>
+  <div v-if="!previewExport" class="workbench-film-preview">
+    <Teleport :to="exportScreen || 'body'" :disabled="!exportScreen">
+    <StoryVideoPlayer v-if="currentFilmClip" ref="filmPlayer" :src="proxySource || currentFilmClip.videoUrl" @error="proxyFallback" :still="currentFilmClip.kind === 'image' ? currentFilmClip.source?.url : undefined" :placeholder-aspect="wb.data.film?.ratio || project.aspect_ratio" :next-video="nextFilmVideo"
+      :shot-placeholder="currentFilmPlaceholder" :poster="currentFilmClip.source?.poster || undefined" :clip-navigation="!exportConfirmation"
+      @previous="filmTrack?.selectAdjacent(-1)" @next="filmTrack?.selectAdjacent(1)"
+      :timeline="{ offset: currentFilmClip.start, duration: filmTimeline.duration, clip: inlineFilmEnabled ? { id: currentFilmClip.id, start: currentFilmClip.trimStart || 0, end: currentFilmClip.end, speed: currentFilmClip.speed || 1, muted: currentFilmClip.muted, volume: currentFilmClip.volume } : undefined }" :motion="filmMotion" :mirror-x="currentFilmClip.mirrorX === true" :look="displayLook" :dissolve="filmDissolve" film
+      @metadata="recordFilmSourceDuration" @timeupdate="updateFilmPreview" @playback="filmPlayback = $event" @seek="seekFilmPreview" @ended="advanceFilmPreview" v-slot="{ videoArea }">
+      <FilmPreviewCaptions :cues="filmActiveCaptions" :area="videoArea" :position="filmPlayheadOffset" :editing="filmPlayback.playing ? undefined : filmTrack?.captionEdit?.id" @move="filmTrack?.moveCaption($event)" />
+      <div v-if="quickFilmLook === 'post' && videoArea" ref="filmFocusMonitor" class="film-post-monitor"
+        :style="{left:videoArea.left+'px',top:videoArea.top+'px',width:videoArea.width+'px',height:videoArea.height+'px'}"></div>
+    </StoryVideoPlayer>
+    </Teleport>
+    <audio v-if="currentFilmClip" ref="filmSound" src="/film-sfx/whip.wav" preload="auto" @loadedmetadata="syncFilmSound"></audio>
+    <div v-else class="workbench-film-empty"><span>▷</span><strong>{{ bypassedFilmShots.size && !activeFilmDraftClips.length ? '没有参与剪辑的片段' : segments.length ? '暂无可播放镜头' : '暂无镜头' }}</strong><button type="button" @click="openWorkbenchStep('shots')">进入分镜制作</button></div>
+  </div>
+  <section v-if="previewExport" class="episode-export-result">
+    <div class="episode-export-player" :class="`ratio-${project.aspect_ratio.replace(':','-')}`"><StoryVideoPlayer ref="filmPlayer" :key="previewExport.output_url" :src="previewExport.output_url" film clip-navigation @previous="filmTrack?.selectAdjacent(-1)" @next="filmTrack?.selectAdjacent(1)" @timeupdate="filmExportTime = $event" v-slot="{ videoArea }">
+        <FilmPreviewCaptions v-if="!previewExport.burned_subtitle_url" :cues="filmActiveCaptions" :area="videoArea" :position="filmPlayheadOffset" :editing="filmPlayback.playing ? undefined : filmTrack?.captionEdit?.id" @move="filmTrack?.moveCaption($event)" />
+      </StoryVideoPlayer></div>
+    <a v-if="latestCoverPoster" class="episode-cover-latest" :href="latestCoverPoster.url" target="_blank" rel="noopener"><img :src="latestCoverPoster.url" alt="最新成片封面" /><span><small>最新封面</small><strong>{{ latestCoverPoster.title }}</strong><em v-if="latestCoverPoster.frame_time_seconds != null">{{ Number(latestCoverPoster.frame_time_seconds).toFixed(2) }} 秒画面</em></span><b>查看大图</b></a>
+  </section>
+  <section class="episode-production-timeline">
+    <div class="film-inline-tools">
+      <button v-if="inlineFilmEnabled" type="button" :aria-pressed="proxyEnabled" :disabled="filmPlayback.playing" @click="proxyEnabled = !proxyEnabled">{{ proxyStatus }}</button>
+      <button type="button" :disabled="!wb.ready || quickFilmSaving || Boolean(filmTrim)" @click="openFilmInsert"><WorkbenchIcon name="plus" />添加片段</button>
+      <template v-if="inlineFilmEnabled && currentFilmClip && !missingFilmClipIds.has(currentFilmClip.id) && (!filmTrack?.selectionKind || filmTrack.selectionKind === 'video')">
+        <label class="film-inline-duration">时长 <input type="number" :value="Number(currentFilmClip.duration.toFixed(2))" min=".04" max="900" step=".01" :disabled="!wb.ready || quickFilmSaving" @change="setInlineFilmDuration($event.target.valueAsNumber, $event.target)" @keydown.enter="$event.target.blur()" /> 秒</label>
+        <button v-if="currentFilmClip.segment" type="button" @click="editFilmShot">编辑分镜</button>
+        <MasterPanel v-if="currentFilmClip.source?.stage_master" :key="currentFilmClip.videoUrl"
+          :episode-id="episode.id" :master="currentFilmClip.source.stage_master" :proxy="currentFilmClip.videoUrl"
+          :time="filmSourceTime" @open="filmPlayer?.pause()" />
+        <button type="button" :aria-expanded="quickFilmSpeed" :disabled="!wb.ready || quickFilmSaving" @click="quickFilmSpeed = !quickFilmSpeed; quickFilmCutId = ''; quickFilmLook = false">变速 · {{ Number((currentFilmClip.speed || 1).toFixed(3)) }}×</button>
+        <button type="button" :aria-expanded="quickFilmLook === 'filter'" :disabled="!wb.ready || quickFilmSaving" @click="toggleFilmLookPanel('filter')">滤镜</button>
+        <button v-if="currentFilmClip.videoUrl || currentFilmClip.kind==='image'" type="button" :aria-expanded="quickFilmLook === 'post'"
+          :class="{ 'film-post-applied': currentFilmClipHasPost }" :title="currentFilmClipHasPost ? '已应用后期' : undefined"
+          :disabled="!wb.ready || quickFilmSaving" @click="toggleFilmLookPanel('post')">后期</button>
+        <button v-if="currentFilmClip.videoUrl" type="button" :aria-pressed="currentFilmClip.mirrorX === true"
+          :disabled="!wb.ready || quickFilmSaving || Boolean(filmTrim)" @click="toggleInlineFilmMirror">左右镜像</button>
+        <FilmLookFields v-if="quickFilmLook === 'filter'" :look="displayLook" :clip-start="currentFilmClip.trimStart || 0" :clip-end="currentFilmClip.end" :speed="currentFilmClip.speed || 1" :disabled="quickFilmSaving" @preview="lookPreview = $event" @change="editInlineFilmLook" />
+        <FilmPostFields v-if="quickFilmLook === 'post' && (currentFilmClip.videoUrl || currentFilmClip.kind==='image')" :key="currentFilmClip.id"
+          :clip="gradeChoices.find(c=>c.id===currentFilmClip.id)" :choices="gradeChoices"
+          :look="currentFilmClip.look" :source-time="filmSourceTime" :clip-start="currentFilmClip.trimStart || 0" :clip-end="currentFilmClip.end"
+          :speed="currentFilmClip.speed" :monitor="filmFocusMonitor" :disabled="quickFilmSaving"
+          @pause="filmPlayer?.pause()" @seek="seekFilmPreview(currentFilmClip.start + $event)"
+          @preview="lookPreview = $event" @change="editInlineFilmLook" />
+        <div v-if="quickFilmSpeed" class="film-inline-fields">
+          <label>倍速 <input type="number" :value="Number((currentFilmClip.speed || 1).toFixed(3))" min=".25" max="4" step=".01" :disabled="quickFilmSaving" @change="setInlineFilmSpeed($event.target.valueAsNumber, $event.target)" @keydown.enter="$event.target.blur()" /> ×</label>
+          <button v-for="speed in filmSpeedPresets" :key="speed" type="button" :disabled="quickFilmSaving" :aria-pressed="(currentFilmClip.speed || 1) === speed" @click="setInlineFilmSpeed(speed)">{{ speed }}×</button>
+        </div>
+        <div v-else-if="quickFilmCut" class="film-inline-fields">
+          <FilmTransitionFields :effect="quickFilmCut.effect" :disabled="quickFilmSaving"
+            @change="editInlineFilmCut" @preview="previewInlineFilmCut()" @remove="editInlineFilmCut(null)" />
+        </div>
+        <FilmSourceInfo :url="currentFilmClip.videoUrl" :video-id="filmShotVideoId"
+          :disabled="rifeBusy || !wb.ready || quickFilmSaving || Boolean(filmTrim || batchUpscaling || videoUpscaleTarget) || exportRunning" :progress="shotRifeProgress"
+          @pause="filmPlayer?.pause()" @interpolate="startRife([{segmentId:currentFilmClip.segmentId,videoId:filmShotVideoId}],$event)" />
+      </template>
+      <button type="button" :disabled="!filmTrack?.canDeleteSelection" @click="filmTrack?.deleteSelection()">{{ filmTrack?.deleteLabel || '删除所选' }}</button>
+      <button v-if="missingFilmClipIds.size" type="button" :disabled="!wb.ready || quickFilmSaving || Boolean(filmTrim)"
+        @click="removeFilmItems({ video: [...missingFilmClipIds] }, true)">清理全部缺失片段（{{ missingFilmClipIds.size }}）</button>
+      <p v-if="quickFilmError" class="wb-error" role="alert">{{ quickFilmError }}</p>
+    </div>
+    <FilmTimelineTracks ref="filmTrack" :remove-items="removeFilmItems" :key="episode.id" :episode-id="episode.id" :film="wb.data.film" :output="previewExport"
+      :current-clip-id="currentFilmClip?.id" @select-clip="selectFilmClip" :clips="filmTimeline.clips" :movable="!sceneFilter" :duration="filmTimeline.duration" :edit-duration="filmTrackEditDuration"
+      :position="filmPlayheadOffset" :edit-position="filmTrackEditPosition"
+      :playing="filmPlayback.playing" :muted="filmPlayback.muted" :seek-revision="filmSeekRevision"
+      :editable="wb.ready && (inlineFilmEnabled || wb.data.film?.clips?.length === 0) && !quickFilmSaving" :trimming="Boolean(filmTrim)" :save="saveQuickFilm" @seek="seekFilmPreview">
+      <template #default="{ inWindow, isSelected, pixelsPerSecond, videoShifts, snapping, snapPoints, snapTime, setSnapGuide, trackExtent }">
+        <FilmTimelineRuler :extent="trackExtent" :duration="filmTimeline.duration" :position="filmPlayheadOffset" :pixels-per-second="pixelsPerSecond"
+          :snap-time="snapTime" @snap-end="setSnapGuide(null)"
+          @seek="seekFilmRuler" @scrub-start="startFilmScrub" @scrub-end="finishFilmScrub" />
+        <i class="film-timeline-playhead" :style="{ '--timeline-offset': filmPlayheadOffset }" aria-hidden="true"></i>
+        <div v-if="visibleFilmCuts.length" class="film-inline-cuts">
+          <button v-for="cut in visibleFilmCuts" :key="cut.left.id" type="button" :style="{ '--timeline-offset': cut.time }" :class="{ applied: cut.effect }" :disabled="!wb.ready || quickFilmSaving"
+            :aria-label="cut.effect ? `编辑${filmTransitionInfo(cut.effect)?.label || ''}转场` : '添加转场'" :title="cut.effect ? `编辑${filmTransitionInfo(cut.effect)?.label || ''}转场` : '添加转场'" :aria-pressed="quickFilmCut?.left.id === cut.left.id"
+            @click="selectInlineFilmCut(cut)"><WorkbenchIcon :name="cut.effect && filmTransitionInfo(cut.effect)?.icon || 'plus'" /></button>
+        </div>
+        <button v-for="clip in visibleFilmClips" :key="clip.id"
+          :class="{ ready: !!clip.source, current: currentFilmClip === clip }"
+          data-film-kind="video" :data-film-id="clip.id" :data-film-selected="isSelected('video', clip.id)"
+          :style="{ '--timeline-offset': clip.start, '--clip-duration': clip.duration, '--film-video-shift': videoShifts.get(clip.id) }" :aria-pressed="currentFilmClip === clip"
+          :title="`${filmClipTitle(clip)} · ${formatVideoEditSecond(clip.duration)} 秒${postClipIds.has(clip.id) ? ' · 已应用后期' : ''}`" type="button" @click="selectFilmClip(clip)">
+          <template v-if="currentFilmClip === clip || inWindow(clip.start, clip.duration) || videoShifts.has(clip.id)">
+          <span :class="{ 'film-black-thumb': clip.kind === 'color' }">
+            <img v-if="clip.source?.poster || clip.source?.kind === 'image'" :src="clip.source.poster || clip.source.url" :style="clip.mirrorX ? { transform: 'scaleX(-1)' } : undefined" alt="" @error="onShotPosterError" />
+            <video v-else-if="clip.videoUrl && !clip.segment" :src="clip.videoUrl" muted preload="metadata" playsinline></video>
+            <b v-else-if="clip.segment">{{ clip.videoUrl ? '▷' : '待生成' }}</b>
+          </span>
+          <i v-if="postClipIds.has(clip.id)" class="film-post-badge" role="img" aria-label="已应用后期"></i>
+          <FilmQualityWarning v-if="clip.videoUrl || (!clip.kind && clip.segment?.video?.output_url)" :url="clip.videoUrl || clip.segment.video.output_url" :ratio="wb.data.film?.ratio || project.aspect_ratio" :edge="wb.data.film?.targetShortEdge" :fps="wb.data.film?.fps" />
+          </template>
+          <div><strong>{{ filmClipTitle(clip) }}</strong><em>{{ clip.speed && clip.speed !== 1 ? `${Number(Number(clip.speed).toFixed(3))}× · ` : '' }}{{ formatVideoEditSecond(clip.duration) }} 秒</em></div>
+        </button>
+        <FilmClipTrimHandles v-if="inlineFilmEnabled && currentFilmClip?.source && visibleFilmClips.includes(currentFilmClip)"
+          :key="currentFilmClip.id" :clip="currentFilmClip" :label="filmClipTitle(currentFilmClip)"
+          :source-duration="currentFilmClip.limit" :fps="wb.data.film?.fps || defaultFilmFps"
+          :pixels-per-second="pixelsPerSecond" :track="filmTrack?.scrollContainer" :disabled="!wb.ready || quickFilmSaving || videoShifts.size > 0 || Boolean(currentFilmClip.segment && currentFilmClip.videoUrl && !hasFilmSourceDuration(currentFilmClip.segment))"
+          :snapping="snapping" :snap-points="snapPoints" @snap="setSnapGuide"
+          @start="startFilmTrim" @preview="previewFilmTrim" @finish="finishFilmTrim" />
+      </template>
+    </FilmTimelineTracks>
+  </section><button class="wb-video-history-tab" type="button" @click="wb.openHistory('film')"><span>历史记录</span><WorkbenchIcon name="history" /></button>
+</template>

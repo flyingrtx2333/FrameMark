@@ -12,42 +12,14 @@ import {
 } from '@/utils/filmTimeline.js'
 
 /** @param {T.FilmClipMutationsDeps} deps */
-export function useFilmClipMutations({
-  project,
-  episode,
-  segments,
-  sceneFilter,
-  wb,
-  notice,
-  visibleFilmClips,
-  inlineFilmClips,
-  inlineFilmEnabled,
-  baseFilmClips,
-  bypassedFilmShots,
-  filmSources,
-  filmTimeline,
-  currentFilmClip,
-  missingFilmSource,
-  previewExport,
-  filmPlayer,
-  filmTrack,
-  filmTrim,
-  filmInsert,
-  filmExportTime,
-  filmSourceTime,
-  filmPlayheadOffset,
-  quickFilmLook,
-  quickFilmSpeed,
-  quickFilmCutId,
-  quickFilmCut,
-  quickFilmSaving,
-  quickFilmBackup,
-  quickFilmError,
-  filmClipTitle,
-  seekFilmPreview,
-  openWorkbenchStep,
-  scrollToRequestedShot,
-}) {
+export function useFilmClipMutations({ playback, session, status, film }) {
+  const { project, episode, segments, sceneFilter, wb, notice, openWorkbenchStep, scrollToRequestedShot } = session
+  const { visibleFilmClips, inlineFilmClips, inlineFilmEnabled, baseFilmClips, filmSources, filmTimeline,
+    currentFilmClip, missingFilmSource, previewExport, filmPlayer, filmTrack, filmTrim, filmInsert,
+    filmExportTime, filmSourceTime, quickFilmLook, quickFilmSpeed, quickFilmCutId, quickFilmSaving,
+    quickFilmBackup, quickFilmError } = film
+  const { bypassedFilmShots } = status
+  const { filmPlayheadOffset, quickFilmCut, filmClipTitle, seekFilmPreview } = playback
   function quickFilmDraft(metadataOnly = false) {
     const draft = JSON.parse(JSON.stringify(wb.data.film || {}))
     if (!metadataOnly) {

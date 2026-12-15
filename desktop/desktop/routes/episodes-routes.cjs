@@ -3,7 +3,7 @@
 const fsp = require('node:fs/promises')
 const path = require('node:path')
 const { randomUUID } = require('node:crypto')
-const { packEpisode } = require('../episode-transfer.mjs')
+const { packEpisode } = require('../../shared/contracts/episode-transfer.mjs')
 const { requireText, characterReferenceUrl } = require('../domain.cjs')
 const { appendProductionRules } = require('../production-rules.cjs')
 const { isLocal } = require('../local-h3.cjs')
@@ -273,18 +273,6 @@ function createEpisodesRoutes({
         if (assetUrl) media = store.mediaForUrl(assetUrl)
         if (!media?.url || !media.mime_type?.startsWith('image/')) throw failure('素材没有可用图片', 404)
         return media
-      }
-      if (parts.length === 5) {
-        const current = store.get('workbench-' + id) || { id: 'workbench-' + id, episode_id: id, revision: 0, data: {} }
-        if (method !== 'PUT' && method !== 'PATCH') return current
-        if (Number(data.revision) !== current.revision) throw failure('编辑版本已变化，请重新打开项目', 409)
-        const filmOnly = method === 'PATCH'
-        if (filmOnly && (!data.film || typeof data.film !== 'object' || Array.isArray(data.film))) throw failure('剪辑草稿无效', 422)
-        const saved = store.put('workbench', {
-          ...current, revision: current.revision + 1,
-          data: filmOnly ? { ...current.data, film: data.film } : data.data,
-        }, id)
-        return filmOnly ? { revision: saved.revision } : saved
       }
       if (parts[5] === 'history') {
         if (!parts[6]) {

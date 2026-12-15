@@ -14,31 +14,13 @@ export function referenceImageError(file) {
 }
 
 /** @param {T.CustomReferenceUploaderDeps} deps */
-export function useCustomReferenceUploader({
-  episode,
-  project,
-  segments,
-  segmentSettings,
-  customReferenceUploader,
-  customReferenceFileInput,
-  customReferenceDragSegmentId,
-  pastingPromptImages,
-  savingShotImageReference,
-  shotImageBusy,
-  savingSegmentId,
-  imagePreview,
-  error,
-  notice,
-  wb,
-  supportsFrameInputs,
-  usesCloudVideo,
-  modelForSegment,
-  videoReferenceCount,
-  shotImageTarget,
-  saveWorkbenchShotFrame,
-  shotImages,
-  setShotImageReference,
-}) {
+export function useCustomReferenceUploader({ session, drafts, pickers, inputs, frames }) {
+  const { episode, project, segments, imagePreview, error, notice, wb } = session
+  const { segmentSettings, savingSegmentId, supportsFrameInputs, usesCloudVideo, modelForSegment } = drafts
+  const { customReferenceUploader, customReferenceFileInput, customReferenceDragSegmentId,
+    pastingPromptImages, savingShotImageReference, shotImageBusy, shotImages } = pickers
+  const { videoReferenceCount } = inputs
+  const { shotImageTarget, saveWorkbenchShotFrame, setShotImageReference } = frames
   /** @param {T.Shot} segment @param {File} [file] */
   function openCustomReferenceUploader(segment, file = null) {
     const settings = segmentSettings.value[segment.id]

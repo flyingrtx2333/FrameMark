@@ -35,7 +35,8 @@ function createFrameLibrary(store) {
     const images = new Map(store.list('media')
       .filter(item => item.url && item.mime_type?.startsWith('image/'))
       .map(item => [item.url, item]))
-    const shots = new Map(store.list('segment').filter(shot => shot.frame_url)
+    const segments = store.list('segment')
+    const shots = new Map(segments.filter(shot => shot.frame_url)
       .map(shot => [shot.frame_url, shot]))
     const generated = store.list('job').filter(job => job.job_type === 'STORYBOARD_FIRST_FRAME'
       && job.status === 'DONE' && !job.payload_json?.deferred_frame_binding)
@@ -49,7 +50,7 @@ function createFrameLibrary(store) {
       }
     })
     for (const [url, shot] of shots) entries.push({ media: images.get(url), shot })
-    for (const shot of store.list('segment')) {
+    for (const shot of segments) {
       for (const image of shot.shot_images || []) {
         const media = (image?.media_id && store.get(image.media_id)) || (image?.url && images.get(image.url))
         if (media) entries.push({ media, shot })

@@ -40,6 +40,8 @@ export interface ProjectRecord extends StoreDocument {
   entry_mode?: 'AI_CREATE' | 'IMPORT' | 'COMIC' | string
   target_duration_seconds?: number
   segment_duration_seconds?: number
+  episodes?: Array<{id: string, title: string, segment_count?: number, planned_duration_seconds?: number, produced_design_seconds?: number}>
+  active_style_version_id?: string
   style_version_id?: string | null
   default_video_model_name?: string
   default_video_resolution?: string
@@ -113,6 +115,7 @@ export interface SegmentRecord extends StoreDocument {
   project_id: string
   segment_index: number
   scene_key?: string
+  scene_version_id?: string
   scene_order?: number
   location?: string
   time_of_day?: string
@@ -153,6 +156,9 @@ export interface JobRecord extends StoreDocument {
   payload_json?: Record<string, any> & { targets?: Array<{segmentId: string, videoId: string}> }
   result_json?: Record<string, any> & SubtitleSource & {
     results?: Array<{segmentId: string, video_id: string, adopted?: boolean}>
+    output_url?: string
+    proposals?: Array<Record<string, unknown> & {segment_id:string}>
+    timeline?: Array<{segment_id?:string, label?:string, duration_seconds:number}>
     failures?: Array<{segmentId: string, error?: string}>
   }
 }
@@ -164,6 +170,7 @@ export interface EpisodeView extends StoreDocument {
   script?: string
   project: ProjectRecord
   segments: SegmentRecord[]
+  styles?: Array<{id: string, style_name?: string, style_description?:string, reference_url?:string, preset_key?:string, version_no?:number}>
   cast: CastMemberRecord[]
   jobs?: JobRecord[]
   latest_export?: JobRecord | null

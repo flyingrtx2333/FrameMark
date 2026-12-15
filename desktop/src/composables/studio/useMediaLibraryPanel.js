@@ -5,42 +5,16 @@ import { storyApi } from '@/api/story.js'
 import { isFavorite, libraryFavoriteId } from '@/composables/assetFavorites.js'
 
 /** @param {T.MediaLibraryPanelDeps} deps */
-export function useMediaLibraryPanel({
-  project,
-  episode,
-  segments,
-  currentShot,
-  selectedShotId,
-  activeStep,
-  assetTab,
-  sceneFilter,
-  filteredCast,
-  filteredSceneGroups,
-  segmentDrafts,
-  segmentSettings,
-  frameSettings,
-  shotPromptEditor,
-  targetDuration,
-  segmentDuration,
-  savingVideoModelId,
-  agentPanel,
-  error,
-  notice,
-  wb,
-  shotImages,
-  shotImageTarget,
-  saveWorkbenchShotFrame,
-  setShotImageReference,
-  openVideoReferencePicker,
-  openWorkbenchStep,
-  analyzeScript,
-  run,
-  load,
-  onModelChange,
-  generateCharacterImages,
-  needsVideoPromptSave,
-  openVideoConfirmation,
-}) {
+export function useMediaLibraryPanel({ session, drafts, catalog, script, pickers, frames, references, confirmation }) {
+  const { project, episode, segments, currentShot, selectedShotId, activeStep, sceneFilter, agentPanel,
+    error, notice, wb, openWorkbenchStep, load } = session
+  const { assetTab, filteredCast, filteredSceneGroups } = catalog
+  const { segmentDrafts, segmentSettings, frameSettings, shotPromptEditor, savingVideoModelId, onModelChange } = drafts
+  const { targetDuration, segmentDuration, analyzeScript, run, generateCharacterImages } = script
+  const { shotImages } = pickers
+  const { shotImageTarget, saveWorkbenchShotFrame, setShotImageReference } = frames
+  const { openVideoReferencePicker } = references
+  const { needsVideoPromptSave, openVideoConfirmation } = confirmation
   const workbenchAssetKind = computed(() => ({ characters: 'character', scenes: 'scene', props: 'prop' })[assetTab.value])
   const isMediaLibraryTab = computed(() => assetTab.value === 'frames' || assetTab.value === 'videos')
   const workbenchScenes = computed(() => [...filteredSceneGroups.value.map(item => ({ ...item, ...wb.data.scenes?.[item.sceneKey] })), ...Object.values(wb.data.scenes || {}).filter(item => item.custom)].filter(item => !item.hidden))

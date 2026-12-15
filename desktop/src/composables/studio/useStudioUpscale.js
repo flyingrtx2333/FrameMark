@@ -11,21 +11,12 @@ export function videoResolutionHeight(segment) {
 }
 
 /** @param {T.StudioUpscaleDeps} deps */
-export function useStudioUpscale({
-  route,
-  episode,
-  completedVideoSegments,
-  filmDimensions,
-  videoHistory,
-  videoUpscaleTarget,
-  batchUpscaling,
-  agentPanel,
-  error,
-  wb,
-  refreshEpisodeInPlace,
-  videoHasPlayableOutput,
-  closeVideoHistory,
-}) {
+export function useStudioUpscale({ editor, session, status, jobs, film }) {
+  const { route, episode, agentPanel, error, wb } = session
+  const { completedVideoSegments, videoHistory, videoUpscaleTarget, batchUpscaling, videoHasPlayableOutput } = status
+  const { filmDimensions } = film
+  const { refreshEpisodeInPlace } = jobs
+  const { closeVideoHistory } = editor
   const upscalable480pSegments = computed(() => completedVideoSegments.value.filter(segment => videoResolutionHeight(segment) === 480))
   const upscalable1080pSegments = computed(() => {
     if (!completedVideoSegments.value.length || upscalable480pSegments.value.length) return []

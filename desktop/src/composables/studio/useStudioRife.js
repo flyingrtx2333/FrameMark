@@ -4,25 +4,13 @@ import { watch } from 'vue'
 import { storyApi } from '../../api/story'
 
 /** @param {T.StudioRifeDeps} deps */
-export function useStudioRife({
-  episode,
-  segments,
-  activeStep,
-  currentFilmClip,
-  filmShotVideoId,
-  filmPlayheadOffset,
-  filmPlayer,
-  rifeTask,
-  startingRife,
-  rifeBusy,
-  videoHistory,
-  notice,
-  error,
-  wb,
-  applyEpisodePayloadInPlace,
-  seekFilmPreview,
-  refreshRifeHistory,
-}) {
+export function useStudioRife({ callbacks, session, status, jobs, film, timeline }) {
+  const { episode, segments, activeStep, notice, error, wb } = session
+  const { currentFilmClip, filmShotVideoId, filmPlayer, rifeTask, startingRife, rifeBusy } = film
+  const { filmPlayheadOffset, seekFilmPreview } = timeline
+  const { videoHistory } = status
+  const { applyEpisodePayloadInPlace } = jobs
+  const { refreshRifeHistory } = callbacks
   /** @param {T.Job} task */
   async function syncRifeVideos(task) {
     const payload = await storyApi.episode(task.episode_id)

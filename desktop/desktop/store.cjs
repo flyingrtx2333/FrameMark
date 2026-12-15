@@ -5,6 +5,13 @@ const { mkdirSync, chmodSync } = require('node:fs')
 const path = require('node:path')
 const { randomUUID } = require('node:crypto')
 
+// Keep archived takes out of startup. The service checks active providers and
+// decides which tasks can resume. Do not exclude copies or historical reviews.
+const recoveryWhere = `kind='video' AND (
+  json_extract(body,'$.status') NOT IN ('SUCCEEDED','FAILED','CANCELLED','STALE','REJECTED')
+  OR json_extract(body,'$.continuity_review.status')='pending'
+  OR json_extract(body,'$.appearance_review.verdict')='pending')`
+
 class Store {
   /** @param {string} directory */
   constructor(directory) {
@@ -19,10 +26,16 @@ class Store {
       CREATE INDEX IF NOT EXISTS documents_media_url ON documents(json_extract(body,'$.url'),updated DESC) WHERE kind='media';
       CREATE INDEX IF NOT EXISTS documents_video_history ON documents(updated DESC,json_extract(body,'$.status'))
         WHERE kind='video' AND coalesce(json_extract(body,'$.copied_from_video_id'),'')='';
+      CREATE INDEX IF NOT EXISTS documents_video_resume ON documents(updated DESC) WHERE ${recoveryWhere};
       CREATE INDEX IF NOT EXISTS documents_revision_list ON documents(parent,updated,id,json_extract(body,'$.scope'),
         json_extract(body,'$.label'),json_extract(body,'$.version_no'),json_extract(body,'$.created_at')) WHERE kind='revision';
     `)
     this.readSets = new Map()
+    /** @type {{projects:number,characters:number,styles:number,generations:number} | null} */
+    this.cachedCounts = null
+    this.episodeCards = this.db.prepare(`SELECT e.id,
+      (SELECT count(*) FROM documents s WHERE s.kind='segment' AND s.parent=e.id) AS segment_count
+      FROM documents e WHERE e.kind='episode' AND e.parent=? ORDER BY e.updated ASC`)
     /** @type {any} */
     this.search = null
     /** @type {any} */
@@ -69,6 +82,7 @@ class Store {
     for (const [key,reads] of this.readSets) {
       if (!kind || reads.ids.has(id) || reads.lists.has(kind) || reads.lists.has(kind+':'+parent)) this.readSets.delete(key)
     }
+    if (!kind || ['project','character','style','video'].includes(kind)) this.cachedCounts = null
     this.search?.changed(kind,id)
   }
   /**
@@ -151,6 +165,29 @@ class Store {
   count(kind, parent) {
     return Number(parent === undefined ? this.db.prepare('SELECT count(*) AS total FROM documents WHERE kind=?').get(kind).total
       : this.parentCount.get(kind, parent).total)
+  }
+  // Match list('episode', projectId) order, including projects with a non-numeric current order.
+  /** @param {string} projectId */
+  entryEpisodes(projectId) {
+    return this.episodeCards.all(projectId).map(row => ({ id:String(row.id), segment_count:Number(row.segment_count) }))
+  }
+  /** @returns {T.VideoTakeRecord[]} */
+  videosForRecovery() {
+    return this.db.prepare(`SELECT body FROM documents INDEXED BY documents_video_resume WHERE ${recoveryWhere} ORDER BY updated DESC`)
+      .all().map(row => JSON.parse(String(row.body)))
+  }
+  profileCounts() {
+    this.checkExternalWrites()
+    if (!this.cachedCounts) {
+      this.cachedCounts = {
+        projects: this.count('project'), characters: this.count('character'),
+        styles: Number(this.db.prepare(`SELECT count(*) AS n FROM documents
+          WHERE kind='style' AND NOT coalesce(json_extract(body,'$.is_preset'),0)`).get().n),
+        generations: Number(this.db.prepare(`SELECT count(*) AS n FROM documents INDEXED BY documents_video_history
+          WHERE kind='video' AND coalesce(json_extract(body,'$.copied_from_video_id'),'')=''`).get().n),
+      }
+    }
+    return { ...this.cachedCounts }
   }
   /** @param {string} projectId */
   projectVideos(projectId) { return this.videos.all(projectId).map(row => JSON.parse(String(row.body))) }

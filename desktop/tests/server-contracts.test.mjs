@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict'
+import { createStudioClient, studioRoutes } from '../shared/contracts/studio.mjs'
 import { mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import path from 'node:path'
@@ -106,6 +107,31 @@ test('Local HTTP server binds to 127.0.0.1 and enforces core project & security 
     const segVideosRes = await fetch(`${srv.origin}/api/story/segments/${segId}/videos`)
     assert.equal(segVideosRes.status, 200)
     assert.deepEqual(await segVideosRes.json(), [])
+
+    // A legacy draft can lack episode_id. Opening it must not mutate it.
+    const client = createStudioClient(async (path, options) => {
+      const response = await fetch(srv.origin + path, { ...options, headers:{'Content-Type':'application/json'} })
+      assert.equal(response.status, 200, path)
+      return response.json()
+    })
+    const entry = await client.projectEntry(projectId)
+    assert.deepEqual(entry.episodes, [{ id:episodeId, segment_count:1 }])
+    const id = 'workbench-' + episodeId
+    srv.store.put('workbench', { id, revision:3, data:{ props:[] } }, episodeId)
+    const view = await client.studioEntry(episodeId)
+    assert.equal(view.episode.segments[0].id, segId)
+    assert.equal(view.workbench.episode_id, episodeId)
+    assert.equal(srv.store.get(id).episode_id, undefined)
+    const saved = await client.saveWorkbench(episodeId, { revision:3, data:{props:[{id:'desk'}]} })
+    assert.deepEqual(await client.saveFilm(episodeId, saved.revision, {fps:24}), {revision:5})
+    await assert.rejects(client.saveFilm(episodeId, 5, []), {status:422})
+    for (const [payload, code] of [[{revision:5, film:[]},422], [{revision:3, film:{}},409]]) {
+      const result = await fetch(srv.origin + studioRoutes.saveFilm.url(episodeId), {
+        method:'PATCH', headers:{'Content-Type':'application/json'}, body:JSON.stringify(payload),
+      })
+      assert.equal(result.status, code)
+    }
+    assert.deepEqual((await client.workbench(episodeId)).data, {props:[{id:'desk'}], film:{fps:24}})
 
     // 8. Delete project
     const delRes = await fetch(`${srv.origin}/api/story/projects/${projectId}`, { method: 'DELETE' })

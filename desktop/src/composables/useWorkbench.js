@@ -1,13 +1,13 @@
-import { computed, reactive, watch } from 'vue'
+import { computed, reactive } from 'vue'
 import { storyApi } from '@/api/story.js'
 import { isFavorite, libraryFavoriteId } from '@/composables/assetFavorites.js'
 import { shotNumbers } from '../../desktop/shot-numbers.mjs'
 
 export function useWorkbench(context) {
   const state = reactive({
-    data: {}, revision: 0, ready: false, busy: false, confirming: false, error: '', modal: '', menu: '',
+    data: /** @type {import('../../shared/types/studio').WorkbenchData} */ ({}), revision: 0, ready: false, busy: false, confirming: false, error: '', modal: '', menu: '',
     historyScope: 'shots', history: [], historyPreview: null, historyLoading: false,
-    batchAssets: [], importRows: [], importFilename: '', importUndoId: '', selected: [], batchType: 'video',
+    batchAssetKind: '', batchAssets: [], importRows: [], importFilename: '', importUndoId: '', selected: [], batchType: 'video',
     asset: null, assetKind: 'character', assetVariantName: '', assetName: '', assetPrompt: '', assetMedia: null,
     voiceTab: 'library', voiceSearch: '', voiceGender: '', voiceAge: '', voiceSelection: null,
     presetTab: '光影', presetSearch: '', presetSelection: [],
@@ -24,6 +24,13 @@ export function useWorkbench(context) {
     try { return await action() } catch (error) { if(error.message==='用户已取消')context.notice('生成已取消');else{state.error = error.message; context.error(error.message)} }
     finally { state.busy = false }
   }
+  function attachDocument(result) {
+    if (result.episode_id !== context.episode()?.id) return
+    ++loadRequest
+    state.data = result.data
+    state.revision = result.revision
+    state.ready = true
+  }
   async function loadDocument() {
     const id = context.episode()?.id
     if (!id) return
@@ -32,12 +39,9 @@ export function useWorkbench(context) {
     try {
       const result = await storyApi.workbench(id)
       if (request !== loadRequest) return
-      state.data = result.data || {}
-      state.revision = result.revision || 0
-      state.ready = true
+      attachDocument(result)
     } catch (error) { if (request === loadRequest) context.error(`工作台数据加载失败：${error.message}`) }
   }
-  watch(() => context.episode()?.id, loadDocument, { immediate: true })
   const props = computed(() => state.data.props || [])
   const cast = computed(() => context.episode()?.cast || [])
   const selectedAsset = computed(() => state.asset)
@@ -318,5 +322,5 @@ export function useWorkbench(context) {
     })
   }
   async function applyMedia() { await guard(async () => { await storyApi.applyWorkbenchMedia(episodeId(), state.assetMedia.id); await context.reload(); state.modal = ''; context.notice('已应用处理结果，原视频保留在历史版本中') }) }
-  return Object.assign(state, { cancelPending, openAppearances, toggleAppearances, saveAppearances, applyMedia, assetVariants, chooseAssetVariant, newAssetVariant, editPropVariants, props, cast, selectedAsset, guard, persist, loadDocument, close, toggleMenu, ask, confirmAction: confirm, downloadAsset, saveRevision, openHistory, previewHistory, restoreHistory, previewImport, importShots, undoImport, newEpisode, createEpisode, copyShot, shotLabel, openAsset, saveAsset, removeAsset, uploadAsset, generateAsset, waitJob, openBatch, toggleSelection, openLibrary, selectLibraryScope, loadLibraryFavorites, loadMoreLibrary, propRefs, toggleProp, openVoice, saveVoice, cancelVideo, mediaOperation })
+  return reactive(Object.assign(state, { cancelPending, openAppearances, toggleAppearances, saveAppearances, applyMedia, assetVariants, chooseAssetVariant, newAssetVariant, editPropVariants, props, cast, selectedAsset, guard, persist, loadDocument, attachDocument, close, toggleMenu, ask, confirmAction: confirm, downloadAsset, saveRevision, openHistory, previewHistory, restoreHistory, previewImport, importShots, undoImport, newEpisode, createEpisode, copyShot, shotLabel, openAsset, saveAsset, removeAsset, uploadAsset, generateAsset, waitJob, openBatch, toggleSelection, openLibrary, selectLibraryScope, loadLibraryFavorites, loadMoreLibrary, propRefs, toggleProp, openVoice, saveVoice, cancelVideo, mediaOperation }))
 }

@@ -6,8 +6,7 @@
     "AGENTS.md": 1550
   },
   "lineBudgets": {
-    "src/views/StudioView.vue": 5659,
-    "desktop/server.cjs": 608,
+    "desktop/server.cjs": 594,
     "src/views/QuickHomeView.vue": 1799,
     "src/stage/StageEditor.vue": 1649,
     "desktop/stage/engine.py": 1198,

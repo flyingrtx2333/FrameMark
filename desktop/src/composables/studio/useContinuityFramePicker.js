@@ -1,9 +1,13 @@
 // @ts-check
+import { onBeforeUnmount } from 'vue'
 import { storyApi } from '../../api/story'
 
 /** @param {import('../../../shared/types/studio.d.ts').ContinuityFramePickerDeps} deps */
-export function useContinuityFramePicker({ continuityFramePicker, error }) {
+export function useContinuityFramePicker({ session, pickers }) {
+  const { continuityFramePicker } = pickers
+  const { error } = session
   let continuityFrameSearchTimer = 0
+  onBeforeUnmount(closeContinuityFramePicker)
 
   function closeContinuityFramePicker() {
     window.clearTimeout(continuityFrameSearchTimer)

@@ -16,44 +16,18 @@ export function formatVideoEditSecond(value) {
 }
 
 /** @param {T.VideoHistoryAndEditDeps} deps */
-export function useVideoHistoryAndEdit({
-  route,
-  episode,
-  segments,
-  segmentSettings,
-  videoOptions,
-  completedVideoSegments,
-  filmDimensions,
-  videoHistory,
-  videoHistoryLoading,
-  videoHistoryPlayer,
-  videoHistoryList,
-  videoEdit,
-  videoEditTrack,
-  videoEditDragging,
-  videoEditActiveHandle,
-  videoUpscaleTarget,
-  batchUpscaling,
-  selectingVideoId,
-  activeJob,
-  agentPanel,
-  rifeBusy,
-  error,
-  notice,
-  wb,
-  startRife,
-  refreshEpisodeInPlace,
-  videoHasPlayableOutput,
-  videoUsesPreviousTail,
-  videoContinuityMode,
-  videoContinuityReferences,
-  syncLegacyPreviousFrameFields,
-  videoUsesSceneReference,
-  videoCustomReference,
-  videoMotionReference,
-  videoFrameInputs,
-  videoUsesCurrentFrame,
-}) {
+export function useVideoHistoryAndEdit({ session, drafts, status, jobs, film, pickers, rife }) {
+  const { route, episode, segments, activeJob, agentPanel, error, notice, wb } = session
+  const { segmentSettings, videoOptions } = drafts
+  const { completedVideoSegments, videoHistory, videoHistoryLoading, videoHistoryPlayer, videoHistoryList,
+    videoEdit, videoEditTrack, videoEditDragging, videoEditActiveHandle, videoUpscaleTarget,
+    batchUpscaling, selectingVideoId, videoHasPlayableOutput, videoUsesPreviousTail,
+    videoContinuityMode, videoContinuityReferences, videoUsesSceneReference, videoCustomReference,
+    videoMotionReference, videoFrameInputs, videoUsesCurrentFrame } = status
+  const { filmDimensions, rifeBusy } = film
+  const { startRife } = rife
+  const { refreshEpisodeInPlace } = jobs
+  const { syncLegacyPreviousFrameFields } = pickers
   /** @type {() => void} */
   let videoEditDragCleanup = null
 
@@ -308,19 +282,7 @@ export function useVideoHistoryAndEdit({
     videoUpscaleTargets,
     submitVideoUpscale,
   } = useStudioUpscale({
-    route,
-    episode,
-    completedVideoSegments,
-    filmDimensions,
-    videoHistory,
-    videoUpscaleTarget,
-    batchUpscaling,
-    agentPanel,
-    error,
-    wb,
-    refreshEpisodeInPlace,
-    videoHasPlayableOutput,
-    closeVideoHistory,
+    session, status, film, jobs, editor: { closeVideoHistory },
   })
 
   async function submitVideoEdit() {

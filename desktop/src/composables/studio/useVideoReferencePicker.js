@@ -1,6 +1,7 @@
 // @ts-check
+import { drawVideoFrame } from './useFilmstripDragDrop.js'
 /** @import * as T from '../../../shared/types/studio.d.ts' */
-import { nextTick } from 'vue'
+import { nextTick, onBeforeUnmount } from 'vue'
 import { storyApi } from '../../api/story'
 
 /** @param {number} seconds */
@@ -27,32 +28,14 @@ export function normalizeVideoReferenceRange(picker) {
 }
 
 /** @param {T.VideoReferencePickerDeps} deps */
-export function useVideoReferencePicker({
-  project,
-  segments,
-  currentShot,
-  segmentSettings,
-  videoReferencePicker,
-  videoReferenceDialog,
-  videoReferencePlayer,
-  videoReferenceFileInput,
-  shotImageBusy,
-  shotImageTab,
-  selectedShotImageNumber,
-  notice,
-  error,
-  wb,
-  supportsVideoReference,
-  usesCloudVideo,
-  modelForSegment,
-  shotImageTarget,
-  saveWorkbenchShotFrame,
-  setShotImageReference,
-  shotImages,
-  washWorkbenchShotImage,
-  drawVideoFrame,
-}) {
+export function useVideoReferencePicker({ session, drafts, pickers, frames }) {
+  const { project, segments, currentShot, notice, error, wb } = session
+  const { segmentSettings, supportsVideoReference, usesCloudVideo, modelForSegment } = drafts
+  const { videoReferencePicker, videoReferenceDialog, videoReferencePlayer, videoReferenceFileInput,
+    shotImageBusy, shotImageTab, selectedShotImageNumber, shotImages } = pickers
+  const { shotImageTarget, saveWorkbenchShotFrame, setShotImageReference, washWorkbenchShotImage } = frames
   let videoReferenceSearchTimer = 0
+  onBeforeUnmount(closeVideoReferencePicker)
 
   function closeVideoReferencePicker() {
     window.clearTimeout(videoReferenceSearchTimer)

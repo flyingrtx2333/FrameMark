@@ -36,8 +36,27 @@ test('Store persists documents, counts by parent, and looks up media by url', ()
     assert.equal(store.mediaForUrl('/media/sample.png')?.id, media.id)
     assert.equal(store.mediaForUrl('/media/missing.png'), null)
 
+    store.put('segment', { segment_index:1 }, ep1.id)
+    assert.deepEqual(store.entryEpisodes(project.id), [
+      { id:ep1.id, segment_count:1 }, { id:ep2.id, segment_count:0 },
+    ])
     store.delete(ep2.id)
     assert.equal(store.count('episode', project.id), 1)
+  })
+})
+
+test('Startup skips archived takes and profile counts follow store changes', () => {
+  withTempWorkspace(store => {
+    const original = store.put('video', { status:'SUCCEEDED' })
+    store.put('video', { status:'SUCCEEDED', copied_from_video_id:original.id })
+    store.put('style', { is_preset:true })
+    assert.deepEqual(store.profileCounts(), { projects:0, characters:0, generations:1, styles:0 })
+    const pending = store.put('video', { status:'RUNNING', local_h3_config:{} })
+    const review = store.put('video', { status:'SUCCEEDED', candidate_only:true, appearance_review:{verdict:'pending'} })
+    assert.deepEqual(new Set(store.videosForRecovery().map(v => v.id)), new Set([pending.id, review.id]))
+    assert.equal(store.profileCounts().generations, 3)
+    store.delete(pending.id)
+    assert.equal(store.profileCounts().generations, 2)
   })
 })
 

@@ -13,56 +13,18 @@ export function formatExportTimecode(value) {
 }
 
 /** @param {T.EpisodeExportAndCoverDeps} deps */
-export function useEpisodeExportAndCover({
-  route,
-  project,
-  episode,
-  segments,
-  activeStep,
-  activeJob,
-  jobRunning,
-  error,
-  notice,
-  wb,
-  bypassedFilmShots,
-  filmLibraryLoading,
-  filmLibraryError,
-  missingFilmSource,
-  quickFilmDraft,
-  quickFilmSaving,
-  quickFilmError,
-  saveQuickFilm,
-  filmTrim,
-  filmPlayer,
-  filmPlayheadOffset,
-  currentFilmClip,
-  seekFilmPreview,
-  segmentTimeline,
-  storyboardPromptText,
-  exportableStoryboardText,
-  storyboardTextItems,
-  exportConfirmation,
-  pollingExportJobId,
-  subtitleBurning,
-  subtitleBurnError,
-  canAddFilmSubtitles,
-  exportRunning,
-  savedExport,
-  latestExport,
-  completedExport,
-  completedExportMatchesCurrentVideos,
-  completedVideoSegments,
-  previewExport,
-  rifeComparison,
-  productionPreview,
-  productionPreviewRequestId,
-  coverDesigner,
-  coverDesignerVideo,
-  pollingCoverJobId,
-  latestCoverPoster,
-  load,
-  refreshEpisodeInPlace,
-}) {
+export function useEpisodeExportAndCover({ session, drafts, status, jobs, film, timeline }) {
+  const { route, project, episode, segments, activeStep, activeJob, jobRunning, error, notice, wb, load } = session
+  const { bypassedFilmShots, completedVideoSegments } = status
+  const { filmLibraryLoading, filmLibraryError, missingFilmSource, quickFilmSaving, quickFilmError, filmTrim,
+    filmPlayer, currentFilmClip, exportConfirmation, pollingExportJobId, subtitleBurning,
+    subtitleBurnError, canAddFilmSubtitles, exportRunning, savedExport, latestExport,
+    completedExport, completedExportMatchesCurrentVideos, previewExport, rifeComparison,
+    productionPreview, productionPreviewRequestId, coverDesigner, coverDesignerVideo,
+    pollingCoverJobId, latestCoverPoster } = film
+  const { quickFilmDraft, saveQuickFilm, filmPlayheadOffset, seekFilmPreview } = timeline
+  const { segmentTimeline, storyboardPromptText, exportableStoryboardText, storyboardTextItems } = drafts
+  const { refreshEpisodeInPlace } = jobs
   const exportedMediaBaseName = computed(() => {
     const projectTitle = String(project.value?.title || '').trim()
     const episodeTitle = String(episode.value?.title || (episode.value?.episode_no ? `第${episode.value.episode_no}集` : '')).trim()

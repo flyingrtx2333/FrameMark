@@ -1,3 +1,4 @@
+/** @param {import('../../shared/types/api').LibraryItem[]} styles */
 export function lockedStyleVersions(styles) {
   return styles.flatMap((style) => (style.versions || [])
     .filter((version) => version.status === 'LOCKED')

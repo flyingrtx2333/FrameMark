@@ -17,7 +17,8 @@
     "check": "npm run check:styles && npm run check:arch && npm run check:types && npm test",
     "pack:mac": "npm run build && node scripts/prepare-media-engine.mjs mac arm64 && electron-builder --mac zip --arm64",
     "pack:win": "npm run build && node scripts/prepare-media-engine.mjs win x64 && electron-builder --win nsis --x64",
-    "pack:dir": "npm run build && node scripts/prepare-media-engine.mjs mac && electron-builder --mac --dir"
+    "pack:dir": "npm run build && node scripts/prepare-media-engine.mjs mac && electron-builder --mac --dir",
+    "locate": "node scripts/locate.mjs"
   },
   "dependencies": {
     "cannon-es": "^0.20.0",
@@ -55,6 +56,7 @@
       "dist/**/*",
       "desktop/**/*",
       "shared/schemas/**/*",
+      "shared/contracts/**/*",
       "!desktop/machine-defaults.mac.cjs",
       "package.json",
       "build/icon.png",

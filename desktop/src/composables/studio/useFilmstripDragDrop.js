@@ -1,4 +1,5 @@
 // @ts-check
+import { onBeforeUnmount } from 'vue'
 /** @import * as T from '../../../shared/types/studio.d.ts' */
 import { storyApi } from '@/api/story.js'
 import { draggedFilmstripPreview, filmstripReferenceMime as filmstripMime } from '@/composables/creativeAgent.js'
@@ -29,47 +30,21 @@ export function formatVideoTime(value) {
 }
 
 /** @param {T.FilmstripDragDropDeps} deps */
-export function useFilmstripDragDrop({
-  route,
-  episode,
-  segments,
-  currentShot,
-  selectedShotId,
-  segmentSettings,
-  shotStrip,
-  canSortFilmstrip,
-  shotImageTab,
-  selectedShotImage,
-  shotImageBusy,
-  failedShotPosters,
-  filmstripDrag,
-  filmstripDropIndex,
-  savingFilmstripOrder,
-  draggingShotImage,
-  addingFilmstripFrame,
-  savingShotImageReference,
-  error,
-  notice,
-  wb,
-  shotVideoProcessing,
-  timelinePreview,
-  videoHasPlayableOutput,
-  modelForSegment,
-  supportsFrameInputs,
-  usesCloudVideo,
-  videoReferenceCount,
-  shotImages,
-  shotImageTarget,
-  saveWorkbenchShotFrame,
-  setShotImageReference,
-  applyEpisodePayloadInPlace,
-  syncLegacyPreviousFrameFields,
-  openVideoReferencePicker,
-  dropCustomReferenceOnShot,
-}) {
+export function useFilmstripDragDrop({ attachments, session, drafts, status, jobs, pickers, inputs, frames }) {
+  const { route, episode, segments, currentShot, selectedShotId, error, notice, wb } = session
+  const { segmentSettings, modelForSegment, supportsFrameInputs, usesCloudVideo } = drafts
+  const { shotStrip, canSortFilmstrip, shotImageTab, selectedShotImage, shotImageBusy, filmstripDrag,
+    filmstripDropIndex, savingFilmstripOrder, draggingShotImage, addingFilmstripFrame,
+    savingShotImageReference, shotImages, syncLegacyPreviousFrameFields } = pickers
+  const { failedShotPosters, shotVideoProcessing, timelinePreview, videoHasPlayableOutput } = status
+  const { videoReferenceCount } = inputs
+  const { shotImageTarget, saveWorkbenchShotFrame, setShotImageReference } = frames
+  const { applyEpisodePayloadInPlace } = jobs
+  const { openVideoReferencePicker, dropCustomReferenceOnShot } = attachments
   const filmstripCanvases = new Map()
   let filmstripDragX = 0
   let filmstripScrollFrame = 0
+  onBeforeUnmount(clearFilmstripDrop)
 
   /** @param {Event & {currentTarget: HTMLImageElement}} event */
   function onShotPosterError(event) {

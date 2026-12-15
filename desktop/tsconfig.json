@@ -22,6 +22,8 @@
   "include": [
     "shared/types/**/*.d.ts",
     "shared/schemas/**/*.mjs",
+    "shared/contracts/**/*.mjs",
+    "src/studio/**/*.js",
     "desktop/store.cjs",
     "desktop/domain.cjs",
     "desktop/creative-agent.cjs",

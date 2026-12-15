@@ -34,7 +34,9 @@ async function load() {
   error.value = ''
   project.value = null
   try {
-    const result = await storyApi.project(id)
+    // Fetch only routing data while the editor bundle loads.
+    void import('./StudioView.vue').catch(() => {})
+    const result = await storyApi.projectEntry(id)
     if (sequence !== loadSequence || id !== projectId.value) return
     project.value = result
     const episodes = result.episodes || []
@@ -71,7 +73,7 @@ onBeforeUnmount(() => { loadSequence += 1 })
 
 <template>
   <main class="library-page app-chrome-page project-entry-page">
-    <StoryAppChrome :current-project-id="projectId" @logout="logout" />
+    <StoryAppChrome v-if="!loading" :current-project-id="projectId" @logout="logout" />
     <section class="library-main">
       <StoryLoading v-if="loading" compact class="project-entry-loading" message="正在打开工作台" />
       <section v-else class="project-entry-state">
