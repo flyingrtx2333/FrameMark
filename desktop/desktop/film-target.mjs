@@ -20,16 +20,16 @@ export function filmDimensions(edge, ratio) {
   return ratio === '9:16' || ratio === '3:4' ? [short, long] : [long, short]
 }
 
-export function filmQualityWarning(info, edge, fps, ratio = '16:9') {
-  if (!info) return ''
-  const issues = []
+export function filmQualityWarnings(info, edge, fps, ratio = '16:9') {
+  const issues = {}
+  if (!info) return issues
   edge = filmTargetEdge(edge)
   const [width, height] = filmDimensions(edge, ratio)
   if (info.width < width || info.height < height) {
-    issues.push(`分辨率不足 · ${info.width} × ${info.height}，目标 ${filmResolutions[edge]}（${width} × ${height}）`)
+    issues.resolution = `分辨率不足 · ${info.width} × ${info.height}，目标 ${filmResolutions[edge]}（${width} × ${height}）`
   }
   if (info.fps > 0 && info.fps < fps) {
-    issues.push(`帧率不足 · ${Number(info.fps.toFixed(3))} fps，目标 ${fps} fps`)
+    issues.fps = `帧率不足 · ${Number(info.fps.toFixed(3))} fps，目标 ${fps} fps`
   }
-  return issues.join('\n')
+  return issues
 }
