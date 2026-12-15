@@ -1,6 +1,7 @@
 // @ts-check
 /** @import * as T from '@/studio/ports' */
 import { nextShotImageNumber } from '../../../desktop/shot-image-mention.mjs'
+import { savedCharacterReferences } from './restoreShotDrafts.js'
 import { ref } from 'vue'
 import { storyApi } from '@/api/story.js'
 
@@ -209,10 +210,13 @@ export function useShotCommands({ session, drafts, catalog, jobs, script, picker
       const promptChanged = String(submittedPrompt || '').trim() !== String(segment.video_prompt || '').trim()
       const updatedSegment = await storyApi.updateSegment(segment.id, draft)
       if (draft.videoPrompt === submittedPrompt) draft.videoPrompt = updatedSegment.video_prompt
+      const settings = segmentSettings.value[segment.id]
+      const useReferences = savedCharacterReferences(updatedSegment)
+      if (settings && useReferences != null) settings.useCharacterReferences = useReferences
       for (const key of [
         'framing', 'camera_angle', 'movement', 'video_prompt', 'script_text', 'dialogue', 'action_text',
         'first_frame_description', 'image_prompt', 'negative_prompt', 'continuity_note', 'status',
-        'frame_review_status', 'updated_at', 'characters',
+        'frame_review_status', 'updated_at', 'characters', 'video_settings_json',
       ]) {
         if (key in updatedSegment) segment[key] = updatedSegment[key]
       }

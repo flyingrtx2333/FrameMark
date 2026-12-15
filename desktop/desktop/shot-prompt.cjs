@@ -134,11 +134,35 @@ function shotPromptDialogue(source, cast, additionalSpeakers = []) {
   }).filter(item=>item.line)
 }
 
-function shotPromptMentionedCharacterIds(source, cast) {
+function shotPromptMentions(source, cast) {
   const byName = characterNameIndex(cast)
   if (!byName.size || typeof source !== 'string' || !source.trim()) return []
   const visible = withoutQuotes(source.replace(/^\s*(?:对白|旁白|画外音|声音|音效)\s*[：:].*$/gmu,''))
-  return [...new Set(Array.from(visible.matchAll(namesPattern([...byName.keys()])), match=>byName.get(match[0]).id))]
+  return Array.from(visible.matchAll(namesPattern([...byName.keys()])), match => ({
+    character: byName.get(match[0]), explicit: visible[match.index - 1] === '@',
+  }))
+}
+
+function shotPromptMentionedCharacterIds(source, cast) {
+  return [...new Set(shotPromptMentions(source, cast).map(({ character }) => character.id))]
+}
+
+function applyPromptCast(current, patch, cast, excluded) {
+  const mentions = shotPromptMentions(patch.video_prompt, cast)
+  const ids = new Set(mentions.map(({ character }) => character.id))
+  patch.manual_character_ids ??= (current.manual_character_ids || []).filter(id => ids.has(id))
+  patch.character_ids ??= [...ids].filter(id => !excluded.includes(id))
+
+  // Pasted and typed @mentions bypass the editor's reference picker.
+  // Keep explicit input choices when a settings edit also strips a storyboard image token.
+  const previous = patch.video_settings_json && shotPromptMentions(current.video_prompt, cast)
+  const settings = patch.video_settings_json ?? current.video_settings_json ?? current.video_settings ?? {}
+  if ((settings.continuity_mode ?? settings.continuityMode) === 'STRICT_FIRST_FRAME') return
+  if (mentions.some(({ explicit, character }) => explicit && character.role_type !== 'EXTRA'
+      && patch.character_ids.includes(character.id) && !excluded.includes(character.id)
+      && !previous?.some(item => item.explicit && item.character.id === character.id))) {
+    patch.video_settings_json = { ...settings, useCharacterReferences: true, use_character_references: true }
+  }
 }
 
 function shotPromptCharacterIds(source, segment, cast, excluded = []) {
@@ -157,4 +181,4 @@ function applyShotAliases(source, aliases, explicitOnly = false) {
   return source.split(quoteParts).map((part,index)=>index % 2 ? part : part.replace(pattern,name=>aliases.get(name.replace(/^@/,'')))).join('')
 }
 
-module.exports = { removeShotReferenceIds, withoutQuotes, quotedShotText, shotPromptDialogue, readStoredShotDialogue, shotPromptMentionedCharacterIds, shotPromptCharacterIds, applyShotAliases, namesFor, characterNameIndex, shotAppearanceGuidance, conciseShotGuidance, storyboardFieldsGuidance, formatStoryboardPrompt }
+module.exports = { removeShotReferenceIds, withoutQuotes, quotedShotText, shotPromptDialogue, readStoredShotDialogue, shotPromptMentionedCharacterIds, shotPromptCharacterIds, applyPromptCast, applyShotAliases, namesFor, characterNameIndex, shotAppearanceGuidance, conciseShotGuidance, storyboardFieldsGuidance, formatStoryboardPrompt }

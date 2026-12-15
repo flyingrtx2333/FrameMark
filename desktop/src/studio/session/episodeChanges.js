@@ -2,6 +2,7 @@
 /** @import * as T from '@/studio/ports' */
 /** @import {ShotQuery,ShotChanges} from '../../../shared/types/workbench' */
 import { storyApi } from '@/api/story.js'
+import { savedCharacterReferences } from '../shots/restoreShotDrafts.js'
 
 /** @param {Pick<T.Modules, 'session'|'drafts'>} deps */
 export function episodeChanges({session, drafts}) {
@@ -15,6 +16,10 @@ export function episodeChanges({session, drafts}) {
     const draft = segmentDrafts.value[existing.id]
     if (draft && draft.videoPrompt === existing.video_prompt) draft.videoPrompt = updated.video_prompt
     const settings = segmentSettings.value[existing.id]
+    const useReferences = savedCharacterReferences(updated)
+    if (settings && useReferences != null && settings.useCharacterReferences === (savedCharacterReferences(existing) ?? true)) {
+      settings.useCharacterReferences = useReferences
+    }
     if (settings && updated.duration_seconds > 0 && Number(settings.durationSeconds) === Number(existing.duration_seconds)) {
       settings.durationSeconds = Number(updated.duration_seconds)
     }

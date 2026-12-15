@@ -47,6 +47,11 @@ function addPromptVideoReference(segment) {
 </script>
 
 <template>
+  <label v-if="!shotSettingsOpen && hasNamedCharacters(segment) && segmentSettings[segment.id]?.useCharacterReferences === false
+    && segmentSettings[segment.id].continuityMode !== 'STRICT_FIRST_FRAME'" class="audio-switch prompt-character-reference-toggle">
+    <input v-model="segmentSettings[segment.id].useCharacterReferences" type="checkbox" aria-label="采用角色素材" @change="onVideoReferenceChange(segment.id)" />
+    <span>引用角色图</span>
+  </label>
   <div v-if="shotSettingsOpen" class="shot-prompt-toolbar" role="region" aria-label="镜头设置">
     <div class="shot-prompt-leading-actions">
       <div class="prompt-reference-menu-wrap">

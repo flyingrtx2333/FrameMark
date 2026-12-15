@@ -1,7 +1,7 @@
 // @ts-check
 /** @import * as T from '../shared/types/domain.d.ts' */
 const { randomUUID } = require('node:crypto')
-const { removeShotReferenceIds, shotPromptDialogue, readStoredShotDialogue, shotPromptMentionedCharacterIds, shotPromptCharacterIds, characterNameIndex } = require('./shot-prompt.cjs')
+const { removeShotReferenceIds, shotPromptDialogue, readStoredShotDialogue, shotPromptMentionedCharacterIds, shotPromptCharacterIds, applyPromptCast, characterNameIndex } = require('./shot-prompt.cjs')
 const { characterReferenceUrl } = require('./character-reference.mjs')
 const { saveRevision } = require('./revisions.cjs')
 const { sceneLayout } = require('./scene-layout.cjs')
@@ -520,14 +520,7 @@ class Domain {
     if (typeof patch.video_prompt === 'string') {
       patch.video_prompt = this.cleanShotPrompt(patch.video_prompt)
       const cast = this.store.list('cast',current.project_id)
-      const nextMentions = shotPromptMentionedCharacterIds(patch.video_prompt, cast)
-      if (patch.manual_character_ids === undefined) {
-        patch.manual_character_ids = (current.manual_character_ids || []).filter(cid => nextMentions.includes(cid))
-      }
-      if (patch.character_ids === undefined) {
-        const excluded = this.excludedShotCharacters(current)
-        patch.character_ids = nextMentions.filter(cid => !excluded.includes(cid))
-      }
+      applyPromptCast(current, patch, cast, this.excludedShotCharacters(current))
       if (patch.video_prompt !== current.video_prompt) {
         const speakers = readStoredShotDialogue(current.dialogue).map(item => item.speaker)
         patch.dialogue ??= shotPromptDialogue(patch.video_prompt,cast,speakers).map(({speaker,line})=>`${speaker}：${line}`).join('\n')

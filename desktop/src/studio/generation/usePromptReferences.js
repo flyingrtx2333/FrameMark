@@ -166,7 +166,7 @@ export function usePromptReferences({ session, drafts, catalog, pickers, roles, 
       else if (modelForSegment(segmentId)?.provider_key !== 'local-h3') settings.useCurrentFrame = false
     }
     try {
-      await storyApi.updateSegmentVideoSettings(segmentId, {
+      const updated = await storyApi.updateSegmentVideoSettings(segmentId, {
         useCharacterReferences: selected,
         ...(supportsFrameInputs(settings) ? {
           continuityMode: settings.continuityMode,
@@ -176,6 +176,8 @@ export function usePromptReferences({ session, drafts, catalog, pickers, roles, 
           lastFrameUrl: settings.lastFrameUrl,
         } : {}),
       })
+      const shot = segments.value.find(item => item.id === segmentId)
+      if (shot && settings.useCharacterReferences === selected) shot.video_settings_json = updated.video_settings_json
     } catch (requestError) {
       settings.useCharacterReferences = !selected
       error.value = requestError.message || '角色素材设置保存失败'

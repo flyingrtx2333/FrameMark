@@ -2,6 +2,13 @@
 /** @import * as T from '@/studio/ports' */
 import { normalizeVideoModelName } from '../../../desktop/vgenv-model.mjs'
 
+/** @param {T.Shot} segment */
+export function savedCharacterReferences(segment) {
+  const saved = segment.video_settings_json
+  return saved?.use_character_references ?? saved?.useCharacterReferences
+    ?? segment.video_settings?.use_character_references ?? segment.video_settings?.useCharacterReferences
+}
+
 // Local edits win over saved settings. Preserve explicit empty references when changing versions.
 /**
  * @param {T.EpisodeView} payload
@@ -151,9 +158,7 @@ export function restoreShotDrafts(payload, options, frameOptions, drafts, status
       previousFrameSourceVideoId: latestPreviousFrame?.sourceVideoId || '',
       previousFrameSourceSegmentIndex: Number(latestPreviousFrame?.sourceSegmentIndex || 0),
       // Roles can be attached after the shot editor opens, including when saving the prompt.
-      useCharacterReferences: draftVideoSettings.use_character_references ?? draftVideoSettings.useCharacterReferences
-        ?? segment.video_settings?.use_character_references ?? segment.video_settings?.useCharacterReferences
-        ?? savedSettings.useCharacterReferences ?? true,
+      useCharacterReferences: savedCharacterReferences(segment) ?? savedSettings.useCharacterReferences ?? true,
       useSceneReference: savedSettings.useSceneReference ?? draftVideoSettings.use_scene_reference ?? defaultSceneReference,
       useCustomReference: hasCustomReferenceOverride
         ? Boolean(draftVideoSettings.custom_reference_asset_id)

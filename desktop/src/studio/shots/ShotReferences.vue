@@ -4,11 +4,11 @@ import StoryCloseIcon from '@/components/StoryCloseIcon.vue'
 import WorkbenchIcon from '@/components/WorkbenchIcon.vue'
 import { continuityFrameSourceLabel, continuityFrameTimeLabel } from '@/composables/studio/useContinuityFrameModal.js'
 import { openCreativeAgent } from '@/composables/creativeAgent.js'
-import { inject } from 'vue'
+import { computed, inject } from 'vue'
 import AutodlVideoInputs from '@/components/AutodlVideoInputs.vue'
 import { sessionKey, draftsKey, pickersKey, castKey, uploadsKey, rolesKey, framesKey, inputsKey, promptKey, assetsKey, catalogKey, referencesKey, executionKey } from '@/studio/keys.js'
 
-defineProps({ segment: { type:Object, required:true } })
+const props = defineProps({ segment: { type:Object, required:true } })
 const { wb, jobRunning, imagePreview } = inject(sessionKey)
 const { segmentSettings, supportsFrameInputs } = inject(draftsKey)
 const { addingFilmstripFrame, shotSettingsOpen, promptPreviousFrameReferences, savingShotImageReference,
@@ -27,6 +27,11 @@ const { openSegmentScenePreview } = inject(assetsKey)
 const { bindingSceneId, savingSegmentCharacterId } = inject(catalogKey)
 const { openVideoReferencePicker } = inject(referencesKey)
 const { videoInputSummary } = inject(executionKey)
+const previousCards = computed(() => {
+  const settings = segmentSettings.value[props.segment.id]
+  return promptPreviousFrameReferences(props.segment).filter(frame => shotSettingsOpen.value || !frame.defaultTail ||
+    (showingShotFrameChoices.value && [settings.firstFrameKey, settings.lastFrameKey].includes(`previous:${frame.id}`)))
+})
 </script>
 
 <template>
@@ -35,8 +40,8 @@ const { videoInputSummary } = inject(executionKey)
     <button class="continuity-mode-reference" :class="{ active: segmentSettings[segment.id].continuityMode !== 'STRICT_FIRST_FRAME' }" :aria-pressed="segmentSettings[segment.id].continuityMode !== 'STRICT_FIRST_FRAME'" :disabled="jobRunning" type="button" title="作为普通参考图，可与角色和场景参考一起使用" @click="setContinuityMode(segment.id, 'REFERENCE')">参考素材</button>
     <button class="continuity-mode-strict" :class="{ active: segmentSettings[segment.id].continuityMode === 'STRICT_FIRST_FRAME' }" :aria-pressed="segmentSettings[segment.id].continuityMode === 'STRICT_FIRST_FRAME'" :disabled="jobRunning" type="button" title="首尾帧模式不能混用普通参考素材" @click="setContinuityMode(segment.id, 'STRICT_FIRST_FRAME')">{{ supportsFrameInputs(segmentSettings[segment.id]) ? '首尾帧' : '严格首帧' }}</button>
   </div>
-  <div v-if="pendingAddedShotImage || shotSceneReferenced || shotCharacterReferences.length || promptExtraImageCards.length || (segmentSettings[segment.id]?.useCurrentFrame && segment.frame_url) || (shotSettingsOpen ? hasPromptReferenceMaterial(segment) : (promptPreviousFrameReferences(segment).some(frame => !frame.defaultTail) || segmentSettings[segment.id]?.useCustomReference || segmentSettings[segment.id]?.useVideoReference || shotFrameReferenced))" class="prompt-reference-strip" aria-label="参考素材">
-    <article v-for="frame in promptPreviousFrameReferences(segment).filter(frame => shotSettingsOpen || !frame.defaultTail)" :key="`prompt-previous-${frame.id}`" class="prompt-reference-card" :class="{ loading: !frame.url }">
+  <div v-if="showingShotFrameChoices || pendingAddedShotImage || shotSceneReferenced || shotCharacterReferences.length || promptExtraImageCards.length || (segmentSettings[segment.id]?.useCurrentFrame && segment.frame_url) || (shotSettingsOpen ? hasPromptReferenceMaterial(segment) : (previousCards.length || segmentSettings[segment.id]?.useCustomReference || segmentSettings[segment.id]?.useVideoReference || shotFrameReferenced))" class="prompt-reference-strip" aria-label="参考素材">
+    <article v-for="frame in previousCards" :key="`prompt-previous-${frame.id}`" class="prompt-reference-card" :class="{ loading: !frame.url }">
       <button class="prompt-reference-card__preview" :disabled="!frame.url" type="button" title="查看之前视频帧" @click="openPromptFramePreview(segment, 'previous', frame)">
         <img v-if="frame.url" :src="frame.url" alt="之前视频帧" />
         <i v-else class="prompt-reference-card__spinner" aria-hidden="true"></i>
@@ -45,13 +50,13 @@ const { videoInputSummary } = inject(executionKey)
       <div v-if="frame.url && (!frame.defaultTail || supportsFrameInputs(segmentSettings[segment.id]))" class="prompt-frame-role-actions" aria-label="参考图操作">
         <button v-if="!frame.defaultTail" class="prompt-reference-assistant" type="button" :aria-label="`用 AI 处理${continuityFrameSourceLabel(frame)}参考图`" title="用 AI 处理参考图" @click="openCreativeAgent({ id: frame.id, url: frame.url, label: continuityFrameSourceLabel(frame) })"><WorkbenchIcon name="sparkles" /></button>
         <template v-if="supportsFrameInputs(segmentSettings[segment.id])">
-        <button :class="{ active: frameRoleActive(segment, `previous:${frame.id}`, 'first_frame') }" type="button" title="设为视频首帧" @click.stop="setPromptFrameRole(segment, `previous:${frame.id}`, frame.url, 'first_frame')">首</button>
-        <button :class="{ active: frameRoleActive(segment, `previous:${frame.id}`, 'last_frame') }" :disabled="!frameRoleActive(segment, `previous:${frame.id}`, 'last_frame') && !canSetPromptLastFrame(segment, `previous:${frame.id}`)" type="button" :title="canSetPromptLastFrame(segment, `previous:${frame.id}`) ? '设为视频尾帧' : '请先选择另一张首帧'" @click.stop="setPromptFrameRole(segment, `previous:${frame.id}`, frame.url, 'last_frame')">尾</button>
+        <button data-role="first_frame" :class="{ active: frameRoleActive(segment, `previous:${frame.id}`, 'first_frame') }" type="button" title="设为视频首帧" @click.stop="setPromptFrameRole(segment, `previous:${frame.id}`, frame.url, 'first_frame')">首</button>
+        <button data-role="last_frame" :class="{ active: frameRoleActive(segment, `previous:${frame.id}`, 'last_frame') }" :disabled="!frameRoleActive(segment, `previous:${frame.id}`, 'last_frame') && !canSetPromptLastFrame(segment, `previous:${frame.id}`)" type="button" :title="canSetPromptLastFrame(segment, `previous:${frame.id}`) ? '设为视频尾帧' : '请先选择另一张首帧'" @click.stop="setPromptFrameRole(segment, `previous:${frame.id}`, frame.url, 'last_frame')">尾</button>
         </template>
       </div>
       <button class="prompt-reference-card__remove" :disabled="addingFilmstripFrame === segment.id" type="button" aria-label="移除参考画面" title="移除参考画面" @click="removePromptPreviousFrame(segment, frame)"><StoryCloseIcon /></button>
     </article>
-    <article v-for="frame in (shotSettingsOpen ? detachedFrameInputs(segment) : [])" :key="`input:${frame.key}`" class="prompt-reference-card">
+    <article v-for="frame in detachedFrameInputs(segment)" :key="`input:${frame.key}`" class="prompt-reference-card" :data-role="frame.role">
       <button class="prompt-reference-card__preview" type="button" :title="`查看${frame.label}`" @click="imagePreview = { src: frame.url, title: frame.label, meta: `分镜 ${wb.shotLabel(segment)}` }">
         <img :src="frame.url" :alt="frame.label" />
         <span><small>{{ promptImageReferenceToken(segment, frame.key) }}</small><strong>{{ frame.label }}</strong></span>
@@ -65,8 +70,8 @@ const { videoInputSummary } = inject(executionKey)
         <span><small>{{ promptImageReferenceToken(segment, 'current') }}</small><strong>{{ isWashingShotImage(1) ? '分镜图 1 洗图中' : '分镜图' }}</strong></span>
       </button>
       <div v-if="supportsFrameInputs(segmentSettings[segment.id]) && !isWashingShotImage(1)" class="prompt-frame-role-actions" aria-label="设置生成帧用途">
-        <button :class="{ active: frameRoleActive(segment, 'current', 'first_frame') }" type="button" title="设为视频首帧" @click.stop="setPromptFrameRole(segment, 'current', segment.frame_url, 'first_frame')">首</button>
-        <button :class="{ active: frameRoleActive(segment, 'current', 'last_frame') }" :disabled="!frameRoleActive(segment, 'current', 'last_frame') && !canSetPromptLastFrame(segment, 'current')" type="button" :title="canSetPromptLastFrame(segment, 'current') ? '设为视频尾帧' : '请先选择另一张首帧'" @click.stop="setPromptFrameRole(segment, 'current', segment.frame_url, 'last_frame')">尾</button>
+        <button data-role="first_frame" :class="{ active: frameRoleActive(segment, 'current', 'first_frame') }" type="button" title="设为视频首帧" @click.stop="setPromptFrameRole(segment, 'current', segment.frame_url, 'first_frame')">首</button>
+        <button data-role="last_frame" :class="{ active: frameRoleActive(segment, 'current', 'last_frame') }" :disabled="!frameRoleActive(segment, 'current', 'last_frame') && !canSetPromptLastFrame(segment, 'current')" type="button" :title="canSetPromptLastFrame(segment, 'current') ? '设为视频尾帧' : '请先选择另一张首帧'" @click.stop="setPromptFrameRole(segment, 'current', segment.frame_url, 'last_frame')">尾</button>
       </div>
       <button v-if="!showingShotFrameChoices && !isWashingShotImage(1)" class="prompt-reference-card__remove" type="button" aria-label="取消引用分镜图" title="取消引用分镜图" :disabled="Boolean(savingShotImageReference)" @click="setShotImageReference(segment, false)"><StoryCloseIcon /></button>
     </article>
@@ -78,8 +83,8 @@ const { videoInputSummary } = inject(executionKey)
         <span><small>{{ promptImageReferenceToken(segment, shotImageKey(image)) }}</small><strong>分镜图 {{ image.number }}{{ isWashingShotImage(image.number) ? ' 洗图中' : '' }}</strong></span>
       </button>
       <div v-if="supportsFrameInputs(segmentSettings[segment.id]) && !isWashingShotImage(image.number)" class="prompt-frame-role-actions" :aria-label="`设置分镜图 ${image.number} 的用途`">
-        <button :class="{ active: frameRoleActive(segment, shotImageKey(image), 'first_frame') }" type="button" title="设为视频首帧" @click.stop="setPromptFrameRole(segment, shotImageKey(image), image.url, 'first_frame')">首</button>
-        <button :class="{ active: frameRoleActive(segment, shotImageKey(image), 'last_frame') }" :disabled="!frameRoleActive(segment, shotImageKey(image), 'last_frame') && !canSetPromptLastFrame(segment, shotImageKey(image))" type="button" :title="canSetPromptLastFrame(segment, shotImageKey(image)) ? '设为视频尾帧' : '请先选择另一张首帧'" @click.stop="setPromptFrameRole(segment, shotImageKey(image), image.url, 'last_frame')">尾</button>
+        <button data-role="first_frame" :class="{ active: frameRoleActive(segment, shotImageKey(image), 'first_frame') }" type="button" title="设为视频首帧" @click.stop="setPromptFrameRole(segment, shotImageKey(image), image.url, 'first_frame')">首</button>
+        <button data-role="last_frame" :class="{ active: frameRoleActive(segment, shotImageKey(image), 'last_frame') }" :disabled="!frameRoleActive(segment, shotImageKey(image), 'last_frame') && !canSetPromptLastFrame(segment, shotImageKey(image))" type="button" :title="canSetPromptLastFrame(segment, shotImageKey(image)) ? '设为视频尾帧' : '请先选择另一张首帧'" @click.stop="setPromptFrameRole(segment, shotImageKey(image), image.url, 'last_frame')">尾</button>
       </div>
       <button v-if="!showingShotFrameChoices && !isWashingShotImage(image.number)" class="prompt-reference-card__remove" type="button" :aria-label="`取消引用分镜图 ${image.number}`"
         :disabled="Boolean(savingShotImageReference)" @click="setShotImageReference(segment, false, image.number)"><StoryCloseIcon /></button>
@@ -98,8 +103,8 @@ const { videoInputSummary } = inject(executionKey)
       <div class="prompt-frame-role-actions" aria-label="参考图操作">
         <button v-if="segmentSettings[segment.id].customReferenceAssetId" class="prompt-reference-assistant" type="button" aria-label="用 AI 处理自定义参考图" title="用 AI 处理参考图" @click="openCreativeAgent({ id: segmentSettings[segment.id].customReferenceAssetId, url: segmentSettings[segment.id].customReferenceUrl, label: '自定义参考图' })"><WorkbenchIcon name="sparkles" /></button>
         <template v-if="supportsFrameInputs(segmentSettings[segment.id])">
-        <button :class="{ active: frameRoleActive(segment, 'custom', 'first_frame') }" type="button" title="设为视频首帧" @click.stop="setPromptFrameRole(segment, 'custom', segmentSettings[segment.id].customReferenceUrl, 'first_frame')">首</button>
-        <button :class="{ active: frameRoleActive(segment, 'custom', 'last_frame') }" :disabled="!frameRoleActive(segment, 'custom', 'last_frame') && !canSetPromptLastFrame(segment, 'custom')" type="button" :title="canSetPromptLastFrame(segment, 'custom') ? '设为视频尾帧' : '请先选择另一张首帧'" @click.stop="setPromptFrameRole(segment, 'custom', segmentSettings[segment.id].customReferenceUrl, 'last_frame')">尾</button>
+        <button data-role="first_frame" :class="{ active: frameRoleActive(segment, 'custom', 'first_frame') }" type="button" title="设为视频首帧" @click.stop="setPromptFrameRole(segment, 'custom', segmentSettings[segment.id].customReferenceUrl, 'first_frame')">首</button>
+        <button data-role="last_frame" :class="{ active: frameRoleActive(segment, 'custom', 'last_frame') }" :disabled="!frameRoleActive(segment, 'custom', 'last_frame') && !canSetPromptLastFrame(segment, 'custom')" type="button" :title="canSetPromptLastFrame(segment, 'custom') ? '设为视频尾帧' : '请先选择另一张首帧'" @click.stop="setPromptFrameRole(segment, 'custom', segmentSettings[segment.id].customReferenceUrl, 'last_frame')">尾</button>
         </template>
       </div>
       <button class="prompt-reference-card__remove" type="button" aria-label="移除参考图片" title="移除参考图片" @click="removePromptCustomReference(segment)"><StoryCloseIcon /></button>
@@ -110,8 +115,8 @@ const { videoInputSummary } = inject(executionKey)
         <span><small>{{ promptImageReferenceToken(segment, shotImageUsage.scene === 'shared' ? 'current' : 'scene') }}</small><strong>{{ segment.scene.name || '当前场景' }}</strong></span>
       </button>
       <div v-if="supportsFrameInputs(segmentSettings[segment.id])" class="prompt-frame-role-actions" aria-label="设置场景图片用途">
-        <button :class="{ active: frameRoleActive(segment, 'scene', 'first_frame') }" type="button" title="设为视频首帧" @click.stop="setPromptFrameRole(segment, 'scene', segment.scene.reference_url, 'first_frame')">首</button>
-        <button :class="{ active: frameRoleActive(segment, 'scene', 'last_frame') }" :disabled="!frameRoleActive(segment, 'scene', 'last_frame') && !canSetPromptLastFrame(segment, 'scene')" type="button" :title="canSetPromptLastFrame(segment, 'scene') ? '设为视频尾帧' : '请先选择另一张首帧'" @click.stop="setPromptFrameRole(segment, 'scene', segment.scene.reference_url, 'last_frame')">尾</button>
+        <button data-role="first_frame" :class="{ active: frameRoleActive(segment, 'scene', 'first_frame') }" type="button" title="设为视频首帧" @click.stop="setPromptFrameRole(segment, 'scene', segment.scene.reference_url, 'first_frame')">首</button>
+        <button data-role="last_frame" :class="{ active: frameRoleActive(segment, 'scene', 'last_frame') }" :disabled="!frameRoleActive(segment, 'scene', 'last_frame') && !canSetPromptLastFrame(segment, 'scene')" type="button" :title="canSetPromptLastFrame(segment, 'scene') ? '设为视频尾帧' : '请先选择另一张首帧'" @click.stop="setPromptFrameRole(segment, 'scene', segment.scene.reference_url, 'last_frame')">尾</button>
       </div>
       <button class="prompt-reference-card__remove" :disabled="bindingSceneId === segment.id" type="button" aria-label="关闭场景参考" title="关闭场景参考" @click="removePromptSceneReference(segment)"><StoryCloseIcon /></button>
     </article>

@@ -2116,6 +2116,8 @@ button.style-preview { width: 100%; padding: 0; border: 0; }
 .prompt-reference-summary { display: block; margin: 0 1px 7px; color: var(--color-text-subtle); font: var(--font-size-xs)/1.45 var(--mono); }
 .prompt-reference-summary.active { color: var(--accent); }
 .prompt-reference-summary.exceeded { color: var(--danger); }
+.prompt-reference-card:is([data-role="first_frame"],:has(.prompt-frame-role-actions > button.active[data-role="first_frame"])) { order:-2; }
+.prompt-reference-card:is([data-role="last_frame"],:has(.prompt-frame-role-actions > button.active[data-role="last_frame"])) { order:-1; }
 .prompt-reference-card { position: relative; width: 132px; aspect-ratio: 16/9; flex: none; overflow: hidden; border: 1px solid var(--line-soft); border-radius: 10px; background: var(--color-canvas-deep); transition: border-color .18s ease, opacity .18s ease, transform .18s ease; }
 .prompt-reference-card:hover { border-color: rgb(var(--color-accent-rgb) / .42); background: var(--color-surface); transform: translateY(-1px); }
 .prompt-reference-card.inactive { opacity: .58; }

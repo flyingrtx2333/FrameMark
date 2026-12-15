@@ -20,6 +20,24 @@ function withTempWorkspace(fn) {
   }
 }
 
+test('Saving a typed character mention restores image inputs without replacing shot images or frame mode', () => {
+  withTempWorkspace((store, domain) => {
+    store.put('cast', { id:'fish', extracted_name:'大肥鱼', role_type:'MAJOR', project_id:'p' }, 'p')
+    const settings = { useCharacterReferences:false, use_character_references:false, shotImageReferenceIds:['frame10'] }
+    store.put('segment', { id:'s', episode_id:'e', project_id:'p', character_ids:['fish'], video_settings_json:settings }, 'e')
+    const saved = domain.saveSegment('s', { videoPrompt:'@大肥鱼 在雨中回头。' })
+    assert.deepEqual(saved.video_settings_json, { ...settings, useCharacterReferences:true, use_character_references:true })
+    assert.deepEqual(saved.characters.map(c => c.id), ['fish'])
+    const strict = { ...settings, continuityMode:'STRICT_FIRST_FRAME', firstFrameUrl:'/first.png' }
+    domain.saveSegment('s', { videoSettingsJson:strict })
+    assert.deepEqual(domain.saveSegment('s', { videoPrompt:'@大肥鱼 走近。' }).video_settings_json, strict)
+    domain.saveSegment('s', { videoSettingsJson:settings, excludedCharacterIds:['fish'] })
+    const excluded = domain.saveSegment('s', { videoPrompt:'@大肥鱼 回头。' })
+    assert.deepEqual(excluded.characters, [])
+    assert.equal(excluded.video_settings_json.useCharacterReferences, false)
+  })
+})
+
 test('Store persists documents, counts by parent, and looks up media by url', () => {
   withTempWorkspace((store) => {
     const project = store.put('project', { title: '测试短片', summary: '简介' })
