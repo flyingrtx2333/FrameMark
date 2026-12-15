@@ -129,12 +129,13 @@ function createVideoCloudService({
       })
       if (completed) getExportComicWhenReady()(video.episode_id)
     } catch (error) {
+      const reason = error.name === 'TimeoutError' ? '连接服务商超时'
+        : error.message === 'fetch failed' ? '连接服务商失败' : error.message
       if (submissionStarted && !taskId && !error.rejected) {
-        const reason = error.name === 'TimeoutError' ? '连接服务商超时'
-          : error.message === 'fetch failed' ? '连接服务商失败' : error.message
         update({ status: 'FAILED', error_message: `提交结果待核对（${reason}），请查看云平台任务记录` })
       } else {
-        update({ status: 'FAILED', error_message: error.message })
+        const unsubmitted = !submissionStarted && !taskId && providerKey === 'vgenv'
+        update({ status: 'FAILED', error_message: unsubmitted ? `${reason}，任务未提交` : reason })
       }
     }
   }

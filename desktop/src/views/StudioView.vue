@@ -3,7 +3,7 @@ import StoryCloseIcon from '@/components/StoryCloseIcon.vue'
 import StoryLoading from '@/components/StoryLoading.vue'
 import WorkbenchIcon from '@/components/WorkbenchIcon.vue'
 import { openAiSettings } from '@/composables/aiSettings.js'
-import { defineAsyncComponent } from 'vue'
+import { computed, defineAsyncComponent } from 'vue'
 import CreatorAccount from '@/components/CreatorAccount.vue'
 import ThemeToggle from '@/components/ThemeToggle.vue'
 import StorySelect from '@/components/StorySelect.vue'
@@ -24,6 +24,11 @@ const GenerationDialogs = defineAsyncComponent(() => import('@/studio/generation
 const { activeStep, router, project, episode, workbenchSteps, openWorkbenchStep, creatorProfile, logout,
   loading, error, load, notice, jobRunning, comicPreparationPending, comicPreparation,
   selectedShotId, wb } = session
+const alertText = computed(() => {
+  const text = String(error.value || '')
+  const separator = text.startsWith('分镜 ') ? text.indexOf(' · ') : -1
+  return separator > 0 ? { shot: text.slice(0, separator), message: text.slice(separator + 3) } : { message: text }
+})
 const { filmKeyboard } = timeline
 const { addingSegmentAfterId } = shots
 const { retryComicPreparation } = jobs
@@ -47,7 +52,7 @@ const { segmentCharacterPicker, castPicker, stylePicker, sceneGenerator } = cata
     <div v-else class="studio-shell">
       <section class="studio-workspace">
         <Transition name="studio-toast" mode="out-in" appear>
-          <div v-if="error" :key="`error:${error}`" class="studio-alert error" role="alert"><span class="studio-alert__icon" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M12 7v6m0 4h.01M10.3 3.5 2.6 17a2 2 0 0 0 1.74 3h15.32A2 2 0 0 0 21.4 17L13.7 3.5a2 2 0 0 0-3.4 0Z" /></svg></span><p>{{ error }}</p><button type="button" aria-label="关闭提示" @click="error = ''"><StoryCloseIcon /></button></div>
+          <div v-if="error" :key="`error:${error}`" class="studio-alert error" role="alert"><span class="studio-alert__icon" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M12 7v6m0 4h.01M10.3 3.5 2.6 17a2 2 0 0 0 1.74 3h15.32A2 2 0 0 0 21.4 17L13.7 3.5a2 2 0 0 0-3.4 0Z" /></svg></span><p><strong v-if="alertText.shot">{{ alertText.shot }}</strong>{{ alertText.message }}</p><button type="button" aria-label="关闭提示" @click="error = ''"><StoryCloseIcon /></button></div>
           <div v-else-if="notice && !jobRunning" :key="`notice:${notice}`" class="studio-alert" :class="addingSegmentAfterId ? 'pending' : 'success'" role="status" :aria-live="addingSegmentAfterId ? 'polite' : 'assertive'"><span class="studio-alert__icon" aria-hidden="true"><i v-if="addingSegmentAfterId" class="studio-alert__spinner"></i><svg v-else viewBox="0 0 24 24"><path d="m5 12 4.2 4.2L19 6.5" /></svg></span><p>{{ notice }}</p><button type="button" aria-label="关闭提示" @click="notice = ''"><StoryCloseIcon /></button></div>
         </Transition>
 

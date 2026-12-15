@@ -16,6 +16,12 @@ const { openVideoConfirmation } = inject(confirmationKey)
 const { videoHasPlayableOutput, segmentVideoPoster, batchUpscaling, shotVideoDownloadName, shotVideoTask,
   canCancelShotVideo, confirmCancelShotVideo } = inject(statusKey)
 const { videoUpscaleTargets, runBatchUpscale, openVideoHistory } = inject(historyKey)
+
+function taskLabel(video) {
+  if (!video) return '等待生成'
+  if (video.cloud_h3_provider && video.status === 'PENDING') return '准备提交'
+  return statusLabel(video.status)
+}
 </script>
 
 <template>
@@ -43,7 +49,7 @@ const { videoUpscaleTargets, runBatchUpscale, openVideoHistory } = inject(histor
       <button class="video-history-icon" type="button" aria-label="查看历史版本" title="历史版本" @click="openVideoHistory(segment,'history')">
         <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 12a9 9 0 1 0 3-6.7L3 8" /><path d="M3 3v5h5M12 7v5l3 2" /></svg>
       </button>
-      <i></i><strong>{{ shotVideoTask(segment) ? statusLabel(shotVideoTask(segment).status) : '等待生成' }}</strong>
+      <i></i><strong>{{ taskLabel(shotVideoTask(segment)) }}</strong>
       <span v-if="localH3ProgressLabel(shotVideoTask(segment))">{{ localH3ProgressLabel(shotVideoTask(segment)) }}</span>
       <span v-if="shotVideoTask(segment)?.error_message">{{ shotVideoTask(segment).error_message }}</span>
       <button v-if="canCancelShotVideo(shotVideoTask(segment))" class="video-state__cancel" type="button" @click="confirmCancelShotVideo(segment)">取消生成</button>

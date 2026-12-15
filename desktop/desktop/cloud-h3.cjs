@@ -1,4 +1,6 @@
 const { setTimeout: delay } = require('node:timers/promises')
+const { lookup } = require('node:dns')
+const { Agent } = require('undici')
 const { defaultVgenvTier, vgenvModelName, vgenvTiers, vgenvResolutions, vgenvUpscaleSource, normalizeVideoModelName } = require('./vgenv-model.mjs')
 
 const specs = {
@@ -115,17 +117,60 @@ function videoPlan(providerKey, { prompt, resolution, duration, ratio, images, v
     ...(providerKey === 'vgenv' && combatEnhancement && { combatEnhancement, motionSpeed }) }
 }
 
+const preflight = new Map([
+  ['/v3/videos/quote', '询价'], ['/v3/models', '查询模型'], ['/v1/credits', '查询余额'],
+])
+const transientCodes = new Set(['ECONNRESET', 'ETIMEDOUT', 'EPIPE', 'EAI_AGAIN', 'ECONNREFUSED',
+  'ENETUNREACH', 'EHOSTUNREACH', 'UND_ERR_SOCKET', 'UND_ERR_CONNECT_TIMEOUT', 'UND_ERR_HEADERS_TIMEOUT', 'UND_ERR_BODY_TIMEOUT'])
+
+function networkFailure(error) {
+  const code = error.cause?.code || error.code
+  if (error.name === 'TimeoutError' || code === 'ETIMEDOUT' || String(code).endsWith('_TIMEOUT')) return '连接超时'
+  if (['ENOTFOUND', 'EAI_AGAIN'].includes(code)) return '域名解析失败'
+  if (['ECONNRESET', 'UND_ERR_SOCKET', 'EPIPE'].includes(code)) return '连接中断'
+  if (transientCodes.has(code) || error.message === 'fetch failed') return '连接失败'
+  return ''
+}
+
 function createCloudH3(fetchRequest, readAsset) {
   const controller = new AbortController()
   const signal = controller.signal
   const timeout = ms => AbortSignal.any([signal, AbortSignal.timeout(ms)])
+  // Keep dual-stack fallback, but avoid the reset-prone IPv6 route on vgenv.
+  const vgenvAgent = new Agent({ connect: {
+    lookup: (host, options, callback) => lookup(host, { ...options, order: 'ipv4first' }, callback),
+  } })
+  const transport = providerKey => providerKey === 'vgenv' ? { dispatcher: vgenvAgent } : {}
+
   async function request(providerKey, key, pathname, payload, idempotencyKey, method = payload ? 'POST' : 'GET') {
+    // Only these read-only checks may be replayed. A lost submission response
+    // can mean the provider has already accepted a billable job.
+    const check = providerKey === 'vgenv' && !idempotencyKey && preflight.get(pathname)
+    for (let attempt = 0; ; attempt++) {
+      try {
+        return await send(providerKey, key, pathname, payload, idempotencyKey, method)
+      } catch (error) {
+        const reason = networkFailure(error)
+        if (signal.aborted || !reason) throw error
+        const code = error.cause?.code || error.code
+        if (check && attempt < 2 && (transientCodes.has(code) || (!code && error.message === 'fetch failed'))) {
+          await delay(400 * 2 ** attempt, undefined, { signal })
+          continue
+        }
+        const stage = check || (method === 'GET' ? '查询任务' : method === 'DELETE' ? '取消任务'
+          : pathname.startsWith('/v1/assets/') ? '准备素材' : '提交任务')
+        throw new Error(`${providerKey === 'vgenv' ? 'vgenv' : providerFor(providerKey).model.display_name} ${stage}${reason}`, { cause: error })
+      }
+    }
+  }
+
+  async function send(providerKey, key, pathname, payload, idempotencyKey, method) {
     const provider = providerFor(providerKey)
     const headers = { Authorization: providerKey === 'autodl' ? key : 'Bearer ' + key, Accept: 'application/json' }
     if (payload) headers['Content-Type'] = 'application/json'
     if (idempotencyKey) headers['Idempotency-Key'] = idempotencyKey
     const response = await fetchRequest(provider.origin + pathname, {
-      method, headers, body: payload, redirect: 'error', signal: timeout(60000),
+      ...transport(providerKey), method, headers, body: payload, redirect: 'error', signal: timeout(60000),
     })
     if (!response.ok) {
       const detail = providerKey === 'compshare' && idempotencyKey
@@ -139,7 +184,10 @@ function createCloudH3(fetchRequest, readAsset) {
       error.rejected = response.status >= 400 && response.status < 500 && response.status !== 408
       throw error
     }
-    const result = await response.json().catch(() => { throw new Error('服务商返回了无法读取的响应') })
+    const result = await response.json().catch(error => {
+      if (networkFailure(error)) throw error
+      throw new Error('服务商返回了无法读取的响应')
+    })
     if (providerKey === 'autodl' && result.code !== 'Success') {
       throw Object.assign(new Error('AutoDL 未受理请求，请检查接口密钥、账户和工作流设置'), { rejected: true })
     }
@@ -172,7 +220,12 @@ function createCloudH3(fetchRequest, readAsset) {
     const headers = new Headers(upload.headers || {})
     headers.delete('Authorization')
     headers.delete('X-API-Key')
-    const uploaded = await fetchRequest(target.href, { method: 'PUT', headers, body: bytes, redirect: 'error', signal: timeout(120000) })
+    const uploaded = await fetchRequest(target.href, { dispatcher: vgenvAgent, method: 'PUT', headers, body: bytes, redirect: 'error', signal: timeout(120000) })
+      .catch(error => {
+        const reason = networkFailure(error)
+        if (!reason) throw error
+        throw new Error('vgenv 上传素材' + reason, { cause: error })
+      })
     await uploaded.body?.cancel()
     if (!uploaded.ok) throw new Error(`vgenv 素材上传失败（HTTP ${uploaded.status}）`)
     const ready = await request('vgenv', key, '/v1/assets/' + encodeURIComponent(asset.id) + '/complete', undefined, undefined, 'POST')
@@ -296,7 +349,7 @@ function createCloudH3(fetchRequest, readAsset) {
           if (!url || !URL.canParse(url) || new URL(url).protocol !== 'https:') {
             throw Object.assign(new Error('服务商未返回可下载的视频地址'), {terminal:true})
           }
-          const response = await fetchRequest(url, { signal: timeout(120000) })
+          const response = await fetchRequest(url, { ...transport(providerKey), signal: timeout(120000) })
           if (!response.ok) {
             await response.body?.cancel()
             throw new Error('成片下载失败，稍后会重试')
@@ -319,7 +372,7 @@ function createCloudH3(fetchRequest, readAsset) {
       } catch (error) {
         if (!isActive()) return null
         if (error.terminal || signal.aborted) throw error
-        onState(null, error.message)
+        onState(null, networkFailure(error) ? '成片下载连接中断，稍后重试' : error.message)
         await delay(Math.max(30000,pollMs), undefined, {signal})
         continue
       }
@@ -327,7 +380,10 @@ function createCloudH3(fetchRequest, readAsset) {
     }
     return null
   }
-  return { balance, testVgenv, quoteVgenv, prepare, submit, cancelVgenv, waitForVideo, close: () => controller.abort() }
+  return { balance, testVgenv, quoteVgenv, prepare, submit, cancelVgenv, waitForVideo, close() {
+    controller.abort()
+    void vgenvAgent.destroy()
+  } }
 }
 
 module.exports = { createCloudH3, providerFor, cloudProviderForModel, videoPlan }

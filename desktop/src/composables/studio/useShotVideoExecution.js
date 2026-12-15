@@ -236,7 +236,8 @@ export function useShotVideoExecution({ session, drafts, status, catalog, picker
           }
         }
       }
-      notice.value = directCompshare
+      // Cloud jobs are still preparing locally. The shot card tracks submission.
+      notice.value = video.cloud_h3_provider ? '' : directCompshare
         ? `分镜 ${wb.shotLabel(segment)} 已提交优云智算视频生成`
         : `分镜 ${wb.shotLabel(segment)} 已提交视频生成`
       const [next, ...remaining] = confirmation.remaining
