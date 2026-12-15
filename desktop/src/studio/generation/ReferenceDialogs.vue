@@ -3,14 +3,17 @@ import { useEscape } from '@/studio/session/useEscape.js'
 import StoryCloseIcon from '@/components/StoryCloseIcon.vue'
 import { formatVideoTime } from '@/composables/studio/useFilmstripDragDrop.js'
 import { continuityFrameTimeLabel, continuityVideoPoster } from '@/composables/studio/useContinuityFrameModal.js'
-import { inject } from 'vue'
+import { computed, inject } from 'vue'
 import StorySelect from '@/components/StorySelect.vue'
 import { pickersKey, sessionKey, uploadsKey, continuityKey, rolesKey, draftsKey, referencesKey } from '@/studio/keys.js'
 
 const { customReferenceUploader, continuityFramePicker, continuityFrameProjectOptions,
   videoReferencePicker, videoReferenceProjectOptions, shotImageBusy, customReferenceFileInput,
   continuityFrameVideo, videoReferenceFileInput, videoReferenceDialog, videoReferencePlayer } = inject(pickersKey)
-const { wb, project } = inject(sessionKey)
+const { wb, project, segments } = inject(sessionKey)
+const frameSourceShots = computed(() => segments.value.map(shot => ({
+  value: shot.id, label: `分镜 ${wb.shotLabel(shot)}`,
+})))
 const { onCustomReferenceFileChange, chooseCustomReferenceFile, dropCustomReferenceInModal,
   uploadCustomReference } = inject(uploadsKey)
 const { closeContinuityFramePicker, onContinuityFrameProjectChange, queueContinuityFrameSearch,
@@ -24,7 +27,7 @@ const { onVideoReferenceFileChange, closeVideoReferencePicker, setVideoReference
   onVideoReferenceTimeUpdate, chooseVideoReferenceFile, videoReferenceTimeLabel,
   seekVideoReferenceFrame, updateVideoReferenceRange, previewVideoReferenceClip,
   onVideoReferenceProjectChange, queueVideoReferenceSearch, loadVideoReferenceSources,
-  selectVideoReferenceSource, clearVideoReferenceAndClose, confirmVideoReferenceFrame,
+  loadShotFrameHistory, selectVideoReferenceSource, clearVideoReferenceAndClose, confirmVideoReferenceFrame,
   confirmVideoReferenceClip } = inject(referencesKey)
 
 useEscape(() => {
@@ -102,11 +105,11 @@ useEscape(() => {
   <div v-if="videoReferencePicker" class="cost-modal video-reference-modal" :class="{ 'has-dragged-source': videoReferencePicker.dragged }">
     <div class="cost-modal__backdrop" aria-hidden="true"></div>
     <section ref="videoReferenceDialog" tabindex="-1" role="dialog" aria-modal="true" aria-labelledby="video-reference-title">
-      <header><span>{{ videoReferencePicker.dragged ? videoReferencePicker.selectedSource.label : `分镜 ${wb.shotLabel(videoReferencePicker.segment)} · 视频参考` }}</span><button :disabled="videoReferencePicker.saving" type="button" aria-label="关闭视频参考" @click="closeVideoReferencePicker"><StoryCloseIcon /></button></header>
+      <header><span>{{ videoReferencePicker.dragged ? videoReferencePicker.selectedSource.label : `分镜 ${wb.shotLabel(videoReferencePicker.segment)} · ${videoReferencePicker.shotFrame ? '历史视频取帧' : '视频参考'}` }}</span><button :disabled="videoReferencePicker.saving" type="button" aria-label="关闭视频参考" @click="closeVideoReferencePicker"><StoryCloseIcon /></button></header>
       <div v-if="videoReferencePicker.loading" class="continuity-frame-loading"><i></i><span>正在读取视频</span></div>
-      <div v-else class="video-reference-layout">
+      <div v-else class="video-reference-layout" :class="{ 'is-history': videoReferencePicker.shotFrame }">
         <div class="video-reference-workspace">
-          <h2 id="video-reference-title">{{ videoReferencePicker.dragged ? '如何参考这段视频？' : '选择参考片段' }}</h2>
+          <h2 id="video-reference-title">{{ videoReferencePicker.shotFrame ? '选取画面' : videoReferencePicker.dragged ? '如何参考这段视频？' : '选择参考片段' }}</h2>
           <div v-if="videoReferencePicker.dragged" class="video-reference-modes" role="group" aria-label="参考方式">
             <button :aria-pressed="videoReferencePicker.mode === 'frame'" :disabled="videoReferencePicker.saving" type="button" @click="setVideoReferenceMode('frame')">参考一帧</button>
             <button :aria-pressed="videoReferencePicker.mode === 'clip'" :disabled="videoReferencePicker.saving || !supportsVideoReference(segmentSettings[videoReferencePicker.segment.id])" :title="supportsVideoReference(segmentSettings[videoReferencePicker.segment.id]) ? undefined : '当前模型不支持视频参考'" type="button" @click="setVideoReferenceMode('clip')">参考视频</button>
@@ -114,18 +117,19 @@ useEscape(() => {
           <div
             class="video-reference-player"
             :class="[{ dragging: videoReferencePicker.dragging }, `ratio-${project.aspect_ratio.replace(':','-')}`]"
-            @dragenter.prevent="videoReferencePicker.dragging = !videoReferencePicker.dragged && !videoReferencePicker.saving"
-            @dragover.prevent="videoReferencePicker.dragging = !videoReferencePicker.dragged && !videoReferencePicker.saving"
+            @dragenter.prevent="videoReferencePicker.dragging = !videoReferencePicker.shotFrame && !videoReferencePicker.dragged && !videoReferencePicker.saving"
+            @dragover.prevent="videoReferencePicker.dragging = !videoReferencePicker.shotFrame && !videoReferencePicker.dragged && !videoReferencePicker.saving"
             @dragleave.prevent="videoReferencePicker.dragging = false"
             @drop.prevent="dropVideoReferenceFile"
           >
-            <video v-if="videoReferencePicker.selectedSource" :key="videoReferencePicker.selectedSource.id" ref="videoReferencePlayer" :src="videoReferencePicker.selectedSource.url" controls playsinline :preload="videoReferencePicker.dragged ? 'auto' : 'metadata'"
+            <video v-if="videoReferencePicker.selectedSource" :key="videoReferencePicker.selectedSource.id" ref="videoReferencePlayer" :src="videoReferencePicker.selectedSource.url" controls playsinline :preload="videoReferencePicker.mode === 'frame' ? 'auto' : 'metadata'"
               @loadedmetadata="onVideoReferenceMetadata" @loadeddata="updateVideoReferenceFrame" @seeking="updateVideoReferenceFrame" @seeked="updateVideoReferenceFrame" @timeupdate="onVideoReferenceTimeUpdate"
               @error="videoReferencePicker.frameReady = false; videoReferencePicker.error = '无法读取参考视频'"></video>
+            <span v-else-if="videoReferencePicker.shotFrame">{{ videoReferencePicker.sourceLoading ? '正在读取视频' : '暂无可用视频' }}</span>
             <button v-else type="button" @click="chooseVideoReferenceFile"><b aria-hidden="true">+</b><span>上传 MP4</span></button>
           </div>
-          <div v-if="videoReferencePicker.mode === 'frame'" class="video-reference-range">
-            <div><strong>{{ videoReferenceTimeLabel(videoReferencePicker.timeSeconds) }}</strong></div>
+          <div v-if="videoReferencePicker.mode === 'frame' && videoReferencePicker.selectedSource" class="video-reference-range">
+            <div><strong>{{ continuityFrameTimeLabel(videoReferencePicker.timeSeconds) }}</strong></div>
             <label><span>取帧</span><input :value="videoReferencePicker.timeSeconds" :disabled="videoReferencePicker.saving || !videoReferencePicker.durationSeconds" type="range" min="0" :max="Math.max(0, videoReferencePicker.durationSeconds - 0.001)" step="0.001" @input="seekVideoReferenceFrame" /></label>
           </div>
           <div v-else-if="videoReferencePicker.selectedSource" class="video-reference-range">
@@ -137,25 +141,37 @@ useEscape(() => {
           <p v-if="videoReferencePicker.error" class="video-reference-error">{{ videoReferencePicker.error }}</p>
         </div>
         <aside v-if="!videoReferencePicker.dragged" class="video-reference-sources">
-          <header>
+          <header v-if="videoReferencePicker.shotFrame">
+            <span>历史版本</span>
+            <StorySelect v-model="videoReferencePicker.sourceShotId" :options="frameSourceShots" aria-label="来源分镜" :disabled="videoReferencePicker.saving" @change="loadShotFrameHistory" />
+          </header>
+          <header v-else>
             <div class="video-reference-source-heading"><span>选择视频</span><button :disabled="videoReferencePicker.saving" type="button" @click="chooseVideoReferenceFile"><b aria-hidden="true">+</b> 上传</button></div>
             <div class="video-reference-filters">
               <StorySelect v-model="videoReferencePicker.projectId" :options="videoReferenceProjectOptions" aria-label="筛选视频所属项目" :menu-min-width="220" @change="onVideoReferenceProjectChange" />
               <label><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="6" /><path d="m16 16 4 4" /></svg><input v-model="videoReferencePicker.keyword" type="search" placeholder="搜索视频提示词" @input="queueVideoReferenceSearch" @keyup.enter="loadVideoReferenceSources({ preserveSelection: true })" /></label>
             </div>
           </header>
-          <div class="video-reference-source-list">
+          <div :key="videoReferencePicker.sourceShotId" class="video-reference-source-list">
             <button v-if="videoReferencePicker.selectedSource?.source_type === 'LOCAL'" class="active video-reference-source-card" type="button"><span class="video-reference-source-thumb"><i aria-hidden="true">↑</i></span><span><strong>{{ videoReferencePicker.selectedSource.label }}</strong><small>本地上传</small></span><i aria-hidden="true">✓</i></button>
             <button v-for="source in videoReferencePicker.sources" :key="`${source.source_type}-${source.id}`" class="video-reference-source-card" :class="{ active: videoReferencePicker.selectedSource?.source_type === source.source_type && videoReferencePicker.selectedSource?.id === source.id }" :disabled="videoReferencePicker.saving" type="button" @click="selectVideoReferenceSource(source)">
-              <span class="video-reference-source-thumb"><img v-if="source.thumbnail_url" :src="source.thumbnail_url" alt="" /><i v-else aria-hidden="true">▶</i></span><span><strong>{{ source.project_title ? `${source.project_title} · ` : '' }}{{ source.label }}</strong><small>{{ Number(source.duration_seconds || 0).toFixed(1) }} 秒<span v-if="source.is_default_previous"> · 上一分镜</span></small></span><i aria-hidden="true">✓</i>
+              <span class="video-reference-source-thumb"><img v-if="source.thumbnail_url" :src="source.thumbnail_url" loading="lazy" alt="" /><i v-else aria-hidden="true">▶</i></span>
+              <span>
+                <strong>{{ source.project_title ? `${source.project_title} · ` : '' }}{{ source.label }}</strong>
+                <small>
+                  <template v-if="source.resolution && videoReferencePicker.shotFrame">{{ String(source.resolution).toUpperCase() }} · </template>
+                  {{ Number(source.duration_seconds || 0).toFixed(1) }} 秒<span v-if="source.is_default_previous"> · 上一分镜</span><span v-if="source.note"> · {{ source.note }}</span>
+                </small>
+              </span>
+              <i aria-hidden="true">✓</i>
             </button>
-            <button v-if="!videoReferencePicker.sourceLoading && !videoReferencePicker.sources.length && videoReferencePicker.selectedSource?.source_type !== 'LOCAL'" class="video-reference-empty" type="button" @click="chooseVideoReferenceFile">暂无匹配视频，上传 MP4</button>
-            <p v-if="videoReferencePicker.sourceLoading" class="video-reference-source-loading">正在筛选视频</p>
+            <button v-if="!videoReferencePicker.shotFrame && !videoReferencePicker.sourceLoading && !videoReferencePicker.sources.length && videoReferencePicker.selectedSource?.source_type !== 'LOCAL'" class="video-reference-empty" type="button" @click="chooseVideoReferenceFile">暂无匹配视频，上传 MP4</button>
+            <p v-if="!videoReferencePicker.shotFrame && videoReferencePicker.sourceLoading" class="video-reference-source-loading">正在筛选视频</p>
           </div>
         </aside>
       </div>
       <footer class="cost-modal__actions">
-        <button v-if="!videoReferencePicker.dragged && segmentSettings[videoReferencePicker.segment.id]?.videoReferenceAssetId" class="role-picker-unbind" :disabled="videoReferencePicker.saving" type="button" @click="clearVideoReferenceAndClose(videoReferencePicker.segment.id)">移除参考</button>
+        <button v-if="!videoReferencePicker.shotFrame && !videoReferencePicker.dragged && segmentSettings[videoReferencePicker.segment.id]?.videoReferenceAssetId" class="role-picker-unbind" :disabled="videoReferencePicker.saving" type="button" @click="clearVideoReferenceAndClose(videoReferencePicker.segment.id)">移除参考</button>
         <button class="cost-modal__cancel" :disabled="videoReferencePicker.saving" type="button" @click="closeVideoReferencePicker">取消</button>
         <button v-if="videoReferencePicker.mode === 'frame'" class="cost-modal__confirm" :disabled="videoReferencePicker.saving || !videoReferencePicker.frameReady || shotImageBusy" type="button" @click="confirmVideoReferenceFrame">{{ videoReferencePicker.saving ? '正在保存画面' : '添加为分镜图' }}</button>
         <button v-else class="cost-modal__confirm" :disabled="videoReferencePicker.saving || videoReferencePicker.loading || !videoReferencePicker.selectedSource || Math.round((videoReferencePicker.endSeconds - videoReferencePicker.startSeconds) * 100) < 200" type="button" @click="confirmVideoReferenceClip">{{ videoReferencePicker.saving ? '正在保存片段' : '使用该片段' }}</button>

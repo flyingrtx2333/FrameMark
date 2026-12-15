@@ -22,6 +22,7 @@ type Cut = { left: Clip, right: Clip, time: number, half: number, effect?: { fro
 type Clip = Payload & { planned?: boolean, label?: string, speed?: number, trimStart?: number, end?: number, limit?: number, source?: { url: string, name?: string }, id: string, segmentId?: string, segment?: Shot, index: number, start: number, duration: number }
 type Frame = Payload & { id: string, url: string, sourceVideoId?: string, timeSeconds?: number }
 type VideoPicker = Payload & {
+  shotFrame: boolean, sourceShotId: string
   projects?: Pick<ProjectRecord,'id'|'title'>[]
   segment: Shot, projectId: string, keyword: string, sourceRequestId: number, localObjectUrl: string,
   durationSeconds: number, timeSeconds: number, startSeconds: number, endSeconds: number,

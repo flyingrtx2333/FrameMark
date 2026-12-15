@@ -23,7 +23,7 @@ export function composeShots({ session, drafts, status, catalog, jobs, script, a
   const shots = useShotCommands({ session, drafts, catalog, jobs, script, pickers, roles, inputs })
   const frames = useShotFrames({ session, drafts, catalog, assets, pickers, inputs, shots })
   const uploads = useCustomReferenceUploader({ session, drafts, pickers, inputs, frames })
-  const references = useVideoReferencePicker({ session, drafts, pickers, frames })
+  const references = useVideoReferencePicker({ session, drafts, pickers, frames, status })
   const prompt = usePromptReferences({
     session, drafts, catalog, pickers, roles, inputs, references, uploads,
   })

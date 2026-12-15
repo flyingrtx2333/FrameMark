@@ -4,8 +4,9 @@ import WorkbenchIcon from '@/components/WorkbenchIcon.vue'
 import { formatVideoEditSecond } from '@/composables/studio/useVideoHistoryAndEdit.js'
 import { inject } from 'vue'
 import { sessionKey, castKey, catalogKey, localKey, pickersKey, framesKey, stripKey, inputsKey, promptKey,
-    shotsKey, assetsKey, statusKey } from '@/studio/keys.js'
+    shotsKey, assetsKey, statusKey, referencesKey } from '@/studio/keys.js'
 
+const { openShotFramePicker } = inject(referencesKey)
 const { currentShot, wb, imagePreview, segments, projectVideoStats } = inject(sessionKey)
 const { openSegmentCharacterPicker, removePromptCharacterReference, shotLooks, openLookPicker } = inject(castKey)
 const { savingSegmentCharacterId, sceneGroups } = inject(catalogKey)
@@ -46,13 +47,6 @@ const { projectPlannedSeconds, projectYieldLabel } = inject(statusKey)
                   <h3>{{ shotImageTabLabel }}</h3>
                   <div class="wb-menu-wrap wb-shot-image-header-actions" data-wb-menu
                     @keydown.esc.stop="$event.currentTarget.querySelector('[aria-expanded=true]')?.focus(); wb.menu = ''">
-                    <button v-if="shotImageTab === 'frame'" class="wb-shot-image-add" type="button" aria-label="新增分镜图"
-                      aria-haspopup="menu" :aria-expanded="wb.menu === 'add-shot-image'" :disabled="shotImageBusy"
-                      @click="wb.toggleMenu('add-shot-image')"><WorkbenchIcon name="plus" /><span>新增</span></button>
-                    <div v-if="shotImageTab === 'frame' && wb.menu === 'add-shot-image'" class="wb-menu" role="menu" aria-label="新增分镜图">
-                      <button type="button" role="menuitem" :disabled="shotImageBusy" @click="wb.menu = ''; chooseWorkbenchShotImage(currentShot, 'frame')">上传图片</button>
-                      <button type="button" role="menuitem" :disabled="shotImageBusy" @click="wb.menu = ''; openShotFrameLibrary(currentShot)">从资产库添加</button>
-                    </div>
                     <button type="button" aria-label="更多分镜图片" aria-haspopup="menu" :aria-expanded="wb.menu === 'shot-images'" @click="wb.toggleMenu('shot-images')">···</button>
                     <div v-if="wb.menu === 'shot-images'" class="wb-menu" role="menu">
                       <button type="button" role="menuitem" @click="shotImageTab = shotImageTab === 'frame' ? 'position' : 'frame'; wb.menu = ''">
@@ -80,6 +74,8 @@ const { projectPlannedSeconds, projectYieldLabel } = inject(statusKey)
                   <div class="wb-shot-previz-actions" :class="{ 'is-frame': shotImageTab === 'frame' }">
                     <button v-if="shotImageTab === 'frame'" type="button" aria-label="从库里添加" title="从库里添加"
                       :disabled="shotImageBusy" @click="openShotFrameLibrary(currentShot)"><WorkbenchIcon name="image" /></button>
+                    <button v-if="shotImageTab === 'frame'" type="button" aria-label="从历史视频取帧" title="从历史视频取帧"
+                      :disabled="shotImageBusy" @click="openShotFramePicker(currentShot)"><WorkbenchIcon name="capture" /></button>
                     <button type="button" :aria-label="shotImageGenerateLabel" :title="shotImageGenerateLabel"
                       :disabled="shotImageBusy" @click="createWorkbenchShotImage"><WorkbenchIcon :name="shotImageTab === 'frame' ? 'sparkles' : 'image'" /></button>
                     <button type="button" :aria-label="`上传${shotImageTabLabel}`" :title="`上传${shotImageTabLabel}`"

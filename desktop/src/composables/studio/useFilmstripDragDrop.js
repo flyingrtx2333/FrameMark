@@ -7,9 +7,9 @@ import { draggedFilmstripPreview, filmstripReferenceMime as filmstripMime } from
 const filmstripShotMime = 'application/x-framemark-filmstrip-shot'
 const shotImageMime = 'application/x-framemark-shot-image'
 
-/** @param {HTMLCanvasElement} canvas @param {HTMLVideoElement} media */
-export function drawVideoFrame(canvas, media) {
-  const scale = Math.min(1, 960 / Math.max(media.videoWidth, media.videoHeight))
+/** @param {HTMLCanvasElement} canvas @param {HTMLVideoElement} media @param {number} [maxSize] */
+export function drawVideoFrame(canvas, media, maxSize = 960) {
+  const scale = Math.min(1, maxSize / Math.max(media.videoWidth, media.videoHeight))
   const width = Math.round(media.videoWidth * scale)
   const height = Math.round(media.videoHeight * scale)
   if (canvas.width !== width || canvas.height !== height) {

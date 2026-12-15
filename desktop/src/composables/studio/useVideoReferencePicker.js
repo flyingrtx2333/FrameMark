@@ -28,7 +28,7 @@ export function normalizeVideoReferenceRange(picker) {
 }
 
 /** @param {T.VideoReferencePickerDeps} deps */
-export function useVideoReferencePicker({ session, drafts, pickers, frames }) {
+export function useVideoReferencePicker({ session, drafts, pickers, frames, status }) {
   const { project, segments, currentShot, notice, error, wb } = session
   const { segmentSettings, supportsVideoReference, usesCloudVideo, modelForSegment } = drafts
   const { videoReferencePicker, videoReferenceDialog, videoReferencePlayer, videoReferenceFileInput,
@@ -44,10 +44,35 @@ export function useVideoReferencePicker({ session, drafts, pickers, frames }) {
     videoReferencePicker.value = null
   }
 
+  async function loadShotFrameHistory() {
+    const picker = videoReferencePicker.value
+    if (!picker?.shotFrame || picker.saving) return
+    const request = ++picker.sourceRequestId
+    Object.assign(picker, { sourceLoading: true, selectedSource: null, sources: [], frameReady: false, error: '' })
+    try {
+      const videos = await storyApi.segmentVideoHistory(picker.sourceShotId)
+      if (picker !== videoReferencePicker.value || request !== picker.sourceRequestId) return
+      const sources = videos.filter(status.videoHasPlayableOutput)
+        .sort((a, b) => Number(!!b.is_current) - Number(!!a.is_current) || b.version_no - a.version_no)
+        .map(video => ({
+          id: video.id, url: video.output_url, source_type: 'VIDEO', thumbnail_url: video.last_frame_url || video.first_frame_url,
+          label: `第 ${video.version_no} 版${video.is_current ? ' · 已采用' : ''}`,
+          duration_seconds: video.actual_duration_seconds || video.duration_seconds || 0,
+          resolution: video.actual_resolution || video.resolution, note: video.version_note,
+        }))
+      picker.sources = sources
+      if (sources.length) await selectVideoReferenceSource(sources[0])
+    } catch (requestError) {
+      if (request === picker.sourceRequestId) picker.error = requestError.message || '读取历史视频失败'
+    } finally {
+      if (request === picker.sourceRequestId) picker.sourceLoading = false
+    }
+  }
+
   /** @param {T.Shot} segment @param {T.Video} [draggedVideo] */
-  async function openVideoReferencePicker(segment, draggedVideo = null) {
+  async function openVideoReferencePicker(segment, draggedVideo = null, shotFrame = false) {
     if (videoReferencePicker.value?.saving) return
-    if (!draggedVideo && !supportsVideoReference(segmentSettings.value[segment.id])) {
+    if (!shotFrame && !draggedVideo && !supportsVideoReference(segmentSettings.value[segment.id])) {
       error.value = '视频参考当前仅支持 MiniMax H3'
       return
     }
@@ -55,29 +80,19 @@ export function useVideoReferencePicker({ session, drafts, pickers, frames }) {
     const selectedSource = draggedVideo?.source || null
     const durationSeconds = Number(selectedSource?.duration_seconds || 0)
     videoReferencePicker.value = {
-      segment,
+      segment, shotFrame, sourceShotId: segment.id,
       dragged: Boolean(draggedVideo),
-      mode: draggedVideo ? 'frame' : 'clip',
+      mode: shotFrame || draggedVideo ? 'frame' : 'clip',
       timeSeconds: draggedVideo?.time || 0,
       frameReady: false,
-      projects: [],
-      projectId: String(project.value?.id || ''),
-      keyword: '',
-      sources: [],
-      selectedSource,
-      durationSeconds,
-      startSeconds: 0,
-      endSeconds: Math.min(15, durationSeconds),
-      loading: !draggedVideo,
-      saving: false,
-      dragging: false,
-      error: '',
-      localObjectUrl: '',
-      previewing: false,
-      sourceLoading: false,
-      sourceRequestId: 0,
+      projects: [], projectId: String(project.value?.id || ''), keyword: '',
+      sources: [], selectedSource, durationSeconds,
+      startSeconds: 0, endSeconds: Math.min(15, durationSeconds),
+      loading: !draggedVideo && !shotFrame, saving: false, dragging: false, error: '',
+      localObjectUrl: '', previewing: false, sourceLoading: false, sourceRequestId: 0,
     }
     const picker = videoReferencePicker.value
+    if (shotFrame) return loadShotFrameHistory()
     if (draggedVideo) {
       await nextTick()
       if (videoReferencePicker.value === picker) videoReferenceDialog.value?.focus()
@@ -164,6 +179,10 @@ export function useVideoReferencePicker({ session, drafts, pickers, frames }) {
     if (!picker || picker.saving) return
     if (picker.localObjectUrl) URL.revokeObjectURL(picker.localObjectUrl)
     picker.localObjectUrl = ''
+    if (picker.shotFrame && picker.selectedSource?.id !== source.id) {
+      picker.frameReady = false
+      picker.timeSeconds = 0
+    }
     picker.selectedSource = source
     picker.durationSeconds = Number(source.duration_seconds || 0)
     picker.startSeconds = 0
@@ -217,7 +236,7 @@ export function useVideoReferencePicker({ session, drafts, pickers, frames }) {
   /** @param {DragEvent} event */
   function dropVideoReferenceFile(event) {
     const picker = videoReferencePicker.value
-    if (!picker || picker.dragged || picker.saving) return
+    if (!picker || picker.shotFrame || picker.dragged || picker.saving) return
     picker.dragging = false
     const file = event.dataTransfer?.files?.[0]
     if (file) setVideoReferenceFile(file)
@@ -226,7 +245,7 @@ export function useVideoReferencePicker({ session, drafts, pickers, frames }) {
   /** @param {T.VideoEvent} event */
   function onVideoReferenceMetadata(event) {
     const picker = videoReferencePicker.value
-    if (!picker) return
+    if (!picker || event.target !== videoReferencePlayer.value) return
     const duration = Number(event.target.duration || picker.selectedSource?.duration_seconds || 0)
     picker.durationSeconds = duration
     if (picker.selectedSource) picker.selectedSource.duration_seconds = duration
@@ -241,7 +260,7 @@ export function useVideoReferencePicker({ session, drafts, pickers, frames }) {
   function updateVideoReferenceFrame(event) {
     const picker = videoReferencePicker.value
     const player = event.currentTarget
-    if (!picker?.dragged) return
+    if (!picker || player !== videoReferencePlayer.value || (!picker.dragged && !picker.shotFrame)) return
     picker.frameReady = !player.seeking && player.readyState >= 2 && Boolean(player.videoWidth)
     if (picker.frameReady) picker.timeSeconds = player.currentTime
   }
@@ -316,7 +335,7 @@ export function useVideoReferencePicker({ session, drafts, pickers, frames }) {
       player.pause()
       const target = shotImageTarget(picker.segment, 'frame')
       const canvas = document.createElement('canvas')
-      drawVideoFrame(canvas, player)
+      drawVideoFrame(canvas, player, Infinity)
       const image = await new Promise((resolve) => canvas.toBlob(resolve, 'image/png'))
       if (!image) throw new Error('无法读取当前视频画面')
       const media = await storyApi.uploadMedia(
@@ -325,6 +344,10 @@ export function useVideoReferencePicker({ session, drafts, pickers, frames }) {
         target.projectId,
       )
       await saveWorkbenchShotFrame(target, media.id)
+      if (picker.shotFrame) {
+        if (videoReferencePicker.value === picker) closeVideoReferencePicker()
+        return
+      }
       const segment = segments.value.find((item) => item.id === target.segmentId)
       const settings = segmentSettings.value[target.segmentId]
       const number = segment?.shot_images?.find((img) => img.media_id === media.id)?.number ?? 1
@@ -449,6 +472,8 @@ export function useVideoReferencePicker({ session, drafts, pickers, frames }) {
     videoReferenceTimeLabel,
     normalizeVideoReferenceRange: (picker = videoReferencePicker.value) => normalizeVideoReferenceRange(picker),
     openVideoReferencePicker,
+    openShotFramePicker: (/** @type {T.Shot} */ segment) => openVideoReferencePicker(segment, null, true),
+    loadShotFrameHistory,
     loadVideoReferenceSources,
     onVideoReferenceProjectChange,
     queueVideoReferenceSearch,

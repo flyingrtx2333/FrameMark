@@ -317,7 +317,7 @@ export type ShotVideoExecutionDeps = Pick<Ports, 'session' | 'drafts' | 'status'
 export type StudioRifeDeps = Pick<Ports, 'callbacks' | 'session' | 'status' | 'jobs' | 'film' | 'timeline'>
 export type StudioUpscaleDeps = Pick<Ports, 'editor' | 'session' | 'status' | 'jobs' | 'film'>
 export type VideoHistoryAndEditDeps = Pick<Ports, 'session' | 'drafts' | 'status' | 'jobs' | 'film' | 'pickers' | 'rife'>
-export type VideoReferencePickerDeps = Pick<Ports, 'session' | 'drafts' | 'pickers' | 'frames'>
+export type VideoReferencePickerDeps = Pick<Ports, 'session' | 'drafts' | 'pickers' | 'frames' | 'status'>
 
 export type Modules = {
   session: ReturnType<typeof import('./session/useStudioSession.js').useStudioSession>
