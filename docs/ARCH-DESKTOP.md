@@ -11,15 +11,18 @@
 | 工作台保存 | src/composables/useWorkbench.js → src/studio/session/workbenchDocument.js 串行写入，失败后取消依赖旧草稿的请求并同步。desktop/routes/studio-entry.cjs 负责草稿事务 |
 | 工作台操作 | src/studio/workbench/ 下 useAssetEditor 管素材与版本，useAssetLibrary 管选取和分页，useShotAssets 管道具引用、音色和出镜，useWorkbenchJobs 管任务，useWorkbenchHistory 管历史与导入。types.d.ts 定义界面状态 |
 | 工作台接口 | shared/contracts/workbench.mjs 统一历史、出镜、素材绑定与导出，数据见 shared/types/workbench.d.ts。desktop/routes/workbench-routes.cjs → desktop/revisions.cjs 按域保存与恢复，恢复需带当前 revision，导出在 episodes-routes.cjs。旧服务兼容声明单列于 shared/types/legacy-api.d.ts |
+| 分镜导入与素材 | desktop/shot-sheet.cjs 读表，shot-import.cjs 校验预览与备份，region-edit.cjs 处理选区并采用新版本 |
+| 后台任务 | src/api/jobs.js → jobPolling.js 管观察周期，jobReader.worker.js 合并跨窗口在途读取。desktop/local-jobs.cjs 管本地执行和取消 |
 | 工作台组装 | src/views/StudioView.vue 负责布局。src/studio/useStudio.js → composeSession、composeShots、composeFilm，keys.js 定义注入键。子组件只取用到的模块。切换剧集时重建会话 |
 | 剧本与分镜 | src/studio/script、shots → useShotDrafts、restoreShotDrafts、useShotCommands → desktop/creative-script.cjs、storyboard.cjs、shot-prompt.cjs |
 | 素材与角色 | src/studio/assets、shots/useShotCast.js → src/composables/studio/useMediaLibraryPanel.js → useAssetPages.js → POST /api/story/assets/query → desktop/asset-index.cjs 筛选和游标分页，frame-library.cjs 组装当前页 |
 | 视频 | src/studio/generation → src/composables/studio/useShotVideoExecution、useVideoHistoryAndEdit → desktop/services/video-orchestrator.cjs → video-local / video-cloud |
 | 剪辑 | src/studio/film/FilmWorkspace.vue、useFilmSession.js → src/composables/studio/useFilmTimelineControls、useFilmClipMutations、useEpisodeExportAndCover → desktop/film.cjs、services/film-post-jobs.cjs |
-| 创作助手 | /api/story/creative-agent → desktop/creative-agent.cjs。进入同名目录，turn-planner 编排，tools 与 prompt 描述能力，context-budget 缩减规划输入，agent-project-research 回查原文，source-resolver 解析引用，action-builder / action-enricher 组装，decision-handler 确认，executor 执行，presentation 展示 |
+| 图片与剪辑编辑器 | src/components/WorkbenchImageEditor.vue → src/composables/image/ 的选区、图层、绘制、合成与文件。WorkbenchFilmEditor.vue → src/composables/film/ 的历史保存、播放、字幕和变速 |
+| 创作助手 | /api/story/creative-agent → desktop/creative-agent.cjs。进入同名目录，turn-planner 编排，tool-guide 按工作区提供说明，跨区用 lookup.tools，context-budget 缩减规划输入，agent-project-research 通过 project-research-reads 按项目回查，source-resolver 解析引用，action-builder / action-enricher 组装，decision-handler 确认，executor 执行，presentation 展示 |
 | 校验 | shared/types/ 管数据和接口。desktop/services/types.d.ts 管服务依赖，src/studio/ports.d.ts 管工作台依赖。脚本启用 @ts-check。tests/studio-bindings.test.mjs 检查模板、注入和组装，每个工厂至多八组直接依赖 |
 
-在 desktop/ 运行 `npm run locate -- workbench` 或 `npm run locate -- film` 查看文件、行数和大小，`npm run locate -- saveFilm` 定位符号，`npm run locate -- api` 查看接口分组与共享路由。追加 `--deps` 展开直接依赖。优先只读当前功能，改跨模块行为再查 useStudio.js。脚本直接读取源码。
+在 desktop/ 运行 `npm run locate -- workbench` 或 `npm run locate -- film` 查看文件、行数和大小，`npm run locate -- saveFilm` 定位符号，`npm run locate -- api` 查看接口分组与共享路由。追加 `--deps` 展开直接依赖。`npm run locate -- importShots --focus` 按同名符号列定义范围、调用、模板与路由。`npm run check:arch -- --hotspots` 查看字节与长行提示。优先只读当前功能，改跨模块行为再查 useStudio.js。脚本直接读取源码。
 
 分包见 vite.config.js。剧本、素材、剪辑、三维与生成确认界面按需加载。核对构建时同时看单包和入口静态依赖总量。
 

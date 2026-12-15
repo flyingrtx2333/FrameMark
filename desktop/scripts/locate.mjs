@@ -8,27 +8,37 @@ import { workbenchRoutes } from '../shared/contracts/workbench.mjs'
 const root = resolve(dirname(fileURLToPath(import.meta.url)), '..')
 const topics = {
   api: /^(?:(?:legacy-)?api\.d\.ts|endpoint\.mjs|workbench\.mjs|workbench-routes\.cjs|transport\.js|story\.js|studio\.mjs|studio-entry\.cjs|server-contracts\.test\.mjs)$/,
-  film: /FilmWorkspace|FilmDialogs|useFilmSession|^editing\.js|useFilmTimelineControls|useFilmClipMutations|useEpisodeExportAndCover|^film\.cjs|film-post-jobs|film-target|film\.d\.ts/i,
+  image: /WorkbenchImageEditor|useImage(?:Layers|Composite|Selection|Regions|Drawing|Files)|imageFilter|WorkbenchFilterDialog/i,
+  jobs: /jobPolling|^jobs\.js|local-jobs|useWorkbenchJobs|useEpisodeJobs|useEpisodeExportAndCover|job-polling/i,
+  film: /WorkbenchFilmEditor|useFilm(?:Playback|Captions|Retiming|History)|FilmWorkspace|FilmDialogs|useFilmSession|^editing\.js|useFilmTimelineControls|useFilmClipMutations|useEpisodeExportAndCover|^film\.cjs|film-post-jobs|film-target|film\.d\.ts/i,
   generation: /ShotGeneration|useVideoInputs|useVideoConfirmation|useShotVideoExecution|useVideoHistoryAndEdit|video-orchestrator|video-(local|cloud|recovery)|^generation\.js/i,
   storyboard: /ShotWorkspace|ShotEditor|useShotCommands|useShotDrafts|restoreShotDrafts|useFilmstripDragDrop|ShotStrip|storyboard\.cjs|segments-routes|shot-prompt|storyboard\.d\.ts/i,
-  workbench: /^(?:useWorkbench(?:Jobs|History)?|useAssetEditor|useAssetLibrary|useShotAssets|workbenchDocument|revisions|workbench|workbench-routes|shot-cast)\./,
+  workbench: /^(?:shot-import|shot-sheet|region-edit|local-jobs|useWorkbench(?:Jobs|History)?|useAssetEditor|useAssetLibrary|useShotAssets|workbenchDocument|revisions|workbench|workbench-routes|shot-cast)\./,
   assets: /asset-index|frame-library|useAssetPages|useAssetEditor|useAssetLibrary|useShotAssets|AssetWorkspace|useAssetCatalog|useAssetBindings|AssetLibraryNav|useMediaLibraryPanel|asset-production|library-routes|^assets\.js/i,
   script: /ScriptWorkspace|useScriptEditor|creative-script|creative-direction|episodes-routes|script\.d\.ts/i,
   home: /^(QuickHomeView|HomeCreation|HomeProjects|HomeResourcePicker|QuickGenerator|QuickConversation|useCreativeResources|useProjectCover|useHomeAttachments)\./,
   projects: /HomeProjects|QuickHomeView|ProjectDetailView|projects-and-quick|project-reads|domain\.cjs|store\.cjs|^projects\.js|store-domain/i,
   studio: /compose(?:Session|Film|Shots)|^ports\.d\.ts|episodeChanges|studio-jobs|StudioView|^useStudio\.js|^studio\.mjs|useWorkbench\.js|workbenchDocument|shot-cast|useStudioSession|useEpisodeLoad|studio\.d\.ts|studio-bindings|studio-entry/i,
-  assistant: /context-budget|cache-usage|agent-project-research|^prompt\.cjs|CreativeAgent\.vue|creative-agent\.cjs|turn-planner|action-builder|^executor\.cjs|creative-agent-.*test|agent\.d\.ts/i,
-  stage: /StageEditor|^stage\.js|useStageDelivery|^viewport\.js|^executors\.cjs|^engine\.py|^shot\.v2|stage-contract|stage\.d\.ts/i,
+  assistant: /tool-guide|agent-context|project-research-reads|context-budget|cache-usage|agent-project-research|^prompt\.cjs|CreativeAgent\.vue|creative-agent\.cjs|turn-planner|action-builder|^executor\.cjs|creative-agent-.*test|agent\.d\.ts/i,
+  stage: /useStage(?:Timeline|Selection)|StageEditor|^stage\.js|useStageDelivery|^viewport\.js|^executors\.cjs|^engine\.py|^shot\.v2|stage-contract|stage\.d\.ts/i,
 }
 const [topic, detail] = process.argv.slice(2)
 if (!topic || topic === '--help') {
-  console.log('npm run locate -- <模块名或函数名> [--deps]\n' + Object.keys(topics).join(' · '))
+  console.log('npm run locate -- <模块名或函数名> [--deps | --focus]\n' + Object.keys(topics).join(' · '))
   process.exit()
 }
 const match = Object.hasOwn(topics, topic) && topics[topic]
 const files = ['src','desktop','shared','tests'].flatMap(dir =>
   readdirSync(join(root,dir), { recursive:true }).map(file => [dir,file.replaceAll('\\','/')].join('/')))
   .filter(file => /\.(?:vue|[mc]?js|ts|py|schema\.json)$/.test(file)).sort()
+if (detail === '--focus') {
+  const { locateSymbol } = await import('./locate-symbol.mjs')
+  if (!locateSymbol(root,files,topic,{...studioRoutes,...workbenchRoutes})) {
+    console.error('未找到符号 '+topic)
+    process.exitCode=1
+  }
+  process.exit()
+}
 const filesByPath = new Set(files)
 if (topic === 'api') {
   for (const [key,{method,path}] of Object.entries({...studioRoutes,...workbenchRoutes})) console.log(key, method, '/api/story/' + path)

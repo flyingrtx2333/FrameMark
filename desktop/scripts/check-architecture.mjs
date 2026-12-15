@@ -105,13 +105,20 @@ const pyFiles = []
 let checkedSources = 0
 let checkedCjs = 0
 
+const hotspots = []
 for (const full of files) {
   const ext = extname(full)
   if (!SOURCE_EXTS.has(ext)) continue
   checkedSources++
   const rel = relative(project, full).replaceAll('\\', '/')
   const content = readFileSync(full, 'utf8')
-  const lines = content.split('\n').length
+  const sourceLines = content.split('\n')
+  const lines = sourceLines.length
+  const bytes = Buffer.byteLength(content)
+  const longest = sourceLines.reduce((n,line) => Math.max(n,line.length),0)
+  if (bytes > budgets.warnBytes || longest > budgets.warnLineLength) {
+    hotspots.push({rel,bytes,longest})
+  }
 
   // 2. File-size ratchet
   const limit = budgets.lineBudgets[rel] ?? budgets.defaultMaxLines
@@ -206,4 +213,12 @@ console.log(
 )
 if (ratchetHints.length) {
   console.log(`Ratchet hints:\n- ${ratchetHints.join('\n- ')}`)
+}
+
+if (hotspots.length) {
+  const top = hotspots.sort((a,b)=>b.bytes-a.bytes)
+  console.log('可按功能拆分的文件共 '+top.length+' 个，按字节排序')
+  for (const {rel,bytes,longest} of top.slice(0, process.argv.includes('--hotspots') ? top.length : 3)) {
+    console.log('  '+rel+' · '+bytes+' B · 最长行 '+longest+' 字符')
+  }
 }
