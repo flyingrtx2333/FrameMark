@@ -11,7 +11,7 @@ const { scrollFilmstrip, allowFilmstripDrop, leaveFilmstrip, dropFilmstripShot, 
   setFilmstripCanvas } = inject(stripKey)
 const { addingSegmentAfterId, addSegment, openSegmentRemoval } = inject(shotsKey)
 const { shotDurationLabel } = inject(draftsKey)
-const { shotVideoProcessing, shotVideoTask, timelinePreview, videoHasPlayableOutput } = inject(statusKey)
+const { shotVideoProcessing, shotVideoTask, timelinePreview, videoHasPlayableOutput, videoErrors } = inject(statusKey)
 </script>
 
 <template>
@@ -23,7 +23,7 @@ const { shotVideoProcessing, shotVideoTask, timelinePreview, videoHasPlayableOut
       <button v-if="index > 0" class="wb-filmstrip-insert" type="button" :aria-label="`在分镜 ${wb.shotLabel(segments[index - 1])} 后新增`" title="新增分镜" :disabled="jobRunning || Boolean(addingSegmentAfterId)" @click="addSegment(segments[index - 1])"><WorkbenchIcon name="plus" /></button>
       <div class="wb-filmstrip-card">
         <button class="wb-filmstrip-select" :aria-pressed="currentShot.id === segment.id" :aria-label="`镜头 ${wb.shotLabel(segment)} · ${shotDurationLabel(segment)}`"
-          :aria-description="shotVideoProcessing(segment) ? statusLabel(shotVideoTask(segment).status) : undefined"
+          :aria-description="videoErrors.get(segment.id)?.message || (shotVideoProcessing(segment) ? statusLabel(shotVideoTask(segment).status) : undefined)"
           :draggable="canSortFilmstrip || Boolean(filmstripVideo(segment) || filmstripImageUrl(segment))"
           :title="(filmstripVideo(segment) || filmstripImageUrl(segment)) ? (canSortFilmstrip ? '拖动排序 · 拖到提示词或创作助手添加参考' : '拖到提示词或创作助手添加参考') : (canSortFilmstrip ? '拖动排序' : undefined)"
           @dragstart="startFilmstripDrag(segment, $event)" @dragend="finishFilmstripDrag"
@@ -38,6 +38,9 @@ const { shotVideoProcessing, shotVideoTask, timelinePreview, videoHasPlayableOut
               <canvas v-if="videoHasPlayableOutput(segment.video)" :key="segment.video.id"
                 :ref="canvas => setFilmstripCanvas(segment.id, canvas)" hidden aria-hidden="true"></canvas>
             </template>
+            <span v-if="videoErrors.has(segment.id)" class="wb-filmstrip-error" :title="videoErrors.get(segment.id).message">
+              <WorkbenchIcon name="warning" />
+            </span>
           </span>
           <span class="wb-filmstrip-caption"><strong>{{ wb.shotLabel(segment) }}</strong><small>{{ shotDurationLabel(segment) }}</small><span v-if="segment.film_bypassed" class="wb-filmstrip-reserve">备用</span></span>
         </button>

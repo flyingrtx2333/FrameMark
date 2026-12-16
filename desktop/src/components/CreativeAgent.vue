@@ -607,7 +607,7 @@ function openResult(action) {
       <WorkbenchIcon name="sparkles" />创作 Agent
       <span v-if="unreadCount" class="creative-agent-launcher-badge" :aria-label="`${unreadCount} 条未读消息`">{{ unreadCount > 99 ? '99+' : unreadCount }}</span>
     </button>
-    <aside v-show="creativeAgentOpen" v-floating-drag:panel="'.creative-agent-heading'" class="creative-agent-panel" aria-label="创作 Agent" @keydown.esc.stop="handlePanelEscape" @dragover="allowReferenceDrop" @drop.prevent="dropReference">
+    <aside v-show="creativeAgentOpen" :aria-hidden="!creativeAgentOpen" v-floating-drag:panel="'.creative-agent-heading'" class="creative-agent-panel" aria-label="创作 Agent" @keydown.esc.stop="handlePanelEscape" @dragover="allowReferenceDrop" @drop.prevent="dropReference">
       <header class="creative-agent-heading">
         <div class="creative-agent-toolbar">
           <span class="creative-agent-brand" aria-hidden="true"><WorkbenchIcon name="sparkles" /></span>

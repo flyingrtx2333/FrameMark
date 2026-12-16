@@ -2,12 +2,41 @@
 /** @import * as T from '@/studio/ports' */
 import { bypassedFilmShotIds } from '../../../desktop/film-shot-participation.mjs'
 import { localVideoThumbnailUrl } from '@/utils/videoThumbnail.js'
-import { computed, ref } from 'vue'
+import { computed, reactive, ref, watch } from 'vue'
 import { storyApi } from '@/api/story.js'
 
 /** @param {Pick<T.Modules, 'session'>} deps */
 export function useVideoStatus({ session }) {
-  const { segments, project, episode, projectVideoStats, wb } = session
+  const { segments, project, episode, projectVideoStats, wb, activeStep, currentShot, error } = session
+
+  // A failed take can leave the previously adopted video in the player.
+  // Keep its error with the shot, independently of the selected video version.
+  const videoErrors = reactive(/** @type {Map<string, { message: string, toast: string }>} */ (new Map()))
+  const visibleShotId = computed(() => activeStep.value === 'shots' ? currentShot.value?.id : '')
+
+  /** @param {string} id */
+  function clearVideoToast(id) {
+    if (videoErrors.get(id)?.toast === error.value) error.value = ''
+  }
+  watch(visibleShotId, clearVideoToast)
+  watch(() => episode.value?.id, () => {
+    for (const id of videoErrors.keys()) clearVideoToast(id)
+    videoErrors.clear()
+  })
+
+  /** @param {string} id @param {string} [message] */
+  function setVideoError(id, message = '') {
+    clearVideoToast(id)
+    if (!message) {
+      videoErrors.delete(id)
+      return
+    }
+    const shot = segments.value.find(item => item.id === id)
+    if (!shot) return
+    const toast = `分镜 ${wb.shotLabel(shot)} · ${message}`
+    videoErrors.set(id, { message, toast })
+    if (visibleShotId.value !== id) error.value = toast
+  }
 
   const failedShotPosters = ref(new Set())
 
@@ -193,6 +222,6 @@ export function useVideoStatus({ session }) {
     videoUsesSceneReference, failedShotPosters, shotVideoProcessing, pollingVideoIds,
     persistingCompshareVideoIds, refreshProjectVideoStats, projectPlannedSeconds,
     projectYieldLabel, segmentVideoPoster, shotVideoDownloadName, shotVideoTask,
-    canCancelShotVideo, confirmCancelShotVideo,
+    canCancelShotVideo, confirmCancelShotVideo, videoErrors, setVideoError,
   }
 }

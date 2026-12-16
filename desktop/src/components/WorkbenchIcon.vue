@@ -1,6 +1,7 @@
 <script setup>
 defineProps({ name: { type: String, required: true } })
 const paths = {
+  warning: 'M12 7v6m0 4h.01M10.3 3.5 2.6 17a2 2 0 0 0 1.74 3h15.32A2 2 0 0 0 21.4 17L13.7 3.5a2 2 0 0 0-3.4 0Z',
   capture: 'M3 9V4h5m8 0h5v5m0 6v5h-5m-8 0H3v-5m7-7 6 4-6 4Z',
   erase: 'M3 15 14 4l7 7-10 10H9l-6-6ZM8 10l7 7M9 21h12',
   volume: 'M11 4 6 9H3v6h3l5 5ZM15 9a4 4 0 0 1 0 6M18 6a8 8 0 0 1 0 12',

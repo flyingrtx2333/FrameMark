@@ -14,7 +14,7 @@ const { drawFilmstripFrame } = inject(stripKey)
 const { videoGenerationBlockReason } = inject(executionKey)
 const { openVideoConfirmation } = inject(confirmationKey)
 const { videoHasPlayableOutput, segmentVideoPoster, batchUpscaling, shotVideoDownloadName, shotVideoTask,
-  canCancelShotVideo, confirmCancelShotVideo } = inject(statusKey)
+  canCancelShotVideo, confirmCancelShotVideo, videoErrors } = inject(statusKey)
 const { videoUpscaleTargets, runBatchUpscale, openVideoHistory } = inject(historyKey)
 
 function taskLabel(video) {
@@ -52,7 +52,7 @@ function taskLabel(video) {
       </button>
       <i></i><strong>{{ taskLabel(shotVideoTask(segment)) }}</strong>
       <span v-if="localH3ProgressLabel(shotVideoTask(segment))">{{ localH3ProgressLabel(shotVideoTask(segment)) }}</span>
-      <span v-if="shotVideoTask(segment)?.error_message">{{ shotVideoTask(segment).error_message }}</span>
+      <span v-if="shotVideoTask(segment)?.error_message && !videoErrors.has(segment.id)">{{ shotVideoTask(segment).error_message }}</span>
       <button v-if="canCancelShotVideo(shotVideoTask(segment))" class="video-state__cancel" type="button" @click="confirmCancelShotVideo(segment)">取消生成</button>
     </div>
 

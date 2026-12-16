@@ -220,7 +220,7 @@ export function useVideoConfirmation({ session, drafts, status, pickers, roles, 
         promptRequest,
       }
     } catch (requestError) {
-      error.value = requestError.message
+      status.setVideoError(segment.id, requestError.message || '视频生成预检失败')
     }
   }
 

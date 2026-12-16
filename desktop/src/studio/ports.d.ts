@@ -126,6 +126,7 @@ type StatusPort = {
   completedVideoSegments: Ref<Shot[]>
   failedShotPosters: Ref<Set<string>>
   shotVideoProcessing(segment: Shot): boolean
+  setVideoError(id: string, message?: string): void
   timelinePreview(segment: Shot): string
   videoHasPlayableOutput(video: Video): boolean
   completedVideos: Ref<number>

@@ -2,13 +2,13 @@
 import VgenvCombat from '@/components/VgenvCombat.vue'
 import WorkbenchIcon from '@/components/WorkbenchIcon.vue'
 import { openAiSettings } from '@/composables/aiSettings.js'
-import { inject } from 'vue'
+import { computed, inject } from 'vue'
 import StorySelect from '@/components/StorySelect.vue'
 import { videoResolutionOptions } from '@/utils/labels.js'
 import VideoModelMark from '@/components/VideoModelMark.vue'
 import { sessionKey, draftsKey, shotsKey, libraryKey, promptKey, executionKey, confirmationKey, statusKey } from '@/studio/keys.js'
 
-defineProps({ segment: { type:Object, required:true } })
+const props = defineProps({ segment: { type:Object, required:true } })
 const { wb } = inject(sessionKey)
 const { segmentSettings, savingSegmentDurationId, modelForSegment, savingCombatId, savingVideoModelId,
   modelLabel, videoOptions, promptOptimizationErrors } = inject(draftsKey)
@@ -17,10 +17,16 @@ const { toggleWorkbenchModelMenu, onWorkbenchModelKeydown, selectWorkbenchModel 
 const { onVideoReferenceChange } = inject(promptKey)
 const { videoGenerationBlockReason } = inject(executionKey)
 const { videoQuoteLabel, openVideoConfirmation } = inject(confirmationKey)
-const { videoHasPlayableOutput } = inject(statusKey)
+const { videoHasPlayableOutput, videoErrors, setVideoError } = inject(statusKey)
+const videoError = computed(() => videoErrors.get(props.segment.id)?.message)
 </script>
 
 <template>
+  <div v-if="videoError" class="wb-generation-error" role="alert">
+    <WorkbenchIcon name="warning" />
+    <p :id="`video-error-${segment.id}`"><strong>分镜 {{ wb.shotLabel(segment) }}</strong>{{ videoError }}</p>
+    <button type="button" aria-label="关闭生成提示" @click="setVideoError(segment.id)"><WorkbenchIcon name="close" /></button>
+  </div>
   <div class="workbench-generation-controls">
     <VgenvCombat v-if="modelForSegment(segment.id)?.provider_key === 'vgenv'" :key="segment.id"
       :settings="segmentSettings[segment.id]" :swift="modelForSegment(segment.id).model_tier === 'swift'"
@@ -66,6 +72,7 @@ const { videoHasPlayableOutput } = inject(statusKey)
       </div>
       <span v-if="videoQuoteLabel !== '生成视频'" class="wb-generation-quote">{{ videoQuoteLabel }}</span>
       <button class="primary wb-generate-video" :aria-label="videoHasPlayableOutput(segment.video) ? '重新生成视频' : '生成视频'"
+        :aria-describedby="videoError ? `video-error-${segment.id}` : undefined"
         :disabled="Boolean(videoGenerationBlockReason(segment))"
         :title="videoGenerationBlockReason(segment) || (videoHasPlayableOutput(segment.video) ? '重新生成视频' : '生成视频')"
         type="button" @click="openVideoConfirmation(segment)">

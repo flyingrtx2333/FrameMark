@@ -7,11 +7,6 @@ import { characterReferenceUrl } from '../../../desktop/character-reference.mjs'
 import { appendVideoStyle } from '../../../desktop/video-style.mjs'
 import { usesArkCharacterAssets } from '@/utils/videoCharacterReferences.js'
 
-/** @param {string} shotNumber @param {string} message */
-export function shotVideoAlert(shotNumber, message) {
-  return shotNumber ? `分镜 ${shotNumber} · ${message}` : message
-}
-
 /** @param {T.Video} video */
 export function isCompshareVideo(video) {
   return Boolean(video && !video.cloud_h3_provider && (video.direct_provider === 'compshare' || video.model_name === 'MiniMax-H3'))
@@ -29,7 +24,7 @@ export function useShotVideoExecution({ session, drafts, status, catalog, picker
   const { styleVersions, currentStyle } = catalog
   const { completedVideos, pollingVideoIds, persistingCompshareVideoIds, shotVideoProcessing,
     previousTailReady, h3ProviderSucceeded, videoUsesPreviousTail, videoHasPlayableOutput,
-    refreshProjectVideoStats } = status
+    refreshProjectVideoStats, setVideoError } = status
   const { pastingPromptImages, savingShotImageReference, addingFilmstripFrame, promptPreviousFrameReferences,
     shotImages } = pickers
   const { hasSelectedPreviousFrame, videoReferenceCount, promptFrameInput, directReferenceImageUrls,
@@ -145,6 +140,7 @@ export function useShotVideoExecution({ session, drafts, status, catalog, picker
       return openVideoConfirmation(segment, confirmation.remaining)
     }
     error.value = ''
+    setVideoError(segment.id)
     let submitted = false
     try {
       const blockReason = videoGenerationBlockReason(segment)
@@ -248,7 +244,7 @@ export function useShotVideoExecution({ session, drafts, status, catalog, picker
         videoConfirmation.value = confirmation
         return
       }
-      error.value = shotVideoAlert(wb.shotLabel(segment), requestError.message || '视频提交失败')
+      setVideoError(segment.id, requestError.message || '视频提交失败')
     }
   }
 
@@ -257,16 +253,11 @@ export function useShotVideoExecution({ session, drafts, status, catalog, picker
     if (signal.aborted || pollingVideoIds.value.includes(videoId)) return
     pollingVideoIds.value = [...pollingVideoIds.value, videoId]
     const episodeId = episode.value?.id
-    const target = segments.value.find(item => item.id === segmentId)
-    const targetNumber = target ? wb.shotLabel(target) : ''
-    const reportError = /** @param {string} message */ message => {
-      if (episode.value?.id !== episodeId) return
-      const current = segments.value.find(item => item.id === segmentId)
-      error.value = shotVideoAlert(current ? wb.shotLabel(current) : targetNumber, message)
-    }
     const directCompshare = String(videoId || '').startsWith('compshare-h3:')
     try {
       let video = await storyApi.video(videoId)
+      if (signal.aborted || episode.value?.id !== episodeId) return
+      setVideoError(segmentId)
       while (['PENDING', 'SUBMITTING', 'QUEUED', 'RUNNING'].includes(video.status)) {
         const segment = segments.value.find((item) => item.id === segmentId)
         if (segment) {
@@ -274,10 +265,10 @@ export function useShotVideoExecution({ session, drafts, status, catalog, picker
           else segment.video = video
         }
         await new Promise((resolve) => window.setTimeout(resolve, 3000))
-        if (signal.aborted) return
+        if (signal.aborted || episode.value?.id !== episodeId) return
         video = await storyApi.video(videoId)
       }
-      if (signal.aborted) return
+      if (signal.aborted || episode.value?.id !== episodeId) return
       const segment = segments.value.find((item) => item.id === segmentId)
       if (directCompshare && segment) {
         video = await storyApi.syncCompshareH3SegmentVideo(segmentId, video)
@@ -289,6 +280,7 @@ export function useShotVideoExecution({ session, drafts, status, catalog, picker
           segment.video = video
         }
       }
+      if (video.status === 'FAILED') setVideoError(segmentId, video.error_message || '视频生成失败')
       await refreshCreatorProfile().catch(() => {})
       if (video.status === 'SUCCEEDED') {
         notice.value = `分镜 ${segment ? wb.shotLabel(segment) : ''} 视频生成完成`
@@ -305,9 +297,8 @@ export function useShotVideoExecution({ session, drafts, status, catalog, picker
           }
         }
       }
-      if (video.status === 'FAILED') reportError(video.error_message || '视频生成失败')
     } catch (requestError) {
-      reportError(requestError.message || '获取视频状态失败')
+      if (!signal.aborted && episode.value?.id === episodeId) setVideoError(segmentId, requestError.message || '获取视频状态失败')
     } finally {
       pollingVideoIds.value = pollingVideoIds.value.filter((id) => id !== videoId)
     }
