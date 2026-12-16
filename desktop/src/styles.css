@@ -5032,7 +5032,8 @@ button:has(> .story-close-icon) { display:inline-flex; align-items:center; justi
 .film-inline-tools .film-source-rate > button { grid-template-columns:auto 12px; gap:4px; }
 .film-inline-fields label { display:flex; align-items:center; gap:4px; white-space:nowrap; }
 .film-inline-fields input[type="number"] { width:64px; }
-.film-inline-duration { display:flex; align-items:center; gap:4px; font-size:var(--font-size-xs); }
+.film-inline-duration { display:flex; flex:none; align-items:center; gap:4px; font-size:var(--font-size-xs); font-variant-numeric:tabular-nums; white-space:nowrap; }
+.film-inline-duration > span { color:var(--color-text-muted); }
 .film-inline-duration input { width:76px; min-height:28px; padding:0 8px; }
 .film-inline-tools button,.film-inline-fields :is(input[type="number"],select) { min-height:28px; padding:0 8px; font-size:var(--font-size-xs); }
 .film-inline-tools button:is([aria-pressed="true"],[aria-expanded="true"],.film-post-applied) { color:var(--color-accent); border-color:var(--color-accent); background:var(--button-selected-bg); }

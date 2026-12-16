@@ -102,7 +102,13 @@ const { onShotPosterError } = inject(stripKey)
       <button v-if="inlineFilmEnabled" type="button" :aria-pressed="proxyEnabled" :disabled="filmPlayback.playing" @click="proxyEnabled = !proxyEnabled">{{ proxyStatus }}</button>
       <button type="button" :disabled="!wb.ready || quickFilmSaving || Boolean(filmTrim)" @click="openFilmInsert"><WorkbenchIcon name="plus" />添加片段</button>
       <template v-if="inlineFilmEnabled && currentFilmClip && !missingFilmClipIds.has(currentFilmClip.id) && (!filmTrack?.selectionKind || filmTrack.selectionKind === 'video')">
-        <label class="film-inline-duration">时长 <input type="number" :value="Number(currentFilmClip.duration.toFixed(2))" min=".04" max="900" step=".01" :disabled="!wb.ready || quickFilmSaving" @change="setInlineFilmDuration($event.target.valueAsNumber, $event.target)" @keydown.enter="$event.target.blur()" /> 秒</label>
+        <label class="film-inline-duration">时长
+          <input type="number" :value="Number(currentFilmClip.duration.toFixed(2))" min=".04" max="900" step=".01"
+            :disabled="!wb.ready || quickFilmSaving" @change="setInlineFilmDuration($event.target.valueAsNumber, $event.target)" @keydown.enter="$event.target.blur()" />
+          <span v-if="currentFilmClip.videoUrl && currentFilmClip.source?.duration > 0"
+            :title="`素材原长 ${formatVideoEditSecond(currentFilmClip.source.duration)} 秒`">/ {{ formatVideoEditSecond(currentFilmClip.source.duration / (currentFilmClip.speed || 1)) }}</span>
+          秒
+        </label>
         <button v-if="currentFilmClip.segment" type="button" @click="editFilmShot">编辑分镜</button>
         <MasterPanel v-if="currentFilmClip.source?.stage_master" :key="currentFilmClip.videoUrl"
           :episode-id="episode.id" :master="currentFilmClip.source.stage_master" :proxy="currentFilmClip.videoUrl"
