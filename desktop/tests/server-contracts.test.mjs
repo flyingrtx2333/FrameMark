@@ -257,3 +257,54 @@ test('An unreachable workbench rolls back optimistic edits and resumes only afte
   assert.equal(state.revision, 2)
   assert.equal(state.syncError, '')
 })
+
+test('Project cards, the episode picker and re-entry share the editing cursor and independent completion states', async () => {
+  const dir = mkdtempSync(path.join(tmpdir(), 'framemark-episodes-'))
+  const srv = await startServer({ directory:dir, staticDirectory:dir, port:0 })
+  try {
+    const { store } = srv
+    const request = async (path, data) => {
+      const response = await fetch(srv.origin + '/api/story/projects' + path, data && {
+        method:'PUT', headers:{'Content-Type':'application/json'}, body:JSON.stringify(data),
+      })
+      assert.equal(response.status, 200)
+      return response.json()
+    }
+    const cards = async () => (await request('?view=cards'))[0]
+    store.put('project', {id:'p', title:'九集', status:'COMPLETED'})
+    store.put('episode', {id:'one', episode_no:1, title:'第一集', project_id:'p', status:'APPROVED'}, 'p')
+    store.put('cover', {url:'/one.png'}, 'one')
+    const created = await fetch(srv.origin + '/api/story/projects/p/episodes', {
+      method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify({title:'第二集'}),
+    })
+    const {id} = await created.json()
+    const list = await request('/p/episodes')
+    assert.deepEqual(list.map(item => item.production_status), ['COMPLETED','EMPTY'])
+    assert.equal(list[1].cover_url, undefined)
+    store.put('segment', {frame_url:'/two.png', segment_index:1}, id)
+    store.db.prepare("UPDATE documents SET updated='2000-01-01' WHERE id='one'").run()
+    assert.equal((await request('/p/entry')).resume_episode_id, id)
+    await request('/p/episodes/' + id + '/resume', {step:'film'})
+    store.put('workbench', {id:'workbench-one', revision:1}, 'one')
+    const entry = await request('/p/entry')
+    assert.deepEqual([entry.resume_episode_id, entry.resume_step], [id, 'film'])
+    const card = await cards()
+    assert.equal(card.resume_episode.id, id)
+    assert.equal(card.auto_cover.frame_url, '/two.png')
+    assert.equal(card.completed_episode_count, 1)
+    assert.equal(card.production_status, 'WORKING')
+    const done = await request('/p/episodes/' + id + '/completion', {completed:true})
+    assert.equal(done.production_status, 'COMPLETED')
+    const reopened = await request('/p/episodes/one/completion', {completed:false})
+    assert.equal(reopened.production_status, 'WORKING')
+    assert.equal(reopened.resume_episode.production_status, 'COMPLETED')
+    assert.equal(store.get('one').status, 'APPROVED')
+    store.put('project', {...store.get('p'), cover_url:'/manual.png'})
+    assert.equal((await cards()).cover_url, '/manual.png')
+    store.delete(id)
+    assert.equal((await request('/p/entry')).resume_episode_id, 'one')
+  } finally {
+    await srv.close()
+    rmSync(dir, {recursive:true, force:true})
+  }
+})

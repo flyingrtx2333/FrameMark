@@ -1,5 +1,6 @@
 // @ts-check
 /** @import * as T from '../shared/types/domain.d.ts' */
+const { projectCard, prepareNewEpisode } = require('./episode-navigation.cjs')
 const { randomUUID } = require('node:crypto')
 const { removeShotReferenceIds, shotPromptDialogue, readStoredShotDialogue, shotPromptMentionedCharacterIds, shotPromptCharacterIds, applyPromptCast, characterNameIndex } = require('./shot-prompt.cjs')
 const { characterReferenceUrl } = require('./character-reference.mjs')
@@ -40,17 +41,7 @@ class Domain {
   /** @param {string} [keyword] @param {string} [view] */ projects(keyword, view) {
     const projects = this.store.list('project').filter(item => !keyword || item.title.includes(keyword))
     if (view === 'navigation') return projects.map(({id, title}) => ({id, title}))
-    if (view === 'cards') return projects.map(project => {
-      const {id, title, summary, genre, pinned, status, created_at, updated_at,
-        target_duration_seconds, cover_url, cover_video_url} = project
-      const episodes = this.store.projectEpisodes(id).sort((a, b) => a.episode_no - b.episode_no)
-      const card = {id, title, summary, genre, pinned, status, created_at, updated_at,
-        target_duration_seconds, cover_url, cover_video_url, episode_count:episodes.length,
-        first_episode_id:episodes[0]?.id,
-        segment_count:episodes.reduce((total, item) => total + item.segment_count, 0)}
-      this.resolveProjectCover(card, episodes)
-      return card
-    })
+    if (view === 'cards') return projects.map(project => projectCard(this.store, project))
     return projects.map(project => this.projectDetails(project))
   }
   /** @param {Partial<T.ProjectRecord>} project @param {T.StoreDocument[]} episodes */
@@ -208,7 +199,7 @@ class Domain {
     })
   }
   /** @param {string} projectId @param {string} title */ createEpisode(projectId,title) {
-    this.require(projectId,'project')
+    prepareNewEpisode(this.store, this.require(projectId,'project'))
     const number = this.store.count('episode', projectId) + 1
     const episode = this.store.put('episode', {project_id:projectId, title:title || `第${number}集`,
       episode_no:number, script:'', status:'DRAFT'}, projectId)

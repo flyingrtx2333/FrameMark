@@ -43,7 +43,10 @@ class ProjectReads {
       GROUP BY s.parent`)
     this.directory = db.prepare(`SELECT id, json_extract(body,'$.title') AS title,
       json_extract(body,'$.episode_no') AS episode_no, json_extract(body,'$.status') AS status
-      FROM documents WHERE kind='episode' AND parent=? ORDER BY updated`)
+      FROM documents WHERE kind='episode' AND parent=? ORDER BY CAST(episode_no AS INTEGER),rowid`)
+    this.episodePoster = db.prepare(`SELECT json_extract(body,'$.url') AS url FROM documents
+      WHERE kind='cover' AND parent=? AND coalesce(json_extract(body,'$.url'),'')<>''
+      ORDER BY updated DESC,rowid DESC LIMIT 1`)
     this.poster = db.prepare(`SELECT json_extract(body,'$.url') AS url FROM (
       SELECT body, row_number() OVER (PARTITION BY parent ORDER BY updated DESC,rowid DESC) AS position
       FROM documents WHERE kind='cover' AND parent IN (SELECT id FROM documents WHERE kind='episode' AND parent=?)
@@ -89,6 +92,12 @@ class ProjectReads {
       return { ...item, id:String(item.id), title:String(item.title ?? ''), segment_count:Number(row?.n ?? 0),
         planned_duration_seconds:Number(row?.planned ?? 0), produced_design_seconds:Number(row?.produced ?? 0) }
     })
+  }
+
+  /** @param {string} id */
+  episodeCover(id) {
+    const poster = this.episodePoster.get(id)
+    return { cover_url:poster ? String(poster.url) : undefined, auto_cover:this.autoCover([id]) }
   }
 
   /** @param {string[]} episodeIds */

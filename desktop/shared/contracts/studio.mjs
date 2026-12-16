@@ -3,7 +3,7 @@ import { unpackEpisode } from './episode-transfer.mjs'
 import { clientFor, endpoint, object, requireInput } from './endpoint.mjs'
 /** @typedef {import('../types/workbench').WorkbenchData} Data */
 /** @typedef {{ id:string, episode_id:string, revision:number, data:Data }} WorkbenchDocument */
-/** @typedef {{ id:string, title:string, active_step?:string, episodes:Array<{id:string, segment_count:number}> }} ProjectEntry */
+/** @typedef {{ id:string, title:string, active_step?:string, resume_episode_id?:string, resume_step?:string, episodes:Array<{id:string, segment_count:number}> }} ProjectEntry */
 /** @typedef {{ episode:import('./episode-transfer.mjs').PackedEpisode, workbench:WorkbenchDocument }} StudioEntry */
 
 /** @param {unknown} value @returns {value is WorkbenchDocument} */

@@ -5,6 +5,11 @@ import { unpackEpisode } from '../../shared/contracts/episode-transfer.mjs'
 
 /** @type {T.ProjectsApi & T.ProjectCastApi & T.SegmentsApi & T.AgentApi} */
 export const projectsApi = {
+  episodePicker: projectId => request(`/api/story/projects/${projectId}/episodes`),
+  resumeEpisode: (projectId, episodeId, step) => request(`/api/story/projects/${projectId}/episodes/${episodeId}/resume`,
+    { method:'PUT', body:JSON.stringify({ step }), keepalive:true }),
+  completeEpisode: (projectId, episodeId, completed) => request(`/api/story/projects/${projectId}/episodes/${episodeId}/completion`,
+    { method:'PUT', body:JSON.stringify({ completed }) }),
   createEpisode: (projectId, title) => request(`/api/story/projects/${projectId}/episodes`, { method: 'POST', body: JSON.stringify({ title }) }),
   renameProjectCast: (projectId, id, name, description) => request(`/api/story/projects/${projectId}/cast/${id}/name`, { method: 'PATCH', body: JSON.stringify({ name, description }) }),
   projectCast: (projectId) => request(`/api/story/projects/${projectId}/cast`),

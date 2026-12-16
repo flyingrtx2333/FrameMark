@@ -33,7 +33,20 @@ export interface StoreDocument {
   [key: string]: any
 }
 
+export interface EpisodeSummary {
+  id: string
+  title: string
+  episode_no: number
+  segment_count: number
+  production_status: 'EMPTY' | 'WORKING' | 'COMPLETED'
+  cover_url?: string
+  auto_cover?: ProjectRecord['auto_cover']
+}
+
 export interface ProjectRecord extends StoreDocument {
+  resume_episode?: EpisodeSummary
+  production_status?: 'WORKING' | 'COMPLETED'
+  completed_episode_count?: number
   title: string
   summary?: string
   idea?: string

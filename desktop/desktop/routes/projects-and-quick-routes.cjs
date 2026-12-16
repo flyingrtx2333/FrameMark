@@ -1,5 +1,6 @@
 // @ts-check
 /** @import * as T from '../services/types' */
+const { episodePicker, setCompletion, projectCard } = require('../episode-navigation.cjs')
 const { snake, requireText } = require('../domain.cjs')
 const { cloudProviderForModel } = require('../cloud-h3.cjs')
 const { vgenvTierForModel } = require('../vgenv-model.mjs')
@@ -71,7 +72,28 @@ function createProjectsAndQuickRoutes({
           return { deleted: true }
         }
       }
-      if (suffix === 'episodes' && method === 'POST') return domain.createEpisode(id, data.title)
+      if (suffix === 'episodes' && parts.length === 5) {
+        if (method === 'POST') return domain.createEpisode(id, data.title)
+        if (method === 'GET') return episodePicker(store, project)
+      }
+      if (suffix === 'episodes' && parts.length === 7 && method === 'PUT') {
+        const episodeId = parts[5]
+        if (domain.require(episodeId, 'episode').project_id !== id) throw failure('剧集不属于当前项目', 422)
+        if (parts[6] === 'resume') {
+          if (!['script','assets','shots','stage3d','film'].includes(data.step)) throw failure('工作台页面无效', 422)
+          const key = 'resume-' + id
+          const previous = store.get(key, 'project-resume')
+          if (previous?.episode_id !== episodeId || previous.step !== data.step) {
+            store.put('project-resume', { id:key, episode_id:episodeId, step:data.step }, id)
+          }
+          return { saved:true }
+        }
+        if (parts[6] === 'completion') {
+          if (typeof data.completed !== 'boolean') throw failure('完成状态无效', 422)
+          store.transaction(() => setCompletion(store, project, episodeId, data.completed))
+          return projectCard(store, domain.require(id, 'project'))
+        }
+      }
       if (suffix === 'style' && method === 'PUT') {
         if (data.styleVersionId) domain.require(data.styleVersionId, 'style-version')
         return store.put('project', { ...project, active_style_version_id: data.styleVersionId || null })

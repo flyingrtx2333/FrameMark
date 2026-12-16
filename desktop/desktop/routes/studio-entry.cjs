@@ -1,6 +1,7 @@
 // @ts-check
 /** @import * as T from '../services/types' */
 const { studioRoutes, studioRoute } = require('../../shared/contracts/studio.mjs')
+const { projectResume } = require('../episode-navigation.cjs')
 const { packEpisode } = require('../../shared/contracts/episode-transfer.mjs')
 
 /**
@@ -15,7 +16,10 @@ function handleStudioRoute(method, parts, data, { store, domain, failure }) {
   const id = parts[3]
   if (contract === studioRoutes.projectEntry) {
     const { title, active_step } = domain.require(id, 'project')
-    return studioRoutes.projectEntry.read({ id, title, active_step, episodes:store.entryEpisodes(id) })
+    const items = store.projectEpisodes(id)
+    const { episode, step } = projectResume(store, id, items)
+    return studioRoutes.projectEntry.read({ id, title, active_step, episodes:store.entryEpisodes(id, items),
+      resume_episode_id:episode?.id, resume_step:step })
   }
 
   if (contract === studioRoutes.studioChanges) {

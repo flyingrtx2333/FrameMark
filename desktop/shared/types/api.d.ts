@@ -1,4 +1,4 @@
-import type { VideoTakeRecord, EpisodeView, ProjectRecord, MediaAssetRecord, SegmentRecord, JobRecord, CastMemberRecord, CreativeChatRecord } from './domain'
+import type { EpisodeSummary, VideoTakeRecord, EpisodeView, ProjectRecord, MediaAssetRecord, SegmentRecord, JobRecord, CastMemberRecord, CreativeChatRecord } from './domain'
 import type { LibraryAsset, MediaTask, VoicePreview } from './workbench'
 import type { LegacyAuth, LegacyEditing, LegacyAssets, LegacyGeneration } from './legacy-api'
 import type { TakeTarget } from './domain'
@@ -157,6 +157,9 @@ export interface ProjectsApi {
   bootstrap(): Promise<{activeEpisode:EpisodeView|null}>
   projects(keyword?: string): Promise<ProjectRecord[]>
   projectCards(keyword?: string): Promise<Array<Partial<ProjectRecord> & {id:string,title:string,first_episode_id?:string,episode_count:number,segment_count:number}>>
+  episodePicker(projectId: string): Promise<EpisodeSummary[]>
+  resumeEpisode(projectId: string, episodeId: string, step: string): Promise<{saved: boolean}>
+  completeEpisode(projectId: string, episodeId: string, completed: boolean): Promise<Awaited<ReturnType<ProjectsApi['projectCards']>>[number]>
   projectNavigation(): Promise<Array<Pick<ProjectRecord, 'id' | 'title'>>>
   project(projectId: string): Promise<ProjectRecord & {episodes:Array<Item & {segment_count:number}>, cast:CastMemberRecord[]}>
   episode(episodeId: string): Promise<EpisodeView>

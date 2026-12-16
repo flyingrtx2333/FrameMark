@@ -39,8 +39,11 @@ class Store {
     /** @type {{projects:number,characters:number,styles:number,generations:number} | null} */
     this.cachedCounts = null
     this.episodeCards = this.db.prepare(`SELECT e.id, json_extract(e.body,'$.episode_no') AS episode_no,
+      json_extract(e.body,'$.title') AS title, length(trim(json_extract(e.body,'$.script'))) > 0 AS has_script,
+      max(e.updated, coalesce((SELECT updated FROM documents WHERE id='workbench-' || e.id), ''),
+          coalesce((SELECT max(updated) FROM documents WHERE kind='segment' AND parent=e.id), '')) AS edited_at,
       (SELECT count(*) FROM documents s WHERE s.kind='segment' AND s.parent=e.id) AS segment_count
-      FROM documents e WHERE e.kind='episode' AND e.parent=? ORDER BY e.updated ASC`)
+      FROM documents e WHERE e.kind='episode' AND e.parent=? ORDER BY CAST(episode_no AS INTEGER), e.rowid`)
     /** @type {any} */
     this.search = null
     /** @type {any} */
@@ -182,10 +185,9 @@ class Store {
     return Number(parent === undefined ? this.db.prepare('SELECT count(*) AS total FROM documents WHERE kind=?').get(kind).total
       : this.parentCount.get(kind, parent).total)
   }
-  // Match list('episode', projectId) order, including projects with a non-numeric current order.
   /** @param {string} projectId */
-  entryEpisodes(projectId) {
-    return this.projectEpisodes(projectId).map(({id,segment_count}) => ({id,segment_count}))
+  entryEpisodes(projectId, episodes = this.projectEpisodes(projectId)) {
+    return episodes.map(({id,segment_count}) => ({id,segment_count}))
   }
   /** @param {string} projectId */
   projectEpisodes(projectId) {
@@ -193,6 +195,7 @@ class Store {
     this.reading?.lists.add('segment')
     return this.episodeCards.all(projectId).map(row => ({
       id:String(row.id), episode_no:Number(row.episode_no), segment_count:Number(row.segment_count),
+      title:String(row.title || ''), has_script:Boolean(row.has_script), edited_at:String(row.edited_at),
     }))
   }
   /** @returns {T.VideoTakeRecord[]} */

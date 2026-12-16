@@ -40,8 +40,12 @@ async function load() {
     if (sequence !== loadSequence || id !== projectId.value) return
     project.value = result
     const episodes = result.episodes || []
-    const episode = episodes.find(item => item.id === route.query.episode) || episodes[0]
-    if (episode) await router.replace(studioLocation(episode.id, defaultStepFor(result, episode)))
+    const selected = episodes.find(item => item.id === route.query.episode)
+    const episode = selected || episodes.find(item => item.id === result.resume_episode_id) || episodes[0]
+    if (episode) {
+      const step = !selected && episode.id === result.resume_episode_id && result.resume_step
+      await router.replace(studioLocation(episode.id, step || defaultStepFor(result, episode)))
+    }
   } catch (requestError) {
     if (sequence === loadSequence) error.value = requestError.message || '无法读取项目'
   } finally {

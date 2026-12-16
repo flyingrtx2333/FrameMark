@@ -1,6 +1,6 @@
 // @ts-check
 /** @import * as T from '@/studio/ports' */
-import { onMounted, nextTick } from 'vue'
+import { onMounted, nextTick, watch } from 'vue'
 import { storyApi } from '@/api/story.js'
 import { restoreShotDrafts } from '../shots/restoreShotDrafts.js'
 
@@ -15,6 +15,14 @@ export function useEpisodeLoad({ session, drafts, status, catalog, script, resum
   const id = String(route.params.episodeId)
   let sequence = 0
   let resolvingProvider = false
+
+  // Refetches and completed background jobs must never change the user's cursor.
+  watch([() => episode.value?.id, activeStep], ([episodeId, step]) => {
+    if (signal.aborted || episodeId !== id || route.params.episodeId !== id || !studioStepKeys.has(step)) return
+    storyApi.resumeEpisode(episode.value.project_id, id, step).catch(() => {
+      if (!signal.aborted) error.value = '未能保存上次编辑位置'
+    })
+  })
 
   function updateVideoMode() {
     if (!resolvingProvider) void syncCompshareH3Mode()

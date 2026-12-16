@@ -6,7 +6,7 @@ import { openAiSettings } from '@/composables/aiSettings.js'
 import { computed, defineAsyncComponent } from 'vue'
 import CreatorAccount from '@/components/CreatorAccount.vue'
 import ThemeToggle from '@/components/ThemeToggle.vue'
-import StorySelect from '@/components/StorySelect.vue'
+import EpisodePicker from '@/components/EpisodePicker.vue'
 import AssetDialogs from '@/studio/assets/AssetDialogs.vue'
 import HistoryDialog from '@/studio/generation/HistoryDialog.vue'
 import FilmDialogs from '@/studio/film/FilmDialogs.vue'
@@ -42,7 +42,12 @@ const { segmentCharacterPicker, castPicker, stylePicker, sceneGenerator } = cata
 <template>
   <main class="studio-page production-workbench" :class="`workbench-${activeStep}`" @keydown.capture="filmKeyboard">
     <header class="workbench-topbar">
-      <div class="workbench-project"><button type="button" aria-label="返回我的项目" @click="router.push({ name: 'projects' })"><WorkbenchIcon name="back" /></button><strong>{{ project.title || '短剧项目' }}</strong><span v-if="activeStep === 'script' && (project.episodes?.length || 0) > 1" class="workbench-all-episodes">全部剧集</span><StorySelect v-else-if="(project.episodes?.length || 0) > 1" :model-value="episode?.id || ''" :options="(project.episodes || []).filter(Boolean).map(item => ({ value: item.id, label: item.title || `第 ${item.episode_no} 集` }))" aria-label="切换剧集" @update:model-value="router.push({ name: 'studio', params: { episodeId: $event }, query: { step: activeStep } })" /></div>
+      <div class="workbench-project">
+        <button type="button" aria-label="返回我的项目" @click="router.push({ name: 'projects' })"><WorkbenchIcon name="back" /></button>
+        <strong :title="project.title">{{ project.title || '短剧项目' }}</strong>
+        <EpisodePicker v-if="episode && project.episodes?.length > 1" :episode="episode"
+          @select="router.push({ name: 'studio', params: { episodeId: $event }, query: { step: activeStep } })" />
+      </div>
       <nav class="workbench-steps" aria-label="制作步骤"><button v-for="step in workbenchSteps" :key="step.key" :class="{ active: activeStep === step.key }" :aria-current="activeStep === step.key ? 'step' : undefined" type="button" @click="openWorkbenchStep(step.key)"><svg viewBox="0 0 24 24" aria-hidden="true"><path :d="step.icon" /></svg>{{ step.label }}</button></nav>
       <div class="workbench-account"><button class="workbench-recharge" type="button" @click="openAiSettings">AI 接口</button><ThemeToggle /><CreatorAccount compact :tenant-name="creatorProfile.tenant_name" @logout="logout" /></div>
     </header>

@@ -2,6 +2,7 @@
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, toRef, watch } from 'vue'
 import { storyApi } from '@/api/story.js'
 import { previewHidden } from '@/composables/previewVisibility.js'
+import { episodeStatus, episodeTitle } from './episodeLabels.js'
 import { useProjectCover } from './useProjectCover.js'
 import WorkbenchIcon from '@/components/WorkbenchIcon.vue'
 import StoryCloseIcon from '@/components/StoryCloseIcon.vue'
@@ -25,7 +26,8 @@ const appliedProjectSearch = ref('')
 const projectSort=ref('latest')
 const projectStatus=ref('all')
 const projectStatusLabels = { all: '全部项目', working: '制作中', completed: '已完成' }
-const projectStatusKey = project => project.status === 'COMPLETED' ? 'completed' : 'working'
+const projectStatusKey = project => (project.production_status || project.status) === 'COMPLETED' ? 'completed' : 'working'
+const episodeDone = project => project.resume_episode?.production_status === 'COMPLETED'
 function compareNewestProject(a, b) {
   return String(b.updated_at || b.created_at || '').localeCompare(String(a.updated_at || a.created_at || ''))
 }
@@ -180,12 +182,11 @@ async function toggleProjectCompletion(project, event) {
   updatingProjectStatus.value = true
   projectError.value = ''
   try {
-    const status = projectStatusKey(project) === 'completed' ? 'APPROVED' : 'COMPLETED'
-    const updated = await storyApi.updateProject(project.id, { status })
-    projects.value = projects.value.map(item => item.id === project.id ? { ...item, ...updated } : item)
+    const updated = await storyApi.completeEpisode(project.id, project.resume_episode.id, !episodeDone(project))
+    projects.value = projects.value.map(item => item.id === project.id ? updated : item)
     window.dispatchEvent(new CustomEvent('story:projects-updated'))
   } catch (requestError) {
-    projectError.value = requestError.message || '项目状态更新失败'
+    projectError.value = requestError.message || '剧集状态更新失败'
   } finally {
     updatingProjectStatus.value = false
   }
@@ -241,7 +242,7 @@ async function confirmDeleteProject() {
         :key="project.id"
         :style="{ '--delay': `${index * 55}ms` }"
       >
-        <RouterLink class="story-home-project-card__link" :aria-label="project.title" :to="{ name: 'project-detail', params: { projectId: project.id } }" />
+        <RouterLink class="story-home-project-card__link" :aria-label="project.episode_count > 1 ? `${project.title}，继续第${project.resume_episode.episode_no}集` : project.title" :to="{ name: 'project-detail', params: { projectId: project.id } }" />
         <div class="story-home-project-card__media">
           <img v-if="projectCoverImage(project)" :src="projectCoverImage(project)" alt="" loading="lazy" @error="markProjectMediaFailed($event.currentTarget.getAttribute('src'))" />
           <video v-else-if="projectCoverVideo(project)" :src="projectCoverVideo(project)" muted playsinline preload="metadata" @error="markProjectMediaFailed(project.cover_video_url)"></video>
@@ -250,6 +251,10 @@ async function confirmDeleteProject() {
             <WorkbenchIcon v-else name="file" />
           </div>
           <i>{{ project.title }}</i>
+          <span v-if="project.resume_episode && project.episode_count > 1" class="project-resume-badge"
+            :data-status="project.resume_episode.production_status">
+            第{{ project.resume_episode.episode_no }}集<span>{{ episodeStatus[project.resume_episode.production_status] }}</span>
+          </span>
           <b v-if="isProjectLibrary">{{ project.target_duration_seconds }} 秒</b>
           <div v-if="isProjectLibrary" class="story-home-project-card__tools" :class="{ 'is-open': projectMenu === project.id }" data-project-menu @keydown.esc.stop="projectMenu = ''; $event.currentTarget.querySelector('button')?.focus()">
             <button type="button" aria-label="项目操作" aria-haspopup="menu" :aria-expanded="projectMenu === project.id" @click.stop="toggleProjectMenu(project.id, $event)"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12h.01M12 12h.01M19 12h.01" stroke-width="3" /></svg></button>
@@ -260,10 +265,10 @@ async function confirmDeleteProject() {
               </button>
               <button type="button" role="menuitem" @click.stop="openEditProject(project, true)"><WorkbenchIcon name="edit" /><span>重命名</span></button>
               <button type="button" role="menuitem" @click.stop="openEditProject(project)"><WorkbenchIcon name="file" /><span>编辑项目</span></button>
-              <button type="button" role="menuitem" :aria-disabled="updatingProjectStatus" @click.stop="toggleProjectCompletion(project, $event)">
-                <WorkbenchIcon v-if="projectStatusKey(project) === 'completed'" name="reset" />
+              <button v-if="project.resume_episode" type="button" role="menuitem" :aria-disabled="updatingProjectStatus" @click.stop="toggleProjectCompletion(project, $event)">
+                <WorkbenchIcon v-if="episodeDone(project)" name="reset" />
                 <svg v-else class="wb-icon" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="8.5" /><path d="m8.2 12.1 2.5 2.5 5.3-5.4" /></svg>
-                <span>{{ projectStatusKey(project) === 'completed' ? '恢复制作中' : '标记为已完成' }}</span>
+                <span><template v-if="project.episode_count > 1">第{{ project.resume_episode.episode_no }}集 · </template>{{ episodeDone(project) ? '恢复制作' : '标记完成' }}</span>
               </button>
               <button class="danger" type="button" role="menuitem" @click.stop="projectMenu = ''; openDeleteProject(project)"><WorkbenchIcon name="trash" /><span>删除项目</span></button>
             </div>
@@ -271,11 +276,21 @@ async function confirmDeleteProject() {
         </div>
         <div v-if="isProjectLibrary" class="story-project-copy">
           <h3>{{ project.title }}</h3>
+          <div v-if="project.episode_count > 1 && episodeTitle(project.resume_episode)" class="project-resume-title" :title="project.resume_episode.title">{{ episodeTitle(project.resume_episode) }}</div>
           <div class="story-project-card-meta">
-            <span><b v-if="project.pinned" class="story-project-card-pin">置顶</b>{{ project.episode_count ?? project.episodes?.length ?? 0 }} 集<span v-if="projectDate(project)"> · {{ projectDate(project) }}</span></span>
-            <span class="story-project-card-status" :data-status="projectStatusKey(project)">{{ projectStatusLabels[projectStatusKey(project)] }}</span>
+            <b v-if="project.pinned" class="story-project-card-pin">置顶</b>
+            <template v-if="project.episode_count > 1">
+              <span>共 {{ project.episode_count }} 集 · 已完成 {{ project.completed_episode_count }} 集</span>
+              <progress aria-label="全剧完成进度" :class="{complete:projectStatusKey(project) === 'completed'}" :value="project.completed_episode_count" :max="project.episode_count" />
+            </template>
+            <template v-else>
+              <span>{{ project.episode_count ?? 0 }} 集<span v-if="projectDate(project)"> · {{ projectDate(project) }}</span></span>
+              <span class="story-project-card-status" :data-status="projectStatusKey(project)">
+                {{ episodeStatus[project.resume_episode?.production_status] || projectStatusLabels[projectStatusKey(project)] }}
+              </span>
+            </template>
           </div>
-          <p v-if="project.summary">{{ project.summary }}</p>
+          <p v-if="project.summary && project.episode_count <= 1">{{ project.summary }}</p>
         </div>
       </article>
     </div>
