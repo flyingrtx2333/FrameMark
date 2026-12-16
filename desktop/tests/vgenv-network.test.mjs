@@ -4,19 +4,39 @@ import { createCloudH3 } from '../desktop/cloud-h3.cjs'
 
 const reset = () => new TypeError('fetch failed', { cause: Object.assign(new Error(), { code: 'ECONNRESET' }) })
 
-test('vgenv recovers a lost quote without replaying the paid submission', async t => {
+test('vgenv resumes a lost create response with the same key, body and project', async t => {
   const calls = []
+  const jobs = new Map()
+  const retries = []
+  const body = JSON.stringify({ frame_images: ['first_frame', 'last_frame'].map(frame_type => ({
+    type: 'image_url', frame_type, image_url: { url: 'data:image/jpeg;base64,' + 'A'.repeat(2000) },
+  })) })
   const cloud = createCloudH3(async (url, options) => {
-    calls.push([new URL(url).pathname, options.body, options.headers['Idempotency-Key']])
-    if (calls.length === 2) return Response.json({})
-    throw reset()
+    if (url.endsWith('/quote')) {
+      assert.ok(options.body.length < 1000)
+      assert.deepEqual(JSON.parse(options.body).frame_images.map(i => i.frame_type), ['first_frame', 'last_frame'])
+      return Response.json({})
+    }
+    calls.push(options)
+    const key = options.headers['Idempotency-Key']
+    if (!jobs.has(key)) {
+      jobs.set(key, 'job_accepted')
+      throw reset()
+    }
+    return Response.json({ id: jobs.get(key) })
   })
   t.after(() => cloud.close())
-  await cloud.quoteVgenv('key', 'body')
-  await assert.rejects(cloud.submit('vgenv', 'key', {}, 'body', 'id'), /vgenv 提交任务连接中断/)
-  assert.deepEqual(calls, [
-    ['/v3/videos/quote', 'body', undefined], ['/v3/videos/quote', 'body', undefined], ['/v3/videos', 'body', 'id'],
-  ])
+  const route = await cloud.quoteVgenv('key', body)
+  const task = await cloud.submit('vgenv', 'key', {}, body, 'take-id', { route, onRetry: n => retries.push(n) })
+  assert.equal(task, 'job_accepted')
+  assert.deepEqual([...jobs.keys()], ['take-id'])
+  assert.deepEqual(retries, [1])
+  assert.equal(calls.length, 2)
+  assert.notEqual(calls[0].dispatcher, calls[1].dispatcher)
+  for (const call of calls) {
+    assert.equal(call.body, body)
+    assert.equal(call.headers.Authorization, 'Bearer key')
+  }
 })
 
 test('vgenv retries a dropped status check on the same job without displaying a failure', { timeout: 4000 }, async t => {
@@ -68,20 +88,36 @@ test('paired frames require a matching live upscale configuration for both image
   await assert.rejects(cloud.framePairTiers('key', { ...plan, resolution: '1k' }), /首尾帧/)
 })
 
-test('a reset quote retries over IPv4 then Chromium, never replaying a paid request', async t => {
+test('a reset quote retries over IPv4 then Chromium and the create starts on that working route', async t => {
   const dispatchers = []
+  const paths = []
   const cloud = createCloudH3(async (url, options) => {
     dispatchers.push(options.dispatcher)
     throw reset()
   }, undefined, async (url, options) => {
-    assert.equal(url, 'https://api.vgenv.com/v3/videos/quote')
+    paths.push(new URL(url).pathname)
     assert.equal(options.body, 'same payload')
     assert.equal(options.dispatcher, undefined)
-    return Response.json({})
+    return Response.json({ id: 'job_recovered' })
   })
   t.after(() => cloud.close())
-  await cloud.quoteVgenv('key', 'same payload')
+  const route = await cloud.quoteVgenv('key', 'same payload')
   assert.notEqual(dispatchers[0], dispatchers[1])
-  await assert.rejects(cloud.submit('vgenv', 'key', {}, 'same payload', 'id'), /提交任务连接中断/)
-  assert.equal(dispatchers.length, 3)
+  assert.equal(await cloud.submit('vgenv', 'key', {}, 'same payload', 'id', { route }), 'job_recovered')
+  assert.deepEqual(paths, ['/v3/videos/quote', '/v3/videos'])
+  assert.equal(dispatchers.length, 2)
+})
+
+test('unkeyed creates, other providers and explicit rejections are never replayed', async t => {
+  let calls = 0
+  const cloud = createCloudH3(async (_, options) => {
+    calls++
+    if (options.headers['Idempotency-Key'] === 'rejected') return Response.json({}, { status: 422 })
+    throw reset()
+  })
+  t.after(() => cloud.close())
+  await assert.rejects(cloud.submit('vgenv', 'key', {}, 'body', ''), /提交任务连接中断/)
+  await assert.rejects(cloud.submit('compshare', 'key', {}, 'body', 'id'), /提交任务连接中断/)
+  await assert.rejects(cloud.submit('vgenv', 'key', {}, 'body', 'rejected'), /422/)
+  assert.equal(calls, 3)
 })

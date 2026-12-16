@@ -102,11 +102,14 @@ function createVideoCloudService({
           : video.request_json
         const body = await cloudH3.prepare(providerKey, plan, key)
         if (providerKey === 'compshare' && await cloudH3.balance(key) <= 0) throw failure('优云智算可用积分不足', 422)
-        if (providerKey === 'vgenv') await cloudH3.quoteVgenv(key, body)
+        const route = providerKey === 'vgenv' ? await cloudH3.quoteVgenv(key, body) : undefined
         if (!update({ status: 'SUBMITTING', phase: 'submit', provider_prompt: plan.prompt })) return
         submissionStarted = true
-        taskId = await cloudH3.submit(providerKey, key, plan, body, video.id)
-        if (!update({ provider_task_id: taskId, status: 'QUEUED', phase: 'waiting' })) return
+        taskId = await cloudH3.submit(providerKey, key, plan, body, video.id, {
+          route,
+          onRetry: (attempt, total) => update({ error_message: `正在重连 vgenv（${attempt}/${total}）` }),
+        })
+        if (!update({ provider_task_id: taskId, status: 'QUEUED', phase: 'waiting', error_message: '' })) return
       }
       const result = await cloudH3.waitForVideo(providerKey, readKey, taskId, /** @param {string} status @param {string} message */ (status, message) => {
         update({ ...(status ? { status, phase: status === 'QUEUED' ? 'waiting' : 'render' } : {}), error_message: message })

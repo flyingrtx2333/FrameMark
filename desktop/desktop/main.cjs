@@ -232,7 +232,7 @@ else {
       performanceSnapshot: () => app.getAppMetrics().reduce((sum,proc) => ({
         cpu:sum.cpu + proc.cpu.percentCPUUsage, memory:sum.memory + proc.memory.workingSetSize * 1024,
       }),{cpu:0,memory:0}),
-      fetchVgenvQuote: (url, options) => net.fetch(url, { ...options, credentials: 'omit' }),
+      fetchVgenvAlternate: (url, options) => net.fetch(url, { ...options, credentials: 'omit' }),
       fetchPublic: (url, options) => net.fetch(url,options), onVideoCompleted:notifyVideoCompleted, onAgentCompleted:notifyAgentCompleted })
     await fs.writeFile(path.join(directory,'server.json'),JSON.stringify({port:Number(new URL(server.origin).port)}))
     session.defaultSession.setPermissionRequestHandler((contents, permission, callback, details) => {

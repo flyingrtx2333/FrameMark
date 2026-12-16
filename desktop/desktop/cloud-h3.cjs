@@ -134,8 +134,22 @@ function networkFailure(error) {
 }
 
 const quoteBackoff = [400, 1600, 4000, 10000]
+const submitBackoff = [600, 2000]
 
-function createCloudH3(fetchRequest, readAsset, fetchVgenvQuote) {
+// /v3/videos/quote checks image roles, not pixels. Keep all inputs and roles,
+// but avoid sending the full Base64 images twice. Never modify the create body.
+function vgenvQuoteBody(body) {
+  if (!body.includes('data:image/')) return body
+  const quote = JSON.parse(body)
+  for (const item of [...(quote.reference_images || []), ...(quote.frame_images || [])]) {
+    if (item.image_url?.url?.startsWith('data:image/')) {
+      item.image_url.url = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII='
+    }
+  }
+  return JSON.stringify(quote)
+}
+
+function createCloudH3(fetchRequest, readAsset, fetchVgenvAlternate) {
   const controller = new AbortController()
   const signal = controller.signal
   const timeout = ms => AbortSignal.any([signal, AbortSignal.timeout(ms)])
@@ -148,31 +162,41 @@ function createCloudH3(fetchRequest, readAsset, fetchVgenvQuote) {
   })
   // A dual-stack TCP connection can win the race but fail during the TLS handshake.
   const ipv4Agent = new Agent({ keepAliveTimeout: 15000, connect: { family: 4 } })
-  const transport = providerKey => providerKey === 'vgenv' ? { dispatcher: vgenvAgent } : {}
+  const routes = [
+    { fetcher: fetchRequest, dispatcher: vgenvAgent },
+    { fetcher: fetchRequest, dispatcher: ipv4Agent },
+  ]
+  if (fetchVgenvAlternate) routes.push({ fetcher: fetchVgenvAlternate })
 
-  async function request(providerKey, key, pathname, payload, idempotencyKey, method = payload ? 'POST' : 'GET') {
-    // Only these read-only checks may be replayed. A lost submission response
-    // can mean the provider has already accepted a billable job.
+  async function request(providerKey, key, pathname, payload, idempotencyKey, method = payload ? 'POST' : 'GET', options = {}) {
     const check = providerKey === 'vgenv' && !idempotencyKey && preflight.get(pathname)
     const quote = check && pathname === '/v3/videos/quote' && method === 'POST'
-    const deadline = quote ? Date.now() + 90000 : Infinity
+    // V3 deduplicates creates within a project by Idempotency-Key. Retry only
+    // the identical, already serialized request with the original key.
+    const create = providerKey === 'vgenv' && method === 'POST' && pathname === specs.vgenv.submit
+      && typeof idempotencyKey === 'string' && Boolean(idempotencyKey.trim())
+    const backoff = create ? submitBackoff : quote ? quoteBackoff : check ? [400, 800] : []
+    const deadline = quote ? Date.now() + 90000 : create ? Date.now() + 180000 : Infinity
     for (let attempt = 0; ; attempt++) {
-      const ipv4 = quote && attempt % 2 === 1
-      const alternate = quote && attempt > 0 && !ipv4 && fetchVgenvQuote
-      const dispatcher = ipv4 ? { dispatcher: ipv4Agent } : alternate ? {} : transport(providerKey)
+      if (signal.aborted) throw signal.reason
+      const route = quote || create ? ((options.route ?? 0) + attempt) % routes.length : 0
+      const { fetcher, dispatcher } = providerKey === 'vgenv' ? routes[route] : { fetcher: fetchRequest }
       try {
-        return await send(providerKey, key, pathname, payload, idempotencyKey, method, alternate || fetchRequest, dispatcher, deadline)
+        const result = await send(providerKey, key, pathname, payload, idempotencyKey, method, fetcher, dispatcher, deadline)
+        return quote ? route : result
       } catch (error) {
         const reason = networkFailure(error)
-        if (signal.aborted || !reason) throw error
+        if (signal.aborted) throw error
         const code = error.cause?.code || error.code
-        const pause = quote ? quoteBackoff[attempt] : attempt < 2 ? 400 * 2 ** attempt : 0
-        const retryable = transientCodes.has(code) || (!code && error.message === 'fetch failed')
-          || (quote && (alternate || error.name === 'TimeoutError' || code === 'ENOTFOUND' || String(code).endsWith('_TIMEOUT')))
-        if (check && pause && retryable && Date.now() + pause < deadline) {
+        const pause = backoff[attempt]
+        const interrupted = reason && (!code || transientCodes.has(code) || code === 'ENOTFOUND' || reason === '连接超时')
+        const temporary = (quote || create) && [408, 500, 502, 503, 504, 520, 522, 524].includes(error.httpStatus)
+        if (pause && (interrupted || temporary) && Date.now() + pause < deadline) {
+          options.onRetry?.(attempt + 1, backoff.length)
           await delay(pause, undefined, { signal })
           continue
         }
+        if (!reason) throw error
         const stage = check || (method === 'GET' ? '查询任务' : method === 'DELETE' ? '取消任务'
           : pathname.startsWith('/v1/assets/') ? '准备素材' : '提交任务')
         throw new Error(`${providerKey === 'vgenv' ? 'vgenv' : providerFor(providerKey).model.display_name} ${stage}${reason}`, { cause: error })
@@ -188,7 +212,7 @@ function createCloudH3(fetchRequest, readAsset, fetchVgenvQuote) {
     const statusQuery = providerKey === 'vgenv' && method === 'GET' && pathname.startsWith(provider.query)
     const remaining = Math.max(1, deadline - Date.now())
     const response = await fetcher(provider.origin + pathname, {
-      ...dispatcher, method, headers, body: payload, redirect: 'error',
+      ...(dispatcher && { dispatcher }), method, headers, body: payload, redirect: 'error',
       signal: timeout(Math.min(remaining, statusQuery ? 15000 : 60000)),
     })
     if (!response.ok) {
@@ -352,9 +376,10 @@ function createCloudH3(fetchRequest, readAsset, fetchVgenvQuote) {
     return body
   }
 
-  async function submit(providerKey, key, plan, body, id) {
+  /** @param {{ route?: number, onRetry?: (attempt: number, total: number) => void }} [options] */
+  async function submit(providerKey, key, plan, body, id, options = {}) {
     const result = await request(providerKey, key, providerFor(providerKey).submit + (plan.workflow || ''), body,
-      providerKey === 'autodl' ? undefined : id)
+      providerKey === 'autodl' ? undefined : id, 'POST', options)
     if (providerKey === 'compshare') {
       const error = compshareError(result, key)
       if (error) throw Object.assign(new Error(error), { rejected: true })
@@ -365,7 +390,7 @@ function createCloudH3(fetchRequest, readAsset, fetchVgenvQuote) {
   }
 
   async function quoteVgenv(key, body) {
-    await request('vgenv', key, '/v3/videos/quote', body)
+    return request('vgenv', key, '/v3/videos/quote', vgenvQuoteBody(body))
   }
 
   async function cancelVgenv(key, taskId) {

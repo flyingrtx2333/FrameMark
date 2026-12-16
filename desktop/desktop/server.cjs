@@ -60,7 +60,7 @@ function validateTextReasoningEffort(value) {
 
 async function startServer({
   directory, staticDirectory, vault, port = 0, ffmpeg, checkUpdate, performanceSnapshot,
-  fetchPublic, fetchVgenvQuote, fetchCloudVideo = fetch, cloudPollMs = 5000, onVideoCompleted, onAgentCompleted,
+  fetchPublic, fetchVgenvAlternate, fetchCloudVideo = fetch, cloudPollMs = 5000, onVideoCompleted, onAgentCompleted,
 }) {
   const store = new Store(directory)
   const domain = new Domain(store)
@@ -100,7 +100,7 @@ async function startServer({
     return { extension: asset.extension, bytes: await asset.read() }
   }
 
-  const cloudH3 = createCloudH3(fetchCloudVideo, readCloudAsset, fetchVgenvQuote)
+  const cloudH3 = createCloudH3(fetchCloudVideo, readCloudAsset, fetchVgenvAlternate)
   const minimaxContextIr = createMinimaxContextIr(readCloudAsset)
   const providerKeys = { text: 'apiKey', image: 'imageApiKey', video: 'videoApiKey', compshare: 'compshareApiKey', autodl: 'autodlApiKey', vgenv: 'vgenvApiKey', minimax: 'minimaxApiKey' }
   const scheduler = require('./media-scheduler.cjs').mediaScheduler()
