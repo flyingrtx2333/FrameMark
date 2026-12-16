@@ -78,7 +78,7 @@ type PickersPort = {
   promptPreviousFrameReferences(segment: Shot, settings?: Settings): Frame[]
   shotImageKey(image: ShotImageRef): string
   syncLegacyPreviousFrameFields(settings: Settings): void
-  customReferenceUploader: Ref<Payload & {segment: Shot, file?: File} | null>
+  customReferenceUploader: Ref<Payload & {segment: Shot, files: File[]} | null>
   customReferenceFileInput: Ref<HTMLInputElement>
   customReferenceDragSegmentId: Ref<string>
   pastingPromptImages: Ref<string>

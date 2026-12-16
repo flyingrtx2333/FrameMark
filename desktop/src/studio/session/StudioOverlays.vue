@@ -14,7 +14,7 @@ import { storyApi } from '@/api/story.js'
 import ImagePreviewModal from '@/components/ImagePreviewModal.vue'
 import { jobLabel } from '@/utils/labels.js'
 import { sessionKey, framesKey, localKey, draftsKey, scriptKey, libraryKey, pickersKey, shotsKey, castKey,
-    uploadsKey, catalogKey, assetsKey } from '@/studio/keys.js'
+    stripKey, uploadsKey, catalogKey, assetsKey } from '@/studio/keys.js'
 
 const StoryboardPreview = defineAsyncComponent(() => import('@/components/StoryboardPreview.vue'))
 const WorkbenchVoice = defineAsyncComponent(() => import('@/components/WorkbenchVoice.vue'))
@@ -33,6 +33,7 @@ const { reextractWorkbench, generateWorkbenchBatch, insertWorkbenchPresets, sele
 const { pastingPromptImages } = inject(pickersKey)
 const { saveSegment, segmentRemoval, confirmSegmentRemoval, segmentMerge, confirmSegmentMerge } = inject(shotsKey)
 const { promptMentionReferences, bindPromptMention } = inject(castKey)
+const { allowPromptReferenceDrop, dropPromptReference } = inject(stripKey)
 const { pastePromptImages } = inject(uploadsKey)
 const { scenePicker } = inject(catalogKey)
 const { applyScenePickerSelection, openSceneGenerator } = inject(assetsKey)
@@ -58,6 +59,7 @@ useEscape(() => {
   <WorkbenchOverlay v-if="wb.fullPrompt && currentShot" title="分镜脚本" kind="fullscreen" @close="wb.fullPrompt = false">
     <StoryPromptEditor v-model="segmentDrafts[currentShot.id].videoPrompt" class="wb-full-prompt" label="全屏分镜脚本"
       :references="promptMentionReferences(currentShot)" :disabled="jobRunning"
+      @dragover="allowPromptReferenceDrop(currentShot, $event)" @drop="dropPromptReference(currentShot, $event)"
       @paste-images="pastePromptImages(currentShot, $event)" @reference="bindPromptMention(currentShot, $event)" />
     <template #footer>
       <span v-if="error" role="alert" class="wb-error">{{ error }}</span>

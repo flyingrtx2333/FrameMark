@@ -19,7 +19,7 @@
     "src/views/CharacterLibraryView.vue": 777,
     "desktop/film.cjs": 745,
     "desktop/stage/portrait.py": 625,
-    "src/components/StoryPromptEditor.vue": 669,
+    "src/components/StoryPromptEditor.vue": 663,
     "desktop/domain.cjs": 586,
     "src/components/FilmTimelineTracks.vue": 593,
     "src/views/SceneLibraryView.vue": 580,

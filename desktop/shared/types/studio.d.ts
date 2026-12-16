@@ -38,7 +38,7 @@ export type { EpisodeView, ProjectRecord, Cast, ShotImageRef }
 export type Data = Record<string, unknown>
 export type SceneGroup = { sceneOrder:number, timeOfDay:string, pickerMode?:string, segment?:Shot, sceneKey:string, location:string, segments:Shot[], versionId:string, sceneDescription:string, sceneImagePrompt:string, mixed:boolean, selectedScene?:Record<string,unknown> }
 export type LibraryReference = { item: Payload & { id: string, url: string, media_id: string }, shot: Shot }
-export type PasteImages = { files: File[], insert?: (number: number, text: string) => boolean }
+export type PasteImages = { files: File[], sources?: string[], insert?: (number: number, text: string) => boolean }
 
 export type { Shot, Video, Job, Clip, Cut, Settings, Model, Frame, VideoPicker, Payload }
 export type { TakeTarget } from './domain'

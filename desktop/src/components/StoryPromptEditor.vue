@@ -1,5 +1,6 @@
 <script setup>
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, useId, watch } from 'vue'
+import { promptImages } from '@/studio/shots/promptImages.js'
 import { promptMentionParts } from '../../desktop/prompt-mentions.mjs'
 import StoryCloseIcon from '@/components/StoryCloseIcon.vue'
 import { hasShotImageMention, shotImageMentionNameFor, shotImageMentionRange } from '../../desktop/shot-image-mention.mjs'
@@ -417,15 +418,8 @@ function replaceSelection(text) {
 function paste(event) {
   const data = event.clipboardData
   if (!data || props.disabled) return
-  // Clipboard files must be captured synchronously. Some apps also include an image URL as text.
-  const files = Array.from(data.files || [])
-  if (!files.length) {
-    for (const item of data.items || []) {
-      const file = item.kind === 'file' && item.getAsFile()
-      if (file) files.push(file)
-    }
-  }
-  if (!files.length) {
+  const { files, sources } = promptImages(data)
+  if (!files.length && !sources.length) {
     const text = data.getData('text/plain')
     if (text) replaceSelection(text)
     return
@@ -450,7 +444,7 @@ function paste(event) {
     })
     return true
   }
-  emit('paste-images', { files, insert })
+  emit('paste-images', { files, sources, insert })
 }
 
 function copyPrompt(event) {

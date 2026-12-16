@@ -48,15 +48,15 @@ useEscape(() => {
     <section role="dialog" aria-modal="true" aria-labelledby="custom-reference-title">
       <header><span>分镜 {{ wb.shotLabel(customReferenceUploader.segment) }}</span><button :disabled="customReferenceUploader.uploading" type="button" aria-label="关闭自定义参考图上传" @click="customReferenceUploader = null"><StoryCloseIcon /></button></header>
       <h2 id="custom-reference-title">上传自定义参考图</h2>
-      <input ref="customReferenceFileInput" hidden type="file" accept="image/jpeg,image/png,image/webp" @change="onCustomReferenceFileChange" />
-      <button class="custom-reference-dropzone" :class="{ dragging: customReferenceUploader.dragging, ready: customReferenceUploader.file }" type="button" @click="chooseCustomReferenceFile" @dragenter.prevent="customReferenceUploader.dragging = true" @dragover.prevent="customReferenceUploader.dragging = true" @dragleave.prevent="customReferenceUploader.dragging = false" @drop.prevent="dropCustomReferenceInModal">
+      <input ref="customReferenceFileInput" multiple hidden type="file" accept="image/jpeg,image/png,image/webp" @change="onCustomReferenceFileChange" />
+      <button class="custom-reference-dropzone" :class="{ dragging: customReferenceUploader.dragging, ready: customReferenceUploader.files.length }" type="button" @click="chooseCustomReferenceFile" @dragenter.prevent="customReferenceUploader.dragging = true" @dragover.prevent="customReferenceUploader.dragging = true" @dragleave.prevent="customReferenceUploader.dragging = false" @drop.prevent="dropCustomReferenceInModal">
         <img v-if="customReferenceUploader.previewUrl" :src="customReferenceUploader.previewUrl" alt="自定义参考图预览" />
         <span v-else><b aria-hidden="true">＋</b><strong>选择或拖入图片</strong><small>JPEG、PNG、WebP，最大 10MB</small></span>
-        <em>{{ customReferenceUploader.dragging ? '松开即可选择' : (customReferenceUploader.file ? '已选择，点击可更换' : '点击选择或拖拽上传') }}</em>
+        <em>{{ customReferenceUploader.dragging ? '松开即可选择' : (customReferenceUploader.files.length ? `已选 ${customReferenceUploader.files.length} 张` : '点击选择或拖拽上传') }}</em>
       </button>
       <p class="custom-reference-warning">手动上传的真人或高度写实人脸可能无法通过视频模型校验，建议使用场景、物体或可信 AI 素材。</p>
       <p v-if="customReferenceUploader.error" class="custom-reference-error">{{ customReferenceUploader.error }}</p>
-      <footer class="cost-modal__actions"><button class="cost-modal__cancel" :disabled="customReferenceUploader.uploading" type="button" @click="customReferenceUploader = null">取消</button><button class="cost-modal__confirm" :disabled="customReferenceUploader.uploading || !customReferenceUploader.file" type="button" @click="uploadCustomReference">{{ customReferenceUploader.uploading ? '正在上传' : '上传并使用' }}</button></footer>
+      <footer class="cost-modal__actions"><button class="cost-modal__cancel" :disabled="customReferenceUploader.uploading" type="button" @click="customReferenceUploader = null">取消</button><button class="cost-modal__confirm" :disabled="customReferenceUploader.uploading || !customReferenceUploader.files.length" type="button" @click="uploadCustomReference">{{ customReferenceUploader.uploading ? '正在上传' : '上传并使用' }}</button></footer>
     </section>
   </div>
 

@@ -235,7 +235,7 @@ export function useFilmstripDragDrop({ attachments, session, drafts, status, job
       event.dataTransfer.dropEffect = acceptsFilmstripReference(segment) ? 'copy' : 'none'
       return
     }
-    if (event.dataTransfer?.types.some(type => ['Files', shotImageMime, 'text/uri-list'].includes(type))) {
+    if (event.dataTransfer?.types.some(type => ['Files', shotImageMime, 'text/uri-list', 'text/html'].includes(type))) {
       event.preventDefault()
       event.dataTransfer.dropEffect = 'copy'
       return
@@ -273,9 +273,9 @@ export function useFilmstripDragDrop({ attachments, session, drafts, status, job
       if (segmentId === segment.id) await setShotImageReference(segment, true, Number(number))
       return
     }
-    if (event.dataTransfer?.files.length) {
+    if (event.dataTransfer?.files.length || (event.dataTransfer?.types.includes('text/html') && !event.dataTransfer.types.includes('text/uri-list'))) {
       event.preventDefault()
-      dropCustomReferenceOnShot(segment, event)
+      await dropCustomReferenceOnShot(segment, event)
       return
     }
     if (event.dataTransfer?.types.includes('text/uri-list')) {
@@ -284,7 +284,7 @@ export function useFilmstripDragDrop({ attachments, session, drafts, status, job
       if (!address || !URL.canParse(address)) return
       const url = new URL(address)
       if (url.origin !== window.location.origin || !/^\/media\/[a-f0-9-]+\.(png|jpe?g|webp)$/i.test(url.pathname)) {
-        error.value = '请拖入帧章里的分镜图或本地图片文件'
+        await dropCustomReferenceOnShot(segment, event)
         return
       }
       const shotImage = shotImages(segment).find(image => image.url === url.pathname)
