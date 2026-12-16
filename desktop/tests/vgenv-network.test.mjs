@@ -67,3 +67,21 @@ test('paired frames require a matching live upscale configuration for both image
   assert.equal(await cloud.framePairTiers('key', { ...plan, resolution: '768p' }), undefined)
   await assert.rejects(cloud.framePairTiers('key', { ...plan, resolution: '1k' }), /首尾帧/)
 })
+
+test('a reset quote retries over IPv4 then Chromium, never replaying a paid request', async t => {
+  const dispatchers = []
+  const cloud = createCloudH3(async (url, options) => {
+    dispatchers.push(options.dispatcher)
+    throw reset()
+  }, undefined, async (url, options) => {
+    assert.equal(url, 'https://api.vgenv.com/v3/videos/quote')
+    assert.equal(options.body, 'same payload')
+    assert.equal(options.dispatcher, undefined)
+    return Response.json({})
+  })
+  t.after(() => cloud.close())
+  await cloud.quoteVgenv('key', 'same payload')
+  assert.notEqual(dispatchers[0], dispatchers[1])
+  await assert.rejects(cloud.submit('vgenv', 'key', {}, 'same payload', 'id'), /提交任务连接中断/)
+  assert.equal(dispatchers.length, 3)
+})

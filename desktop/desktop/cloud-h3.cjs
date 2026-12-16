@@ -125,14 +125,17 @@ const transientCodes = new Set(['ECONNRESET', 'ETIMEDOUT', 'EPIPE', 'EAI_AGAIN',
 
 function networkFailure(error) {
   const code = error.cause?.code || error.code
-  if (error.name === 'TimeoutError' || code === 'ETIMEDOUT' || String(code).endsWith('_TIMEOUT')) return '连接超时'
+  if (/^net::ERR_(?:CONNECTION_(?:RESET|CLOSED|ABORTED)|NETWORK_CHANGED|INTERNET_DISCONNECTED|HTTP2_PROTOCOL_ERROR|EMPTY_RESPONSE)$/.test(error.message)) return '连接中断'
+  if (error.name === 'TimeoutError' || error.message === 'net::ERR_TIMED_OUT' || code === 'ETIMEDOUT' || String(code).endsWith('_TIMEOUT')) return '连接超时'
   if (['ENOTFOUND', 'EAI_AGAIN'].includes(code)) return '域名解析失败'
   if (['ECONNRESET', 'UND_ERR_SOCKET', 'EPIPE'].includes(code)) return '连接中断'
   if (transientCodes.has(code) || error.message === 'fetch failed') return '连接失败'
   return ''
 }
 
-function createCloudH3(fetchRequest, readAsset) {
+const quoteBackoff = [400, 1600, 4000, 10000]
+
+function createCloudH3(fetchRequest, readAsset, fetchVgenvQuote) {
   const controller = new AbortController()
   const signal = controller.signal
   const timeout = ms => AbortSignal.any([signal, AbortSignal.timeout(ms)])
@@ -143,21 +146,31 @@ function createCloudH3(fetchRequest, readAsset) {
       lookup: (host, options, callback) => lookup(host, { ...options, order: 'ipv4first' }, callback),
     },
   })
+  // A dual-stack TCP connection can win the race but fail during the TLS handshake.
+  const ipv4Agent = new Agent({ keepAliveTimeout: 15000, connect: { family: 4 } })
   const transport = providerKey => providerKey === 'vgenv' ? { dispatcher: vgenvAgent } : {}
 
   async function request(providerKey, key, pathname, payload, idempotencyKey, method = payload ? 'POST' : 'GET') {
     // Only these read-only checks may be replayed. A lost submission response
     // can mean the provider has already accepted a billable job.
     const check = providerKey === 'vgenv' && !idempotencyKey && preflight.get(pathname)
+    const quote = check && pathname === '/v3/videos/quote' && method === 'POST'
+    const deadline = quote ? Date.now() + 90000 : Infinity
     for (let attempt = 0; ; attempt++) {
+      const ipv4 = quote && attempt % 2 === 1
+      const alternate = quote && attempt > 0 && !ipv4 && fetchVgenvQuote
+      const dispatcher = ipv4 ? { dispatcher: ipv4Agent } : alternate ? {} : transport(providerKey)
       try {
-        return await send(providerKey, key, pathname, payload, idempotencyKey, method)
+        return await send(providerKey, key, pathname, payload, idempotencyKey, method, alternate || fetchRequest, dispatcher, deadline)
       } catch (error) {
         const reason = networkFailure(error)
         if (signal.aborted || !reason) throw error
         const code = error.cause?.code || error.code
-        if (check && attempt < 2 && (transientCodes.has(code) || (!code && error.message === 'fetch failed'))) {
-          await delay(400 * 2 ** attempt, undefined, { signal })
+        const pause = quote ? quoteBackoff[attempt] : attempt < 2 ? 400 * 2 ** attempt : 0
+        const retryable = transientCodes.has(code) || (!code && error.message === 'fetch failed')
+          || (quote && (alternate || error.name === 'TimeoutError' || code === 'ENOTFOUND' || String(code).endsWith('_TIMEOUT')))
+        if (check && pause && retryable && Date.now() + pause < deadline) {
+          await delay(pause, undefined, { signal })
           continue
         }
         const stage = check || (method === 'GET' ? '查询任务' : method === 'DELETE' ? '取消任务'
@@ -167,14 +180,16 @@ function createCloudH3(fetchRequest, readAsset) {
     }
   }
 
-  async function send(providerKey, key, pathname, payload, idempotencyKey, method) {
+  async function send(providerKey, key, pathname, payload, idempotencyKey, method, fetcher, dispatcher, deadline) {
     const provider = providerFor(providerKey)
     const headers = { Authorization: providerKey === 'autodl' ? key : 'Bearer ' + key, Accept: 'application/json' }
     if (payload) headers['Content-Type'] = 'application/json'
     if (idempotencyKey) headers['Idempotency-Key'] = idempotencyKey
     const statusQuery = providerKey === 'vgenv' && method === 'GET' && pathname.startsWith(provider.query)
-    const response = await fetchRequest(provider.origin + pathname, {
-      ...transport(providerKey), method, headers, body: payload, redirect: 'error', signal: timeout(statusQuery ? 15000 : 60000),
+    const remaining = Math.max(1, deadline - Date.now())
+    const response = await fetcher(provider.origin + pathname, {
+      ...dispatcher, method, headers, body: payload, redirect: 'error',
+      signal: timeout(Math.min(remaining, statusQuery ? 15000 : 60000)),
     })
     if (!response.ok) {
       const detail = providerKey === 'compshare' && idempotencyKey
@@ -428,6 +443,7 @@ function createCloudH3(fetchRequest, readAsset) {
   return { balance, testVgenv, quoteVgenv, framePairTiers, prepare, submit, cancelVgenv, waitForVideo, close() {
     controller.abort()
     void vgenvAgent.destroy()
+    void ipv4Agent.destroy()
   } }
 }
 
