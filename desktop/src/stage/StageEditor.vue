@@ -1,16 +1,17 @@
 <script setup>
 import { useStageSelection } from './useStageSelection.js'
 import { useStageTimeline } from './useStageTimeline.js'
-
 import { useStageDelivery } from './useStageDelivery.js'
 import { useStageReview } from './useStageReview.js'
 import { computed, nextTick, onBeforeUnmount, onMounted, provide, reactive, ref, shallowRef, watch } from 'vue'
 import { useRouter } from 'vue-router'
+import { formatSeconds } from '@/utils/labels.js'
 import { storyApi as api } from '@/api/story.js'
 import { shotNumbers } from '../../desktop/shot-numbers.mjs'
 import { at, kinds, object3d, blankShot, frames, renderProfiles, cameraAt, scatter, instantiate, subtree } from '../../desktop/stage/timeline.mjs'
 import { mixedAudio } from '../../desktop/film-tracks.mjs'
-import StoryCloseIcon from '@/components/StoryCloseIcon.vue'
+import StageAssetCard from './StageAssetCard.vue'
+import ModelInspector from '@/components/ModelInspector.vue'
 import StageTree from './StageTree.vue'
 import StageInspector from './StageInspector.vue'
 import MasterPanel from './MasterPanel.vue'
@@ -136,9 +137,10 @@ watch(libraryId, (id) => {
       if (libraryId.value === id) external.value = result.items
     })
 })
+const inspection = shallowRef(null)
 const shelfAssets = computed(() =>
   (libraryId.value ? external.value : [...prefabs.value, ...assets.value]).filter(
-    (a) => category.value === 'all' || (category.value === 'rig' ? a.joints?.length : category.value === a.type),
+    (a) => !a.historyOnly && (category.value === 'all' || (category.value === 'rig' ? a.joints?.length : category.value === a.type)),
   ),
 )
 const cameras = computed(() => shot.value?.nodes.filter((n) => n.kind === 'camera') || [])
@@ -931,7 +933,7 @@ onBeforeUnmount(() => {
     <header class="s3-row s3-toolbar">
       <select :value="sid" @change="changeShot($event.target.value)" aria-label="镜头">
         <option v-for="s in shots" :key="s.id" :value="s.id">
-          镜头 {{ labels.get(s.id) }} · {{ s.location || s.duration_seconds + 's' }}
+          镜头 {{ labels.get(s.id) }} · {{ s.location || formatSeconds(s.duration_seconds) + 's' }}
         </option>
       </select>
       <button @click="createShot" :disabled="!doc">＋ 镜头</button>
@@ -1158,32 +1160,9 @@ onBeforeUnmount(() => {
             ><button @click="fileInput.click()">＋ 导入</button><button @click="characterFolder.click()">角色文件夹</button><button @click="shelf = false">收起</button>
           </div>
           <div class="s3-cards">
-            <div v-for="a in shelfAssets" :key="a.id" class="s3-card">
-              <button
-                :title="a.name + '  ' + (a.source || '')"
-                draggable="true"
-                @dragstart="$event.dataTransfer.setData('application/x-framemark-object', a.id)"
-                @click="attach(a)"
-              >
-                <img
-                  v-if="a.type === 'texture' || thumbnails[a.id]"
-                  :src="thumbnails[a.id] || a.url"
-                  alt=""
-                  draggable="false"
-                /><span v-else>{{
-                  a.type === 'prefab' ? '❖' : a.joints?.length ? '♙' : a.type === 'environment' ? '☼' : '⬡'
-                }}</span>
-                <small>{{ a.name }}</small>
-              </button>
-              <button
-                v-if="a.type === 'prefab' && !libraryId"
-                class="s3-del"
-                aria-label="移除预制件"
-                @click="deletePrefab(a)"
-              >
-                <StoryCloseIcon />
-              </button>
-            </div>
+            <StageAssetCard v-for="a in shelfAssets" :key="a.id" :asset="a" :thumbnail="thumbnails[a.id]"
+              :local="!libraryId" @attach="attach(a)" @remove="deletePrefab(a)" @inspect="inspection = a" />
+            <ModelInspector v-if="inspection" :model="inspection" @close="inspection = null" />
           </div>
         </section>
       </section>
@@ -1379,11 +1358,10 @@ onBeforeUnmount(() => {
               <option :value="true" :disabled="settings.filmFilter === 'guided'">审片 + 多层 EXR</option>
             </select></label
           >
+          <label v-if="(hdr || caps?.reviewLightSampling) && caps?.lightSampling?.includes('classic')">灯光采样<select v-model="cinema.lightSampling">
+            <option value="tree">光源树</option><option value="classic">常规分布（实验）</option>
+          </select></label>
           <template v-if="hdr">
-            <label v-if="caps?.lightSampling?.includes('classic')">灯光采样<select v-model="cinema.lightSampling">
-              <option value="tree">光源树</option>
-              <option value="classic">常规分布（实验）</option>
-            </select></label>
             <label>间接光限幅<select v-model="cinema.clamp"><option v-for="n in [32,16,8]" :key="n" :value="n">{{ n }}</option></select></label>
             <template v-if="settings.scope !== 'frame'">
               <label v-if="caps?.temporalModes?.includes('linear')">线性时域 · 实验<input type="checkbox" v-model="cinema.linear" /></label>

@@ -4,6 +4,7 @@ import { nextShotImageNumber } from '../../../desktop/shot-image-mention.mjs'
 import { savedCharacterReferences } from './restoreShotDrafts.js'
 import { ref } from 'vue'
 import { storyApi } from '@/api/story.js'
+import { formatSeconds } from '@/utils/labels.js'
 
 /** @param {Pick<T.Modules, 'session' | 'drafts' | 'catalog' | 'jobs' | 'script' | 'pickers' | 'roles' | 'inputs'>} deps */
 export function useShotCommands({ session, drafts, catalog, jobs, script, pickers, roles, inputs }) {
@@ -81,7 +82,7 @@ export function useShotCommands({ session, drafts, catalog, jobs, script, picker
       if (settings && supportedVideoDurations(modelForSegment(segment.id)).includes(duration)) {
         settings.durationSeconds = duration
       }
-      notice.value = `分镜 ${wb.shotLabel(segment)} 已调整为 ${duration} 秒`
+      notice.value = `分镜 ${wb.shotLabel(segment)} 已调整为 ${formatSeconds(duration)} 秒`
     } catch (requestError) {
       notice.value = ''
       error.value = requestError.message || '调整分镜时长失败'
@@ -94,9 +95,9 @@ export function useShotCommands({ session, drafts, catalog, jobs, script, picker
   function shotDurationOptions(segment) {
     const supported = supportedVideoDurations(modelForSegment(segment.id))
     /** @type {Array<{value: number, label: string, disabled?:boolean}>} */
-    const options = supported.map(value => ({ value, label:`${value} 秒` }))
+    const options = supported.map(value => ({ value, label:`${formatSeconds(value)} 秒` }))
     const value = segmentSettings.value[segment.id]?.durationSeconds
-    if (value > 0 && !supported.includes(value)) options.unshift({ value, label:`${value} 秒`, disabled:true })
+    if (value > 0 && !supported.includes(value)) options.unshift({ value, label:`${formatSeconds(value)} 秒`, disabled:true })
     return options
   }
 

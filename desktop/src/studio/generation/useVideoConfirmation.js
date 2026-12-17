@@ -4,6 +4,7 @@ import { characterReferenceUrl } from '../../../desktop/character-reference.mjs'
 import { trustedFrameReady } from '@/composables/studio/useContinuityFrameModal.js'
 import { usesArkCharacterAssets } from '@/utils/videoCharacterReferences.js'
 import { formatBillingAmount } from '@/utils/billingUnits.js'
+import { formatSeconds } from '@/utils/labels.js'
 import { copyPlainText } from '@/utils/clipboard.js'
 import { computed, ref, watch } from 'vue'
 import { storyApi } from '@/api/story.js'
@@ -99,7 +100,7 @@ export function useVideoConfirmation({ session, drafts, status, pickers, roles, 
     }
     const model = modelForSegment(segment.id)
     if (!supportedVideoDurations(model).includes(Number(settings.durationSeconds))) {
-      error.value = `当前模型不支持 ${settings.durationSeconds} 秒视频，请更换模型或时长`
+      error.value = `当前模型不支持 ${formatSeconds(settings.durationSeconds)} 秒视频，请更换模型或时长`
       return
     }
     const localH3 = model.provider_key === 'local-h3'

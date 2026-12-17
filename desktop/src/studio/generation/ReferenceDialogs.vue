@@ -5,6 +5,7 @@ import { formatVideoTime } from '@/composables/studio/useFilmstripDragDrop.js'
 import { continuityFrameTimeLabel, continuityVideoPoster } from '@/composables/studio/useContinuityFrameModal.js'
 import { computed, inject } from 'vue'
 import StorySelect from '@/components/StorySelect.vue'
+import { formatSeconds } from '@/utils/labels.js'
 import { pickersKey, sessionKey, uploadsKey, continuityKey, rolesKey, draftsKey, referencesKey } from '@/studio/keys.js'
 
 const { customReferenceUploader, continuityFramePicker, continuityFrameProjectOptions,
@@ -89,7 +90,7 @@ useEscape(() => {
           <div class="continuity-video-list">
             <button v-for="video in continuityFramePicker.videos" :key="video.id" :class="{ active: continuityFramePicker.selectedVideo?.id === video.id }" :disabled="continuityFramePicker.saving" type="button" @click="selectContinuitySourceVideo(video)">
               <span class="continuity-video-thumb"><img v-if="continuityVideoPoster(video)" :src="continuityVideoPoster(video)" alt="" /><i v-else aria-hidden="true">▶</i></span>
-              <span class="continuity-video-copy"><strong>{{ video.source_project_title ? `${video.source_project_title} · ` : '' }}分镜 {{ video.source_segment_index }} · 第 {{ video.version_no }} 版</strong><small><template v-if="video.source_episode_no">第 {{ video.source_episode_no }} 集 · </template>{{ video.resolution?.toUpperCase() }} · {{ video.duration_seconds }} 秒</small><em>{{ video.is_current ? '当前使用' : formatVideoTime(video.created_at) }}</em></span>
+              <span class="continuity-video-copy"><strong>{{ video.source_project_title ? `${video.source_project_title} · ` : '' }}分镜 {{ video.source_segment_index }} · 第 {{ video.version_no }} 版</strong><small><template v-if="video.source_episode_no">第 {{ video.source_episode_no }} 集 · </template>{{ video.resolution?.toUpperCase() }} · {{ formatSeconds(video.duration_seconds) }} 秒</small><em>{{ video.is_current ? '当前使用' : formatVideoTime(video.created_at) }}</em></span>
               <i aria-hidden="true">✓</i>
             </button>
             <p v-if="continuityFramePicker.sourceLoading" class="continuity-video-loading">正在筛选视频</p>

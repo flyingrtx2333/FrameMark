@@ -3,6 +3,7 @@ import StoryVideoPlayer from '@/components/StoryVideoPlayer.vue'
 import StoryCloseIcon from '@/components/StoryCloseIcon.vue'
 import WorkbenchOverlay from '@/components/WorkbenchOverlay.vue'
 import { defineAsyncComponent, inject } from 'vue'
+import { formatSeconds } from '@/utils/labels.js'
 import { sessionKey, filmKey, timelineKey, deliveryKey, historyKey, statusKey } from '@/studio/keys.js'
 
 const FilmClipPicker = defineAsyncComponent(() => import('@/components/FilmClipPicker.vue'))
@@ -52,7 +53,7 @@ const { completedVideoSegments } = inject(statusKey)
         <div class="production-preview-player" :class="`ratio-${project.aspect_ratio.replace(':','-')}`">
           <video :key="completedExport.output_url" :src="completedExport.output_url" controls playsinline preload="metadata"></video>
         </div>
-        <div class="production-preview-meta"><strong>{{ completedExport.duration_seconds }} 秒</strong><span>{{ completedVideoSegments.length }} 个已生成分镜<span v-if="completedExport.subtitle_status === 'READY'"> · {{ completedExport.subtitle_cue_count }} 条字幕<span v-if="completedExport.subtitle_proofread_status === 'APPLIED'"> · AI 校对 {{ completedExport.subtitle_proofread_change_count || 0 }} 处</span></span><span v-else-if="completedExport.subtitle_status === 'EMPTY'"> · 暂无字幕</span><span v-else-if="completedExport.subtitle_status === 'FAILED'"> · 字幕生成失败，可重试</span></span></div>
+        <div class="production-preview-meta"><strong>{{ formatSeconds(completedExport.duration_seconds) }} 秒</strong><span>{{ completedVideoSegments.length }} 个已生成分镜<span v-if="completedExport.subtitle_status === 'READY'"> · {{ completedExport.subtitle_cue_count }} 条字幕<span v-if="completedExport.subtitle_proofread_status === 'APPLIED'"> · AI 校对 {{ completedExport.subtitle_proofread_change_count || 0 }} 处</span></span><span v-else-if="completedExport.subtitle_status === 'EMPTY'"> · 暂无字幕</span><span v-else-if="completedExport.subtitle_status === 'FAILED'"> · 字幕生成失败，可重试</span></span></div>
         <p v-if="subtitleBurnError" class="wb-error" role="alert">{{ subtitleBurnError }}</p>
         <footer class="cost-modal__actions">
           <button v-if="canAddFilmSubtitles" class="film-add-subtitles cost-modal__cancel" type="button"

@@ -4,6 +4,7 @@ import StoryCloseIcon from '@/components/StoryCloseIcon.vue'
 import WorkbenchOverlay from '@/components/WorkbenchOverlay.vue'
 import WorkbenchIcon from '@/components/WorkbenchIcon.vue'
 import { formatBillingAmount } from '@/utils/billingUnits.js'
+import { formatSeconds } from '@/utils/labels.js'
 import { inject } from 'vue'
 import StorySelect from '@/components/StorySelect.vue'
 import { draftsKey, sessionKey, pickersKey, shotsKey, confirmationKey, executionKey, catalogKey } from '@/studio/keys.js'
@@ -66,7 +67,7 @@ useEscape(() => {
       <div class="video-confirmation-body">
         <dl>
           <div><dt>模型</dt><dd>{{ modelLabel(videoConfirmation.settings.modelName) }}</dd></div>
-          <div><dt>规格</dt><dd>{{ videoConfirmation.settings.resolution.toUpperCase() }}<template v-if="confirmationUpscale">（{{ confirmationUpscale.toUpperCase() }} ×2 超分）</template> · {{ videoConfirmation.settings.durationSeconds }} 秒</dd></div>
+          <div><dt>规格</dt><dd>{{ videoConfirmation.settings.resolution.toUpperCase() }}<template v-if="confirmationUpscale">（{{ confirmationUpscale.toUpperCase() }} ×2 超分）</template> · {{ formatSeconds(videoConfirmation.settings.durationSeconds) }} 秒</dd></div>
           <div v-if="videoConfirmation.estimate?.model_tier && videoConfirmation.settings.combatEnhancement">
             <dt>武打增强</dt><dd>动作速度 {{ videoConfirmation.settings.motionSpeed }}</dd>
           </div>

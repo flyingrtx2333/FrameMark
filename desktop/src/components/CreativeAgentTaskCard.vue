@@ -1,6 +1,6 @@
 <script setup>
 import { computed, ref, watch } from 'vue'
-import { roleLabel } from '@/utils/labels.js'
+import { roleLabel, formatSeconds } from '@/utils/labels.js'
 import { postControls } from '../../desktop/film-post.mjs'
 import WorkbenchIcon from './WorkbenchIcon.vue'
 
@@ -20,7 +20,8 @@ const stageNames = {
   comic: ['导入画格', '创建分镜'],
 }
 const icons = {
-  post_shot:'sparkles', inspect_shot_appearance:'play',
+  post_shot:'sparkles', inspect_shot_appearance:'play', transcribe_subtitles:'file', add_scene_title:'file', edit_scene_title:'edit', delete_scene_title:'file',
+  create_prop:'image', bind_prop:'link',
   create_story: 'file', import_script: 'import', apply_script: 'file', storyboard: 'batch',
   revise_scene: 'batch', regroup_shots: 'batch', insert_shots: 'batch', replace_storyboard: 'batch', rewrite_shot_prompts: 'batch', apply_shot_prompt: 'edit', polish_prompt: 'sparkles', create_project: 'plus',
   comic: 'image', quick_video: 'play', video: 'play', produce_film: 'play', upscale_video: 'sparkles', character: 'image', create_character: 'image',
@@ -63,9 +64,15 @@ const currentStage = computed(() => {
   return 0
 })
 function durationLabel(seconds, before) {
-  return before && before !== seconds ? `${before} → ${seconds} 秒` : `${seconds} 秒`
+  const current = formatSeconds(seconds)
+  const previous = before ? formatSeconds(before) : ''
+  return before && previous !== current ? `${previous} → ${current} 秒` : `${current} 秒`
 }
 const meta = computed(() => [
+  props.action.titleRanges && props.action.status === 'DONE'
+    ? (props.action.subtitleCount ? props.action.titleRanges.map(r => `${r.start.toFixed(2)}–${r.end.toFixed(2)} 秒`).join('、') : '已存在相同题字') : '',
+  tool.value === 'transcribe_subtitles' && props.action.status === 'DONE'
+    ? (props.action.subtitleCount ? `已添加 ${props.action.subtitleCount} 条字幕` : '已有字幕覆盖全部对白') : '',
   props.action.modelName,
   ...(props.action.selectedLooks || []).map(({name,look})=>name+' · '+look),
   props.action.sourceVersion ? 'V' + props.action.sourceVersion + (props.action.postVersion ? ' → V' + props.action.postVersion : '') : '',
@@ -84,8 +91,12 @@ watch(() => portraitIds.value.join('|'), () => {
 }, { immediate: true })
 const allPortraitsSelected = computed(() => chosenPortraits.value.length === portraitIds.value.length)
 const partialPortraitSelection = computed(() => chosenPortraits.value.length > 0 && !allPortraitsSelected.value)
-const badge = computed(() => portraitIds.value.length ? '待选择角色' : active.value ? '处理中'
+const badge = computed(() => portraitIds.value.length ? '待确认生图' : active.value ? '处理中'
   : props.statusLabel || (props.action.status === 'PROPOSED' ? '待确认' : ''))
+function referenceStatus({ name, libraryName, url }) {
+  const status = url ? '已沿用' : '未匹配'
+  return libraryName && libraryName.toLowerCase() !== name.toLowerCase() ? `${status} · ${libraryName}` : status
+}
 const copyStatus = ref('')
 watch(selectedPrompt, () => { promptExpanded.value = false; copyStatus.value = '' })
 async function copyPrompt() {
@@ -201,6 +212,18 @@ async function copyPrompt() {
       <button v-if="shots.length > 4" class="agent-task-expand" type="button" :aria-expanded="expanded" @click="expanded = !expanded">
         {{ expanded ? '收起分镜' : `查看全部 ${shots.length} 镜` }}<WorkbenchIcon name="chevron" />
       </button>
+    </section>
+    <section v-if="action.castReferences?.length" class="agent-task-portraits">
+      <strong>角色库设定图</strong>
+      <ul>
+        <li v-for="person in action.castReferences" :key="person.id">
+          <button v-if="person.url" type="button" class="agent-task-shot-thumb" :aria-label="`查看${person.name}设定图`"
+            @click="emit('preview', { url: person.url, label: person.libraryName || person.name })">
+            <img :src="person.url" alt="" loading="lazy" />
+          </button>
+          <span>{{ person.name }}<small>{{ referenceStatus(person) }}</small></span>
+        </li>
+      </ul>
     </section>
     <fieldset v-if="portraitCandidates.length" class="agent-portrait-choice" :disabled="busy">
       <legend>要生成哪些角色的设定图？</legend>

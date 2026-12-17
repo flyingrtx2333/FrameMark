@@ -8,7 +8,7 @@ import VgenvCombat from '@/components/VgenvCombat.vue'
 import WorkbenchIcon from '@/components/WorkbenchIcon.vue'
 import StoryCloseIcon from '@/components/StoryCloseIcon.vue'
 import StorySelect from '@/components/StorySelect.vue'
-import { videoModelOption, videoResolutionOptions } from '@/utils/labels.js'
+import { videoModelOption, videoResolutionOptions, formatSeconds } from '@/utils/labels.js'
 import AutodlVideoInputs from '@/components/AutodlVideoInputs.vue'
 import { aiSettingsRevision } from '@/composables/aiSettings.js'
 
@@ -54,7 +54,7 @@ const quickDurationOptions = computed(() => {
   return [...new Set((Array.isArray(durations) ? durations : [durations]).map(Number))]
     .filter((duration) => Number.isInteger(duration) && duration >= (selectedQuickModel.value?.provider_key === 'autodl' ? 1 : quickLocalH3.value ? 3 : 4) && duration <= 15)
     .sort((left, right) => left - right)
-    .map((duration) => ({ value: duration, label: `${duration}秒` }))
+    .map((duration) => ({ value: duration, label: `${formatSeconds(duration)}秒` }))
 })
 const canGenerateQuickVideo = computed(() => (
   quickPrompt.value.trim().length >= 2

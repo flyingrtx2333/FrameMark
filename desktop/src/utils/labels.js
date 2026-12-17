@@ -155,3 +155,11 @@ export function jobLabel(value) {
 export function styleLabel(value) {
   return STYLE_LABELS[value] || value || '未选择'
 }
+
+export function roundSeconds(value) {
+  return Math.round((Number(value) || 0) * 100) / 100 || 0
+}
+
+export function formatSeconds(value) {
+  return roundSeconds(value).toFixed(2).replace(/\.00$/, '').replace(/(\.\d)0$/, '$1')
+}

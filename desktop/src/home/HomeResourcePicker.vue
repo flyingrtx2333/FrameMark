@@ -1,6 +1,7 @@
 <script setup>
 import { computed, ref, toRef, watch } from 'vue'
 import { storyApi } from '@/api/story.js'
+import { formatSeconds } from '@/utils/labels.js'
 import StoryCloseIcon from '@/components/StoryCloseIcon.vue'
 import { useProjectCover } from './useProjectCover.js'
 
@@ -75,7 +76,7 @@ function resourceTitle(item) {
 }
 
 function resourceMeta(item) {
-  if (resourcePickerType.value === 'project') return `${item.target_duration_seconds || 0} 秒 · ${item.segment_count || 0} 个分镜`
+  if (resourcePickerType.value === 'project') return `${formatSeconds(item.target_duration_seconds || 0)} 秒 · ${item.segment_count || 0} 个分镜`
   const version = resourcePickerType.value === 'character' ? usableCharacterVersion(item) : usableSceneVersion(item)
   return version ? `第 ${version.version_no} 版` : '暂无可用版本'
 }

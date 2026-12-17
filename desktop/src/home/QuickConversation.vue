@@ -1,6 +1,7 @@
 <script setup>
 import { computed, nextTick, ref, toRef, watch } from 'vue'
 import { storyApi } from '@/api/story.js'
+import { formatSeconds } from '@/utils/labels.js'
 import { useVisiblePoll } from '@/composables/previewVisibility.js'
 import { orderQuickConversationVideos, upsertQuickConversationVideo, quickConversationRequestAssets } from '@/utils/quickConversation.js'
 import QuickConversationVideo from '@/components/QuickConversationVideo.vue'
@@ -38,7 +39,7 @@ function quickVideoPrompt(video) {
 function quickVideoMeta(video) {
   return [
     video?.model_name,
-    video?.duration_seconds ? `${Number(video.duration_seconds)} 秒` : '',
+    video?.duration_seconds ? `${formatSeconds(video.duration_seconds)} 秒` : '',
     video?.resolution ? String(video.resolution).toUpperCase() : '',
     video?.aspect_ratio,
   ].filter(Boolean)
@@ -173,7 +174,7 @@ watch(active, visible => {
                 <span v-else class="story-quick-chat-request-assets__audio" aria-hidden="true">
                   <svg viewBox="0 0 24 24"><path d="M9 18V5l11-2v13M9 8l11-2" /><ellipse cx="6" cy="18" rx="3" ry="2" /><ellipse cx="17" cy="16" rx="3" ry="2" /></svg>
                 </span>
-                <span><small>{{ asset.typeLabel }}</small><strong>{{ asset.label }}</strong><em v-if="asset.durationSeconds">{{ asset.durationSeconds }} 秒</em></span>
+                <span><small>{{ asset.typeLabel }}</small><strong>{{ asset.label }}</strong><em v-if="asset.durationSeconds">{{ formatSeconds(asset.durationSeconds) }} 秒</em></span>
               </a>
             </div>
           </section>

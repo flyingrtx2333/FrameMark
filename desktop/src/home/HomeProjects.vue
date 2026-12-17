@@ -1,6 +1,7 @@
 <script setup>
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, toRef, watch } from 'vue'
 import { storyApi } from '@/api/story.js'
+import { formatSeconds } from '@/utils/labels.js'
 import { previewHidden } from '@/composables/previewVisibility.js'
 import { episodeStatus, episodeTitle } from './episodeLabels.js'
 import { useProjectCover } from './useProjectCover.js'
@@ -255,7 +256,7 @@ async function confirmDeleteProject() {
             :data-status="project.resume_episode.production_status">
             第{{ project.resume_episode.episode_no }}集<span>{{ episodeStatus[project.resume_episode.production_status] }}</span>
           </span>
-          <b v-if="isProjectLibrary">{{ project.target_duration_seconds }} 秒</b>
+          <b v-if="isProjectLibrary">{{ formatSeconds(project.target_duration_seconds) }} 秒</b>
           <div v-if="isProjectLibrary" class="story-home-project-card__tools" :class="{ 'is-open': projectMenu === project.id }" data-project-menu @keydown.esc.stop="projectMenu = ''; $event.currentTarget.querySelector('button')?.focus()">
             <button type="button" aria-label="项目操作" aria-haspopup="menu" :aria-expanded="projectMenu === project.id" @click.stop="toggleProjectMenu(project.id, $event)"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12h.01M12 12h.01M19 12h.01" stroke-width="3" /></svg></button>
             <div v-if="projectMenu === project.id" class="story-project-menu" role="menu" aria-label="项目操作" @keydown="onProjectMenuKeydown">

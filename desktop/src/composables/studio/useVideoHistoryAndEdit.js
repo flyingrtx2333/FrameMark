@@ -5,15 +5,16 @@ import { storyApi } from '@/api/story.js'
 import { waitForJob, requireCompleted } from '@/api/jobs.js'
 import { clearPromptFrameRoleForKey } from './useContinuityFrameModal.js'
 import { useStudioUpscale } from './useStudioUpscale.js'
+import { roundSeconds, formatSeconds } from '@/utils/labels.js'
 
 /** @param {number} value */
 export function roundVideoEditSecond(value) {
-  return Math.round((Number(value) || 0) * 100) / 100
+  return roundSeconds(value)
 }
 
 /** @param {number} value */
 export function formatVideoEditSecond(value) {
-  return roundVideoEditSecond(value).toFixed(2).replace(/\.00$/, '').replace(/(\.\d)0$/, '$1')
+  return formatSeconds(value)
 }
 
 /** @param {T.VideoHistoryAndEditDeps} deps */

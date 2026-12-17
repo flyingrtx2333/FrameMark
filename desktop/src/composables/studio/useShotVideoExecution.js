@@ -6,6 +6,7 @@ import { formatShotFrameMentions, formatShotImageMention } from '../../../deskto
 import { characterReferenceUrl } from '../../../desktop/character-reference.mjs'
 import { appendVideoStyle } from '../../../desktop/video-style.mjs'
 import { usesArkCharacterAssets } from '@/utils/videoCharacterReferences.js'
+import { formatSeconds } from '@/utils/labels.js'
 
 /** @param {T.Video} video */
 export function isCompshareVideo(video) {
@@ -60,7 +61,7 @@ export function useShotVideoExecution({ session, drafts, status, catalog, picker
     // Saving can change the cast and reference count. Validate those against the saved shot.
     if (segmentDraftChanged(segment)) return ''
     const selectedDuration = Number(segmentSettings.value[segment.id]?.durationSeconds || segment.duration_seconds)
-    if (model && !supportedVideoDurations(model).includes(selectedDuration)) return `当前模型不支持 ${selectedDuration} 秒`
+    if (model && !supportedVideoDurations(model).includes(selectedDuration)) return `当前模型不支持 ${formatSeconds(selectedDuration)} 秒`
     const settings = segmentSettings.value[segment.id]
     if (!settings?.modelName || settings.modelName === '本机导入') return '请先配置视频模型'
     if (supportsFrameInputs(settings) && settings?.lastFrameUrl && !settings.firstFrameUrl) return '设置尾帧前必须先设置首帧'
