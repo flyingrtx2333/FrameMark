@@ -4,7 +4,7 @@ import { syncFilmWhipSound } from '@/utils/filmTimeline.js'
 
 export function useFilmPlayback(
   { selected, selectedKind, activeClipId, position },
-  { clips, fps, total, clock, selectedClip, offsetOf, clipTime, activeCut, blankTail },
+  { clips, fps, total, clock, selectedClip, offsetOf, clipTime, activeCut },
   { videoPlayers, transitionAudio, audioPlayers, playing, videoDurations, playbackAudio },
   { error },
 ) {
@@ -45,7 +45,7 @@ export function useFilmPlayback(
       if (video.volume !== volume) video.volume = volume
       if (!video.preservesPitch) video.preservesPitch = true
       if (video.playbackRate !== speed) video.playbackRate = speed
-      if (!playing.value || blankTail.value) {
+      if (!playing.value) {
         if (!video.paused) video.pause()
       } else if (video.paused) {
         video.play().catch((reason) => {
@@ -63,7 +63,10 @@ export function useFilmPlayback(
   }
 
   function loaded(clip, element) {
-    videoDurations.value[clip.id] = element.duration
+    if (Number.isFinite(element.duration) && element.duration > 0) {
+      videoDurations.value[clip.id] = element.duration
+      if (clip.end > element.duration) clip.end = element.duration
+    }
     if (clip.id === selectedClip.value?.id) syncPlayback(true)
     else element.currentTime = clip.start
   }

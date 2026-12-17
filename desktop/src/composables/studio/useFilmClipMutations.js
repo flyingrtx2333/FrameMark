@@ -4,6 +4,7 @@ import { nextTick } from 'vue'
 import { isFilmClipIncluded } from '../../../desktop/film-shot-participation.mjs'
 import { filmTargetEdge, defaultFilmFps } from '../../../desktop/film-target.mjs'
 import { filmMediaKey } from '@/utils/filmMedia.js'
+import { filmDurationEdit } from '@/utils/filmClipTrim.js'
 import {
   retainFilmTransitions,
   filmClipDuration,
@@ -131,13 +132,13 @@ export function useFilmClipMutations({ playback, session, status, film }) {
   async function setInlineFilmDuration(value, input) {
     const clip = currentFilmClip.value
     if (!clip) return
-    const seconds = Math.max(0.04, Math.min(900, Number(value) || clip.duration))
-    input.value = String(seconds)
+    const { seconds, end } = filmDurationEdit(clip, value)
+    input.value = String(Number(seconds.toFixed(2)))
     const playing = filmPlayer.value?.playing
     if (await saveQuickFilm(draft => {
       const target = draft.clips.find(item => item.id === clip.id)
-      target.end = target.start + seconds * (target.speed || 1)
-      target.planned = true
+      target.end = end
+      target.planned = !clip.videoUrl
       target.full = false
     })) {
       const updated = filmTimeline.value.clips.find(item => item.id === clip.id)

@@ -159,7 +159,7 @@ export function useFilmSession({ session, status }) {
       const source = filmSources.value.get(filmMediaKey(clip))
       const videoUrl = source?.kind === 'video' ? source.url : ''
       const limit = videoUrl ? Number(source.duration || clip.end) : 900
-      const end = !clip.planned && videoUrl ? Math.min(clip.end, limit) : clip.end
+      const end = videoUrl ? Math.min(clip.end, limit) : clip.end
       const range = filmTrim.value?.id === clip.id ? filmTrim.value.range : null
       return { ...clip, end, ...range, segment, source, videoUrl, limit }
     }).filter(clip => clip.end > clip.start)

@@ -11,6 +11,7 @@ import FilmSourceInfo from '@/components/FilmSourceInfo.vue'
 import FilmRifeButton from '@/components/FilmRifeButton.vue'
 import { formatVideoEditSecond } from '@/composables/studio/useVideoHistoryAndEdit.js'
 import FilmClipTrimHandles from '@/components/FilmClipTrimHandles.vue'
+import { filmDurationLimit } from '@/utils/filmClipTrim.js'
 import { filmSpeedPresets, filmTransitionInfo } from '@/utils/filmTimeline.js'
 import { defineAsyncComponent, inject } from 'vue'
 import StorySelect from '@/components/StorySelect.vue'
@@ -103,10 +104,10 @@ const { onShotPosterError } = inject(stripKey)
       <button type="button" :disabled="!wb.ready || quickFilmSaving || Boolean(filmTrim)" @click="openFilmInsert"><WorkbenchIcon name="plus" />添加片段</button>
       <template v-if="inlineFilmEnabled && currentFilmClip && !missingFilmClipIds.has(currentFilmClip.id) && (!filmTrack?.selectionKind || filmTrack.selectionKind === 'video')">
         <label class="film-inline-duration">时长
-          <input type="number" :value="Number(currentFilmClip.duration.toFixed(2))" min=".04" max="900" step=".01"
+          <input type="number" :value="Number(currentFilmClip.duration.toFixed(2))" min=".04" :max="formatVideoEditSecond(filmDurationLimit(currentFilmClip))" step=".01"
             :disabled="!wb.ready || quickFilmSaving" @change="setInlineFilmDuration($event.target.valueAsNumber, $event.target)" @keydown.enter="$event.target.blur()" />
           <span v-if="currentFilmClip.videoUrl && currentFilmClip.source?.duration > 0"
-            :title="`素材原长 ${formatVideoEditSecond(currentFilmClip.source.duration)} 秒`">/ {{ formatVideoEditSecond(currentFilmClip.source.duration / (currentFilmClip.speed || 1)) }}</span>
+            :title="`素材原长 ${formatVideoEditSecond(currentFilmClip.source.duration)} 秒`">/ {{ formatVideoEditSecond(filmDurationLimit(currentFilmClip)) }}</span>
           秒
         </label>
         <button v-if="currentFilmClip.segment" type="button" @click="editFilmShot">编辑分镜</button>

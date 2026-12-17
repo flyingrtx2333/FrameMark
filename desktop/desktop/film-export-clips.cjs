@@ -101,7 +101,7 @@ async function motionInput(ctx,row,progress) {
 async function sourceGraph(ctx,row,progress) {
   const {preview:{width,height,fps},ffmpeg}=ctx
   const {item,fx}=row
-  const {input,clip,image,start,speed,length,planned}=item
+  const {input,clip,image,start,speed,length}=item
   const empty=!input || (!image && start>=item.actualDuration)
   const motion=item.interpolate ? await motionInput(ctx,row,progress) : null
   const args=motion?.args ?? (empty ? ['-f','lavfi','-i',`color=c=black:s=${width}x${height}:r=${fps}:d=${length}`]
@@ -111,7 +111,7 @@ async function sourceGraph(ctx,row,progress) {
   const chain=['settb=AVTB','setpts=(PTS-STARTPTS)/'+(empty||motion?1:speed)]
   if (!empty && clip.mirrorX===true) chain.push('hflip')
   chain.push(`scale=${width}:${height}:force_original_aspect_ratio=decrease`,`pad=${width}:${height}:(ow-iw)/2:(oh-ih)/2`,
-    'setsar=1','format=yuv420p',`tpad=stop_mode=${planned&&!image?'add:color=black':'clone'}:stop_duration=${length}`,
+    'setsar=1','format=yuv420p',`tpad=stop_mode=clone:stop_duration=${length}`,
     'fps='+fps, ...post.filters,...filmLookFilters(clip.look,width,height,start,speed),...fx)
   return {...motion,args:[...args,...post.args],frames:post.frames,graph:'[0:v:0]'+chain.join(',')}
 }

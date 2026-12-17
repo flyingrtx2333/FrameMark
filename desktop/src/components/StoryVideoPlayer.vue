@@ -29,8 +29,7 @@ const fullscreenActive = ref(false)
 const fullscreenError = ref(false)
 const controlDuration = computed(() => props.timeline?.duration ?? duration.value)
 const clip = computed(() => props.timeline?.clip)
-const tailBlank = ref(false)
-const blank = computed(() => Boolean(clip.value) && (!props.src || tailBlank.value))
+const blank = computed(() => Boolean(clip.value) && !props.src)
 const blankSurface = ref(null)
 const placeholderRatio = computed(() => {
   const [width, height] = props.placeholderAspect.split(':').map(Number)
@@ -132,8 +131,7 @@ function seek(value) {
   const seconds = Number(value)
   if (!Number.isFinite(seconds)) return
   clipEnded = false
-  if (clip.value && (!props.src || (duration.value > 0 && seconds >= duration.value && clip.value.end > duration.value))) {
-    tailBlank.value = Boolean(props.src)
+  if (blank.value) {
     currentTime.value = Math.max(clip.value.start || 0, Math.min(clip.value.end, seconds))
     video.value?.pause()
     pendingSeek = null
@@ -142,7 +140,6 @@ function seek(value) {
     startBlankClock()
     return
   }
-  tailBlank.value = false
   stopBlankClock()
   if (!Number.isFinite(video.value?.duration) || video.value.readyState === 0 || video.value.currentSrc !== video.value.src) {
     pendingSeek = seconds
@@ -222,7 +219,7 @@ function onPlay(slot) {
   trackNextFrame()
 }
 function onPause(slot) {
-  if (slot !== activeSlot.value || blank.value || continuing || (players[slot]?.ended && (props.nextVideo || clip.value?.end > duration.value))) return
+  if (slot !== activeSlot.value || blank.value || continuing || (players[slot]?.ended && props.nextVideo)) return
   playing.value = false
   stopTrackingFrames()
   prepareNextVideo()
@@ -310,11 +307,7 @@ function keyboard(event) {
 }
 function mediaEnded() {
   if (previewHidden.value || blank.value || clipEnded) return
-  if (clip.value?.end > duration.value + .001) {
-    tailBlank.value = true
-    currentTime.value = duration.value
-    startBlankClock()
-  } else finish()
+  finish()
 }
 function finish() {
   if (clipEnded) return
@@ -332,7 +325,6 @@ watch([() => props.src, () => clip.value?.id], ([src,id], [previousSrc,previousI
   const switchProxy = id && id === previousId && [src,previousSrc].some(url => url?.startsWith('/api/story/preview-proxies/'))
   stopTrackingFrames()
   stopBlankClock()
-  tailBlank.value = false
   const previous = video.value
   const nextSlot = 1 - activeSlot.value
   const prepared = props.src && sources.value[nextSlot] === props.src && players[nextSlot]

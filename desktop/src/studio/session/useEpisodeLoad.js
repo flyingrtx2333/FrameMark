@@ -16,6 +16,15 @@ export function useEpisodeLoad({ session, drafts, status, catalog, script, resum
   let sequence = 0
   let resolvingProvider = false
 
+  // Adding or copying shots also inserts timeline clips and advances the workbench
+  // revision. Compact episode refreshes omit that document. Skip initial entry,
+  // which already includes it, and ordinary video progress updates.
+  watch([() => episode.value?.segments.map(shot => shot.id).join(','), activeStep],
+    ([layout, step], [previous, previousStep]) => {
+      if (previous === undefined || signal.aborted || episode.value?.id !== id || route.params.episodeId !== id) return
+      if (layout !== previous || (step === 'film' && previousStep !== step)) void wb.loadDocument()
+    })
+
   // Refetches and completed background jobs must never change the user's cursor.
   watch([() => episode.value?.id, activeStep], ([episodeId, step]) => {
     if (signal.aborted || episodeId !== id || route.params.episodeId !== id || !studioStepKeys.has(step)) return

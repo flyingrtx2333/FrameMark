@@ -92,7 +92,10 @@ const previewVideos=computed(()=>{
   })
 })
 const videoDurations=ref({})
-const blankTail=computed(()=>selectedClip.value?.planned && clipTime.value*(selectedClip.value.speed||1)+selectedClip.value.start >= (videoDurations.value[selectedClip.value.id] ?? Infinity))
+function sourceLimit(clip) {
+  const media = source(clip)
+  return media?.kind === 'video' ? Number(videoDurations.value[clip.id] || media.duration || 900) : 900
+}
 const definitions = film => ({ audioTracks: film?.audioTracks, subtitleTracks: film?.subtitleTracks })
 const trackSettings = ref(copy(definitions(props.wb.data.film)))
 const playbackAudio = computed(() => mixedAudio({ ...trackSettings.value, audio: audio.value }))
@@ -130,7 +133,7 @@ const videoStyle=computed(()=>{
 })
 function textStyle(item){const size=monitorSize.value.height/720,stroke=(item.strokeWidth||0)*size;return {fontSize:`${(item.fontSize||48)*size}px`,fontFamily:item.font==='serif'?'serif':item.font==='mono'?'monospace':'sans-serif',color:item.gradient?'transparent':item.color,WebkitTextStroke:`${stroke}px ${item.stroke||'#000000'}`,backgroundImage:item.gradient?`linear-gradient(${item.color},${item.gradient})`:undefined,backgroundClip:item.gradient?'text':undefined,textShadow:item.glow?`0 0 ${8*size}px ${item.color},0 0 ${16*size}px ${item.color}`:undefined}}
 const cursor = { selected, selectedKind, activeClipId, position }
-const timeline = { clips, fps, total, clock, selectedClip, offsetOf, clipTime, activeCut, blankTail }
+const timeline = { clips, fps, total, clock, selectedClip, offsetOf, clipTime, activeCut }
 const documentFields = {
   allClips,
   text,
@@ -176,7 +179,7 @@ const { focusClipSpeed, setClipSpeed, normalizeClip } = useFilmRetiming(timeline
   snapping,
   speedInput,
   retiming,
-  source,
+  sourceLimit,
   checkpoint,
   changed,
   seekTimeline,
@@ -235,7 +238,7 @@ function drop(index){
   changed()
 }
 function startResize(event,clip,edge){event.preventDefault();event.stopPropagation();checkpoint();resizeGesture={x:event.clientX,clip,edge,start:clip.start,end:clip.end};window.addEventListener('pointermove',resize);window.addEventListener('pointerup',finishResize,{once:true})}
-function resize(event){if(!resizeGesture)return;const {clip,edge,start,end,x}=resizeGesture,sec=(event.clientX-x)/(20*zoom.value),speed=clip.speed||1,step=speed/fps.value,delta=snapping.value?Math.round(sec*fps.value)*step:sec*speed,limit=clip.planned||clip.kind==='image'||clip.kind==='color'?900:Number(source(clip)?.duration||900);if(edge==='start')clip.start=Math.max(0,Math.min(end-step,start+delta));else{clip.end=Math.max(start+step,Math.min(limit,end+delta));clip.full=false}syncPlayback(true)}
+function resize(event){if(!resizeGesture)return;const {clip,edge,start,end,x}=resizeGesture,sec=(event.clientX-x)/(20*zoom.value),speed=clip.speed||1,step=speed/fps.value,delta=snapping.value?Math.round(sec*fps.value)*step:sec*speed,limit=sourceLimit(clip);if(edge==='start')clip.start=Math.max(0,Math.min(end-step,start+delta));else{clip.end=Math.min(limit,Math.max(start+step,end+delta));clip.full=false}syncPlayback(true)}
 function finishResize(){resizeGesture=null;window.removeEventListener('pointermove',resize);changed()}
 watch(previewHidden, hidden => { if(hidden && playing.value) pausePlayback() }, {flush:'sync'})
 async function refreshLibrary(){loading.value=true;try{imported.value=(await storyApi.workbenchFilmAssets(props.episode.id)).items||[];if(clips.value.some(clip=>clip.exportId))referencedExports.value=(await storyApi.workbenchFilmExports(props.episode.id,'project')).items||[];if(mediaScope.value==='history'){exports.value=(await storyApi.workbenchFilmExports(props.episode.id,exportScope.value)).items||[];drafts.value=(await storyApi.workbenchHistory(props.episode.id,'film')).items||[]}}catch(reason){error.value=reason.message}finally{loading.value=false}}
@@ -334,7 +337,7 @@ watch(()=>props.episode.project.aspect_ratio,value=>{ratio.value=value},{flush:'
 <section class="wb-film-editor-player">
   <header>播放器 - 主场景</header>
   <div ref="monitor" :style="{aspectRatio:ratio.replace(':','/'),background:selectedClip?.kind==='color'?'#000':background}" class="wb-film-monitor">
-  <video v-for="clip in previewVideos" v-show="clip.id===selectedClip?.id && !blankTail" :key="clip.id" :ref="element=>element?videoPlayers.set(clip.id,element):videoPlayers.delete(clip.id)" :src="source(clip).url" :style="clip.id===selectedClip?.id?videoStyle:undefined" playsinline preload="auto" @loadedmetadata="loaded(clip,$event.target)"></video>
+  <video v-for="clip in previewVideos" v-show="clip.id===selectedClip?.id" :key="clip.id" :ref="element=>element?videoPlayers.set(clip.id,element):videoPlayers.delete(clip.id)" :src="source(clip).url" :style="clip.id===selectedClip?.id?videoStyle:undefined" playsinline preload="auto" @loadedmetadata="loaded(clip,$event.target)"></video>
   <img v-if="source(selectedClip)?.kind==='image'" :src="source(selectedClip).url" :style="videoStyle" alt="当前片段" />
   <FilmShotPrompt v-else-if="clipMedia?.prompt && clipMedia.kind === 'placeholder'" :key="selectedClip.id" :placeholder="clipMedia" />
   <span v-else-if="!clipMedia">暂无片段</span>
@@ -429,7 +432,7 @@ watch(()=>props.episode.project.aspect_ratio,value=>{ratio.value=value},{flush:'
       <details open>
       <summary>片段属性</summary>
       <label class="wb-field">开始（秒）<input v-model.number="selectedClip.start" type="number" min="0" :max="selectedClip.end-.04" step=".04" @focus="checkpoint" @change="normalizeClip" /></label>
-      <label class="wb-field">结束（秒）<input v-model.number="selectedClip.end" type="number" :min="selectedClip.start+.04" :max="selectedClip.planned||selectedClip.kind==='image'||selectedClip.kind==='color'?900:source(selectedClip)?.duration||900" step=".04" @focus="checkpoint" @change="normalizeClip" /></label>
+      <label class="wb-field">结束（秒）<input v-model.number="selectedClip.end" type="number" :min="selectedClip.start+.04" :max="sourceLimit(selectedClip)" step=".04" @focus="checkpoint" @change="normalizeClip" /></label>
       <label class="wb-field">音量<input v-model.number="selectedClip.volume" type="range" min="0" max="1" step=".05" @pointerdown="checkpoint" @input="applyAudio" @change="changed" /></label>
       <label>
       <input v-model="selectedClip.muted" type="checkbox" @pointerdown="checkpoint" @keydown.space="checkpoint" @change="applyAudio();changed()" />静音</label>

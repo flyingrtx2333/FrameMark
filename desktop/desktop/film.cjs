@@ -178,7 +178,7 @@ async function planFilm({episode,film,store,directory,ffmpeg,shortEdge}) {
     const start=Math.max(0,Number(clip.start)||0)
     const storedEnd=Number(segment?.video?.duration_seconds||segment?.duration_seconds||0)
     const image=clip.kind==='image'
-    const planned=clip.planned||!input||image
+    const planned=!input||image
     const margin=film?.fps == null ? .05 : .5 / editFps
     const isUntrimmedEnd=clip.full!==false&&!planned&&(clip.full||(!explicitClips)||(storedEnd>0&&Math.abs((Number(clip.end)||0)-storedEnd)<=margin&&actualDuration>storedEnd)||(Number(clip.end)>=actualDuration-margin))
     const effectiveEnd=planned?Number(clip.end):isUntrimmedEnd?actualDuration:Math.min(actualDuration,Math.max(start+(film?.fps == null ? .04 : 1/editFps),Number(clip.end)||actualDuration))

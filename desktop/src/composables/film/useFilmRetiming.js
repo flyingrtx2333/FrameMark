@@ -11,7 +11,7 @@ export function useFilmRetiming(
     snapping,
     speedInput,
     retiming,
-    source,
+    sourceLimit,
     checkpoint,
     changed,
     seekTimeline,
@@ -64,12 +64,9 @@ export function useFilmRetiming(
   function normalizeClip() {
     const clip = selectedClip.value
     if (!clip) return
-    const limit =
-        clip.planned || clip.kind === 'image' || clip.kind === 'color'
-          ? 900
-          : Number(source(clip)?.duration || 900),
-      frame = (clip.speed || 1) / fps.value,
-      step = snapping.value ? frame : 0.001
+    const limit = sourceLimit(clip)
+    const frame = Math.min(limit, (clip.speed || 1) / fps.value)
+    const step = snapping.value ? frame : 0.001
     clip.start = Math.max(0, Math.min(limit - frame, Math.round((Number(clip.start) || 0) / step) * step))
     clip.end = Math.max(clip.start + frame, Math.min(limit, Math.round((Number(clip.end) || limit) / step) * step))
     if (clip.end < limit - frame / 2) clip.full = false
