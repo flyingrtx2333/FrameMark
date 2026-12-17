@@ -79,6 +79,7 @@ function shotVideoInputs(shot, selection, independent, provider) {
   const settings = { ...snake(shot.video_settings_json), ...snake(selection) }
   /** @type {Record<string, any>} */
   const inputs = {
+    ...(provider === 'vgenv' && { deoil: settings.deoil }),
     ...(provider === 'vgenv' && settings.combat_enhancement && {
       combatEnhancement: true, motionSpeed: settings.motion_speed ?? 3,
     }),

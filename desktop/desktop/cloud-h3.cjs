@@ -1,8 +1,11 @@
 const { setTimeout: delay } = require('node:timers/promises')
 const { lookup } = require('node:dns')
 const { Agent } = require('undici')
-const { defaultVgenvTier, vgenvModelName, vgenvTiers, vgenvResolutions, vgenvUpscaleSource, normalizeVideoModelName } = require('./vgenv-model.mjs')
+const { defaultVgenvTier, vgenvModelName, vgenvTiers, vgenvResolutions, vgenvUpscaleSource, vgenvDeoilAvailable, normalizeVideoModelName } = require('./vgenv-model.mjs')
 
+const vgenvVideos = '/v4/videos'
+const vgenvQuote = vgenvVideos + '/quote'
+const vgenvModels = '/v4/models'
 const specs = {
   compshare: {
     key: 'compshareApiKey',
@@ -33,8 +36,8 @@ const specs = {
   vgenv: {
     key: 'vgenvApiKey',
     origin: 'https://api.vgenv.com',
-    submit: '/v3/videos',
-    query: '/v3/videos/',
+    submit: vgenvVideos,
+    query: vgenvVideos + '/',
     model: {
       model_name: vgenvModelName, display_name: 'vgenv · MiniMax H3 Base', provider_key: 'vgenv',
       resolutions: vgenvResolutions(),
@@ -72,7 +75,7 @@ function compshareError(result, key) {
   return `优云${code ? `错误 ${code}` : '拒绝请求'}${msg ? `：${msg}` : ''}${requestId}`
 }
 
-function videoPlan(providerKey, { prompt, resolution, duration, ratio, images, videos, audio, first, last, seed, generateAudio, tier, combatEnhancement, motionSpeed }) {
+function videoPlan(providerKey, { prompt, resolution, duration, ratio, images, videos, audio, first, last, seed, generateAudio, tier, deoil, combatEnhancement, motionSpeed }) {
   const { model } = providerFor(providerKey)
   if (!model.resolutions.includes(resolution) || !model.duration_seconds.includes(duration) || !model.aspect_ratios.includes(ratio)) {
     throw inputError('所选云模型不支持当前清晰度、时长或画幅')
@@ -88,6 +91,7 @@ function videoPlan(providerKey, { prompt, resolution, duration, ratio, images, v
   if (audio.length && !images.length && !videos.length) throw inputError('请为参考音频配一张参考图')
   if (providerKey === 'vgenv') {
     tier ??= defaultVgenvTier
+    if (deoil !== undefined && typeof deoil !== 'boolean') throw inputError('去油优化开关无效')
     if (combatEnhancement != null && typeof combatEnhancement !== 'boolean') throw inputError('武打增强开关无效')
     if (combatEnhancement) {
       if (tier === 'swift') throw inputError('vgenv 极速档不支持武打增强，请切换档位')
@@ -114,11 +118,12 @@ function videoPlan(providerKey, { prompt, resolution, duration, ratio, images, v
     else workflow = 'minimax_h3_lightx2v_no_pic'
   }
   return { prompt, resolution, duration, ratio, images, videos, audio, first, last, seed, generateAudio, workflow, tier,
+    ...(providerKey === 'vgenv' && { deoil: vgenvDeoilAvailable(tier, resolution, combatEnhancement) && deoil !== false }),
     ...(providerKey === 'vgenv' && combatEnhancement && { combatEnhancement, motionSpeed }) }
 }
 
 const preflight = new Map([
-  ['/v3/videos/quote', '询价'], ['/v3/models', '查询模型'], ['/v1/credits', '查询余额'],
+  [vgenvQuote, '询价'], [vgenvModels, '查询模型'], ['/v1/credits', '查询余额'],
 ])
 const transientCodes = new Set(['ECONNRESET', 'ETIMEDOUT', 'EPIPE', 'EAI_AGAIN', 'ECONNREFUSED',
   'ENETUNREACH', 'EHOSTUNREACH', 'UND_ERR_SOCKET', 'UND_ERR_CONNECT_TIMEOUT', 'UND_ERR_HEADERS_TIMEOUT', 'UND_ERR_BODY_TIMEOUT'])
@@ -136,7 +141,7 @@ function networkFailure(error) {
 const quoteBackoff = [400, 1600, 4000, 10000]
 const submitBackoff = [600, 2000]
 
-// /v3/videos/quote checks image roles, not pixels. Keep all inputs and roles,
+// The vgenv quote checks image roles, not pixels. Keep all inputs and roles,
 // but avoid sending the full Base64 images twice. Never modify the create body.
 function vgenvQuoteBody(body) {
   if (!body.includes('data:image/')) return body
@@ -170,8 +175,8 @@ function createCloudH3(fetchRequest, readAsset, fetchVgenvAlternate) {
 
   async function request(providerKey, key, pathname, payload, idempotencyKey, method = payload ? 'POST' : 'GET', options = {}) {
     const check = providerKey === 'vgenv' && !idempotencyKey && preflight.get(pathname)
-    const quote = check && pathname === '/v3/videos/quote' && method === 'POST'
-    // V3 deduplicates creates within a project by Idempotency-Key. Retry only
+    const quote = check && pathname === vgenvQuote && method === 'POST'
+    // V4 deduplicates creates within a project by Idempotency-Key. Retry only
     // the identical, already serialized request with the original key.
     const create = providerKey === 'vgenv' && method === 'POST' && pathname === specs.vgenv.submit
       && typeof idempotencyKey === 'string' && Boolean(idempotencyKey.trim())
@@ -223,6 +228,9 @@ function createCloudH3(fetchRequest, readAsset, fetchVgenvAlternate) {
       const providerCode = safeCode(code)
       if (!response.bodyUsed) await response.body?.cancel()
       const reason = [401,403].includes(response.status) ? '，请检查接口密钥及账户权限' : response.status === 402 ? '，项目余额不足' : ''
+      if (code === 'DEOIL_CONFIGURATION_UNAVAILABLE') {
+        throw Object.assign(inputError('vgenv 当前规格无法去油，请关闭去油优化后重试'), { rejected: true })
+      }
       const unavailable = code === 'UNSUPPORTED_CONFIGURATION'
       const error = new Error(unavailable ? 'vgenv 暂不支持这组参数，请调整档位或分辨率'
         : detail || `${provider.model.display_name} 接口返回 HTTP ${response.status}${providerCode}${reason}`)
@@ -280,7 +288,7 @@ function createCloudH3(fetchRequest, readAsset, fetchVgenvAlternate) {
   }
 
   async function vgenvConfigurations(key) {
-    const catalog = await request('vgenv', key, '/v3/models')
+    const catalog = await request('vgenv', key, vgenvModels)
     const models = catalog.data ?? catalog.models
     const base = Array.isArray(models) && models.find(item => (item.id ?? item.model) === 'base')
     if (!Array.isArray(base?.configurations)) throw new Error('无法读取 vgenv 支持的生成规格')
@@ -357,7 +365,7 @@ function createCloudH3(fetchRequest, readAsset, fetchVgenvAlternate) {
         ...(plan.prompt && { prompt: plan.prompt }),
       } : { model: 'base', tier: plan.tier ?? defaultVgenvTier, prompt: plan.prompt, duration: plan.duration,
         resolution: source || plan.resolution, ...(source && { upscale: '2x' }),
-        aspect_ratio: plan.ratio, prompt_optimization: { mode: 'enhance' },
+        aspect_ratio: plan.ratio, prompt_optimization: { mode: 'enhance' }, deoil: plan.deoil,
         ...(plan.combatEnhancement && { combat_enhancement: true, motion_speed: plan.motionSpeed }) }
       if (plan.seed != null) payload.seed = plan.seed
       if (first) payload.frame_images = [
@@ -394,7 +402,7 @@ function createCloudH3(fetchRequest, readAsset, fetchVgenvAlternate) {
   }
 
   async function quoteVgenv(key, body) {
-    return request('vgenv', key, '/v3/videos/quote', vgenvQuoteBody(body))
+    return request('vgenv', key, vgenvQuote, vgenvQuoteBody(body))
   }
 
   async function cancelVgenv(key, taskId) {

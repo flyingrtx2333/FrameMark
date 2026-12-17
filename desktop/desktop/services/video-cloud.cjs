@@ -244,6 +244,7 @@ function createVideoCloudService({
       ratio: data.aspectRatio || (segment ? domain.project(segment.project_id).aspect_ratio : '9:16'),
       images: urls, videos: [...new Set(videos)], audio: [...new Set(audio)],
       first, last, seed: data.seed, generateAudio: data.generateAudio,
+      deoil: data.deoil ?? segment?.video_settings_json?.deoil,
       combatEnhancement: data.combatEnhancement, motionSpeed: data.motionSpeed,
       tier: providerKey === 'vgenv' ? (data.vgenvTier ?? preferredVgenvTier()) : undefined,
     })

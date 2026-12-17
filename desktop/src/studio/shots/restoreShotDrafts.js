@@ -144,6 +144,7 @@ export function restoreShotDrafts(payload, options, frameOptions, drafts, status
       modelName,
       resolution,
       durationSeconds,
+      deoil: draftVideoSettings.deoil ?? savedSettings.deoil ?? true,
       combatEnhancement: savedSettings.combatEnhancement ?? draftVideoSettings.combat_enhancement ?? false,
       motionSpeed: savedSettings.motionSpeed ?? draftVideoSettings.motion_speed ?? 3,
       generateAudio: Boolean(model?.supports_audio && (savedSettings.generateAudio ?? draftVideoSettings.generate_audio ?? true)),

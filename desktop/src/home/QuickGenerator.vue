@@ -44,7 +44,7 @@ const quickVideoActive = ref(false)
 const quickModels = computed(() => quickOptions.value.models || [])
 const selectedQuickModel = computed(() => quickModels.value.find((item) => item.model_name === quickModelName.value) || null)
 const quickLocalH3 = computed(() => selectedQuickModel.value?.provider_key === 'local-h3')
-const quickCombat = ref({ combatEnhancement: false, motionSpeed: 3 })
+const quickVgenvSettings = ref({ deoil: true, combatEnhancement: false, motionSpeed: 3 })
 const quickVgenv = computed(() => selectedQuickModel.value?.provider_key === 'vgenv')
 const quickVideoReferenceLimit = computed(() => ['local-h3', 'vgenv'].includes(selectedQuickModel.value?.provider_key) ? 1 : 3)
 const quickModelSelectOptions = computed(() => quickModels.value.map(videoModelOption))
@@ -203,7 +203,7 @@ async function generateQuickVideo() {
       autoOptimizePrompt: submittedAutoOptimizePrompt,
       ...(submittedOptimizationAuditId ? { promptOptimizationAuditId: submittedOptimizationAuditId } : {}),
       resolution: quickResolution.value,
-      ...(quickVgenv.value && quickCombat.value.combatEnhancement && quickCombat.value),
+      ...(quickVgenv.value && quickVgenvSettings.value),
       generateAudio: selectedQuickModel.value?.supports_audio !== false,
       ...(selectedQuickModel.value?.provider_key === 'autodl' ? {
         workflowId: autodlWorkflowId,
@@ -359,8 +359,8 @@ function referenceQuickVideoTail(video) {
               </button>
               <button class="story-quick-advanced__professional" type="button" :disabled="quickGenerating" @click="emit('close')">前往短剧创作</button>
               <button class="story-quick-advanced__close" type="button" aria-label="收起高级设置" @click="quickAdvancedOpen = false"><StoryCloseIcon /></button>
-              <VgenvCombat v-if="quickVgenv" :settings="quickCombat" :swift="selectedQuickModel.model_tier === 'swift'"
-                :disabled="quickGenerating" @change="quickCombat = $event" />
+              <VgenvCombat v-if="quickVgenv" :settings="quickVgenvSettings" :tier="selectedQuickModel.model_tier" :resolution="quickResolution"
+                :disabled="quickGenerating" @change="Object.assign(quickVgenvSettings, $event)" />
             </div>
           </Transition>
           <footer>

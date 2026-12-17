@@ -29,7 +29,7 @@ const videoError = computed(() => videoErrors.get(props.segment.id)?.message)
   </div>
   <div class="workbench-generation-controls">
     <VgenvCombat v-if="modelForSegment(segment.id)?.provider_key === 'vgenv'" :key="segment.id"
-      :settings="segmentSettings[segment.id]" :swift="modelForSegment(segment.id).model_tier === 'swift'"
+      :settings="segmentSettings[segment.id]" :tier="modelForSegment(segment.id).model_tier" :resolution="segmentSettings[segment.id].resolution"
       :disabled="Boolean(savingCombatId)" @change="saveCombat(segment, $event)" />
     <div class="wb-generation-spec">
       <div class="wb-menu-wrap" data-wb-menu @keydown.esc.stop="wb.menu = ''; $event.currentTarget.querySelector('button')?.focus()">

@@ -12,6 +12,11 @@ export const vgenvTiers = [
 // the generation resolution and the optional 2x pass.
 const upscaleSources = new Map([['1k', '480p'], ['2k', '768p']])
 export const vgenvUpscaleSource = resolution => upscaleSources.get(resolution)
+// V4 defaults to deoil on Fast and Standard, even for combinations that reject it.
+export function vgenvDeoilAvailable(tier, resolution, combatEnhancement) {
+  return (tier === 'fast' || tier === 'standard') && !vgenvUpscaleSource(resolution) && !combatEnhancement
+}
+
 export function vgenvResolutions(tier = defaultVgenvTier) {
   const native = [...upscaleSources.values()]
   return vgenvTiers.find(item => item.value === tier)?.supportsUpscale

@@ -1,8 +1,33 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import { createCloudH3 } from '../desktop/cloud-h3.cjs'
+import { createCloudH3, videoPlan } from '../desktop/cloud-h3.cjs'
 
 const reset = () => new TypeError('fetch failed', { cause: Object.assign(new Error(), { code: 'ECONNRESET' }) })
+
+test('vgenv V4 quotes and submits the same effective deoil setting', async t => {
+  const calls = []
+  const cloud = createCloudH3(async (url, options) => {
+    const path = new URL(url).pathname
+    if (path === '/v4/models') return Response.json({ data: [{ id: 'base', configurations: [
+      { tier: 'standard', combat_enhancement: true },
+    ] }] })
+    calls.push([path, JSON.parse(options.body).deoil])
+    return Response.json({ id: 'job_ok' })
+  })
+  t.after(() => cloud.close())
+  const defaults = { prompt: 'A quiet river', resolution: '480p', duration: 5, ratio: '16:9',
+    tier: 'standard', images: [], videos: [], audio: [] }
+  for (const [settings, enabled] of [
+    [{}, true], [{ tier: 'fast', deoil: false }, false], [{ tier: 'quality' }, false],
+    [{ combatEnhancement: true }, false], [{ resolution: '2k' }, false],
+  ]) {
+    const plan = videoPlan('vgenv', { ...defaults, ...settings })
+    const body = await cloud.prepare('vgenv', plan, 'key')
+    await cloud.quoteVgenv('key', body)
+    await cloud.submit('vgenv', 'key', plan, body, 'test')
+    assert.deepEqual(calls.splice(0), [['/v4/videos/quote', enabled], ['/v4/videos', enabled]])
+  }
+})
 
 test('vgenv resumes a lost create response with the same key, body and project', async t => {
   const calls = []
@@ -50,7 +75,7 @@ test('vgenv retries a dropped status check on the same job without displaying a 
   await cloud.waitForVideo('vgenv', async () => 'key', 'job_test',
     (status, message) => states.push([status, message]), 1, () => !states.length)
   assert.deepEqual(states, [['RUNNING', '']])
-  assert.deepEqual(calls, [['GET', '/v3/videos/job_test'], ['GET', '/v3/videos/job_test']])
+  assert.deepEqual(calls, [['GET', '/v4/videos/job_test'], ['GET', '/v4/videos/job_test']])
 })
 
 test('an accepted vgenv job downloads its MP4 without forwarding API credentials', async t => {
@@ -93,7 +118,7 @@ test('paired frames require a matching live upscale configuration for both image
     duration: { min: 2, max: 15 }, inputs: { first_frame: { max: 1 }, last_frame: { max: 1 } },
   }
   const cloud = createCloudH3(async url => {
-    assert.equal(new URL(url).pathname, '/v3/models')
+    assert.equal(new URL(url).pathname, '/v4/models')
     return Response.json({ data: [{ id: 'base', configurations: [
       { ...config, upscale: 'none' },
       { ...config, inputs: { ...config.inputs, last_frame: { max: 0 } } },
@@ -124,7 +149,7 @@ test('a reset quote retries over IPv4 then Chromium and the create starts on tha
   const route = await cloud.quoteVgenv('key', 'same payload')
   assert.notEqual(dispatchers[0], dispatchers[1])
   assert.equal(await cloud.submit('vgenv', 'key', {}, 'same payload', 'id', { route }), 'job_recovered')
-  assert.deepEqual(paths, ['/v3/videos/quote', '/v3/videos'])
+  assert.deepEqual(paths, ['/v4/videos/quote', '/v4/videos'])
   assert.equal(dispatchers.length, 2)
 })
 

@@ -271,7 +271,7 @@ export function useShotCommands({ session, drafts, catalog, jobs, script, picker
       firstFrameKey: settings.firstFrameKey || '',
       lastFrameKey: settings.lastFrameKey || '',
       firstFrameUrl: settings.firstFrameUrl || '', lastFrameUrl: settings.lastFrameUrl || '',
-      combatEnhancement:settings.combatEnhancement, motionSpeed:settings.motionSpeed,
+      deoil:settings.deoil, combatEnhancement:settings.combatEnhancement, motionSpeed:settings.motionSpeed,
       generateAudio:settings.generateAudio, referenceAudioUrls:settings.referenceAudioUrls, seed:settings.seed,
     }
   }
@@ -390,7 +390,7 @@ export function useShotCommands({ session, drafts, catalog, jobs, script, picker
       segment.video_settings_json = saved.video_settings_json
       if (segmentSettings.value[segment.id]) Object.assign(segmentSettings.value[segment.id], changes)
     } catch (reason) {
-      error.value = reason.message || '武打增强设置保存失败'
+      error.value = reason.message || '视频设置保存失败'
     } finally {
       savingCombatId.value = ''
     }

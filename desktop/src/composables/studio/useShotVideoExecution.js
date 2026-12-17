@@ -48,7 +48,7 @@ export function useShotVideoExecution({ session, drafts, status, catalog, picker
   /** @param {T.Shot} segment */
   function videoGenerationBlockReason(segment) {
     if (pastingPromptImages.value === segment.id) return '正在添加参考图'
-    if (savingCombatId.value === segment.id) return '正在保存武打设置'
+    if (savingCombatId.value === segment.id) return '正在保存视频设置'
     if (savingSegmentId.value === segment.id) return '正在保存提示词'
     if (savingSegmentDurationId.value === segment.id) return '正在保存分镜时长'
     if (savingVideoModelId.value === segment.id) return '正在保存视频模型'
@@ -189,7 +189,7 @@ export function useShotVideoExecution({ session, drafts, status, catalog, picker
           ...(promptRequest || videoRequestSettings(segment, settings)),
           ...(styleVersionId ? { styleVersionId } : {}),
           ...(finalPrompt ? { prompt: finalPrompt.prompt, sourcePrompt: promptRequest.prompt, referenceSignature: finalPrompt.signature, useOriginalPrompt: true } : {}),
-          ...(vgenvTier ? { vgenvTier } : {}),
+          ...(vgenvTier ? { vgenvTier, deoil: settings.deoil } : {}),
           confirmCost: true,
         })
       if (directCompshare) {

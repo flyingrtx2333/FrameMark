@@ -7,6 +7,7 @@ import { formatBillingAmount } from '@/utils/billingUnits.js'
 import { formatSeconds } from '@/utils/labels.js'
 import { inject } from 'vue'
 import StorySelect from '@/components/StorySelect.vue'
+import { vgenvDeoilAvailable } from '../../../desktop/vgenv-model.mjs'
 import { draftsKey, sessionKey, pickersKey, shotsKey, confirmationKey, executionKey, catalogKey } from '@/studio/keys.js'
 
 const { frameConfirmation, frameSettings, imageOptions, onImageModelChange, hasNamedCharacters,
@@ -77,6 +78,9 @@ useEscape(() => {
               <StorySelect v-model="videoConfirmation.vgenvTier" class="video-confirmation-tier"
                 aria-label="模型档位" placeholder="选择档位" :menu-min-width="112" :options="confirmationTiers" />
             </dd>
+          </div>
+          <div v-if="vgenvDeoilAvailable(videoConfirmation.vgenvTier, videoConfirmation.settings.resolution, videoConfirmation.settings.combatEnhancement)">
+            <dt>去油优化</dt><dd><input v-model="videoConfirmation.settings.deoil" type="checkbox" aria-label="本次去油优化" /></dd>
           </div>
           <div><dt>生成方式</dt><dd>{{ videoConfirmation.textOnly ? '文生视频' : (videoConfirmation.strictFirstFrame ? (videoConfirmation.settings.lastFrameUrl ? '首尾帧生成' : '首帧生成') : (videoConfirmation.usesPreviousTail ? videoInputSummary(videoConfirmation.segment) : '参考素材生成')) }}</dd></div>
           <div>

@@ -294,13 +294,15 @@ export function useVideoInputs({ session, drafts, script, pickers, roles }) {
 
   /** @param {T.Shot} segment @param {T.Settings} settings */
   function videoRequestSettings(segment, settings) {
-    const localH3 = modelForSegment(segment.id)?.provider_key === 'local-h3'
+    const provider = modelForSegment(segment.id)?.provider_key
+    const localH3 = provider === 'local-h3'
     return {
       modelName: settings.modelName,
       resolution: settings.resolution,
       durationSeconds: Number(settings.durationSeconds),
       generateAudio: settings.generateAudio,
-      ...(modelForSegment(segment.id)?.provider_key === 'vgenv' && settings.combatEnhancement &&
+      ...(provider === 'vgenv' && { deoil: settings.deoil }),
+      ...(provider === 'vgenv' && settings.combatEnhancement &&
         { combatEnhancement:true, motionSpeed:settings.motionSpeed }),
       usePreviousTail: !localH3 && Boolean(settings.usePreviousTail || promptPreviousFrameReferences(segment).length),
       continuityMode: localH3 ? 'REFERENCE' : settings.continuityMode,

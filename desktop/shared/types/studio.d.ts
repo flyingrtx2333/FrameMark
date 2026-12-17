@@ -7,7 +7,7 @@ import type { VideoModel as Model } from './api'
 export type { VideoOptions, ImageOptions, LibraryItem } from './api'
 export type FrameRoles = Pick<Settings, 'firstFrameKey'|'lastFrameKey'|'firstFrameUrl'|'lastFrameUrl'|'continuityMode'>
 type Settings = Payload & {
-  resolution?: string, generateAudio?: boolean, combatEnhancement?: boolean, motionSpeed?: number,
+  resolution?: string, generateAudio?: boolean, deoil?: boolean, combatEnhancement?: boolean, motionSpeed?: number,
   useCharacterReferences?: boolean, useSceneReference?: boolean, useCustomReference?: boolean, useCurrentFrame?: boolean,
   customReferenceAssetId?: string, customReferenceUrl?: string, videoReferenceAssetId?: string,
   videoReferenceLabel?: string, videoReferenceSourceVideoId?: string, videoReferenceSourceAssetId?: string,
