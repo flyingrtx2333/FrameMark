@@ -12,7 +12,7 @@ const { normalizeShotImageMention } = require('../shot-image-mention.mjs')
 const { shotPromptDialogue, readStoredShotDialogue, formatStoryboardPrompt } = require('../shot-prompt.cjs')
 const { planSubtitleEdits } = require('../subtitle-cues.cjs')
 const stageAssistant = require('../stage/assistant.cjs')
-const { tools, shotTools, limit, normalizeShotNumber } = require('./tools.cjs')
+const { tools, shotTools, sceneTitleTools, timelineSubtitleTools, limit, normalizeShotNumber } = require('./tools.cjs')
 
 /** @param {T.ActionBuilderDeps} deps */
 function createActionBuilder({
@@ -107,6 +107,42 @@ function createActionBuilder({
         ...(raw.tool === 'post_shot' ? { candidateOnly: true, text: requireText(raw.text, '后期要求', 2000) } : { userRequest: limit(message, 2000) }),
         shotNumber: context.labels.get(target.id), scope: episode.project.title + ' · ' + context.labels.get(target.id) + ' · V' + video.version_no,
       }
+    }
+    if (sceneTitleTools.includes(raw.tool)) {
+      const target = episode && resolveShot(raw.shot, context)
+      if (!target) throw failure('请指定场景题字的镜头', 422)
+      const number = context.labels.get(target.id)
+      const action = { id:randomUUID(), tool:raw.tool, label:tool.label, status:'PROPOSED',
+        episodeId:episode.id, segmentId:target.id, shotNumber:number, scope:episode.project.title + ' · 镜头 ' + number }
+      if (raw.tool === 'add_scene_title') return { ...action, text:requireText(raw.text, '题字', 500) }
+      if (context.summary.titleError) throw failure('无法定位场景题字：' + context.summary.titleError, 422)
+      const rows = context.sceneTitles?.get(target.id) || []
+      if (!rows.length) throw failure(`镜头 ${number} 没有场景题字`, 422)
+      const titles = [...new Set(rows.map(row => row.text))]
+      const original = raw.original ? requireText(raw.original, '原题字', 500) : titles.length === 1 ? titles[0] : ''
+      if (!titles.includes(original)) {
+        const question = `镜头 ${number} 要${raw.tool === 'delete_scene_title' ? '删除' : '修改'}哪条题字？`
+        throw Object.assign(failure(question, 422), { titleChoices:titles.slice(0, 6) })
+      }
+      const titleRanges = rows.filter(row => row.text === original).map(({ start, end }) => ({ start, end }))
+      return { ...action, original, titleRanges,
+        text:raw.tool === 'delete_scene_title' ? original : requireText(raw.text, '新题字', 500) }
+    }
+    if (raw.tool === 'score_film') {
+      if (!episode) throw failure('请先打开目标剧集', 422)
+      const mode = raw.mode ?? 'both'
+      if (!['both','music','effects'].includes(mode)) throw failure('请选择配乐或音效', 422)
+      const captions = raw.captions ?? 'none'
+      const musicForm = raw.musicForm ?? 'continuous'
+      const sound = mode === 'music' ? '自动配乐' : mode === 'effects' ? '自动配音效' : tool.label
+      const label = sound + (captions === 'add' ? '并添加原声字幕' : captions === 'align' ? '并对齐字幕' : '')
+      return { id:randomUUID(), tool:raw.tool, label, status:'PROPOSED', episodeId:episode.id, mode, captions, musicForm,
+        text:limit(raw.text, 1800) || limit(message, 1800), scope:episode.project.title + ' · 第' + episode.episode_no + '集' }
+    }
+    if (timelineSubtitleTools.includes(raw.tool)) {
+      if (!episode) throw failure('请先打开要处理字幕的剧集', 422)
+      return { id: randomUUID(), tool: raw.tool, label: tool.label, status: 'PROPOSED',
+        episodeId: episode.id, scope: episode.project.title + ' · 第' + episode.episode_no + '集' }
     }
     if (raw.tool === 'produce_film') {
       if (!episode?.segments.length) throw failure('请先打开已有分镜的剧集', 422)

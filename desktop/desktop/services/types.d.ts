@@ -75,6 +75,7 @@ interface ProjectContext {
   unsavedScript?: boolean
   continuations?: Map<string, string>
   research?: ReturnType<typeof import('../agent-project-research.cjs').projectResearch>
+  sceneTitles?: Map<string, Array<{text:string, start:number, end:number}>>
   subtitleTrack?: Awaited<ReturnType<FilmPost['readFilmSubtitles']>>
   summary: Fields & { currentShot?: { number: string } }
 }
@@ -196,7 +197,7 @@ export type DecisionHandlerDeps = Pick<Services & AgentBoundary & Presentation &
 export type ExecutorDeps = { generateVideo: VideoOrchestrator['generateAgentVideo'] } & Pick<Services & AgentBoundary,
   'store' | 'domain' | 'ai' | 'invoke' | 'job' | 'failure' | 'imageAsset' | 'imageInput' | 'saveCover' |
   'projectStyle' | 'videoModels' | 'filmProduction' | 'inspectShotAppearance' |
-  'editFilmSubtitles'>
+  'editFilmSubtitles' | 'readFilmSubtitles' | 'directory' | 'ffmpeg'>
 
 export type PresentationDeps = Pick<Server & AgentBoundary,
   'store' | 'domain' | 'executing' | 'chatSummary'>
@@ -205,7 +206,7 @@ export type SourceResolverDeps = Pick<Server & AgentBoundary,
   'store' | 'imageAsset' | 'readableImage' | 'failure'>
 
 export type TurnPlannerDeps = Pick<Agent,
-  'kind' | 'store' | 'domain' | 'ai' | 'failure' | 'runningTurns' | 'imageAsset' | 'savePhotoReference' |
+  'directory' | 'ffmpeg' | 'kind' | 'store' | 'domain' | 'ai' | 'failure' | 'runningTurns' | 'imageAsset' | 'savePhotoReference' |
   'directShotPrompt' | 'directInsertedShots' | 'sampleImageVideo' | 'videoModels' | 'readFilmSubtitles' |
   'fetchPublic' | 'readableImage' | 'chatProject' | 'projectContext' | 'conversationImages' | 'summaryContext' |
   'shotImageReply' | 'sceneImageReply' | 'visibleAction' | 'visibleChat' | 'historyFor' | 'resolveMessageImages'
@@ -264,7 +265,7 @@ export type { JobRecord as Job, MediaAssetRecord as MediaAsset, EpisodeView as E
   CharacterLookRecord as Look, ShotImageRef } from '../../shared/types/domain'
 export type CreativeAgentDeps = ExecutorDeps & Pick<Services & AgentBoundary,
   'savePhotoReference' | 'directShotPrompt' | 'directInsertedShots' | 'sampleImageVideo' |
-  'bindGeneratedFrame' | 'queueCastPortrait' | 'readFilmSubtitles' | 'fetchPublic' | 'readableImage'>
+  'bindGeneratedFrame' | 'queueCastPortrait' | 'fetchPublic' | 'readableImage'>
 export type Progress = (patch: Partial<JobRecord>) => void
 export type Workspace = {
   episodeId?: string, projectId?: string, segmentId?: string, sourcePrompt?: string, scriptDraft?: string,

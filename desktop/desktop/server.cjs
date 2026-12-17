@@ -326,7 +326,7 @@ async function startServer({
   })
 
   const agent = creativeAgent({
-    store, domain, ai, job, failure, imageAsset: direction.shotReferenceImage, imageInput: direction.shotImageInput,
+    store, domain, directory, ffmpeg, ai, job, failure, imageAsset: direction.shotReferenceImage, imageInput: direction.shotImageInput,
     saveCover: async (bytes, ratio) => saveMedia(await comicImages(ffmpeg).fitAspectRatio(bytes, ratio), '.png', 'image/png'),
     savePhotoReference: (image, source) => saveMedia(image.bytes, path.extname(image.filename), image.mimeType, { source }),
     readFilmSubtitles: filmPost.readFilmSubtitles, editFilmSubtitles: filmPost.editFilmSubtitles, fetchPublic,

@@ -3,8 +3,8 @@
 import { creativeAgentContext } from '@/composables/creativeAgent.js'
 import { onBeforeUnmount, onMounted, watchEffect } from 'vue'
 
-/** @param {Pick<T.Modules, 'session' | 'drafts' | 'jobs' | 'script' | 'pickers' | 'shots'>} deps */
-export function useAgentSync({ session, drafts, jobs, script, pickers, shots }) {
+/** @param {Pick<T.Modules, 'session' | 'drafts' | 'jobs' | 'script' | 'pickers' | 'shots' | 'film'>} deps */
+export function useAgentSync({ session, drafts, jobs, script, pickers, shots, film }) {
   const { episode, route, activeStep, currentShot, wb, project, error, segments, load, sceneFilter } = session
   const { scriptDraft } = script
   const { storyboardPromptText, segmentSettings, segmentDraftChanged, segmentDrafts } = drafts
@@ -18,7 +18,10 @@ export function useAgentSync({ session, drafts, jobs, script, pickers, shots }) 
       creativeAgentContext.value = null
       return
     }
-    const shot = ['shots','stage3d'].includes(activeStep.value) ? currentShot.value : null
+    const clip = activeStep.value === 'film' ? film.currentFilmClip.value : null
+    const shot = clip
+      ? segments.value.find(item => item.id === (clip.segment?.id || clip.segmentId))
+      : ['shots','stage3d'].includes(activeStep.value) ? currentShot.value : null
     const shotLabel = shot ? `镜头 ${wb.shotLabel(shot)}` : ''
     const episodeTitle = value.title || `第${value.episode_no}集`
     creativeAgentContext.value = {
@@ -47,6 +50,14 @@ export function useAgentSync({ session, drafts, jobs, script, pickers, shots }) 
     if (action?.episodeId !== episode.value?.id) return
     if (action.tool === 'bind_prop' || (action.tool === 'create_prop' && action.reviewStatus === 'ACCEPTED')) {
       await wb.loadDocument()
+      return
+    }
+    if (action.tool === 'score_film') {
+      if (action.status === 'DONE') await wb.loadDocument()
+      return
+    }
+    if (['transcribe_subtitles', 'align_subtitles'].includes(action.tool) || action.titleRanges) {
+      if (action.status === 'DONE' && action.subtitleCount) await wb.loadDocument()
       return
     }
     const id = action.episodeId

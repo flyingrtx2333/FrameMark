@@ -364,6 +364,33 @@ function createEpisodesRoutes({
         return domain.bindEpisodeCover(id, media.id, { title: requireText(data.title, '封面标题', 120), frameTime: Number(data.frameTimeSeconds) || 0 })
       })
     }
+    if (suffix === 'soundtrack' && method === 'POST' && parts.length === 5) {
+      const { mode = 'both', captions = 'none', musicForm = 'continuous' } = data
+      if (!['none','add','align'].includes(captions)) throw failure('字幕模式无效', 422)
+      if (!['continuous','sections'].includes(musicForm)) throw failure('配乐范围无效', 422)
+      if (!['music','effects','both'].includes(mode)) throw failure('配乐模式无效', 422)
+      if (store.list('job', id).some(j => j.job_type === 'FILM_SOUNDTRACK' && ['PENDING','RUNNING'].includes(j.status))) {
+        throw failure('本集正在配乐', 409)
+      }
+      const { scoreFilm } = require('../film-soundtrack.cjs')
+      const snapshot = domain.episode(id)
+      const film = store.get('workbench-' + id, 'workbench')?.data?.film
+      return job(id, 'FILM_SOUNDTRACK', (_current, update, signal) => scoreFilm({
+        episode:snapshot, film, store, domain, directory, ffmpeg, writeDirection, update, signal, isClosing,
+        mode, captions, musicForm, ai, instruction:typeof data.text === 'string' ? data.text.slice(0,1800) : '',
+      }))
+    }
+    if (suffix === 'subtitles' && method === 'POST' && ['transcribe', 'align'].includes(parts[5]) && parts.length === 6) {
+      const { transcribeTimeline } = require('../film-transcription.cjs')
+      const episode = domain.episode(id)
+      if (store.list('job', id).some(item => item.job_type === 'TIMELINE_SUBTITLES' && ['PENDING', 'RUNNING'].includes(item.status))) {
+        throw failure('正在识别本集原声', 409)
+      }
+      const film = store.get('workbench-' + id, 'workbench')?.data?.film
+      return job(id, 'TIMELINE_SUBTITLES', (_current, update, signal) => transcribeTimeline({
+        episode, film, store, domain, directory, ffmpeg, ai, update, signal, isClosing, align:parts[5] === 'align',
+      }))
+    }
     if (suffix === 'subtitles' && method === 'POST') throw failure('请在短片时间线添加字幕', 410)
     if (suffix === 'storyboard-previews' && method === 'POST') {
       const snapshot = domain.episode(id)

@@ -32,7 +32,7 @@ export function useStudio() {
   const local = useLocalMedia({ session, drafts, jobs })
   const resume = resumeEpisodeJobs({ session, status, execution, delivery, jobs })
   const loader = useEpisodeLoad({ session, drafts, status, catalog, script, resume })
-  useAgentSync({ session, drafts, jobs, script, pickers, shots })
+  useAgentSync({ session, drafts, jobs, script, pickers, shots, film })
 
   provide(confirmationKey, confirmation)
   provide(executionKey, execution)

@@ -351,7 +351,7 @@ async function submitMessage(attempt) {
       applyChat(next, { activate: stillSelected() })
     }
     applyChat(await storyApi.sendAgentMessage(chatId, request), {
-      notify: true, replyTo: request.confirmationMode === 'all' ? request.requestId : undefined,
+      notify: true, replyTo: request.requestId,
       activate: stillSelected(),
     })
   } catch (reason) {

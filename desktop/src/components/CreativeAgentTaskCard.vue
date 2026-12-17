@@ -20,7 +20,7 @@ const stageNames = {
   comic: ['导入画格', '创建分镜'],
 }
 const icons = {
-  post_shot:'sparkles', inspect_shot_appearance:'play', transcribe_subtitles:'file', add_scene_title:'file', edit_scene_title:'edit', delete_scene_title:'file',
+  post_shot:'sparkles', inspect_shot_appearance:'play', score_film:'audio', transcribe_subtitles:'file', align_subtitles:'file', add_scene_title:'file', edit_scene_title:'edit', delete_scene_title:'file',
   create_prop:'image', bind_prop:'link',
   create_story: 'file', import_script: 'import', apply_script: 'file', storyboard: 'batch',
   revise_scene: 'batch', regroup_shots: 'batch', insert_shots: 'batch', replace_storyboard: 'batch', rewrite_shot_prompts: 'batch', apply_shot_prompt: 'edit', polish_prompt: 'sparkles', create_project: 'plus',
@@ -72,7 +72,11 @@ const meta = computed(() => [
   props.action.titleRanges && props.action.status === 'DONE'
     ? (props.action.subtitleCount ? props.action.titleRanges.map(r => `${r.start.toFixed(2)}–${r.end.toFixed(2)} 秒`).join('、') : '已存在相同题字') : '',
   tool.value === 'transcribe_subtitles' && props.action.status === 'DONE'
-    ? (props.action.subtitleCount ? `已添加 ${props.action.subtitleCount} 条字幕` : '已有字幕覆盖全部对白') : '',
+    ? (props.action.subtitleCount ? `已添加 ${props.action.subtitleCount} 条字幕` : '未添加新字幕') : '',
+  tool.value === 'align_subtitles' && props.action.status === 'DONE'
+    ? (props.action.subtitleCount ? `已调整 ${props.action.subtitleCount} 条` : '未改动时间') : '',
+  props.action.soundtrack,
+  props.action.unmatchedCount ? `${props.action.unmatchedCount} 条未匹配` : '',
   props.action.modelName,
   ...(props.action.selectedLooks || []).map(({name,look})=>name+' · '+look),
   props.action.sourceVersion ? 'V' + props.action.sourceVersion + (props.action.postVersion ? ' → V' + props.action.postVersion : '') : '',

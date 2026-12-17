@@ -9,6 +9,8 @@ const { isCurrentPortraitCandidate } = require('../cast-references.cjs')
 const {
   activeStates,
   workspaceChanged,
+  sceneTitleTools,
+  timelineSubtitleTools,
   recentMessageCount,
   maxSummaryLength,
   defaultContextWindow,
@@ -242,7 +244,7 @@ function createPresentation({ store, domain, executing, chatSummary }) {
     const anchorRemoved = tool === 'insert_shots' && layout && !layout.labels.has(action.afterSegmentId)
     const retryToken = deleted || anchorRemoved || tool === 'regroup_shots' ? undefined : action.task?.id || action.attemptId || id
     const reviewStatus = action.reviewStatus || null
-    const canReview = !action.submission && !action.splitStoryboard && !['bind_prop', 'stage3d', 'list_projects', 'create_project', 'add_shot_image', 'edit_subtitles', 'set_project_aspect_ratio', 'regroup_shots', 'replace_storyboard', 'apply_shot_prompt', 'rewrite_shot_prompts', 'revise_scene', 'produce_film', 'inspect_shot_appearance'].includes(tool)
+    const canReview = !action.submission && !action.splitStoryboard && !['bind_prop', 'stage3d', 'list_projects', 'create_project', 'add_shot_image', ...sceneTitleTools, ...timelineSubtitleTools, 'score_film', 'edit_subtitles', 'set_project_aspect_ratio', 'regroup_shots', 'replace_storyboard', 'apply_shot_prompt', 'rewrite_shot_prompts', 'revise_scene', 'produce_film', 'inspect_shot_appearance'].includes(tool)
     /** @type {T.VisibleAction} */
     const details = {
       id, label, autoStarting: status === 'PROPOSED' && Date.now() - action.submittedAt < 15000, ...actionPreview(action, layout), scope: action.submission && layout?.title ? layout.title : layout ? shotScope(action, layout) : scope, text, status, error, episodeId, segmentId, tool,
@@ -280,6 +282,9 @@ function createPresentation({ store, domain, executing, chatSummary }) {
     if (task.status === 'CANCELLED') return { ...details, status: 'CANCELLED' }
     const result = action.task.kind === 'video' ? task : task.result_json
     if (!['DONE', 'SUCCEEDED'].includes(task.status)) return { ...details, status: 'FAILED', error: '任务已结束' }
+    if (tool === 'score_film') return { ...details, status:'DONE', soundtrack:result.summary }
+    if (timelineSubtitleTools.includes(tool)) return { ...details, status: 'DONE',
+      subtitleCount: result.subtitleCount, unmatchedCount: result.unmatchedCount }
     if (details.portraits?.some((item) => activeStates.has(item.status))) return { ...details, status: 'RUNNING', phase: '正在生成角色设定图' }
     const take = tool === 'post_shot' ? store.get(result?.video_id) : task
     return {

@@ -5,6 +5,8 @@ const { projectResearch } = require('../agent-project-research.cjs')
 const { requireText, characterReferenceUrl } = require('../domain.cjs')
 const {
   recentMessageCount,
+  sceneTitleTools,
+  timelineSubtitleTools,
   scriptLimit,
   limit,
   normalizeShotNumber,
@@ -18,6 +20,8 @@ const { createActionEnricher } = require('./action-enricher.cjs')
 /** @param {T.TurnPlannerDeps} deps */
 function createTurnPlanner({
   kind,
+  directory,
+  ffmpeg,
   store,
   domain,
   ai,
@@ -92,6 +96,21 @@ function createTurnPlanner({
     const context = projectContext({ ...data.context, episodeId })
     if (context.episode) {
       context.unsavedScript = typeof data.context?.scriptDraft === 'string' && data.context.scriptDraft !== (context.episode.script || '')
+      const film = store.get('workbench-' + context.episode.id, 'workbench')?.data?.film
+      context.summary.timelineDialogueCount = require('../film-subtitle-alignment.cjs').dialogueRows(film).length
+      if (film?.subtitles?.length) {
+        const { sceneTitleIndex } = require('../film-timeline-captions.cjs')
+        try {
+          context.sceneTitles = await sceneTitleIndex({ episode:context.episode, store, directory, ffmpeg }, film)
+          const titles = [...context.sceneTitles].map(([id, rows]) => ({
+            shot:context.labels.get(id), texts:[...new Set(rows.map(row => row.text))],
+          }))
+          const focus = context.labels.get(context.shot?.id)
+          context.summary.sceneTitles = titles.sort((a,b) => Number(b.shot === focus) - Number(a.shot === focus)).slice(0, 30)
+        } catch (error) {
+          context.summary.titleError = error.message
+        }
+      }
       context.subtitleTrack = await readFilmSubtitles(context.episode.id)
       const track = context.subtitleTrack
       context.research = projectResearch({ store, episode:context.episode, chat, scriptDraft:data.context?.scriptDraft,
@@ -163,13 +182,21 @@ function createTurnPlanner({
     /** @param {T.AgentPlan} parsed */
     async function prepareReply(parsed) {
       let plans = Array.isArray(parsed?.actions) ? parsed.actions.filter(Boolean) : []
+      const titles = plans.filter(plan => sceneTitleTools.includes(plan.tool))
+      const score = plans.find(plan => plan.tool === 'score_film')
+      const subtitle = plans.find(plan => timelineSubtitleTools.includes(plan.tool))
+      const timelineAction = score && subtitle
+        ? { ...score, captions:subtitle.tool === 'align_subtitles' ? 'align' : 'add' }
+        : score || subtitle
+      if (titles.length) plans = titles
+      else if (timelineAction) plans = [timelineAction]
       const lastPlan = scopedMessages.at(-1)?.scenePlan
       const scenePlan = lastPlan?.episodeId === context.episode?.id ? lastPlan : null
       const revision = plans.find(plan => plan.tool === 'revise_scene')
       const rewrite = plans.find(plan => plan.tool === 'rewrite_shot_prompts')
       if (((revision || rewrite) && plans.length > 1)
         || rewrite?.script
-        || (scenePlan && plans.length && (!revision || ['scene', 'shotCount', 'targetSeconds'].some(key => revision[key] !== scenePlan[key])
+        || (!titles.length && !timelineAction && scenePlan && plans.length && (!revision || ['scene', 'shotCount', 'targetSeconds'].some(key => revision[key] !== scenePlan[key])
           || scenePlan.syncScript && !revision.script))) {
         throw Object.assign(failure('分镜计划未完整覆盖本场改写、增补与时长，请合并成一份完整预览', 422), { sceneConflict: true })
       }
@@ -352,7 +379,7 @@ function createTurnPlanner({
         }
         const images = error.imageReference ? [...new Map(candidates.map(item => [item.id, item])).values()].slice(0, 4) : []
         prepared = {
-          plans: [], actions: [], images, reply: images.length ? '这次要沿用哪张参考图？'
+          plans: [], actions: [], images, choices: error.titleChoices, reply: images.length ? '这次要沿用哪张参考图？'
             : error.storyboardDraft ? `预览未生成，分镜未修改。${error.message}。` : error.message,
         }
       }
@@ -400,6 +427,16 @@ function createTurnPlanner({
     })
     reply = sceneImageReply(actions, autoConfirm) || shotImageReply(actions, autoConfirm) || reply
     if (actions.length && actions.every(action => action.tool === 'list_projects')) reply = ''
+    const scoring = actions.length === 1 && actions[0].tool === 'score_film'
+    if (scoring) reply = '按当前剪辑的画面和原声' + actions[0].label + '。'
+    const transcribing = actions.length === 1 && timelineSubtitleTools.includes(actions[0].tool)
+    const titling = actions.length > 0 && actions.every(action => sceneTitleTools.includes(action.tool))
+    if (titling) reply = actions.map(action => {
+      const content = action.tool === 'edit_scene_title' ? `${action.original} → ${action.text}`
+        : action.tool === 'delete_scene_title' ? `删除「${action.original}」` : action.text
+      return `镜头 ${action.shotNumber} · ${content}`
+    }).join('\n')
+    if (transcribing) reply = actions[0].tool === 'align_subtitles' ? '按当前剪辑的原声逐条对齐已有字幕。' : '按当前剪辑的原声添加字幕。'
     if (!reply && actions.some(action => action.status === 'PROPOSED')) reply = autoConfirm ? '正在提交本轮操作。' : '请确认这次操作。'
     if (!reply && !actions.length) throw failure('AI 未返回可用的回复，请重试', 502)
     const latest = domain.require(chat.id, kind)
@@ -417,7 +454,7 @@ function createTurnPlanner({
       {
         id: randomUUID(), role: 'assistant', text: reply,
         ...(prepared.choices?.length ? { choices: prepared.choices, scenePlan: prepared.pendingScene } : {}),
-        ...(images.length ? { images } : {}), actions, ...(autoConfirm ? { confirmationMode: 'all' } : {}),
+        ...(images.length ? { images } : {}), actions, ...(autoConfirm || scoring || transcribing || titling ? { confirmationMode: 'all' } : {}),
       },
     ]
     const promptTokens = Number(apiUsage?.prompt_tokens ?? apiUsage?.input_tokens)

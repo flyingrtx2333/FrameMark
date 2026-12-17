@@ -33,6 +33,12 @@ const tools = {
   inspect_shot_appearance: { label: '审看镜头', fields: 'shot=镜头号，version=要检查的成片版本数字，默认当前采用版本。核对定装、场景、光影、受力、焦点和表演。', needs: 'shot' },
   post_shot: { label: '制作后期版', fields: 'shot=镜头号，version=来源版本数字，默认采用版，text=对已有视频的后期要求。按实际画面调冷暖、反差、高光柔化、水光、局部压暗和虚化，按关键帧移焦、保护肤色和纹理。仅当用户指定蓝光转场及确切帧范围时另用 lightCut={startFrame,endFrame}，从0计，含起点不含终点，2帧至半秒，用两侧画面和蓝光替换区间，单独执行。本机另存候选版，保留原剪辑。', needs: 'shot' },
   produce_film: { label: '制作成片', fields: 'scope=scene（scene 填整数场号）、range（firstShot 和 lastShot 填起止镜头号）或 episode。reviewFrom=从哪一镜开始审看和修正，之前采用的版本沿用。跨镜指定同一实景时 sceneSourceShot=已采用的地点来源镜头号。需要改剧情、缩时或重拍时用 shotEdits=[{shot:镜头号,duration:目标整数秒,prompt:改后本镜完整剧情、出镜项目名、逐句原对白，每句单列}]。指定从这镜已有成片先审再用时在该条改稿加 version=实际数字版本。跨越空间、有已采用的到达地镜头时加 destinationShot=该镜号，取其实拍环境作落幅参考。只需补拍尾段时同条加 pickup={version:保留开头的实拍版本,start:原片入点秒,cut:原片剪出秒,seconds:补拍原片整数秒,prompt:仅尾段补拍内容}，将保留原片区间与新拍尾部按本镜目标时长剪合后审片。同场补拍默认从 pickup.version 的保留区间取场景参考；只有需要其他地点的实拍参考时才填写 destinationShot。不要填写同层 version；pickup.seconds 须覆盖目标时长减去保留区间。已有实拍尾段可在 pickup 加 tailVersion=本镜已有版本号，此时使用现有素材剪合。版本和剪辑指令只写在结构化参数，镜稿正文只写画面和声音；用户明确要改对白才填 changeDialogue=true。text=剧情和交付要求，modelName=模型编号，resolution=清晰度，maxRetakes=每镜最多追加重拍次数（0 至 2，默认 1）', needs: 'shot' },
+  add_scene_title: { label: '添加场景题字', fields: 'shot=镜头号（当前镜头可省略），text=画面上显示的文字。按短片剪辑自动定位，左下角淡入淡出', needs: 'shot' },
+  edit_scene_title: { label: '修改场景题字', fields: 'shot=镜头号，text=改后完整文字，original=要修改的原题字（多条时指定）。保留时间和样式', needs: 'shot' },
+  delete_scene_title: { label: '删除场景题字', fields: 'shot=镜头号，original=要删除的原题字（多条时指定）。仅移除该镜的场景题字', needs: 'shot' },
+  score_film: { label: '自动配乐与音效', fields: 'mode=both（配乐和音效）、music（BGM）或 effects（音效），captions=add（同时添加原声字幕）/align（同时对齐）/none（默认）。musicForm=continuous（默认整首）/sections（明确分段或指定起止时）。text 仅写用户提出的声音要求', needs: 'episode' },
+  transcribe_subtitles: { label: '添加原声字幕', fields: '无需参数。识别本集当前剪辑原声，直接写入可编辑字幕轨，保留已有字幕', needs: 'episode' },
+  align_subtitles: { label: '对齐原声字幕', fields: '无需参数。按当前剪辑原声逐条校准已有对白字幕的起止时间，保留文字和样式', needs: 'episode' },
   list_subtitles: { label: '查看成片字幕', fields: 'cueNumbers=字幕编号的整数数组（可空），startSeconds/endSeconds=按成片秒数筛选（可空）', needs: 'episode' },
   edit_subtitles: { label: '编辑成片字幕', fields: 'edits=[{operation:add|update|delete,cue:原字幕编号,startSeconds:开始秒数,endSeconds:结束秒数,text:字幕}]；新增须给起止和文字，修改只填要改的字段，删除只填编号', needs: 'episode' },
 }
@@ -47,6 +53,8 @@ const submissionLabels = {
 
 const activeStates = new Set(['PENDING', 'QUEUED', 'RUNNING', 'SUBMITTED', 'SUBMITTING'])
 const workspaceChanged = '工作区内容已更新，请在对话中重新提出要求'
+const sceneTitleTools = ['add_scene_title', 'edit_scene_title', 'delete_scene_title']
+const timelineSubtitleTools = ['transcribe_subtitles', 'align_subtitles']
 const shotTools = new Set(['apply_shot_prompt', 'shot_image', 'video', 'scene'])
 const recentMessageCount = 10
 const summaryBatchSize = 24
@@ -114,6 +122,8 @@ module.exports = {
   activeStates,
   workspaceChanged,
   shotTools,
+  sceneTitleTools,
+  timelineSubtitleTools,
   recentMessageCount,
   summaryBatchSize,
   maxSummaryLength,

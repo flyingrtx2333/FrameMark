@@ -42,7 +42,7 @@ function buildTurnPromptParts({
   }
 
   const dynamicSuffix = [
-    autoConfirm ? '本轮已选择全部确认。回复简述即将提交的操作及目标，不要求用户再确认。' : '有工具操作时，回复提示用户预览并确认。',
+    autoConfirm ? '本轮已选择全部确认。回复简述即将提交的操作及目标，不要求用户再确认。' : '需要确认的工具操作提示用户预览并确认，直接执行的工具无需确认。',
     hasSelectedCharacters && 'selectedCharacters 是用户在设定库中明确选中的本轮出图目标。每个目标提交一个 character 操作，原样填写 castId 和 lookId，沿用角色及造型档案，不新增角色、不遗漏或重复。先结合剧本、角色描述、项目画风及已有参考图完善各自的出图要求。查看当前绑定人物参考图，以图中的性别、年龄、面容、发型及标志特征维持人物身份；旧描述与图冲突时，不沿用冲突的人物外貌，只按所选造型调整服饰和道具。明确要求改变人物身份时才修改相应特征。编号只用于工具参数，不写进图片提示词。',
     `本轮操作数量上限：actions 最多 ${actionLimit} 个。`,
     hasSegments && '当前可用视频模型：' + JSON.stringify(options?.models.map((m) => ({

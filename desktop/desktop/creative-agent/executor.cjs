@@ -25,7 +25,9 @@ function createExecutor({
   generateVideo,
   filmProduction,
   inspectShotAppearance,
-  editFilmSubtitles,
+  readFilmSubtitles, editFilmSubtitles,
+  directory,
+  ffmpeg,
 }) {
   /** @param {T.Episode} episode @param {string} scope */
   function snapshot(episode, scope) {
@@ -184,6 +186,23 @@ function createExecutor({
           return { result: { episodeId, step: 'shots' }, task: { kind: 'job', id: task.id } }
         }
         return { result: { episodeId, step: 'script' }, rollback }
+      }
+      case 'edit_scene_title':
+      case 'delete_scene_title':
+      case 'add_scene_title': {
+        const { addSceneTitle, editSceneTitle } = require('../film-timeline-captions.cjs')
+        const deps = { episode, store, domain, directory, ffmpeg, readFilmSubtitles }
+        const result = tool === 'add_scene_title' ? await addSceneTitle(deps, { segmentId, text }) : await editSceneTitle(deps, action)
+        return { result: { episodeId, step:'film', ...result } }
+      }
+      case 'score_film': {
+        const task = await invoke(episodePath + '/soundtrack', { mode:action.mode, captions:action.captions, musicForm:action.musicForm, text })
+        return { result:{ episodeId, step:'film' }, task:{ kind:'job', id:task.id } }
+      }
+      case 'align_subtitles':
+      case 'transcribe_subtitles': {
+        const task = await invoke(episodePath + (tool === 'align_subtitles' ? '/subtitles/align' : '/subtitles/transcribe'), {})
+        return { result: { episodeId, step: 'film' }, task: { kind: 'job', id: task.id } }
       }
       case 'edit_subtitles': {
         const rendered = await editFilmSubtitles(/** @type {T.Action & T.SubtitleEdit} */ (action))

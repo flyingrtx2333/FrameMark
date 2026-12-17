@@ -4,7 +4,7 @@ const { shotImageMention } = require('../shot-image-mention.mjs')
 const { conciseShotGuidance, storyboardFieldsGuidance } = require('../shot-prompt.cjs')
 const { projectTitleGuidance } = require('../creative-script.cjs')
 const stageAssistant = require('../stage/assistant.cjs')
-const { availableToolEntries, estimateTokens } = require('./tools.cjs')
+const { availableToolEntries, estimateTokens, sceneTitleTools, timelineSubtitleTools } = require('./tools.cjs')
 const { workspaceSteps } = require('../../shared/contracts/agent-context.mjs')
 
 // Scope comes from the open editor. All eligible tools remain discoverable.
@@ -24,7 +24,7 @@ function buildGuide(scope,hasResearch) {
   const hasSegments = hasEpisode && scope!=='episode'
   const entries = availableToolEntries({hasEpisode,hasSegments})
   const known = new Set(entries.map(([key])=>key))
-  const loaded = new Set(scope==='home' ? known : [...initial[scope],'list_projects','create_prop','bind_prop'])
+  const loaded = new Set(scope==='home' ? known : [...initial[scope],'list_projects','score_film',...timelineSubtitleTools,...sceneTitleTools,'create_prop','bind_prop'])
   /** @type {Array<[string, (string|false)[]]>} */
   const blocks = [
     ['stage3d', [
@@ -38,6 +38,16 @@ function buildGuide(scope,hasResearch) {
     ['post_shot inspect_shot_appearance', [
       hasSegments && '只核对画面、人物、地点或动作用 inspect_shot_appearance。调色、明暗、虚化、移焦和光影用 post_shot，指定来源版本并保留采用版。换脸、缺失动作和物理穿帮需重拍。',
       hasSegments && '后期返修优先从上次候选的来源原片处理，按摄影审片写清保留效果、主体、动作时刻与调整强度，避免反复压缩或重拍。',
+    ]],
+    [sceneTitleTools.join(' '), [
+      hasSegments && '指定镜头的文字、文字说明、场景题字、时间地点、角标或指定文案的画面字幕属短片场景题字。新增用 add_scene_title，改字、改为或替换用 edit_scene_title，删掉或去掉用 delete_scene_title。每镜一个操作，shot 用目标镜号，当前镜头可省略。直接执行，无需确认或导出，不改分镜与对白，不识别原声、不制作成片。',
+      hasSegments && 'sceneTitles 是当前剪辑按镜头定位的已有题字。只说“改第二镜的文字”时按镜号定位，单条无需提供原文。text 只填修改后的完整上屏文案，局部替换保留其余原文。删除不填 text。多条时仅在用户指明具体一条时填其完整 original，否则先问选哪条。没有题字不要改成新增。目标或新文案不明且未要求代拟时先问。',
+    ]],
+    [timelineSubtitleTools.join(' '), [
+      hasEpisode && 'timelineDialogueCount 是当前剪辑的可见对白字幕数。根据本轮要求和上文，仅处理字幕时，已有字幕跟人声同步或修复错位调用 align_subtitles，新增或补缺调用 transcribe_subtitles。同时配乐或配音效用 score_film 的 captions 参数。两者都直接处理当前时间线，无需提供秒数、确认或导出。禁止为此调用 produce_film、重拍或审片。',
+    ]],
+    ['score_film', [
+      hasEpisode && '配乐、音效和本轮同时要求的字幕合入一次 score_film。例：“帮我把bgm和字幕配好”用 mode=music,captions=add。字幕看当前集 timelineDialogueCount，其他集的任务不算。仅咨询时先回答。默认一首连贯配乐，仅用户指定分段、留白或范围时用 sections。未指定风格让工具看片决定，勿自行编排落点。保留原声和手工音轨，更新同类助手音轨。',
     ]],
     ['produce_film', [
       hasSegments && '成场、连续数镜或整集出片只发一个 produce_film，按工作台顺序逐镜拍摄、审音画、返修和剪辑。续做用 reviewFrom 指首个待审镜头，纳入前面采用镜头。同场优先参考已采用的地点全景，text 写相关角色和结尾要求。',
@@ -103,7 +113,7 @@ function buildGuide(scope,hasResearch) {
       hasEpisode && `明确要求重新拆分整集分镜，或按用户给的整集逐镜稿覆盖分镜时，只提交一个 replace_storyboard。shots 按原稿逐镜填写场次 scene、整数时长 duration（1–15 秒）与入画角色 cast。沿用当前画幅，有新稿时同时保存原文。总时长是估计值时按逐镜时长合计。\n${storyboardFieldsGuidance}`,
     ]],
     ['list_subtitles edit_subtitles', [
-      hasEpisode && '成片字幕用 filmSubtitles 秒数和原编号，与分镜台词独立。查看查找用 list_subtitles，按文字匹配 cueNumbers，工具读取正文，无需确认。增删改字调时用一次 edit_subtitles，edits 按修改前编号，仅填指定字段。按给定时间或移动量算新时间，缺对齐依据先问。',
+      hasEpisode && 'filmSubtitles 是上次导出的成片字幕。查看查找用 list_subtitles，按文字匹配 cueNumbers。仅明确修改已导出字幕的指定文字、秒数或移动量时用 edit_subtitles，edits 按修改前编号，仅填指定字段。当前剪辑对齐原声用 align_subtitles。',
     ]],
     ['apply_script', [
       hasEpisode && '只更新剧本文字、或向尚未拆镜的剧集保存剧本时，使用 apply_script。使用原文时填 scriptSource=message，不复述正文；消息同时含说明时，可用 scriptStart 和 scriptEnd 各填一小段逐字相同的开头和结尾，边界会一起保留。整条消息就是剧本时省略边界。未拆分的剧集保存后自动生成分镜，已有分镜时仅更新剧本。用户明确只保存时填 splitStoryboard=false。自动拆分时无需另发 storyboard。',
