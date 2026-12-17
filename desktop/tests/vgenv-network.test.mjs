@@ -53,6 +53,26 @@ test('vgenv retries a dropped status check on the same job without displaying a 
   assert.deepEqual(calls, [['GET', '/v3/videos/job_test'], ['GET', '/v3/videos/job_test']])
 })
 
+test('an accepted vgenv job downloads its MP4 without forwarding API credentials', async t => {
+  const output = 'https://cdn.example/video.mp4'
+  const bytes = Buffer.from('000000186674797069736f6d', 'hex')
+  const calls = []
+  const cloud = createCloudH3(async (url, options) => {
+    calls.push({ url, options })
+    if (url === output) return new Response(bytes)
+    return Response.json({ status: 'succeeded', output: { url: output } })
+  })
+  t.after(() => cloud.close())
+  const result = await cloud.waitForVideo('vgenv', async () => 'key', 'job_done',
+    (_, message) => assert.fail(message), 1)
+  assert.deepEqual(result.bytes, bytes)
+  assert.equal(calls.length, 2)
+  assert.equal(calls[1].url, output)
+  assert.ok(calls[1].options.dispatcher)
+  assert.equal(calls[1].options.dispatcher, calls[0].options.dispatcher)
+  assert.equal(calls[1].options.headers, undefined)
+})
+
 test('vgenv account errors do not retry, and shutdown interrupts quote backoff', async t => {
   let calls = 0
   const cloud = createCloudH3(async () => {
@@ -120,4 +140,27 @@ test('unkeyed creates, other providers and explicit rejections are never replaye
   await assert.rejects(cloud.submit('compshare', 'key', {}, 'body', 'id'), /提交任务连接中断/)
   await assert.rejects(cloud.submit('vgenv', 'key', {}, 'body', 'rejected'), /422/)
   assert.equal(calls, 3)
+})
+
+test('person replacement sends the shot aspect and starts at zero in the locally trimmed window', async t => {
+  const window = { start: 4, duration: 5, preserveAudio: true }
+  const cloud = createCloudH3(async url => {
+    if (url.endsWith('/uploads')) return Response.json({ asset:{ id:'clip' }, upload:{ url:'https://cdn.example/clip' } })
+    if (url.endsWith('/complete')) return Response.json({ status:'ready' })
+    return new Response()
+  }, async (url, kind, limit, label, trim) => {
+    assert.equal(trim, kind === 'video' ? window : undefined)
+    return { extension:kind === 'video' ? '.mp4' : '.png', bytes:Buffer.from('data') }
+  })
+  t.after(() => cloud.close())
+  const body = JSON.parse(await cloud.prepare('vgenv', {
+    creationIntent:'person_replacement', tier:'standard', window, ratio:'16:9', duration:5, resolution:'768p',
+    images:['portrait'], videos:['source'], audio:[],
+  }, 'key'))
+  assert.equal(body.creation_intent, 'person_replacement')
+  assert.equal(body.aspect_ratio, '16:9')
+  assert.equal(body.motion_start_seconds, 0)
+  assert.equal(body.preserve_source_audio, true)
+  assert.equal(body.reference_video.asset_id, 'clip')
+  assert.equal(body.reference_images.length, 1)
 })

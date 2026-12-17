@@ -8,7 +8,7 @@
     "AGENTS.md": 1550
   },
   "lineBudgets": {
-    "desktop/server.cjs": 580,
+    "desktop/server.cjs": 571,
     "src/stage/StageEditor.vue": 1530,
     "desktop/stage/engine.py": 1123,
     "src/stage/viewport.js": 1412,

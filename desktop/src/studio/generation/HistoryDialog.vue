@@ -1,4 +1,5 @@
 <script setup>
+import PersonReplacement from './PersonReplacement.vue'
 import { useEscape } from '@/studio/session/useEscape.js'
 import StoryCloseIcon from '@/components/StoryCloseIcon.vue'
 import FilmSourceInfo from '@/components/FilmSourceInfo.vue'
@@ -36,6 +37,9 @@ useEscape(() => {
           <h2 id="video-history-title">{{ videoHistory.mode==='history' ? '历史记录' : '播放与剪辑' }}</h2>
         </div>
         <div class="video-history-upscale-actions">
+          <PersonReplacement v-if="videoHasPlayableOutput(videoHistory.preview)" :key="videoHistory.preview.id"
+            :segment="videoHistory.segment" :video="videoHistory.preview" :start="videoEdit?.startSeconds || 0"
+            :disabled="videoHistoryLoading || videoEdit?.saving || exportRunning || !!videoHistory.segment.pending_local_video" />
           <FilmSourceInfo v-if="videoHasPlayableOutput(videoHistory.preview)" compact
             :url="videoHistory.preview.output_url" :video-id="videoHistory.preview.id" :history-only="!videoHistory.preview.is_current"
             :disabled="rifeBusy || videoEdit?.saving || Boolean(batchUpscaling) || videoUpscaleTarget !== null || exportRunning"

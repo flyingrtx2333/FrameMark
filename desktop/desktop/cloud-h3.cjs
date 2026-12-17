@@ -251,8 +251,8 @@ function createCloudH3(fetchRequest, readAsset, fetchVgenvAlternate) {
     if (!Array.isArray(result.data)) throw new Error('vgenv 未返回项目余额')
   }
 
-  async function uploadVgenvAsset(url, kind, key) {
-    const { extension, bytes } = await readAsset(url, kind, limits[kind] * MiB)
+  async function uploadVgenvAsset(url, kind, key, window = undefined) {
+    const { extension, bytes } = await readAsset(url, kind, limits[kind] * MiB, undefined, window)
     const contentType = mime[extension] || (extension === '.wav' ? 'audio/wav' : '')
     if (kind === 'video' ? contentType !== 'video/mp4' : !['audio/mpeg', 'audio/wav'].includes(contentType)) {
       throw inputError('vgenv 的视频参考需用 MP4，音频参考需用 MP3 或 WAV')
@@ -315,25 +315,25 @@ function createCloudH3(fetchRequest, readAsset, fetchVgenvAlternate) {
       }
     }
     let encodedBytes = 0
-    async function media(url, kind) {
+    async function media(url, kind, label = undefined) {
       if (kind === 'audio' && /^https:\/\/[^\s]+$/i.test(url)) {
         const source = new URL(url)
         if (source.username || source.password) throw inputError('参考音频地址不能包含登录凭据')
         return source.href
       }
       const maxBytes = (providerKey === 'vgenv' && kind === 'image' ? 5 : limits[kind]) * MiB
-      const { extension, bytes } = await readAsset(url, kind, maxBytes)
+      const { extension, bytes } = await readAsset(url, kind, maxBytes, label)
       if (!mime[extension]) throw inputError('云模型参考素材格式不受支持')
       encodedBytes += Math.ceil(bytes.length / 3) * 4
       if (encodedBytes > 72 * MiB) throw inputError('参考素材合计太大，请缩小图片或缩短参考视频')
       return 'data:' + mime[extension] + ';base64,' + bytes.toString('base64')
     }
     const images = [], videos = [], audio = []
-    for (const url of plan.images) images.push(await media(url, 'image'))
-    for (const url of plan.videos) videos.push(providerKey === 'vgenv' ? await uploadVgenvAsset(url, 'video', key) : await media(url, 'video'))
+    for (const url of plan.images) images.push(await media(url, 'image', `参考图 ${images.length + 1}`))
+    for (const url of plan.videos) videos.push(providerKey === 'vgenv' ? await uploadVgenvAsset(url, 'video', key, plan.window) : await media(url, 'video'))
     for (const url of plan.audio) audio.push(providerKey === 'vgenv' ? await uploadVgenvAsset(url, 'audio', key) : await media(url, 'audio'))
-    const first = plan.first ? await media(plan.first, 'image') : null
-    const last = plan.last ? await media(plan.last, 'image') : null
+    const first = plan.first ? await media(plan.first, 'image', '首帧图') : null
+    const last = plan.last ? await media(plan.last, 'image', '尾帧图') : null
     let payload
     if (providerKey === 'compshare') {
       const item = (kind, url, role) => ({ type: kind + '_url', [kind + '_url']: { url }, role })
@@ -351,7 +351,11 @@ function createCloudH3(fetchRequest, readAsset, fetchVgenvAlternate) {
     } else if (providerKey === 'vgenv') {
       const item = url => ({ type: 'image_url', image_url: { url } })
       const source = vgenvUpscaleSource(plan.resolution)
-      payload = { model: 'base', tier: plan.tier ?? defaultVgenvTier, prompt: plan.prompt, duration: plan.duration,
+      payload = plan.creationIntent === 'person_replacement' ? {
+        model: 'base', tier: plan.tier, creation_intent: 'person_replacement', resolution: '768p',
+        aspect_ratio: plan.ratio, duration: plan.duration, motion_start_seconds: 0, preserve_source_audio: plan.window.preserveAudio,
+        ...(plan.prompt && { prompt: plan.prompt }),
+      } : { model: 'base', tier: plan.tier ?? defaultVgenvTier, prompt: plan.prompt, duration: plan.duration,
         resolution: source || plan.resolution, ...(source && { upscale: '2x' }),
         aspect_ratio: plan.ratio, prompt_optimization: { mode: 'enhance' },
         ...(plan.combatEnhancement && { combat_enhancement: true, motion_speed: plan.motionSpeed }) }
@@ -425,7 +429,7 @@ function createCloudH3(fetchRequest, readAsset, fetchVgenvAlternate) {
           if (!url || !URL.canParse(url) || new URL(url).protocol !== 'https:') {
             throw Object.assign(new Error('服务商未返回可下载的视频地址'), {terminal:true})
           }
-          const response = await fetchRequest(url, { ...transport(providerKey), signal: timeout(120000) })
+          const response = await fetchRequest(url, { dispatcher: providerKey === 'vgenv' ? vgenvAgent : undefined, signal: timeout(120000) })
           if (!response.ok) {
             await response.body?.cancel()
             throw new Error('成片下载失败，稍后会重试')

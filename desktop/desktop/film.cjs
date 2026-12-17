@@ -564,7 +564,7 @@ async function extractAudio({url,store,directory,ffmpeg}){
   await run(ffmpeg,['-y','-nostdin','-i',path.join(directory,'media',path.basename(media.url)),'-t','5','-vn','-c:a','libmp3lame','-b:a','128k',output])
   const stat=await fs.stat(output);return store.put('media',{url:'/media/'+name,name,mime_type:'audio/mpeg',size:stat.size})
 }
-async function referenceVideo({filename,start=0,duration,directory,ffmpeg,cloud=false}) {
+async function referenceVideo({filename,start=0,duration,directory,ffmpeg,cloud=false,mute=false}) {
   if (!ffmpeg) throw new Error('本地视频引擎未安装')
   const output = path.join(directory, 'h3-reference-' + randomUUID() + '.mp4')
   try {
@@ -573,7 +573,7 @@ async function referenceVideo({filename,start=0,duration,directory,ffmpeg,cloud=
       : 'scale=416:416:force_original_aspect_ratio=decrease:force_divisible_by=2'
     await run(ffmpeg, ['-y','-nostdin','-ss',String(start),'-i',filename,
       ...(duration == null ? [] : ['-t',String(duration)]), '-map','0:v:0',
-      ...(cloud ? ['-map','0:a:0?','-c:a','aac'] : ['-an']),
+      ...(cloud && !mute ? ['-map','0:a:0?','-c:a','aac'] : ['-an']),
       '-vf',`fps=24,${scale},setsar=1`,
       '-c:v','libx264','-preset','fast','-pix_fmt','yuv420p','-movflags','+faststart',output])
     return await fs.readFile(output)

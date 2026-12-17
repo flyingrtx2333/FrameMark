@@ -38,7 +38,8 @@ async function saveNote() {
   <div>
     <div class="version-title">
       <strong>第 {{ video.version_no }} 版
-        <i v-if="video.edit?.mode === 'POST'">后期版 · 源 V{{ video.edit.source_version }}</i>
+        <i v-if="video.edit?.mode === 'PERSON_REPLACEMENT'">人物替换 · 源 V{{ video.edit.source_version }}</i>
+        <i v-else-if="video.edit?.mode === 'POST'">后期版 · 源 V{{ video.edit.source_version }}</i>
         <i v-else-if="video.edit?.mode === 'RIFE'">补帧 · 源 V{{ video.edit.source_version }}</i>
         <i v-else-if="video.edit">剪辑版</i>
         <i v-else-if="video.upscale">超分版</i>

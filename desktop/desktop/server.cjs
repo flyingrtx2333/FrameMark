@@ -88,18 +88,9 @@ async function startServer({
   const mediaController = new AbortController()
   let videoLocal
 
-  async function readCloudAsset(url, kind, maxBytes) {
-    const asset = videoLocal.h3Asset(url, kind)
-    const size = await fsp.stat(asset.file).then((info) => info.size, () => 0)
-    if (!size || size > maxBytes) throw failure('参考素材不存在或超出服务商文件大小限制', 422)
-    if (kind === 'video' && ffmpeg) {
-      const bytes = await require('./film.cjs').referenceVideo({ filename: asset.file, directory, ffmpeg, cloud: true })
-      if (bytes.length > maxBytes) throw failure('参考视频处理后超出服务商文件大小限制', 422)
-      return { extension: '.mp4', bytes }
-    }
-    return { extension: asset.extension, bytes: await asset.read() }
-  }
-
+  const { readCloudReference } = require('./cloud-reference.cjs')
+  const readCloudAsset = (url, kind, maxBytes, label, window) =>
+    readCloudReference(videoLocal.h3Asset(url, kind), kind, maxBytes, { ffmpeg, directory, window }, label)
   const cloudH3 = createCloudH3(fetchCloudVideo, readCloudAsset, fetchVgenvAlternate)
   const minimaxContextIr = createMinimaxContextIr(readCloudAsset)
   const providerKeys = { text: 'apiKey', image: 'imageApiKey', video: 'videoApiKey', compshare: 'compshareApiKey', autodl: 'autodlApiKey', vgenv: 'vgenvApiKey', minimax: 'minimaxApiKey' }

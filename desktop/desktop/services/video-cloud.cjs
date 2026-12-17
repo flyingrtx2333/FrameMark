@@ -8,6 +8,7 @@ const { removeRetentionAnalysis } = require('../h3-prompt.cjs')
 const { characterNameIndex } = require('../shot-prompt.cjs')
 const { formatShotFrameMentions, formatShotImageMention, shotImageMentionNameFor } = require('../shot-image-mention.mjs')
 const { promptMentionParts } = require('../prompt-mentions.mjs')
+const { replacementInput } = require('./person-replacement.cjs')
 
 /** @param {T.VideoCloudServiceDeps} deps */
 function createVideoCloudService({
@@ -295,8 +296,10 @@ function createVideoCloudService({
     if (autoOptimizePrompt && (!settings().baseUrl || !settings().textModel)) {
       throw failure('开启自动优化需要先配置文本模型，或关闭自动优化', 422)
     }
-    const { plan, referenceAssets, signature, shotImages } = cloudVideoInput(segment, data, prompt, model)
-    if (providerKey === 'vgenv' && plan.first && plan.last && vgenvUpscaleSource(plan.resolution)) {
+    const replacement = data.creationIntent === 'person_replacement'
+      ? replacementInput(domain, segment, data, preferredVgenvTier()) : null
+    const { plan, referenceAssets, signature, shotImages } = replacement || cloudVideoInput(segment, data, prompt, model)
+    if (providerKey === 'vgenv' && 'first' in plan && plan.first && plan.last && vgenvUpscaleSource(plan.resolution)) {
       const allowed = await cloudH3.framePairTiers(await cloudKey(providerFor('vgenv')), plan)
       if (!allowed.includes(plan.tier)) {
         const labels = vgenvTiers.filter(tier => allowed.includes(tier.value)).map(tier => tier.label).join('、')
@@ -317,6 +320,7 @@ function createVideoCloudService({
       cloud_h3_provider: providerKey, billing_mode: 'BYOK', prompt: plan.prompt, model_name: model.model_name,
       duration_seconds: plan.duration, aspect_ratio: plan.ratio, resolution: plan.resolution, generate_audio: plan.generateAudio !== false,
       request_json: shotImages.length ? { ...plan, shotImageReferenceIds: shotImages.map((image) => image.media_id) } : plan,
+      ...(replacement && { edit: replacement.edit }),
       reference_assets_json: referenceAssets, auto_optimize_prompt: autoOptimizePrompt, ...provenance,
     }, parent)
     void runCloudVideo(video)
