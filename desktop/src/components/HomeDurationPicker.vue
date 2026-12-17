@@ -69,7 +69,7 @@ onBeforeUnmount(() => document.removeEventListener('pointerdown', dismissOutside
       @click="toggle">
       {{ modelValue }} 秒 <WorkbenchIcon name="chevron" />
     </button>
-    <div v-if="open" :id="panelId" class="duration-panel" role="group" aria-label="目标时长">
+    <div v-if="open" :id="panelId" class="duration-popover" role="group" aria-label="目标时长">
       <div class="duration-presets">
         <button v-for="preset in presets" :key="preset" type="button" :aria-pressed="modelValue === Number(preset)"
           @click="select(Number(preset))">{{ preset }} 秒</button>

@@ -4857,20 +4857,19 @@ button:has(> .story-close-icon) { display:inline-flex; align-items:center; justi
 .story-home-page.is-creation-home .creation-slate .creative-start-composer > footer > .primary > span { position:absolute; width:1px; height:1px; overflow:hidden; clip-path:inset(50%); white-space:nowrap; }
 .story-home-page.is-creation-home .creation-slate .creative-start-composer > footer > .primary svg { width:18px; height:18px; fill:none; }
 .creation-home-specs { display:flex; align-items:center; gap:4px; }
-.creation-home-specs > .story-select { width:82px; }
-.creation-home-specs .story-select > button { width:100%; min-width:0; height:32px; min-height:32px; padding:0 22px 0 10px; border:1px solid var(--color-border); border-radius:999px; background:var(--color-surface-soft); font-size:12px; }
-.home-duration-picker { position:relative; flex:none; }
+.creation-home-specs > .story-select { width:82px; height:32px; }
+.creation-home-specs .story-select > button { width:100%; min-width:0; height:100%; min-height:0; padding:0 10px; border:1px solid var(--color-border); border-radius:999px; background:var(--color-surface-soft); font-size:12px; }
+.home-duration-picker { position:relative; display:flex; flex:none; }
 .home-duration-picker button { width:auto; min-width:0; height:32px; min-height:32px; padding:0 9px; border:1px solid var(--color-border); border-radius:8px; background:var(--color-surface-soft); color:var(--color-text); font-size:12px; }
 .home-duration-picker .duration-trigger { width:82px; gap:5px; border-radius:999px; white-space:nowrap; }
 .home-duration-picker .duration-trigger svg { width:12px; height:12px; fill:none; flex:none; }
-.home-duration-picker .duration-panel { position:absolute; z-index:20; bottom:calc(100% + 8px); right:0; width:194px; display:grid; gap:8px; padding:8px; border:1px solid var(--color-border); border-radius:12px; background:var(--color-surface); box-shadow:var(--shadow-lg); }
-.home-duration-picker .duration-presets { display:grid; grid-template-columns:repeat(3,minmax(0,1fr)); gap:4px; }
+.home-duration-picker .duration-popover { position:absolute; z-index:20; bottom:calc(100% + 8px); right:0; width:194px; display:grid; gap:8px; padding:8px; border:1px solid var(--color-border); border-radius:12px; background:var(--color-surface); box-shadow:var(--shadow-lg); }
+.home-duration-picker :is(.duration-presets,.duration-custom) { display:grid; grid-template-columns:repeat(3,minmax(0,1fr)); gap:4px; }
 .home-duration-picker .duration-presets button { padding-inline:4px; white-space:nowrap; }
 .home-duration-picker .duration-presets button[aria-pressed='true'] { border-color:var(--color-accent); }
-.home-duration-picker .duration-custom { display:grid; grid-template-columns:minmax(0,1fr) auto; gap:6px; }
-.home-duration-picker .duration-input { display:flex; align-items:center; gap:4px; padding:0 8px; border:1px solid var(--color-border); border-radius:8px; color:var(--color-text-muted); font-size:12px; }
+.home-duration-picker .duration-input { grid-column:span 2; display:flex; align-items:center; gap:4px; padding:0 8px; border:1px solid var(--color-border); border-radius:8px; color:var(--color-text-muted); font-size:12px; }
 .home-duration-picker .duration-input:focus-within { border-color:var(--color-accent); }
-.home-duration-picker .duration-input input { width:100%; min-width:0; padding:0; border:0; outline:none; background:transparent; color:var(--color-text); font-size:inherit; }
+.home-duration-picker .duration-input input { flex:1; min-width:0; height:100%; padding:0; border:0; box-shadow:none; background:transparent; color:var(--color-text); font-size:inherit; }
 .home-duration-picker .duration-error { color:var(--color-danger); font-size:12px; }
 .story-home-page.is-creation-home .creation-slate .quick-message { margin:0; padding:0 24px 14px; }
 .creation-feedback { --feedback-color:var(--color-danger); display:flex; flex-wrap:wrap; align-items:center; justify-content:space-between; gap:8px 12px; margin:0 14px 12px; padding:10px 12px; border:1px solid color-mix(in srgb,var(--feedback-color) 22%,var(--color-border-subtle)); border-radius:12px; background:color-mix(in srgb,var(--feedback-color) 5%,var(--color-surface)); color:var(--color-text); font-size:12px; line-height:1.55; }

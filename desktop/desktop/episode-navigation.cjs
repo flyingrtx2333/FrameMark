@@ -66,10 +66,12 @@ function episodePicker(store, project) {
 function projectCard(store, project) {
   const { id, title, summary, genre, pinned, created_at, updated_at, target_duration_seconds, cover_url, cover_video_url } = project
   const { items, completed, status } = production(store, project, store.projectEpisodes(id))
+  // The resume cursor can point to a different episode than the latest edit.
+  const lastEdit = items.reduce((latest, item) => item.edited_at > latest ? item.edited_at : latest, updated_at || created_at || '')
   const { episode } = projectResume(store, id, items)
   const current = items.find(item => item.id === episode?.id)
   const cover = current && !cover_url && !cover_video_url ? store.projectReads.episodeCover(current.id) : {cover_url,cover_video_url}
-  return { id, title, summary, genre, pinned, created_at, updated_at, target_duration_seconds, ...cover,
+  return { id, title, summary, genre, pinned, created_at, updated_at:lastEdit, target_duration_seconds, ...cover,
     status:status === 'COMPLETED' ? status : project.status === 'COMPLETED' ? 'APPROVED' : project.status,
     production_status:status, completed_episode_count:completed, episode_count:items.length,
     first_episode_id:items[0]?.id, resume_episode:current,
