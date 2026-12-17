@@ -173,6 +173,21 @@
     ]
   },
   {
+    "key": "anime-ninja-shonen",
+    "name": "忍者热血番",
+    "preview_url": "/style-presets/anime-ninja-shonen.webp",
+    "category": "2d",
+    "family": "anime",
+    "revision": 2,
+    "description": "锐利墨线、爆发式体术与手绘冲击帧，适合高速攻防和忍术对决",
+    "prompt": "日系少年战斗动画，二维手绘原画，保留角色造型与场景原有色调。深色墨线随动作收放，眉眼锐利，发束成块，平涂配一到两级硬边赛璐璐阴影，高光简练。对峙时用眼神特写和短暂停顿蓄势，发力从脚底蹬地传到腰胯、肩臂，瞬间加速。高速交锋用贴身跟拍和夸张透视，沿运动方向短暂拉伸形体，关键姿势轮廓清晰。命中一瞬插入高反差冲击帧，随后拉开景别交代双方落位。衣摆和发梢滞后回弹，水花、烟尘与碎石用手绘弧线表现受力和余势。",
+    "palette": [
+      "#34334b",
+      "#b93833",
+      "#e4bf8a"
+    ]
+  },
+  {
     "key": "anime-shojo-romance",
     "name": "少女漫画风",
     "preview_url": "/style-presets/anime-shojo-romance.webp",

@@ -29,6 +29,7 @@ const projectError = ref('')
 const user = ref(storySession())
 const projects = ref([])
 const styleLibrary = ref([])
+let styleRequest
 const styleVersions = computed(() => lockedStyleVersions(styleLibrary.value))
 const defaultStyleId = computed(() => (
   styleVersions.value.find((version) => version.preset_key === 'cinematic-realism')
@@ -90,7 +91,6 @@ watch(
   () => handleAuthEntry(),
   { immediate: true },
 )
-let styleRequest
 async function loadStyleLibrary() {
   if (styleRequest) return
   const key = sessionKey.value

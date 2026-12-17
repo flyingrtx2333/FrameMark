@@ -133,12 +133,7 @@ async function startServer({
     return 'data:' + mimeType + ';base64,' + bytes.toString('base64')
   })
 
-  for (const preset of presets) {
-    const id = 'preset-' + preset.key
-    if (store.get(id)) continue
-    store.put('style', { ...preset, id, preset_key: preset.key, preset_category: preset.category, is_preset: true })
-    store.put('style-version', { id: id + '-v1', style_id: id, version_no: 1, prompt: preset.prompt, reference_url: preset.preview_url, status: 'LOCKED' }, id)
-  }
+  require('./style-presets.cjs').syncStylePresets(store)
   for (const existingJob of store.projectReads.interruptedJobs()) {
     store.put('job', {
       ...existingJob, status: 'FAILED',

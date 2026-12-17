@@ -121,6 +121,7 @@ const STYLE_LABELS = {
   'anime-cel-modern': '现代赛璐璐',
   'anime-retro-cel': '90 年代赛璐璐',
   'anime-shonen-action': '热血动作日漫',
+  'anime-ninja-shonen': '忍者热血番',
   'anime-shojo-romance': '少女漫画风',
   'anime-slice-of-life': '日常系动画',
   'anime-mecha-cel': '手绘机甲动画',
