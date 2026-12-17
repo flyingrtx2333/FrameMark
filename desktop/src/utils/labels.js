@@ -106,6 +106,7 @@ const JOB_LABELS = {
 
 const STYLE_LABELS = {
   'cinematic-realism': '电影写实',
+  'snapshot-realism': '现实级写实',
   'urban-realism': '国产都市写实',
   'suspense-noir': '悬疑冷调',
   'chinese-period': '东方古装电影',

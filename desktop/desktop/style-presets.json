@@ -13,6 +13,19 @@
     ]
   },
   {
+    "key": "snapshot-realism",
+    "name": "现实级写实",
+    "preview_url": "/style-presets/snapshot-realism.webp",
+    "category": "real",
+    "description": "手机随手拍的实景质感，保留现场光、生活痕迹和角色原画风",
+    "prompt": "环境像手机主摄随手一拍的原图。自然取景，轻微广角透视，前后景都能看清。空间尺度真实，物件摆放随意，保留材质纹理、磨损和日常使用痕迹。按现场光源还原色温、曝光和反光，暗部有细微噪点。夜间用直闪时近处亮、远处自然变暗，玻璃上可见小而亮的反光点。保留角色原有画风与造型，受光、遮挡和接触阴影融入实景。避免棚拍补光、电影调色、强虚化和样板间质感。",
+    "palette": [
+      "#211b18",
+      "#97643f",
+      "#dbcdc3"
+    ]
+  },
+  {
     "key": "urban-realism",
     "name": "国产都市写实",
     "preview_url": "/style-presets/urban-realism.webp",
