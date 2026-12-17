@@ -26,7 +26,7 @@ type SessionPort = {
   activeStep: Ref<string>
   activeJob: Ref<Job>
   jobRunning: Ref<boolean>
-  load(opts?: {showLoading?: boolean}): Promise<void>
+  load(opts?: {showLoading?: boolean, preserveDrafts?: boolean}): Promise<void>
   sceneFilter: Ref<string>
   openWorkbenchStep(step: string): void
   scrollToRequestedShot(segmentId: string): void

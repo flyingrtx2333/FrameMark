@@ -44,7 +44,7 @@ export function useEpisodeLoad({ session, drafts, status, catalog, script, resum
     load({ showLoading: true })
   })
 
-  async function load({ showLoading = false } = {}) {
+  async function load({ showLoading = false, preserveDrafts = false } = {}) {
     if (signal.aborted || route.params.episodeId !== id) return
     const request = ++sequence
     const current = () => !signal.aborted && request === sequence && route.params.episodeId === id
@@ -60,13 +60,22 @@ export function useEpisodeLoad({ session, drafts, status, catalog, script, resum
       ])
       if (!current()) return
       const payload = view.episode
+      const previous = episode.value
+      const keepScript = preserveDrafts && previous && scriptDraft.value !== (previous.script || '')
+      const previousDrafts = drafts.segmentDrafts.value
+      const edits = preserveDrafts ? (previous?.segments || []).filter(drafts.segmentDraftChanged) : []
+      if (previous?.segments.length && !payload.segments.some(shot => previousDrafts[shot.id])) {
+        session.notice.value = ''
+        session.sceneFilter.value = ''
+        session.selectedShotId.value = payload.segments[0]?.id || ''
+      }
       episode.value = payload
       if (view.workbench) wb.attachDocument(view.workbench)
       invalidateLibraries()
       const options = withCompshareH3VideoOption(videoOptionsPayload)
       videoOptions.value = options
       imageOptions.value = frameOptions
-      scriptDraft.value = payload.script || ''
+      if (!keepScript) scriptDraft.value = payload.script || ''
       storyBrief.value = payload.project?.idea || payload.script_record?.story_brief || payload.project?.summary || ''
       aiInstruction.value = String(payload.project?.ai_writer_instruction ?? DEFAULT_AI_INSTRUCTION).trim()
       targetDuration.value = Number(payload.project?.target_duration_seconds || 60)
@@ -76,9 +85,12 @@ export function useEpisodeLoad({ session, drafts, status, catalog, script, resum
         ? 'shots'
         : (payload.project?.active_step || 'script'))
       restoreShotDrafts(payload, options, frameOptions, drafts, status)
+      for (const { id } of edits) {
+        if (drafts.segmentDrafts.value[id]) drafts.segmentDrafts.value[id] = previousDrafts[id]
+      }
       sceneSelections.value = Object.fromEntries((payload.segments || []).map((segment) => [segment.id, segment.scene_version_id || '']))
       resume(payload)
-      if (activeStep.value === 'shots' && route.query.segment) {
+      if (!preserveDrafts && activeStep.value === 'shots' && route.query.segment && drafts.segmentDrafts.value[String(route.query.segment)]) {
         nextTick(() => { if (current()) scrollToRequestedShot(String(route.query.segment)) })
       }
     } catch (requestError) {

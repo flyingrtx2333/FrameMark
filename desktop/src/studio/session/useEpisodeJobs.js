@@ -97,7 +97,9 @@ export function useEpisodeJobs({ session, drafts, callbacks }) {
           if ((shot.current_video_id || null) !== current_id
             || duration_seconds != null && Number(shot.duration_seconds) !== Number(duration_seconds)) changed.push(segment_id)
         }
-        if (states.length !== shots.size || states.some(item=>!shots.has(item.segment_id))) await refreshEpisodeInPlace()
+        // Polling can observe a new storyboard before the agent completion event.
+        if (states.some(item => !shots.has(item.segment_id))) await load({ preserveDrafts: true })
+        else if (states.length !== shots.size) await refreshEpisodeInPlace()
         else if (changed.length) await refreshChanges({segmentIds:changed})
       } catch { /* Retry on the next pass while the shot workspace is open. */ }
       finally { if (!stopped) timer = window.setTimeout(sync, 2500) }

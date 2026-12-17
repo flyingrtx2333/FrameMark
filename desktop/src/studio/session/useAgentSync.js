@@ -7,7 +7,7 @@ import { onBeforeUnmount, onMounted, watchEffect } from 'vue'
 export function useAgentSync({ session, drafts, jobs, script, pickers, shots, film }) {
   const { episode, route, activeStep, currentShot, wb, project, error, segments, load, sceneFilter } = session
   const { scriptDraft } = script
-  const { storyboardPromptText, segmentSettings, segmentDraftChanged, segmentDrafts } = drafts
+  const { storyboardPromptText, segmentSettings, segmentDrafts } = drafts
   const { aiWriterSegmentContext } = shots
   const { refreshEpisodeInPlace, refreshChanges } = jobs
   const { shotImageTab, selectedShotImageNumber } = pickers
@@ -61,16 +61,8 @@ export function useAgentSync({ session, drafts, jobs, script, pickers, shots, fi
       return
     }
     const id = action.episodeId
-    if (['storyboard', 'insert_shots', 'revise_scene'].includes(action.tool)) {
-      const script = scriptDraft.value !== episode.value.script ? scriptDraft.value : null
-      const drafts = segments.value.filter(segmentDraftChanged).map(item => /** @type {const} */ ([item.id, segmentDrafts.value[item.id]]))
-      await load()
-      if (route.params.episodeId !== id) return
-      if (script !== null) scriptDraft.value = script
-      for (const [segmentId, draft] of drafts) {
-        if (segmentDrafts.value[segmentId]) segmentDrafts.value[segmentId] = draft
-      }
-      return
+    if (['storyboard', 'replace_storyboard', 'insert_shots', 'revise_scene'].includes(action.tool)) {
+      return load({ preserveDrafts: true })
     }
     const scriptBefore = episode.value.script
     const segment = segments.value.find(item => item.id === action.segmentId)
