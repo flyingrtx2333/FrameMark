@@ -9,13 +9,13 @@ export async function prepareAreaLights() {
   }
 }
 
-export function stageLoaders(raster) {
+export function stageLoaders(raster, manager) {
   let model, environment
   async function modelLoader() {
     if (model) return model
     const { GLTFLoader } = await import('three/addons/loaders/GLTFLoader.js')
     // Embedded images load as local blob images under the desktop content policy.
-    return model ??= new GLTFLoader().register((parser) => {
+    return model ??= new GLTFLoader(manager).register((parser) => {
       parser.textureLoader = raster
       return { name: 'FrameMarkLocalImages' }
     })
@@ -33,4 +33,19 @@ export function stageLoaders(raster) {
       },
     },
   }
+}
+
+export function disposeTree(tree) {
+  tree.traverse((o) => {
+    o.geometry?.dispose()
+    for (const m of [o.material].flat().filter(Boolean)) {
+      for (const tex of Object.values(m).filter((x) => x?.isTexture)) {
+        tex.dispose()
+        tex.image?.close?.()
+      }
+      m.dispose()
+    }
+    o.shadow?.dispose()
+    o.skeleton?.dispose()
+  })
 }

@@ -1,11 +1,13 @@
 import { Quaternion, Vector3, Euler, AnimationMixer, LoopOnce } from 'three'
 import { secondarySolver } from './secondary.mjs'
 import { springSolver } from './dynamics.mjs'
+import { articulate } from './articulation.mjs'
 import { bindStance } from './stance.mjs'
 import { at, rad, fps } from './timeline.mjs'
 
 // Sample absolute time so seeking and scrubbing give the same pose as playback.
-export function performer(gltf, library = new Map()) {
+export function performer(gltf, library = new Map(), node, options) {
+  const hands = articulate(gltf, node, options)
   const root = gltf.scene,
     names = new Map(),
     rest = [],
@@ -127,7 +129,9 @@ export function performer(gltf, library = new Map()) {
     } else sample(n, frame)
     // The same optional additive take is sampled in the editor and in GLB.
     if (performance) {
+      for (const [name, offset] of performance.offsets ?? []) names.get(name)?.position.add(offset)
       for (const [name, rotation] of performance.joints) names.get(name)?.quaternion.multiply(rotation)
+      if (n.direction?.articulation) hands?.apply(performance.joints, n.direction)
       for (const [o] of rest) {
         if (!o.morphTargetInfluences) continue
         for (const [name, weight] of performance.faces) {
@@ -163,6 +167,7 @@ export function performer(gltf, library = new Map()) {
       }
     }
   }
+  pose.writeHands = hands?.write
   pose.capture = frame => solver?.capture(frame)
   pose.motion = () => solver
   return pose

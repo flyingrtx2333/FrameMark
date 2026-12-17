@@ -86,6 +86,22 @@ def anchor_weights(points, free, anchors, travel):
         free[ids] = np.minimum(free[ids], u*u*(3.-2.*u))
 
 
+def bone_freedom(obj, names):
+    """Follow skinned cloth at fitted joints, tapering into free panels."""
+    if not names:
+        return None
+    groups = {g.index for g in obj.vertex_groups if g.name in names}
+    if not groups:
+        return None
+    vertices = obj.data.vertices
+    weight = np.fromiter((sum(g.weight for g in v.groups if g.group in groups)
+                          for v in vertices), float, count=len(vertices))
+    # Smooth the blend over the dominant joint transition. Small residual
+    # weights left by automatic skinning should not stiffen distant hems.
+    u = np.clip((weight-.05)/.6, 0., 1.)
+    return 1.-u*u*(3.-2.*u)
+
+
 class Fabric:
     def __init__(self, obj, materials, world, config, anchors):
         self.config = config
@@ -106,6 +122,10 @@ class Fabric:
         self.labels = labels = islands(len(points), a, b)
         fixed = self.index[np.isin(active, boundary)]
         free, span = fabric_pins(points, labels, fixed, config['pin'])
+        mobility = bone_freedom(obj, config.get('pinBones'))
+        if mobility is not None:
+            # A welded point inherits the tightest binding of its UV splits.
+            np.minimum.at(free, self.index, mobility[active])
         anchor_weights(points, free, anchors, config['travel'])
         self.panels = len(np.unique(labels))
         self.free = free[:, None]
@@ -216,7 +236,8 @@ class Fabric:
 
 class Trim:
     """Bind decorations once to the closest panel, transferring only simulated motion."""
-    def __init__(self, obj, materials, world, panels):
+    def __init__(self, obj, materials, world, panels, pin_bones=None):
+        self.mobility = bone_freedom(obj, pin_bones)
         faces, shared = triangles(obj, materials)
         ids = np.setdiff1d(faces, shared)
         points = np.concatenate([p.rest for p in panels])
@@ -248,6 +269,12 @@ class Trim:
         rigid = norm(extent)[self.labels] < .075
         vertices = np.setdiff1d(np.unique(faces), shared)
         self.rigid = vertices[rigid[vertices]]
+        if self.mobility is not None:
+            # A clasp remains rigid even if only one end meets the pin band.
+            limit = np.ones(len(world))
+            np.minimum.at(limit, self.labels[self.rigid], self.mobility[self.rigid])
+            self.mobility[self.rigid] = limit[self.labels[self.rigid]]
+            self.pins = vertices[self.mobility[vertices] < 1.]
         self.soft = np.flatnonzero(~rigid)
         local = np.empty(len(world), np.int32)
         local[self.soft] = np.arange(len(self.soft))
@@ -271,6 +298,8 @@ class Trim:
                                                            for v in adjacent.T])/self.degree
                     field[self.boundary] = 0.
                 shift[self.soft] = field
+            if self.mobility is not None:
+                shift[self.pins] *= self.mobility[self.pins, None]
 
 
 def seams(panels):

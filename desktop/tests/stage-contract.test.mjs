@@ -91,12 +91,20 @@ test('surface contact slots are disjoint and accept fold-only garments without c
   node.finishes[0].portrait = {curves: 1200}
   config.drape.anchors = [4]
   config.drape.follow = [3]
+  config.drape.pinBones = ['Chest']
+  const model = { materials:Array(5).fill('fabric'), joints:['Chest'] }
+  assert.equal(validSurfaceSlots(config,model), true)
+  assert.equal(validSurfaceSlots(config,{...model, joints:['Other']}), false)
   config.drape.selfCollision = layerDefaults()
-  config.lockDynamics = lockDefaults()
+  config.lockDynamics = {...lockDefaults(), layers:.85}
+  node.direction = {gesture:.6, articulation:.85}
   valid(false)
   const { chainDefaults, motionDefaults } = await import('../desktop/stage/rig-report.mjs')
   node.secondary = motionDefaults([chainDefaults('hair',['Root','Tip'])])
   valid(true)
+  config.lockDynamics.layers = 1.2
+  valid(false)
+  config.lockDynamics.layers = .85
   config.drape.selfCollision.thickness = 0
   valid(false)
   config.drape.selfCollision = layerDefaults()

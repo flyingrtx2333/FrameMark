@@ -36,7 +36,7 @@ function digits(hand, side) {
   })
 }
 
-function bindings(scene) {
+export function armBindings(scene) {
   const bones = []
   scene.traverse(o => { if (o.isBone) bones.push(o) })
   return armPairs(bones).flatMap(({upper, hand, side}) => {
@@ -50,22 +50,24 @@ function bindings(scene) {
 }
 
 export function gestureControls(scene) {
-  return bindings(scene).map(({side,chain,fingers})=>({side,chain,curl:!!fingers.length}))
+  return armBindings(scene).map(({side,chain,fingers})=>({side,chain,curl:!!fingers.length}))
 }
 
 // Shoulder-relative samples prevent torso turns from driving wrist drag.
 export function gestureProbe(scene) {
-  const arms = bindings(scene).map(arm => {
+  const arms = armBindings(scene).map(arm => {
     const basis = orientation(arm.upper.parent).invert()
-    return {...arm, down:new Vector3(0,-1,0).applyQuaternion(basis), front:new Vector3(0,0,1).applyQuaternion(basis)}
+    const rest = position(arm.elbow).sub(position(arm.upper)).applyQuaternion(basis).normalize()
+    const span = arm.elbow.position.length()+arm.hand.position.length()
+    return {...arm, rest, span, down:new Vector3(0,-1,0).applyQuaternion(basis), front:new Vector3(0,0,1).applyQuaternion(basis)}
   })
-  return n => arms.flatMap(({upper,elbow,hand,chain,sign,fingers,down,front}) => {
+  return n => arms.flatMap(({upper,elbow,hand,chain,sign,fingers,down,front,rest,span}) => {
     if (!armAvailable(n, chain)) return []
     const basis = orientation(upper.parent).invert()
     const arm = position(elbow).sub(position(upper)).applyQuaternion(basis).normalize()
     const fore = position(hand).sub(position(elbow)).applyQuaternion(basis).normalize()
     const joint = b => ({name:b.name, local:orientation(b).invert().multiply(basis.clone().invert())})
-    return [{arm, fore, down, front, sign, fingers, upper:joint(upper), elbow:joint(elbow), hand:joint(hand)}]
+    return [{arm, fore, down, front, rest, span, sign, fingers, upper:joint(upper), elbow:joint(elbow), hand:joint(hand)}]
   })
 }
 
@@ -88,9 +90,19 @@ function add(joints, joint, axis, angle) {
   else joints.set(joint.name,q)
 }
 
-export function gesture(d, tick, current, past, joints) {
+export function gesture(d, tick, current, past, joints, offsets = new Map()) {
   const strength = d.gesture*(d.amount ?? .85)
-  for (const {arm,fore,upper,elbow,hand,sign,fingers,down,front} of current) {
+  for (const {arm,fore,upper,elbow,hand,sign,fingers,down,front,rest,span} of current) {
+    if (d.articulation) {
+      // Shoulder girdle translates in chest space. Leave the bind stance
+      // untouched and avoid a sudden shrug at the onset of arm elevation.
+      const raised = clamp((rest.dot(down)-arm.dot(down))/.72)
+      const reach = arm.dot(front)-rest.dot(front)
+      const lift = raised*raised*(3-2*raised)
+      const move = down.clone().multiplyScalar(-.052*lift)
+      move.addScaledVector(front,.029*reach)
+      offsets.set(upper.name, move.multiplyScalar(span*strength*d.articulation))
+    }
     const prior = past?.find(p => p.hand.name === hand.name)?.fore ?? fore
     const elevation = clamp((.96-fore.dot(down))/.67)
     const drag = fore.clone().cross(prior)

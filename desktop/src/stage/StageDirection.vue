@@ -94,6 +94,10 @@ function bind(target, mode = d.value.mode) {
         </label>
         <template v-if="d.gesture">
           <span v-if="gestures && !arms.length">{{ gestures.length ? '手臂已手动控制' : '缺少手臂骨链' }}</span>
+          <label v-if="arms.length">肩指联动
+            <input type="range" min="0" max="1" step=".01" :value="d.articulation ?? 0"
+              @change="set({ articulation: +$event.target.value })" />
+          </label>
           <label v-for="[key, name] in hands" :key="key">
             {{ name }}
             <input type="range" min="0" max="1" step=".01" :value="valueAt(key, .32)"

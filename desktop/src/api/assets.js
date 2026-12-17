@@ -13,6 +13,9 @@ export const assetsApi = {
   assetPage: query => request('/api/story/assets/query', {method:'POST',body:JSON.stringify(query)}),
   assets: (params = {}) => request(`/api/story/assets?${new URLSearchParams(Object.entries(params).map(([key,value]) => [key,String(value)]))}`),
   characterModels: () => request('/api/story/character-models'),
+  consolidateCharacterModels: (id, payload) => request('/api/story/character-models/' + id + '/consolidate', {
+    method: 'POST', body: JSON.stringify(payload),
+  }),
   uploadCharacterModel: (projectId, file) => request(`/api/story/projects/${projectId}/assets-3d?${new URLSearchParams({name: file.name, source: 'character'})}`, {
     method: 'POST', body: file, headers: { 'Content-Type': 'application/octet-stream' },
   }),

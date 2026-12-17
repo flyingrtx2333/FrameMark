@@ -153,6 +153,10 @@ __kernel void fabric(__global const Box *boxes, __global const int4 *faces, uint
                 float freedom=pos[id].w;
                 float other=dot(w*w,(float3)(pos[f.x].w,pos[f.y].w,pos[f.z].w));
                 float share=freedom/fmax(freedom+other,1.e-8f);
+                // A point/triangle hit updates only the querying point. Recover
+                // some of the missing reaction, fading to zero at pinned seams.
+                // Keep the original swept correction on large crossings.
+                if(!crossing) share+=.45f*share*(1.f-share);
                 float3 correction=axis*depth-slide*fmin(1.f,fmaxmove/fmax(length(slide),1.e-8f));
                 result[id]=(float4)(correction*share,f.w==(int)rest[id].w ? -depth : depth);
             }

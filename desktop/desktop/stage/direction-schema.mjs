@@ -17,7 +17,7 @@ export function validPerformance(n) {
   if (d == null) return true
   if (typeof d !== 'object' || Array.isArray(d)) return false
   const weights = (state) => [state.support, state.leftCurl, state.rightCurl]
-  const controls = [d.eyes, d.torso, d.gesture, ...weights(d)]
+  const controls = [d.eyes, d.torso, d.gesture, d.articulation, ...weights(d)]
   if (n.kind !== 'model') return [d.cues, d.plant, ...controls].every(x => x == null)
   return controls.every(unit) &&
     (d.plant == null || typeof d.plant === 'boolean') &&

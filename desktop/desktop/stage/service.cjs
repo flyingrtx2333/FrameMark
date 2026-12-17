@@ -15,6 +15,7 @@ const { inspectSurfaces, validPortrait } = require('./finish.mjs')
 const { characterReport, proposeLook, validLook } = require('./character.mjs')
 const { fieldLimits, generators } = require('./world.mjs')
 const { library } = require('./library.cjs')
+const { availableAssets, stageLibrary, restoreAsset } = require('./model-library.cjs')
 const { inspect } = require('./glb.cjs')
 const { geometryCache } = require('./geometry-cache.cjs')
 const { convert } = require('./worker.cjs')
@@ -88,9 +89,7 @@ function validateKeys(track) {
 }
 function checkSettings(
   {
-    height,
-    samples,
-    device,
+    height, samples, device,
     frame,
     profile = 'standard',
     sampling = 'profile',
@@ -150,7 +149,7 @@ function checkSettings(
   check(masterLayout == null || (master && transport && caps.masterLayouts?.includes(masterLayout)), '母版布局无效')
   check(!transport || !master || masterLayout === 'cinema41', '影视分层需要 41 通道母版')
   check(indirectClamp == null || (hdr && [8,16,32].includes(indirectClamp)), '间接光限幅无效')
-  check(lightSampling === undefined || (hdr && caps.lightSampling?.includes(lightSampling)), '灯光采样无效')
+  check(lightSampling === undefined || ((hdr || caps.reviewLightSampling) && caps.lightSampling?.includes(lightSampling)), '灯光采样无效')
   check(typeof prores === 'boolean' && (!prores || (hdr && caps.prores && frame === undefined)), 'ProRes 需要轻量 HDR 或影视分层视频')
   if (outputRange !== undefined || masterRange !== undefined) {
     check(targets.length === 1 && frame === undefined && caps.outputRange && !temporal, '请选择一个镜头并关闭旧版时域处理')
@@ -266,7 +265,7 @@ function validate(shot, assets) {
       const model = assets.find(a => a.id === n.asset && a.type === 'model')
       check(model && !model.motionOnly, '找不到角色模型或仅包含动作')
       if (n.characterLook != null) check(validLook(n.characterLook, model), '角色材质版本或源模型不匹配，请重新识别')
-      check(validSurfaceSlots(n.surfacePhysics, model), '表面物理引用了无效材质槽')
+      check(validSurfaceSlots(n.surfacePhysics, model), '表面物理引用了无效材质槽或骨骼')
     }
     if (n.scatterAsset) {
       const model = assets.find((a) => a.id === n.scatterAsset && a.type === 'model')
@@ -445,7 +444,7 @@ function stageService({ store, domain, directory, ffmpeg, saveMedia, nextVideoVe
       check(size > 0, '素材为空')
       const sha = hash.digest('hex')
       const found = assets(pid).find((a) => a.sha === sha)
-      if (found) return found
+      if (found) return restoreAsset(store, found)
       if (!mime[ext]) {
         if (ext === '.bvh') check(size <= 64 * 1024 ** 2, '动捕文件超过 64 MB')
         if (ext === '.gltf') {
@@ -530,11 +529,9 @@ function stageService({ store, domain, directory, ffmpeg, saveMedia, nextVideoVe
       label: String(data.label || '编辑').slice(0, 80),
     }
     return store.transaction(() => {
-      const version = store.put(
-        'stage-version',
+      const version = store.put('stage-version',
         { episode_id: eid, revision: next.revision, shots: next.shots, label: next.label },
-        eid,
-      )
+        eid)
       return store.put('stage', { ...next, version: version.id }, eid)
     })
   }
@@ -901,7 +898,7 @@ function stageService({ store, domain, directory, ffmpeg, saveMedia, nextVideoVe
           return { report, ...proposeLook(report, model.sha) }
         })
       }
-      return { items: assets(id) }
+      return { items: availableAssets(store, id) }
     }
     const episode = domain.require(id, 'episode'),
       doc = current(id)
@@ -937,8 +934,7 @@ function stageService({ store, domain, directory, ffmpeg, saveMedia, nextVideoVe
       return {
         ...doc,
         backends: capabilities(),
-        prefabs: store.list('stage-prefab', episode.project_id),
-        assets: assets(episode.project_id),
+        ...stageLibrary(store, episode.project_id, doc),
         jobs: store
           .list('job', id)
           .filter((j) => j.job_type === 'STAGE_RENDER')

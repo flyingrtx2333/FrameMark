@@ -4,6 +4,7 @@ import { storyApi } from '@/api/story.js'
 import { isFavorite } from '@/composables/assetFavorites.js'
 import AssetFavoriteButton from '@/components/AssetFavoriteButton.vue'
 import CharacterLibraryToolbar from '@/components/CharacterLibraryToolbar.vue'
+import ModelInspector from '@/components/ModelInspector.vue'
 import ImagePreviewModal from '@/components/ImagePreviewModal.vue'
 import StoryLoading from '@/components/StoryLoading.vue'
 import StorySelect from '@/components/StorySelect.vue'
@@ -23,6 +24,12 @@ const busy = ref(false)
 const notice = ref('')
 const error = ref('')
 const preview = ref(null)
+const inspection = ref(null)
+const siblings = computed(() => {
+  const m = inspection.value
+  if (!m?.characterId) return []
+  return models.value.filter(x => x.projectId === m.projectId && x.characterId === m.characterId && x.id !== m.id)
+})
 const picker = ref(null)
 const target = ref('')
 const fileInput = ref(null)
@@ -58,6 +65,25 @@ async function load() {
 }
 onMounted(load)
 
+async function keepVersion() {
+  const { id, name, projectId, characterId } = inspection.value
+  const removeIds = siblings.value.map(m => m.id)
+  if (busy.value || !removeIds.length || !window.confirm(
+    '「' + projectsById.value.get(projectId) + '」只保留「' + name + '」？将移除同一角色的其他 ' + removeIds.length + ' 个模型，未引用的 GLB 移到系统回收站。'
+  )) return
+  busy.value = true
+  inspection.value = picker.value = null
+  notice.value = error.value = ''
+  try {
+    const result = await storyApi.consolidateCharacterModels(id, { projectId, characterId, removeIds })
+    notice.value = '已保留「' + name + '」，移除 ' + result.removed + ' 个模型'
+    await load()
+  } catch (e) {
+    error.value = e.message || '清理失败'
+  } finally {
+    busy.value = false
+  }
+}
 function choose(model = null) {
   const projects = model ? models.value.filter(m => m.key === model.key).map(m => m.projectId) : []
   picker.value = { model, projects }
@@ -124,10 +150,11 @@ async function save(file) {
   <section v-else-if="cards.length" class="character-library-grid">
     <article v-for="model in cards" :key="model.key" class="character-card asset-favorite-card">
       <AssetFavoriteButton kind="character-model" :asset-id="model.key" :title="model.name" />
-      <button v-if="model.poster" type="button" class="character-card__media" @click="preview = { src: model.poster, title: model.name }">
-        <img :src="model.poster" :alt="model.name" loading="lazy" />
+      <button type="button" class="character-card__media" :class="{ 'character-card__placeholder': !model.poster }"
+        :aria-label="'检视 ' + model.name" @click="inspection = model">
+        <img v-if="model.poster" :src="model.poster" :alt="model.name" loading="lazy" />
+        <template v-else><WorkbenchIcon name="image" /><span>GLB</span></template>
       </button>
-      <div v-else class="character-card__media character-card__placeholder"><WorkbenchIcon name="image" /><span>GLB</span></div>
       <div class="character-card__content">
         <header class="character-card__identity"><h3 :title="model.name">{{ model.name }}</h3></header>
         <div class="character-card__metadata">
@@ -139,6 +166,7 @@ async function save(file) {
           <b v-if="model.projects.length > 2">+{{ model.projects.length - 2 }}</b>
         </div>
         <footer class="character-card__actions">
+          <button type="button" @click="inspection = model">检视</button>
           <button v-if="originals.get(model.characterId)" type="button" @click="preview = { src: originals.get(model.characterId), title: '2D 原图' }">原图</button>
           <a :href="model.url" :download="model.name">下载</a>
           <button type="button" class="character-card__set-current" :disabled="busy" @click="choose(model)">添加到项目</button>
@@ -147,5 +175,9 @@ async function save(file) {
     </article>
   </section>
   <section v-else-if="!error" class="library-empty"><h2>没有匹配的角色模型</h2></section>
+  <ModelInspector v-if="inspection" :model="inspection" @close="inspection = null">
+    <button v-if="siblings.length" type="button" :disabled="busy" @click="keepVersion">仅留此版</button>
+    <button v-if="inspection.poster" type="button" @click="preview = {src: inspection.poster, title: inspection.name}; inspection = null">封面</button>
+  </ModelInspector>
   <ImagePreviewModal v-if="preview" v-bind="preview" @close="preview = null" />
 </template>

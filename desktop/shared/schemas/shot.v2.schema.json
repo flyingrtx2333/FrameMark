@@ -8,6 +8,7 @@
     "direction": {
       "type": "object",
       "properties": {
+        "articulation": {"$ref":"#/$defs/unitWeight"},
         "gesture": {"$ref":"#/$defs/unitWeight"},
         "leftCurl": {"$ref":"#/$defs/unitWeight"},
         "rightCurl": {"$ref":"#/$defs/unitWeight"},
@@ -96,6 +97,7 @@
         "strength": {"type":"number", "minimum":0.01, "maximum":1},
         "gap": {"type":"number", "minimum":0, "maximum":8},
         "flex": {"type":"number", "minimum":0, "maximum":1},
+        "layers": {"type":"number", "minimum":0, "maximum":1},
         "twist": {"type":"number", "minimum":0, "maximum":1},
         "friction": {"type":"number", "minimum":0, "maximum":1}
       }
@@ -111,6 +113,7 @@
         "drag": {"type":"number", "minimum":0, "maximum":3},
         "quality": {"type":"integer", "minimum":2, "maximum":16},
         "follow": {"$ref":"#/$defs/surfaceSlots"},
+        "pinBones": {"type":"array", "minItems":0, "maxItems":192, "items":{"type":"string", "minLength":1, "maxLength":256}},
         "selfCollision": {"$ref":"#/$defs/layerContact"},
         "anchors": {"$ref":"#/$defs/surfaceSlots"}
       }

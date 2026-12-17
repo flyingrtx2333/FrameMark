@@ -98,6 +98,10 @@ def configure(scene, spec, root):
             # Camera-only haze makes every surface appear potentially emissive
             # to the light tree, which would be rebuilt on every animation frame.
             scene.cycles.use_light_tree = False
+    # Dense animated emissive meshes may spend longer rebuilding the tree
+    # than tracing the frame. Keep MIS and the authored emission in both modes.
+    if (delivery or {}).get('lightSampling') == 'classic':
+        scene.cycles.use_light_tree = False
     scene.view_settings.view_transform = 'AgX'
     scene.view_settings.look = 'AgX - Medium High Contrast'
     scene.view_settings.exposure = shot.get('exposure', 0)

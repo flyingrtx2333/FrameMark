@@ -2,6 +2,7 @@ const fs = require('node:fs/promises')
 const path = require('node:path')
 const { randomUUID } = require('node:crypto')
 const { mediaName } = require('../workspace-archive.cjs')
+const { restoreAsset } = require('./model-library.cjs')
 const { textureSlots } = require('./timeline.mjs')
 
 // Resolve all dependencies before publishing a prefab. The destination owns
@@ -10,7 +11,7 @@ function library({ store, domain, mediaDir, check }) {
   const list = (pid) => [...store.list('stage-prefab', pid), ...store.list('stage-asset', pid)]
   return async (method, destination, source, itemId) => {
     if (method === 'GET' && !source) {
-      const projects = new Set([...store.list('stage-prefab'), ...store.list('stage-asset')].map((a) => a.project_id))
+      const projects = new Set([...store.list('stage-prefab'), ...store.list('stage-asset')].filter(a => !a.historyOnly).map((a) => a.project_id))
       return {
         items: store
           .list('project')
@@ -21,10 +22,10 @@ function library({ store, domain, mediaDir, check }) {
     check(source && source !== destination)
     domain.require(source, 'project')
     const collection = list(source)
-    if (method === 'GET') return { items: collection }
+    if (method === 'GET') return { items: collection.filter(a => !a.historyOnly) }
     const byId = new Map(collection.map((a) => [a.id, a]))
     const item = byId.get(itemId)
-    check(method === 'POST' && item, '找不到源资产')
+    check(method === 'POST' && item && !item.historyOnly, '找不到源资产')
     const prefab = item.type === 'prefab'
     const nodes = prefab ? structuredClone(item.nodes) : []
     const fields = ['asset', 'scatterAsset', ...textureSlots]
@@ -70,7 +71,8 @@ function library({ store, domain, mediaDir, check }) {
         for (const id of needed) {
           const asset = byId.get(id)
           if (matches.has(asset.sha)) {
-            saved.set(id, matches.get(asset.sha))
+            const match = matches.get(asset.sha)
+            saved.set(id, asset.historyOnly ? match : restoreAsset(store, match))
             continue
           }
           const file = staged.get(id)

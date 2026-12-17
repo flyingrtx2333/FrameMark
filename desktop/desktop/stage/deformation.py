@@ -160,7 +160,8 @@ class Actor:
             if not any(p.free.any() for _, p in self.garments):
                 raise ValueError('衣料没有可自由移动的顶点，请检查固定范围')
             for s, materials in self.attachments:
-                self.trim.append((s, Trim(s.obj, materials, s.world, [p for _, p in self.garments])))
+                self.trim.append((s, Trim(s.obj, materials, s.world, [p for _, p in self.garments],
+                                          self.config['drape'].get('pinBones'))))
             collision = self.config['drape'].get('selfCollision')
             if collision:
                 from gpu_contacts import Layers
@@ -271,6 +272,7 @@ def metrics(actors):
                      shellContacts=sum(g.shell_hits for g in locks),
                      lockClothContacts=sum(g.cloth_hits for g in locks),
                      lockTwistDeg=round(float(np.degrees(max(g.twist_peak for g in locks))), 3),
+                     lockLayerMm=round(1000*max((g.layers.peak for g in locks if g.layers), default=0.), 4),
                      lockPeakMm=round(1000*max(g.peak for g in locks), 4),
                      lockOverlapBefore=sum(g.contacts.before for g in locks),
                      lockOverlapAfter=sum(g.contacts.after for g in locks),

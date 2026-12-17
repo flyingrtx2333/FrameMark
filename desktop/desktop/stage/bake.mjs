@@ -39,7 +39,7 @@ async function bakeRig(n, source, files, start, end, tick, outputFps, take, mode
     library = new Map()
   for (const id of new Set(n.actions?.map((c) => c.asset).filter(Boolean)))
     library.set(id, models.get(id) ?? await rig(parseAsset(await readFile(files[id]))))
-  const pose = performer(gltf, library),
+  const pose = performer(gltf, library, n, {doc}),
     tracks = []
   gltf.scene.traverse((obj) => {
     const index = gltf.parser.associations.get(obj)?.nodes
@@ -95,7 +95,8 @@ async function bakeRig(n, source, files, start, end, tick, outputFps, take, mode
   const parts = [],
     anim = { name: 'FrameMark', channels: [], samplers: [] }
   const append = (values, type, count, extra = {}) => {
-    const bytes = Buffer.from(values instanceof Float32Array ? values.buffer : new Float32Array(values).buffer)
+    const array = ArrayBuffer.isView(values) ? values : new Float32Array(values)
+    const bytes = Buffer.from(array.buffer, array.byteOffset, array.byteLength)
     const bufferView =
       doc.bufferViews.push({ buffer: 0, byteOffset: doc.buffers[0].byteLength, byteLength: bytes.length }) - 1
     parts.push(bytes)
@@ -103,6 +104,7 @@ async function bakeRig(n, source, files, start, end, tick, outputFps, take, mode
     return doc.accessors.push({ bufferView, type, componentType: 5126, count, ...extra }) - 1
   }
   doc.buffers[0].byteLength = bin.length
+  pose.writeHands?.(append)
   const input = append(times, 'SCALAR', times.length, { min: [0], max: [times.at(-1)] })
   for (const { index, channel, values } of tracks) {
     if (!values) continue

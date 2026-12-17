@@ -29,6 +29,8 @@ def state(actors):
             yield actor.locks, 'current velocity target pressure clearance peak cloth_hits shell_hits separation'
             if actor.locks.follow:
                 yield actor.locks, 'shell'
+            if actor.locks.layers:
+                yield actor.locks.layers, 'fast rest drive speed offset peak'
             if actor.locks.spring:
                 yield actor.locks, 'rest drive lag speed'
             if actor.locks.twist:

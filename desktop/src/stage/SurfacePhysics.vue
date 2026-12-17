@@ -6,6 +6,13 @@ const props=defineProps(['node','asset','report'])
 const emit=defineEmits(['change'])
 const draft=ref()
 const slots=computed(()=>props.asset.materials || [])
+const pinBones=computed(()=>draft.value?.drape?.pinBones || [])
+function togglePin(name) {
+  const pins=pinBones.value
+  const next=pins.includes(name) ? pins.filter(n=>n!==name) : [...pins,name]
+  if (next.length) draft.value.drape.pinBones=next
+  else delete draft.value.drape.pinBones
+}
 const roleOf=i=>Object.keys(surfaceRoles).find(key=>draft.value[key].includes(i)) ||
   ['follow','anchors'].find(key=>draft.value.drape?.[key]?.includes(i)) || ''
 const selected=computed(()=>slots.value.map((_,i)=>roleOf(i)))
@@ -71,7 +78,7 @@ function save(remove) {
       <template v-if="draft.lockDynamics">
         <label v-for="[key,label,lo,hi,step] in [
           ['strength','柔性',.01,1,.01], ['flex','发梢回弹',0,1,.01], ['twist','发束扭转',0,1,.01],
-          ['gap','束间留隙 mm',0,8,.1], ['friction','发束摩擦',0,1,.01]
+          ['layers','束内回摆',0,1,.01], ['gap','束间留隙 mm',0,8,.1], ['friction','发束摩擦',0,1,.01]
         ]" :key="key">{{ label }} {{ draft.lockDynamics[key] ?? 0 }}
           <input type="range" :min="lo" :max="hi" :step="step" :value="draft.lockDynamics[key] ?? 0" @input="draft.lockDynamics[key]=+$event.target.value" />
         </label>
@@ -92,6 +99,13 @@ function save(remove) {
       <label>服装网格解算<input type="checkbox" :checked="!!draft.drape" @change="toggle(draft,'drape',drapeDefaults)" /></label>
       <template v-if="draft.drape">
         <div v-if="duplicate">衣料槽已启用离线布料</div>
+        <label v-if="asset.joints?.length">贴身固定
+          <select value="" :disabled="pinBones.length>=192" @change="togglePin($event.target.value); $event.target.value=''">
+            <option value="" disabled>添加骨骼</option>
+            <option v-for="name in asset.joints" :key="name" :disabled="pinBones.includes(name)" :value="name">{{ name }}</option>
+          </select>
+        </label>
+        <button v-for="name in pinBones" :key="name" :aria-label="'移除固定骨骼 '+name" @click="togglePin(name)">{{ name }} ×</button>
         <label>层间与自碰撞<input type="checkbox" :checked="!!draft.drape.selfCollision"
           @change="toggle(draft.drape,'selfCollision',layerDefaults)" /></label>
         <template v-if="draft.drape.selfCollision">

@@ -57,7 +57,8 @@ export function useStageDelivery({ props, doc, shot, shots, index, sid }) {
     return { outputRange, masterRange, adopt: video && settings.adopt && !outputRange,
       masterLayout: transport.value && settings.master ? 'cinema41' : undefined,
       temporalMode: video && hdr.value && cinema.linear ? 'linear' : undefined,
-      lightSampling: hdr.value && caps.value?.lightSampling?.includes(cinema.lightSampling) ? cinema.lightSampling : undefined,
+      lightSampling: (hdr.value || (caps.value?.reviewLightSampling && cinema.lightSampling === 'classic')) &&
+        caps.value?.lightSampling?.includes(cinema.lightSampling) ? cinema.lightSampling : undefined,
       indirectClamp: hdr.value ? cinema.clamp : undefined, prores: video && hdr.value && cinema.prores }
   })
   const masterBudget = computed(() => {

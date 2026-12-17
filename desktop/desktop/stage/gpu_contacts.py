@@ -74,7 +74,8 @@ class Tree(Program):
 
     def update(self, coords, auxiliary, swept):
         self.transfer(self.pos, coords)
-        self.transfer(self.aux, auxiliary)
+        if auxiliary is not None:
+            self.transfer(self.aux, auxiliary)
         level = self.base
         while level:
             args = self.head[:3]+[self.pos, self.aux if swept else self.pos, UInt(self.base), UInt(level)]
@@ -137,11 +138,14 @@ class Layers:
         gap = .001*self.config['thickness']
         result = np.empty_like(old)
         iterations = min(5, 1+self.config['quality']//2)
+        # Edge separation and strain limiting can reopen a nearby fold.
+        # Leave one face correction after them at normal and high quality.
+        edge_step = max(0, iterations-2)
         for step in range(iterations+1):
-            self.tree.update(packed(p, self.free), old, True)
+            # Previous-frame positions are immutable on this queue.
+            self.tree.update(packed(p, self.free), old if step == 0 else None, True)
             self.tree.project(result, gap, self.config['friction'], True)
             depth = result[:, 3]
-            active = np.flatnonzero(np.abs(depth) > 1.e-6)
             if step == 0:
                 self.same += int((depth < -1.e-6).sum())
                 self.cross += int((depth > 1.e-6).sum())
@@ -149,12 +153,16 @@ class Layers:
             if step == iterations:
                 self.after += float(np.abs(depth).sum())
                 break
+            active = np.flatnonzero(np.abs(depth) > 1.e-6)
+            if not len(active) and step > edge_step:
+                self.after += float(np.abs(depth).sum())
+                break
             offset = p[active]+result[active, :3]-target[active]
             scale = np.minimum(1., self.limit[active]/np.maximum(norm(offset), 1.e-9))
             p[active] = target[active]+offset*scale[:, None]
             # A point correction can stretch an adjacent stitch. Share the
             # load before measuring the remaining gap on the final surface.
-            if step == iterations-1:
+            if step == edge_step:
                 hits, _ = self.edge_tree.project_edges(p, self.previous, self.free, gap*.5, False)
                 self.edges += len(hits)
                 for panel, part in zip(self.panels, self.slices):

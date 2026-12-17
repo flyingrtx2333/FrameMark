@@ -23,8 +23,9 @@ export function surfaceSlots(config) {
 }
 
 export function validSurfaceSlots(s, model) {
-  return !s || surfaceSlots(s).every(i =>
-    i<model.materials?.length && model.surfaces?.[i]?.used!==false)
+  return !s || (surfaceSlots(s).every(i =>
+    i<model.materials?.length && model.surfaces?.[i]?.used!==false) &&
+    (s.drape?.pinBones ?? []).every(name=>model.joints?.includes(name)))
 }
 
 export const hasFibreSource = (config, finishes) => !!finishes?.some(f =>

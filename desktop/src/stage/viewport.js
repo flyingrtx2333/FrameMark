@@ -1,5 +1,6 @@
+import { modelThumbnail } from './modelThumbnail.js'
 import { selectionBounds } from './selectionBounds.js'
-import { prepareAreaLights, stageLoaders } from './loaders.js'
+import { disposeTree, prepareAreaLights, stageLoaders } from './loaders.js'
 import * as T from 'three'
 import { irisMaps, irisSize } from '../../desktop/stage/iris.mjs'
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js'
@@ -118,20 +119,6 @@ function applyOptics(mat, options) {
   }
 }
 
-function disposeTree(tree) {
-  tree.traverse((o) => {
-    o.geometry?.dispose()
-    for (const m of [o.material].flat().filter(Boolean)) {
-      for (const tex of Object.values(m).filter((x) => x?.isTexture)) {
-        tex.dispose()
-        tex.image?.close?.()
-      }
-      m.dispose()
-    }
-    o.shadow?.dispose()
-    o.skeleton?.dispose()
-  })
-}
 const lensFov = (lens, ratio, sensor = 36) => deg(2 * Math.atan(sensor / (2 * lens * ratio)))
 const look = (o, n) => {
   o.position.fromArray(n.p)
@@ -143,8 +130,7 @@ const look = (o, n) => {
 // mixer. Transforms, lighting, camera and material values are sampled in seek.
 function shapeKey(n, models, textures) {
   return JSON.stringify([
-    n.kind,
-    fieldKey(n),
+    n.kind, fieldKey(n),
     n.scatterAsset,
     models.has(n.scatterAsset),
     n.asset,
@@ -159,7 +145,7 @@ function shapeKey(n, models, textures) {
     n.displacement,
     n.finishes?.map((s) => textureSlots.map((k) => !!s[k] && textures.has(s[k]))),
     n.skin, n.optics, n.finishes, n.characterLook,
-    n.count, n.seed, n.actions,
+    n.count, n.seed, n.actions, !!(n.direction?.gesture && n.direction.articulation && n.direction.enabled !== false),
     !!(n.direction || n.ik || n.bones || n.faces || n.drivers?.length || n.secondary),
     n.springs?.length ? [n.springs, n.keys, n.bones, n.ik, n.p, n.r, n.s] : null,
   ])
@@ -494,32 +480,13 @@ export function viewport(canvas, events) {
         thumbRenderer.setSize(224, 140)
         thumbRenderer.toneMapping = T.AgXToneMapping
       }
-      const camera = new T.PerspectiveCamera(34, 1.6, 0.0001, 1e6)
       if (model) {
-        const object = item.scene
-        const box = new T.Box3().setFromObject(object)
-        if (box.isEmpty()) return
-        const center = box.getCenter(new T.Vector3())
-        const size = box.getSize(new T.Vector3())
-        camera.position
-          .set(0.66, 0.46, 1)
-          .normalize()
-          .multiplyScalar(Math.max(size.y, size.x * 0.72, size.z * 0.72) * 2.24)
-          .add(center)
-        camera.lookAt(center)
-        const sun = new T.DirectionalLight(0xffe9d2, 4)
-        sun.position.set(2, 4, 3)
-        const rim = new T.DirectionalLight(0xcce1ff, 5)
-        rim.position.set(-2, 2, -4)
-        previewScene.background = new T.Color(0x252c37)
-        previewScene.add(object, sun, rim, new T.HemisphereLight(0xe7f2ff, 0xbfaa9c, 2.5))
+        if (!modelThumbnail(thumbRenderer, previewScene, item, asset)) return
       } else {
         item.mapping = T.EquirectangularReflectionMapping
         previewScene.background = item
-        camera.fov = 78
-        camera.updateProjectionMatrix()
+        thumbRenderer.render(previewScene, new T.PerspectiveCamera(78, 1.6, 0.0001, 1e6))
       }
-      thumbRenderer.render(previewScene, camera)
       return thumbRenderer.domElement.toDataURL('image/webp', 0.88)
     } finally {
       if (model) item.scene.removeFromParent()
@@ -851,7 +818,7 @@ export function viewport(canvas, events) {
         if (v.isLight) v.visible = false
       })
       if (n.direction || n.actions?.length || n.ik || n.bones || n.faces || n.drivers?.length || n.springs?.length || n.secondary?.chains.length)
-        pose = performer({ ...gltf, scene: root }, models)
+        pose = performer({ ...gltf, scene: root }, models, n, {own})
     } else if (Object.hasOwn(generators, n.kind)) {
       material = surface(n, own)
       material.onBeforeCompile = atmosphericFog

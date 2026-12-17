@@ -159,7 +159,7 @@ export type SoundLibraryDeps = Pick<Server,
 export type LibraryRoutesDeps = Pick<Services,
   'UNHANDLED' | 'store' | 'domain' | 'directory' | 'ffmpeg' | 'filmAudioTypes' | 'styleFamilies' |
   'selectedCastImage' | 'updateEntity' | 'job' | 'projectVisualStyle' | 'generateCharacterSheet' |
-  'characterSourceImage' | 'produceSceneImage' | 'ai' | 'upload' | 'h3Asset' | 'proxies' | 'frameLibrary' |
+  'characterSourceImage' | 'produceSceneImage' | 'ai' | 'upload' | 'h3Asset' | 'proxies' | 'frameLibrary' | 'storage' |
   'isClosing' | 'failure'>
 
 export type ProjectsAndQuickRoutesDeps = Pick<Services,

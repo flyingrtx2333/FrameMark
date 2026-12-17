@@ -1,4 +1,5 @@
 const { object3d, blankShot, kinds, upsertKey, frames, textureSlots } = require('./timeline.mjs')
+const { availableAssets } = require('./model-library.cjs')
 const { randomUUID } = require('node:crypto')
 const { createLightRig, adjustLightRig } = require('./lighting.mjs')
 const { remapDirection } = require('./direction-schema.mjs')
@@ -11,7 +12,7 @@ const fields =
   '在三维空间搭景、调光、角色表演、运镜、渲染。shot=镜号，text=修改摘要，edits=[{op:add|change|key|remove|world|cut|lighting|environment|character|resetCharacter,id:对象编号,kind:新增类型,frame:关键帧或切机位的帧号,values:具体变更字段}]。render 可填 frame 或 shot，frame 为预览帧序号。不需要修改时 edits 可空。渲染另可指定 profile、samples、sampling、filmFilter、temporal。'
 function contextFor(store, episode, labels, selected, open) {
   const stage = store.get('stage-' + episode.id)
-  const assets = store.list('stage-asset', episode.project_id)
+  const assets = availableAssets(store, episode.project_id, stage)
   if (!stage && !open && !assets.length) return
   const layouts = episode.segments.flatMap((seg) => {
     const shot = stage?.shots[seg.id]
@@ -71,7 +72,7 @@ function contextFor(store, episode, labels, selected, open) {
 }
 const guidance =
   '双人机位 direction.racks 可用 [{f:0,focus:"primary"},{f:45,focus:"partner"}]，焦点 primary/partner/both，按 30Hz 刻度升序。启用景深需 aperture 大于零。direction.enabled=false 暂停并保留设置。' +
-  '站姿可加 direction.plant=true 双脚定点，support 为左脚承重 0～1，默认 0.5，可写入 cues。走动和腿部 IK 不启用。eyes 为视线幅度，torso 为躯干跟随，均 0～1。模型手臂联动 direction.gesture 为 0～1，默认关闭。leftCurl、rightCurl 控制左右手收拢，0～1，默认 0.32，可写入 cues。手臂 IK 和手调骨骼优先。' +
+  '站姿可加 direction.plant=true 双脚定点，support 为左脚承重 0～1，默认 0.5，可写入 cues。走动和腿部 IK 不启用。eyes 为视线幅度，torso 为躯干跟随，均 0～1。模型手臂联动 direction.gesture 为 0～1，默认关闭。articulation 为肩指联动强度 0～1，自动细分单节手指。leftCurl、rightCurl 控制左右手收拢，0～1，默认 0.32，可写入 cues。手臂 IK 和手调骨骼优先。' +
   '模型 direction={target:"注视对象编号",head:0.4,blink:true,listen:true,cues:[{f:45,target:"对象编号",mood:"smile",vowel:"a"}]}。按时间升序，每条为完整状态。表情 neutral/smile/surprise/doubt/squint，口型 a/i/u/e/o 或空。摄影机 direction={target:"模型编号",mode:"single",damping:0.5}，仅跟焦用 focus，双人用 pair 并给 partner。面光 direction={target:"模型编号",role:"fill",amount:0.7}，role 可为 key/fill/rim。关闭用 null。' +
   '4080 节点的影视分层可试用 sampling=varianceGpu，标准及以上质量、至少 32 采样。GPU 累积独立样本，保护重复出现的高频纹理，相邻帧只复用通过运动及遮挡检查的方差。' +
   '新建灯组可选 softEyes=true 扩大眼神灯。光学眼近景可选 sampling=eyes，限 guided、非 draft、至少 24 采样。建议上限 96，眼区追加采样，未找到可见角膜时按全图上限渲染。' +
@@ -86,7 +87,7 @@ const guidance =
   '电影灯组用 edits=[{op:"lighting",id:"主体节点编号",frame:0,values:{preset:"soft",side:"auto",offset:[0,0,0],span:1,follow:false}}]。soft 柔光、edge 冷暖逆光、night 夜景人像，side 可选 auto/left/right，offset 是主体局部锚点，span 是受光区域宽度米。stops 调整整组亮度，fillStops 额外调整补光，均为 -4 至 4 EV。已有灯组按单灯 change，面光 spread 1 到 180 度、roundLight 椭圆、lightMode 为 full 照明、reflection 仅反射或 flag 负补光板。scope 选 scene 全场、subject 仅主体、branch 主体所在组。bounce 可加下方柔补。面光 receiver 指定直射对象或组，excludeReceiver:true 时排除它。' +
   '角色材质自动识别用 edits=[{op:"character",id:"模型节点编号"}]，保留待确认槽、手工调整和锁定。恢复用 op:"resetCharacter"。' +
   '轻量 HDR 审片用 filmFilter=guided，关闭运动模糊，视频可选 temporalMode=linear 和 prores=true。保留发光与天空，单次引导降噪，不输出 EXR。' +
-  '影视交付可设 filmFilter=transport，灯光采样 lightSampling 默认 tree，测试常规分布可用 classic。视频可选 temporalMode=linear、masterLayout=cinema41、prores=true、rate="24"，outputRange 为输出帧区间 [起始帧,结束帧)，从0开始，区间仅存候选。关闭运动模糊及旧时域。离线渲染 filmFilter 默认 default 标准降噪。细线、灯带、霓虹招牌和星空可选 detail 分层降噪，保留直接可见的发光和背景。raw 关闭空间降噪，适用于高采样和后期合成。' +
+  '影视交付可设 filmFilter=transport。灯光采样 lightSampling 默认 tree。大量自发光网格变形时，普通审片及 HDR 均可试用 classic。视频可选 temporalMode=linear、masterLayout=cinema41、prores=true、rate="24"，outputRange 为输出帧区间 [起始帧,结束帧)，从0开始，区间仅存候选。关闭运动模糊及旧时域。离线渲染 filmFilter 默认 default 标准降噪。细线、灯带、霓虹招牌和星空可选 detail 分层降噪，保留直接可见的发光和背景。raw 关闭空间降噪，适用于高采样和后期合成。' +
   '渲染默认 standard。profile 可填 draft、standard、cinema、feature（电影精制），默认各 4、12、64、192 采样。samples 上限 1 至 1024。sampling 默认 profile，预算有限且至少 16 采样时可用 efficient，按像素收敛情况提前结束。uniform 按固定采样数做质量对照。关闭运动模糊的动态整镜可选 sampling=neural，自动启用时域处理，结合自适应采样和前后帧双向光照重建，建议 32 采样起。其余策略可在关闭运动模糊的整镜使用 temporal=true 减少闪烁。重建只应用于视频，EXR 保留原始光照。' +
   '在三维演播厅内拍摄、调整物体或渲染用 stage3d。一个镜头的编辑和渲染合并为一项。右手系，Y 向上，位置 p、旋转 r、缩放 s 和注视点 target 均为三元数组，米、度，30帧/秒，首帧0。相机 lens 焦距毫米、focus 焦点米、aperture 光圈、track 瞄准对象 id、offset 跟踪点、follow 跟随。focusTarget 独立对焦对象 id，focusOffset 为对象局部对焦点。清空 focusTarget 后，manualFocus 为真时使用手动焦点，否则随瞄准点对焦。灯光 power 强度。颜色 color 为十六进制井号加六位。world 调整 sky、ambient、fog、fogHeight（雾层高度米）、skyYaw（环境旋转度）、skyEV（独立背景曝光）、haze、bloom、exposure、blur（运动模糊）、shutter（快门角 1 至 360 度）。烟雾 turbulence 控制湍流频率。对象类型 ' +
   Object.keys(kinds).join('、') +
@@ -98,9 +99,9 @@ const guidance =
   '环境物体或模型光学槽可在 optics 内设置 grain 微表面、dust 积灰、wetness 湿痕、edgeWear 边缘磨损，均为 0 至 1，默认关闭。detailScale 纹理倍率 0.05 至 50，detailSeed 种子 0 至 9999。保留已有贴图，不覆盖角色。' +
   '实体表面或覆盖材质可加 optics 对象，原模型按槽用 finishes=[{slot:下标,style:optics,optics:参数对象}]。optics 只填要覆盖的项，coat 清漆、coatRough 漆面粗糙度、anisotropy 各向异性、transmission 透射均为 0 到 1，anisoAngle 为拉丝角度，ior 内部折射率、outsideIOR 外部折射率均为 1 到 2.5，absorptionColor 为十六进制透光色，absorptionDistance 为对应路径长度米，0 关闭吸收。玻璃用透射并保持不透明度 1。' +
   '离线 surfacePhysics={skin:[身体槽号],hair:[发束槽号],cloth:[衣料槽号],gap:1.2,reach:18,strands:true,wrinkle:0.45,wavelength:24} 按材质槽分区，三个列表不重叠，距离单位毫米。strands 仅作用于已有独立发丝。handLimit 是离线手臂避让角度上限 0..20°，默认 0，跳过已有手臂 IK。' +
-  'surfacePhysics 可加 fibreDynamics:0..1 驱动已生成的曲线发丝，惯性大于零时可加 fibreCollision:true 开启独立发丝互撞。drape:{pin:.14,travel:23,bend:.44,damping:.18,drag:.86,quality:5,follow:[]} 对衣料逐顶点解算。travel 单位毫米，follow 填跟随装饰槽，anchors 填束腰等固定衬层槽。各槽互斥，不能与已有 simulate 槽重复。' +
+  'surfacePhysics 可加 fibreDynamics:0..1 驱动已生成的曲线发丝，惯性大于零时可加 fibreCollision:true 开启独立发丝互撞。drape:{pin:.14,travel:23,bend:.44,damping:.18,drag:.86,quality:5,follow:[]} 对衣料逐顶点解算。travel 单位毫米，follow 填跟随装饰槽，anchors 填束腰等固定衬层槽，pinBones 填模型骨骼名数组，按蒙皮权重固定贴身衣料及饰边。各槽互斥，不能与已有 simulate 槽重复。' +
   '场景风 windField={velocity:[x,y,z],gust:0..1,frequency:Hz,phase:秒}。已有角色物理可局部改 secondary={version:2,mix:0..1,iterations:1..12,selfCollision:true}，版本 3 跟随原动作（已有发束或衣摆关键帧时优先）、2 惯性、1 经典，切换版本重置物理起始状态。' +
-  'drape.selfCollision={thickness:1.2,friction:0.28} 开启同层与跨层布片避让。已绑 secondary 发束骨链且已指定 skin、hair 槽时，surfacePhysics.lockDynamics={strength:0.88,gap:1.6,friction:0.25} 驱动发束弯曲与互撞，可加 flex 控制发梢回弹、twist 控制发束扭转，均 0～1，默认 0。距离单位毫米。' +
+  'drape.selfCollision={thickness:1.2,friction:0.28} 开启同层与跨层布片避让。已绑 secondary 发束骨链且已指定 skin、hair 槽时，surfacePhysics.lockDynamics={strength:0.88,gap:1.6,friction:0.25} 驱动发束弯曲与互撞，可加 flex 控制发梢回弹、twist 控制发束扭转、layers 控制束内分层回摆，均 0～1，默认 0。距离单位毫米。' +
   '材质贴图用资产编号 map、normal、roughMap、metalMap、occlusionMap、emissionMap、microNormal、heightMap、coatRoughMap、absorptionMap。contactMap 白色表示接触外部介质，黑色表示空气。液体与容器接触面只建一次。scratchMap 白色为刻痕，scratches 控制强度 0 至 1。layers 末项输出底色，每项 {op:noise|marble|checker|ramp|mix|multiply,from:色值,to:色值,scale:整数1至48,seed:整数,amount:0至1}，混合和叠底另填前序节点下标 a 和 b。原模型材质槽 finishes=[{slot:从0计的材质下标,style:skin|hair|cloth|collision,weight:0.5,simulate:false,pin:0.12}]。springs=[{bone:根骨名,length:3,stiffness:0.28,damping:0.22,gravity:4,wind:1}]。drivers=[{bone:骨名,shape:形变名,angle:90,weight:1}]。' +
   '模型 asset 用实际资产编号。motionOnly 资产只用于 actions[].asset。actions=[{clip:动作名,start:起帧,end:止帧,speed:倍速,loop:布尔值}]。key 写入指定 frame，values 只填插值参数。要整体改动已有关键帧轨道时 change 的 values.keys 可替换为完整有序数组，每项含 f 和插值参数。空镜头初始对象为 cam、sun、floor。'
 const editable = new Set([
@@ -202,7 +203,7 @@ const world = new Set([
 // Older workspaces carry only the material names. Read the GLB header on
 // demand for the requested models, without rewriting the original asset.
 async function planForStore(store, pid, stage, target, raw) {
-  const assets = store.list('stage-asset', pid)
+  const assets = availableAssets(store, pid, stage)
   if (Array.isArray(raw.edits) && raw.edits.length <= 300) {
     const models = new Map(stage?.shots[target.id]?.nodes.map(n => [n.id, n.asset]))
     for (const edit of raw.edits) {

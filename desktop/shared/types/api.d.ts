@@ -193,6 +193,8 @@ export interface CharacterModel {
 
 export interface LibraryApi extends LegacyAssets {
   characterModels(): Promise<CharacterModel[]>
+  consolidateCharacterModels(id: string, payload: { projectId: string, characterId: string, removeIds: string[] }):
+    Promise<{ kept: string, removed: number, archived: number, trashed: number }>
   uploadCharacterModel(projectId: string, file: File): Promise<Item>
   characters(options?: { latestOnly?: boolean }): Promise<LibraryItem[]>
   createCharacter(payload: Payload): Promise<LibraryItem>

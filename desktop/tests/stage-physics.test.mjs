@@ -241,7 +241,7 @@ test('gesture uses local motion, protects tracked arms and curls the fingers in 
   const arm=joint(scene,'LeftArm',.1,0)
   const elbow=joint(arm,'LeftForeArm',.03,-.22)
   const hand=joint(elbow,'LeftHand',.08,-.24)
-  joint(hand,'thumb',-.02,-.04)
+  const thumb=joint(hand,'thumb',-.012,-.016)
   for (let i=0;i<4;i++) joint(hand,'digit'+i,(i-1.5)*.012,-.08)
   const sample=gestureProbe(scene)
   const d={gesture:1,leftCurl:0,cues:[{f:2,leftCurl:.8}]}
@@ -264,4 +264,44 @@ test('gesture uses local motion, protects tracked arms and curls the fingers in 
   assert.ok(at(8).get('LeftHand').angleTo(neutral.get('LeftHand'))>.01)
   assert.deepEqual(sample({...n,ik:[{tip:'LeftHand'}]}),[])
   assert.deepEqual(sample({...n,bones:{digit2:{}}}),[])
+
+  // A terminal digit can gain two joints without changing its rest skin.
+  const finger=hand.getObjectByName('digit0')
+  const geo=new BufferGeometry(), xyz=[], indices=[], weights=[]
+  scene.updateMatrixWorld(true)
+  // A short wrist-to-thumb offset must not disqualify its distal joint.
+  for (const [id,bone] of [finger,thumb].entries()) for (let i=0;i<40;i++) {
+    xyz.push(...scene.worldToLocal(bone.localToWorld(new Vector3(0,-i*.001,0))).toArray())
+    indices.push(id,0,0,0)
+    weights.push(1,0,0,0)
+  }
+  geo.setAttribute('position',new Float32BufferAttribute(xyz,3))
+  geo.setAttribute('skinIndex',new Uint16BufferAttribute(indices,4))
+  geo.setAttribute('skinWeight',new Float32BufferAttribute(weights,4))
+  const mesh=new SkinnedMesh(geo)
+  scene.add(mesh)
+  scene.updateMatrixWorld(true)
+  mesh.bind(new Skeleton([finger,thumb]))
+  const asset={scene,animations:[]}
+  assert.equal(performer(asset,undefined,n,{own:[]}).writeHands,undefined)
+  d.articulation=1
+  const pose=performer(asset,undefined,n,{own:[]})
+  assert.equal(mesh.skeleton.bones.length,5)
+  assert.equal(geo.attributes.skinIndex.getX(39),0)
+  assert.equal(mesh.geometry.attributes.skinIndex.getX(39),3)
+  assert.equal(mesh.geometry.attributes.skinIndex.getX(79),4)
+  scene.updateMatrixWorld(true)
+  const end=()=>mesh.getVertexPosition(39,new Vector3())
+  const rest=end()
+  assert.ok(rest.distanceTo(new Vector3().fromArray(xyz,39*3))<1e-6)
+  const offsets=new Map(), joints=new Map()
+  arm.rotation.z=1
+  gesture(d,17,sample(n),prior,joints,offsets)
+  assert.ok(offsets.get(arm.name).y>0)
+  pose(n,17,{joints,offsets,faces:new Map()})
+  scene.updateMatrixWorld(true)
+  assert.ok(mesh.skeleton.bones[2].quaternion.w<.999)
+  pose(n,0)
+  scene.updateMatrixWorld(true)
+  assert.ok(end().distanceTo(rest)<1e-6)
 })

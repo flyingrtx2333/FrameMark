@@ -4,6 +4,7 @@ import math
 import numpy as np
 
 from garment_motion import triangles
+from lock_layers import LockLayers
 
 RINGS = 13
 
@@ -137,6 +138,7 @@ class Locks:
                      for i, chain in enumerate(chains) for j, name in enumerate(chain['bones'])}
         self.sources = sources
         self.chains = chains
+        self.layers = None
         self.contacts = None
         self.peak = self.cloth_hits = self.shell_hits = 0
 
@@ -208,6 +210,9 @@ class Locks:
             self.shell = xyz[self.samples]
         self.flex = np.linspace(0., 1., RINGS)[None, :, None]**1.5
         self.span = length(np.diff(self.target, axis=1)).sum(axis=1)[:, None, None]
+
+        if self.config.get('layers'):
+            self.layers = LockLayers(self, xyz, self.config['layers']*self.config['strength'])
 
         if self.spring:
             self.rest = self.target
@@ -291,7 +296,11 @@ class Locks:
 
     def interpolate(self, field):
         flat = field.reshape(-1, 3)
-        return slide(flat[self.left], flat[self.left+1], self.alpha)
+        # Difference the short guide first, not two full vertex arrays.
+        result = np.take(np.diff(flat, axis=0), self.left, axis=0)
+        result *= self.alpha[:, None]
+        result += np.take(flat, self.left, axis=0)
+        return result
 
     def guard_shell(self, xyz, offset, layers, raw):
         # Limit motion coherently along a guide instead of pushing individual
@@ -476,6 +485,8 @@ class Locks:
         offset = self.interpolate(self.current-raw)+first+np.cross(turn, first)/denom[:, None]
         if self.twist:
             offset += twist
+        if self.layers:
+            self.layers.apply(self, xyz, raw, old, dt, offset)
         offset *= self.factor[:, None]
         if len(self.samples) and len(self.current)>1:
             self.separate_shells(xyz, offset)

@@ -215,7 +215,8 @@ export function makeDirector(shot, models, simulation, aspect, revision = 2) {
         : a
       if (a.arms?.length && pose.performance) {
         const earlier = raw(Math.max(since, f-3)).poses.get(n.id)
-        gesture(n.direction, f, a.arms, earlier?.arms, pose.performance.joints)
+        pose.performance.offsets = new Map()
+        gesture(n.direction, f, a.arms, earlier?.arms, pose.performance.joints, pose.performance.offsets)
       }
       actors.set(n.id, pose)
     }

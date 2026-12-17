@@ -9,10 +9,10 @@
   },
   "lineBudgets": {
     "desktop/server.cjs": 580,
-    "src/stage/StageEditor.vue": 1552,
+    "src/stage/StageEditor.vue": 1530,
     "desktop/stage/engine.py": 1123,
-    "src/stage/viewport.js": 1445,
-    "desktop/stage/service.cjs": 1156,
+    "src/stage/viewport.js": 1412,
+    "desktop/stage/service.cjs": 1152,
     "desktop/stage/transport.py": 1054,
     "src/stage/StageInspector.vue": 874,
     "src/components/CreativeAgent.vue": 805,

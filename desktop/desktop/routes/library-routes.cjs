@@ -26,12 +26,17 @@ function createLibraryRoutes({
   h3Asset,
   proxies,
   frameLibrary,
+  storage,
   isClosing,
   failure,
 }) {
   const sounds = require('./sound-library.cjs').createSoundLibrary({ store, domain, directory, ffmpeg, upload, failure, filmAudioTypes })
   return /** @param {string} method @param {URL} url @param {string} p @param {string[]} parts @param {T.Input} data */ async function handleLibraryRoute(method, url, p, parts, data, { response = undefined } = {}) {
     if (method === 'GET' && p === '/api/story/character-models') return require('./character-models.cjs').characterModels(store)
+    if (method === 'POST' && p === '/api/story/character-models/retire-unbound')
+      return require('./character-models.cjs').retireUnbound(store, data, failure, storage)
+    if (method === 'POST' && parts.length === 5 && parts[2] === 'character-models' && parts[4] === 'consolidate')
+      return require('./character-models.cjs').consolidate(store, parts[3], data, failure, storage)
     if (parts[2] === 'sound-library') return sounds(method, parts, data)
     if (p === '/api/story/characters' || p === '/api/story/scene-library' || p === '/api/story/style-library') {
       const kind = parts[2] === 'characters' ? 'character' : parts[2] === 'scene-library' ? 'scene' : 'style'

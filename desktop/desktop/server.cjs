@@ -373,7 +373,7 @@ async function startServer({
     UNHANDLED, store, domain, directory, ffmpeg, filmAudioTypes, styleFamilies, selectedCastImage: assets.selectedCastImage, updateEntity,
     job, projectVisualStyle: direction.projectVisualStyle, generateCharacterSheet: assets.generateCharacterSheet,
     characterSourceImage: assets.characterSourceImage, produceSceneImage: assets.produceSceneImage,
-    ai, upload, h3Asset: videoLocal.h3Asset, proxies, frameLibrary, isClosing, failure,
+    ai, upload, h3Asset: videoLocal.h3Asset, proxies, frameLibrary, storage, isClosing, failure,
   })
   const handleSegmentsRoute = createSegmentsRoutes({
     UNHANDLED, store, domain, directory, ffmpeg, types, ai, h3Asset: videoLocal.h3Asset, saveMedia, saveVideoTail: direction.saveVideoTail,
