@@ -44,6 +44,7 @@ const submissionLabels = {
 }
 
 const activeStates = new Set(['PENDING', 'QUEUED', 'RUNNING', 'SUBMITTED', 'SUBMITTING'])
+const workspaceChanged = '工作区内容已更新，请在对话中重新提出要求'
 const shotTools = new Set(['apply_shot_prompt', 'shot_image', 'video', 'scene'])
 const recentMessageCount = 10
 const summaryBatchSize = 24
@@ -109,6 +110,7 @@ module.exports = {
   tools,
   submissionLabels,
   activeStates,
+  workspaceChanged,
   shotTools,
   recentMessageCount,
   summaryBatchSize,

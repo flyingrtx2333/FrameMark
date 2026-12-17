@@ -11,6 +11,47 @@ import { test } from 'node:test'
 const require = createRequire(import.meta.url)
 const { startServer } = require('../desktop/server.cjs')
 
+test('新增分镜图沿用旧卡片直接重试一次，保留新镜稿与替换保护', async () => {
+  const dir = mkdtempSync(path.join(tmpdir(), 'framemark-retry-'))
+  const srv = await startServer({ directory:dir, staticDirectory:dir })
+  try {
+    const { id:episodeId, project_id } = srv.domain.createProject({ title:'分镜图重试' })
+    srv.domain.analyze(episodeId, { content:'第一场 室内 日\n小明拿起手机。' })
+    const shot = srv.domain.episode(episodeId).segments[0]
+    const action = {
+      id:'preview', episodeId, segmentId:shot.id, tool:'shot_image', append:true, shotNumber:'1-1',
+      status:'FAILED', error:'工作区内容已更新，请在对话中重新提出要求', attemptId:'first',
+      text:'手机评论界面', promptBefore:'旧镜稿', sourcePrompt:'旧镜稿', characterIds:[],
+    }
+    const chat = srv.store.put('creative-agent-chat', {
+      project_id, episode_id:episodeId, title:'分镜预览', messages:[{ id:'reply', role:'assistant', text:'', actions:[
+        action, { ...action, id:'replace', append:false, frameBefore:'' },
+      ] }],
+    })
+    const path = srv.origin + '/api/story/creative-agent/' + chat.id
+    const retry = async id => (await fetch(path + '/actions/' + id, {
+      method:'POST', headers:{ 'Content-Type':'application/json' },
+      body:JSON.stringify({ decision:'retry', retryToken:'first' }),
+    })).json()
+    const before = (await (await fetch(path)).json()).messages[0]
+    assert.equal(before.actions[0].error, '镜头提示词已更新，可直接重试')
+    assert.ok(!before.text.includes('请确认'))
+    assert.equal((await retry('replace')).messages[0].actions[1].status, 'FAILED')
+    const submitted = await retry('preview')
+    assert.equal(submitted.messages[0].actions[0].status, 'RUNNING')
+    await retry('preview')
+    const jobs = srv.store.list('job', episodeId).filter(j => j.job_type === 'STORYBOARD_FIRST_FRAME')
+    assert.equal(jobs.length, 1)
+    const data = jobs[0].payload_json
+    assert.ok(data.append && data.deferred_frame_binding && data.prompt.includes(action.text))
+    assert.equal(data.segment_id, shot.id)
+    assert.equal(srv.domain.episode(episodeId).segments[0].video_prompt, shot.video_prompt)
+  } finally {
+    await srv.close()
+    rmSync(dir, { recursive:true, force:true })
+  }
+})
+
 test('Local HTTP server binds to 127.0.0.1 and enforces core project & security contracts', async () => {
   const dir = mkdtempSync(path.join(tmpdir(), 'framemark-server-test-'))
   const srv = await startServer({
@@ -286,10 +327,14 @@ test('Project cards, the episode picker and re-entry share the editing cursor an
     assert.equal((await request('/p/entry')).resume_episode_id, id)
     await request('/p/episodes/' + id + '/resume', {step:'film'})
     store.put('workbench', {id:'workbench-one', revision:1}, 'one')
+    store.db.prepare("UPDATE documents SET updated='2099-01-01' WHERE id='workbench-one'").run()
     const entry = await request('/p/entry')
     assert.deepEqual([entry.resume_episode_id, entry.resume_step], [id, 'film'])
     const card = await cards()
     assert.equal(card.resume_episode.id, id)
+    assert.equal(card.updated_at, '2099-01-01')
+    store.db.prepare("UPDATE documents SET updated='2099-01-02' WHERE kind='segment' AND parent=?").run(id)
+    assert.equal((await cards()).updated_at, '2099-01-02')
     assert.equal(card.auto_cover.frame_url, '/two.png')
     assert.equal(card.completed_episode_count, 1)
     assert.equal(card.production_status, 'WORKING')

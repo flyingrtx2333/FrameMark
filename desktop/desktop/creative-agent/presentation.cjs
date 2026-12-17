@@ -6,6 +6,7 @@ const { sceneScript } = require('../agent-scene-revision.cjs')
 const { hasCutCandidate } = require('../agent-film-production.cjs')
 const {
   activeStates,
+  workspaceChanged,
   recentMessageCount,
   maxSummaryLength,
   defaultContextWindow,
@@ -240,7 +241,11 @@ function createPresentation({ store, domain, executing, chatSummary }) {
       ...details, status: 'FAILED', error: message === 'fetch failed' ? '连接 AI 服务失败。' : message,
       retryToken,
     })
-    if (status === 'FAILED') return failed(error)
+    if (status === 'FAILED') {
+      // Older cards stored the instruction to send a new message as their error.
+      if (tool === 'shot_image' && action.append === true && retryToken && error === workspaceChanged) return failed('镜头提示词已更新，可直接重试')
+      return failed(error)
+    }
     if (!action.task && status === 'RUNNING' && action.submission && !executing.has(id)) {
       return { ...details, status: 'FAILED', error: '提交已中断', ...(tool !== 'quick_video' ? { retryToken } : {}) }
     }
@@ -289,9 +294,9 @@ function createPresentation({ store, domain, executing, chatSummary }) {
       if (!message.actions?.length) return message
       const actions = message.actions.map((action) => visibleAction(action, layoutFor(action.episodeId)))
       const currentTargets = message.actions.map((action, index) => ({ ...action, shotNumber: actions[index].shotNumber }))
-      const autoConfirm = message.confirmationMode === 'all'
+      const skipConfirmation = message.confirmationMode === 'all' || !actions.some(action => action.status === 'PROPOSED')
       const reply = currentTargets.every((action) => action.shotNumber)
-        && (sceneImageReply(currentTargets, autoConfirm) || shotImageReply(currentTargets, autoConfirm))
+        && (sceneImageReply(currentTargets, skipConfirmation) || shotImageReply(currentTargets, skipConfirmation))
       return { ...message, actions, text: reply || message.text }
     })
     const storedUsage = chat.contextUsage

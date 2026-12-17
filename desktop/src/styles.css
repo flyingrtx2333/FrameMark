@@ -5614,7 +5614,7 @@ html[data-window-controls] .workbench-account {
 .agent-task-storyboard li > button { width:100%; display:grid; grid-template-columns:48px minmax(0,1fr) auto; align-items:center; gap:9px; padding:5px; text-align:left; background:var(--color-surface-soft); border:1px solid var(--color-border-subtle); border-radius:8px; }
 .agent-task-storyboard li > button:disabled { opacity:1; }
 .agent-task-storyboard li > button:hover:not(:disabled) { border-color:var(--color-accent); }
-.agent-task-shot-thumb { display:grid; place-items:center; width:48px; height:34px; overflow:hidden; border-radius:5px; background:var(--color-surface-strong); color:var(--color-text-muted); }
+.agent-task-shot-thumb { display:grid; place-items:center; flex:none; width:48px; height:34px; padding:0; overflow:hidden; border:0; border-radius:5px; background:var(--color-surface-strong); color:var(--color-text-muted); }
 .agent-task-shot-thumb img { width:100%; height:100%; object-fit:cover; }
 .agent-task-shot-thumb .wb-icon { width:15px; height:15px; }
 .agent-task-shot-content { display:grid; gap:2px; min-width:0; }

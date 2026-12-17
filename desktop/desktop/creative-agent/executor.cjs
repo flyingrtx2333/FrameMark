@@ -6,7 +6,7 @@ const { shotNumbers } = require('../shot-numbers.mjs')
 const { sceneScript } = require('../agent-scene-revision.cjs')
 const { normalizeShotImageMention, hasShotImageMention } = require('../shot-image-mention.mjs')
 const { conciseShotGuidance } = require('../shot-prompt.cjs')
-const { activeStates } = require('./tools.cjs')
+const { activeStates, workspaceChanged } = require('./tools.cjs')
 
 /** @param {T.ExecutorDeps} deps */
 function createExecutor({
@@ -45,12 +45,14 @@ function createExecutor({
     const scriptUnchanged = ['insert_shots', 'replace_storyboard'].includes(tool)
       || action.scriptBefore === undefined || action.scriptBefore === (episode?.script || '')
     const scriptAlreadySaved = action.splitStoryboard && episode?.script === text
+    // An appended image is a separate preview. It never writes the shot prompt.
+    const promptChanged = action.promptBefore !== undefined && domain.cleanShotPrompt(action.promptBefore) !== (segment?.video_prompt || '')
     if (!scriptUnchanged && !scriptAlreadySaved
-      || action.promptBefore !== undefined && domain.cleanShotPrompt(action.promptBefore) !== (segment.video_prompt || '')
+      || promptChanged && !(tool === 'shot_image' && action.append === true)
       || action.durationBefore !== undefined && action.durationBefore !== segment.duration_seconds
       || action.framingBefore !== undefined && action.framingBefore !== (segment.framing || '')
       || action.frameBefore !== undefined && action.frameBefore !== (segment.frame_url || '')) {
-      throw failure('工作区内容已更新，请在对话中重新提出要求', 409)
+      throw failure(workspaceChanged, 409)
     }
     const rawSegment = segmentId ? store.get(segmentId) : null
     const episodePath = `/api/story/episodes/${episodeId}`
@@ -319,7 +321,7 @@ function createExecutor({
       }
       case 'shot_image': {
         task = await invoke(segmentPath + '/regenerate', {
-          sourcePrompt: action.sourcePrompt, instruction: researched(2000), referenceAssetId: attachmentId,
+          sourcePrompt: promptChanged ? undefined : action.sourcePrompt, instruction: researched(2000), referenceAssetId: attachmentId,
           editReferenceAssetId: action.editReferenceId,
           sceneReferenceAssetId: action.sceneReferenceId,
           useInstructionOnly: true,
