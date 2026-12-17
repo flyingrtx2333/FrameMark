@@ -13,10 +13,10 @@ struct DirectHistory {
     static_assert(sizeof(Constants)==20*sizeof(UINT));
     // The indirect path record follows the guides and any DI pairs.
     // Changing layouts must not reinterpret another bank as a path.
-    // 0..9 proposal, 10..12 indirect (later diffuse), 13 diffuse
-    // moments, 14 history state, 15..16 specular RGB + variance,
-    // 17 specular moments. The temporary queue is still four words.
-    static constexpr UINT pathPlanes=18;
+    // 0..9 proposal, 10..12 full-precision indirect until reprojection,
+    // then 10..11 diffuse RG/B+variance and 12 specular moments.
+    // 13 diffuse moments, 14 state, 15..16 specular RG/B+variance.
+    static constexpr UINT pathPlanes=17;
     UINT bankPlanes=0;
     Data previous;
 
