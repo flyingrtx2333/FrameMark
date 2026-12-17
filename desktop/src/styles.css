@@ -344,15 +344,12 @@ html[data-theme='dark'] {
 html { scroll-behavior: smooth; transition: background-color var(--motion-base) var(--ease-standard), border-color var(--motion-base) var(--ease-standard), color var(--motion-base) var(--ease-standard), box-shadow var(--motion-base) var(--ease-standard); }
 body { margin: 0; min-width: 0; min-height: 100vh; background: var(--bg); color: var(--text); font-family: var(--font-sans); transition: background-color var(--motion-base) var(--ease-standard), border-color var(--motion-base) var(--ease-standard), color var(--motion-base) var(--ease-standard), box-shadow var(--motion-base) var(--ease-standard); font-size: var(--font-size-body); }
 button { font: inherit; font-size: var(--button-font-size); font-weight: 500; appearance: none; border: 1px solid var(--color-border); border-radius: var(--button-radius); background: var(--button-secondary-bg); color: var(--color-text-secondary); cursor: pointer; transition: border-color var(--motion-fast) ease, background var(--motion-fast) ease, color var(--motion-fast) ease, box-shadow var(--motion-fast) ease, transform var(--motion-fast) ease; }
-input { font: inherit; color: var(--color-text); background: var(--color-surface-input); border: 1px solid var(--line); outline: none; transition: border-color var(--motion-fast) ease, box-shadow var(--motion-fast) ease, background var(--motion-fast) ease; font-size: var(--font-size-control); border-radius: var(--control-radius); }
-textarea { font: inherit; color: var(--color-text); background: var(--color-surface-input); border: 1px solid var(--line); outline: none; transition: border-color var(--motion-fast) ease, box-shadow var(--motion-fast) ease, background var(--motion-fast) ease; font-size: var(--font-size-control); border-radius: var(--control-radius); }
-select { font: inherit; color: var(--color-text); background: var(--color-surface-input); border: 1px solid var(--line); outline: none; transition: border-color var(--motion-fast) ease, box-shadow var(--motion-fast) ease, background var(--motion-fast) ease; font-size: var(--font-size-control); border-radius: var(--control-radius); }
+input, textarea, select { font: inherit; color: var(--color-text); background: var(--color-surface-input); border: 1px solid var(--line); outline: none; transition: border-color var(--motion-fast) ease, box-shadow var(--motion-fast) ease, background var(--motion-fast) ease; font-size: var(--font-size-control); border-radius: var(--control-radius); }
 :where(button):hover:not(:disabled) { border-color: var(--color-border-strong); background: var(--button-secondary-hover); color: var(--color-text); }
 button:focus-visible { outline: 2px solid rgb(var(--color-accent-rgb) / .72); outline-offset: 2px; }
 button:disabled { cursor: not-allowed !important; opacity: .38; }
 a { color: inherit; text-decoration: none; }
-textarea:focus { border-color: rgb(var(--color-accent-rgb) / .58); box-shadow: var(--shadow-accent); }
-input:focus { border-color: rgb(var(--color-accent-rgb) / .58); box-shadow: var(--shadow-accent); }
+textarea:focus, input:focus { border-color: rgb(var(--color-accent-rgb) / .58); box-shadow: var(--shadow-accent); }
 select:focus { border-color: rgb(var(--color-accent-rgb) / .58); box-shadow: var(--shadow-accent); }
 button.primary { display: inline-flex; align-items: center; justify-content: center; min-height: var(--button-height); padding: var(--button-padding); border-color: var(--color-accent); background: var(--color-accent); color: var(--color-on-accent); font-weight: 700; }
 button.primary:hover:not(:disabled) { border-color: var(--color-accent-hover); background: var(--color-accent-hover); color: var(--color-on-accent); }
@@ -5186,7 +5183,9 @@ button:has(> .story-close-icon) { display:inline-flex; align-items:center; justi
 .film-layer-bar.is-muted { opacity:.55; }
 .film-track-editor { gap:8px; padding:6px 12px; border-bottom:1px solid var(--color-border-subtle); font-size:var(--font-size-xs); }
 .film-track-editor button { min-height:28px; padding:0 8px; font-size:var(--font-size-xs); }
-.film-track-caption-input textarea { width:clamp(132px,23vw,320px); min-height:34px; padding:4px 6px; resize:vertical; }
+.film-track-editor .film-track-caption-input { flex:1 1 230px; min-width:min(150px,100%); max-width:520px; min-height:32px; max-height:102px; field-sizing:content; resize:none; padding:6px 10px; line-height:18px; border-radius:var(--control-radius); background:var(--color-surface-input); white-space:pre-wrap; overflow-wrap:anywhere; }
+.film-track-editor input.film-time-input { flex:none; width:96px; min-height:32px; font-size:var(--font-size-control); font-variant-numeric:tabular-nums; }
+.film-track-editor:has(.film-track-caption-input) button[type="submit"] { color:var(--color-on-accent); background:var(--color-accent); border-color:var(--color-accent); }
 .film-track-error { margin:6px 12px; }
 .film-shot-prompt {
   position:absolute; inset:0; container-type:size; display:grid; place-items:center;

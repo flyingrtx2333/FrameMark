@@ -1,5 +1,6 @@
 <script setup>
 import FilmCaptionFields from './FilmCaptionFields.vue'
+import FilmTimeInput from './FilmTimeInput.vue'
 import { captionPresets, captionPreview, captionsAt, captionStyle } from '../../desktop/film-captions.mjs'
 import { defaultFilmEdge, defaultFilmFps, filmTargetEdge, filmResolutions, filmFrameRates } from '../../desktop/film-target.mjs'
 import { computed, nextTick, onBeforeUnmount, ref, watch } from 'vue'
@@ -409,19 +410,13 @@ async function saveEditor() {
       error.value = '请检查音频位置、裁剪时间和音量'
       return
     }
-    value.offset = roundTime(value.offset)
-    value.start = roundTime(value.start)
-    value.end = roundTime(value.end)
-    if (value.end <= value.start) { error.value = '音频片段太短'; return }
   } else {
     value.text = value.text.trim()
     if (!value.text || !Number.isFinite(value.start) || !Number.isFinite(value.end) ||
-        value.start < 0 || value.end > fitDuration.value + .001 || value.end - value.start < .01) {
+        value.start < 0 || value.end > fitDuration.value + .001 || value.end - value.start < .01 - 1e-9) {
       error.value = '请输入字幕，并检查起止时间'
       return
     }
-    value.start = roundTime(value.start)
-    value.end = roundTime(value.end)
   }
   error.value = ''
   if (await props.save(film => {
@@ -497,16 +492,16 @@ defineExpose({ scrollContainer, activeCaptions, captionEdit, moveCaption, readSu
       <select v-model="editor.item.trackId"><option v-for="row in trackList(editor.kind)" :key="row.id" :value="row.id">{{ row.name }}</option></select>
     </label>
     <template v-if="editor.kind === 'audio'">
-      <label>位置（秒）<input v-model.number="editor.item.offset" type="number" min="0" :max="fitDuration" step=".001" required /></label>
-      <label>音频起点（秒）<input v-model.number="editor.item.start" type="number" min="0" step=".001" required /></label>
-      <label>音频终点（秒）<input v-model.number="editor.item.end" type="number" min=".001" step=".001" required /></label>
+      <label>位置（秒）<FilmTimeInput v-model="editor.item.offset" :max="fitDuration" /></label>
+      <label>音频起点（秒）<FilmTimeInput v-model="editor.item.start" /></label>
+      <label>音频终点（秒）<FilmTimeInput v-model="editor.item.end" :min=".001" /></label>
       <label>音量 <input v-model.number="editor.item.volume" type="range" min="0" max="1" step=".01" /> {{ Math.round(editor.item.volume * 100) }}%</label>
       <label><input v-model="editor.item.muted" type="checkbox" /> 静音</label>
     </template>
     <template v-else>
-      <label class="film-track-caption-input">{{ editor.location ? '地点' : '字幕' }} <textarea v-model="editor.item.text" rows="2" maxlength="500" required /></label>
-      <label>开始（秒）<input v-model.number="editor.item.start" type="number" min="0" :max="fitDuration" step=".001" required /></label>
-      <label>结束（秒）<input v-model.number="editor.item.end" type="number" min=".01" :max="fitDuration" step=".001" required /></label>
+      <textarea class="film-track-caption-input" v-model="editor.item.text" :aria-label="editor.location ? '地点' : '字幕'" rows="1" maxlength="500" required />
+      <label>开始（秒）<FilmTimeInput v-model="editor.item.start" :max="fitDuration" /></label>
+      <label>结束（秒）<FilmTimeInput v-model="editor.item.end" :min=".01" :max="fitDuration" /></label>
     </template>
     <button type="submit" :disabled="!editable">保存</button>
     <button v-if="!editor.adding" type="button" :disabled="!editable" @click="deleteSelection">移除</button>
@@ -515,7 +510,7 @@ defineExpose({ scrollContainer, activeCaptions, captionEdit, moveCaption, readSu
   <p v-if="error" class="wb-error film-track-error" role="alert">{{ error }}</p>
   <form v-if="markerEditor" class="film-track-editor film-inline-fields" @submit.prevent="saveMarker(markerEditor)">
     <label>标记 <input v-model="markerEditor.label" type="text" maxlength="80" aria-label="标记名称" /></label>
-    <label>位置（秒）<input :value="roundTime(markerEditor.time)" @input="markerEditor.time = $event.target.valueAsNumber" type="number" min="0" :max="duration" step=".001" required /></label>
+    <label>位置（秒）<FilmTimeInput v-model="markerEditor.time" :max="duration" /></label>
     <button type="submit" :disabled="!editable || trimming">保存</button>
     <button type="button" :disabled="!editable || trimming" @click="saveMarker(markerEditor, true)">删除标记</button>
     <button type="button" @click="markerEditor = null">取消</button>
