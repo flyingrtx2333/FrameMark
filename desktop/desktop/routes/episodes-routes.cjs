@@ -12,6 +12,7 @@ const { appendProductionRules } = require('../production-rules.cjs')
 const { isLocal } = require('../local-h3.cjs')
 const { removeRetentionAnalysis, referenceFields, textFields } = require('../h3-prompt.cjs')
 const { creativeScriptRequest, castExtractionRequest, parseCreativeScript } = require('../creative-script.cjs')
+const { resolveCastReferences, needsPortrait } = require('../cast-references.cjs')
 const { storyboardRequest, parseStoryboard, draftStoryboard, castDirectionImages } = require('../storyboard.cjs')
 const { characterNameIndex } = require('../shot-prompt.cjs')
 const { filmBypassKey } = require('../film-shot-participation.mjs')
@@ -149,6 +150,7 @@ function createEpisodesRoutes({
           }
         }
         ensureCurrent()
+        if (characters) resolveCastReferences(store, episode.project_id, characters, referenceVersions)
         if (revisingCast) return domain.applyCastReview(id, characters, adjustment)
         if (initialScriptOnly || (data.agentSubmissionId && !storyboardOnly)) {
           const saved = domain.applyInitialScript(id, { script, characters, title, expectedTitle: project.title, targetSeconds, preferredSeconds })
@@ -209,9 +211,9 @@ function createEpisodesRoutes({
         const portraitCandidates = []
         if (data.agentSubmissionId && data.generateCharacterImages === true) {
           const outfits = Array.isArray(data.characterOutfits) ? data.characterOutfits : []
-          for (const person of domain.episode(id).cast) {
+          for (const person of domain.projectCast(episode.project_id)) {
             const outfit = outfits.find((item) => item.versionId === person.character_version_id || item.name === person.extracted_name)?.outfit
-            if (person.role_type === 'EXTRA' || (characterReferenceUrl(person) && !outfit)) continue
+            if (!needsPortrait(person, outfit)) continue
             portraitCandidates.push({
               id: person.id, name: person.extracted_name, role: person.role_type,
               versionId: person.character_version_id || null,
@@ -279,6 +281,25 @@ function createEpisodesRoutes({
           instruction: requireText(data.prompt, '场景描述', 4000), aspectRatio: data.aspectRatio,
           referenceVersionId: data.referenceVersionId, referenceMediaId: data.referenceMediaIds?.[0], searchPublic,
         }, update), target ? { segment_id: target.id, deferred_frame_binding: true, append: true } : undefined)
+      }
+      if (parts[5] === 'media' && method === 'POST' && data.operation === 'image' && data.targetKind === 'prop') {
+        if (data.confirm !== true) throw failure('请确认生成道具图', 422)
+        const description = requireText(data.prompt, '道具描述', 4000)
+        const style = projectVisualStyle(episode.project_id)
+        const asset = data.referenceMediaIds?.[0] && domain.require(data.referenceMediaIds[0], 'media')
+        if (asset && (!asset.mime_type?.startsWith('image/') || asset.size > 10 * 1024 * 1024)) throw failure('请选择 10 MB 以内的参考图', 422)
+        return job(id, 'PROP_IMAGE', async (_initial, update) => {
+          update({ message:'正在生成道具图' })
+          const file = asset && h3Asset(asset.url, 'image')
+          const reference = file && { bytes:await file.read(), mimeType:asset.mime_type, filename:'reference' + file.extension }
+          const prompt = [
+            '影视道具设定图。独立展示指定道具，完整轮廓，清楚呈现比例、结构、材质和指定标识。默认单个主体、单一视角、干净中性背景。按指定构图和视角绘制。',
+            data.name && '道具名称（不标注在画面上）' + data.name, description,
+            style && '材质和画面风格遵循' + style,
+          ].filter(Boolean).join('\n')
+          const size = data.aspectRatio === '9:16' ? '1024x1536' : data.aspectRatio === '1:1' ? '1024x1024' : '1536x1024'
+          return ai.image(prompt, { size, reference })
+        })
       }
       if (parts[5] === 'media' && method === 'POST' && data.operation === 'image' && data.targetKind === 'character') {
         if (data.confirm !== true) throw failure('请确认生成角色三视图', 422)

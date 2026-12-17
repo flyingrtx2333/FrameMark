@@ -1,5 +1,6 @@
 // @ts-check
 /** @import * as T from '../services/types' */
+const { propImages } = require('../shot-props.cjs')
 const fsp = require('node:fs/promises')
 const path = require('node:path')
 const { shotCastPatch } = require('./shot-cast.cjs')
@@ -236,7 +237,8 @@ function createSegmentsRoutes({
       const characterReferences = data.referenceMode === 'VIDEO' ? [] : shot.characters.filter((character) =>
         character.role_type !== 'EXTRA' && characterReferenceUrl(character)
         && (!edit || (hasSelectedCast && data.characterIds.includes(character.id))))
-      const inputImages = [...new Map([reference, editReference, sceneReference]
+      const props = edit || data.referenceMode === 'VIDEO' ? [] : propImages(store, shot)
+      const inputImages = [...new Map([reference, editReference, sceneReference, ...props.map(p => shotReferenceImage(p.mediaId))]
         .filter(Boolean).map((image) => [image.id, image])).values()]
       if (characterReferences.length + inputImages.length > 16) throw failure('分镜图最多支持 16 张参考图', 422)
       const ratio = domain.project(segment.project_id).aspect_ratio
@@ -257,6 +259,10 @@ function createSegmentsRoutes({
           : data.referencePurpose === 'appearance'
             ? `第 ${referencePosition} 张附图只提供质感依据：参考实际曝光、明暗层次、表面反光与光学表现。建筑布局、人物、机位和动作按本镜及场景参考；每个角色保留自身画风。`
             : `参照第 ${referencePosition} 张附图的空间结构、景别、构图和光线。角色外貌和服装按各自的角色参考图及本镜设定绘制。`)
+      const propCues = props.map(prop => {
+        const position = characterReferences.length + inputImages.findIndex(image => image.id === prop.mediaId) + 1
+        return '第 ' + position + ' 张图提供道具「' + prop.name + '」的轮廓、材质与标识，按本镜视角和光线呈现。'
+      })
       const opening = [
         `生成一张 ${ratio || '16:9'} 的电影静帧，单一构图铺满画面。按静帧要求选定一个瞬间，未指定时用镜头的起始画面。`,
         shotCreativeContext(shot, source, characterReferences),
@@ -264,6 +270,7 @@ function createSegmentsRoutes({
           `第 ${index + 1} 张参考图：${character.extracted_name}${character.look_name ? `（${character.look_name}）` : ''}。保留此角色的五官、发型、体型、服装和配饰，按本镜重画姿态、背景和光线。`),
         referenceCue,
         sceneCue,
+        ...propCues,
         instruction && `本帧的画面要求：${instruction}`,
         characterReferences.length && '参照角色图还原固定外观和服装。以本镜明确要求的道具、状态变化、入画字样和细节为准。',
         hasSelectedCast && `本帧出镜的项目角色：${shot.characters.map((character) => character.extracted_name).join('、') || '无'}。其余项目角色留在画外。`,
@@ -277,7 +284,7 @@ function createSegmentsRoutes({
       ].filter(Boolean).join('\n') : data.useInstructionOnly === true
         ? [appendProjectStyle(instruction, segment.project_id),
           ...characterReferences.map((character, index) => `第 ${index + 1} 张图提供${castLabel(character)}的身份、外形与服装设计。角色画法按本帧明确要求，未另行指定时沿用定装；材质、姿态和照明按本帧及质感参考绘制，不继承定装图中不符要求的表面质感。背景及其他人物的画风分别按画面要求。`),
-          referenceCue, sceneCue].filter(Boolean).join('\n')
+          referenceCue, sceneCue, ...propCues].filter(Boolean).join('\n')
         : `${appendProductionRules(opening, rules)}\n\n最终画面只呈现所选瞬间的可见内容，保留场景和衣物本身的文字。去掉分格、动作连环示意、边框、镜头编号、时间码、标题、字幕及制作说明。`
       const append = data.append === true
       const inProgress = store.list('job', segment.episode_id).some((item) => item.job_type === 'STORYBOARD_FIRST_FRAME'

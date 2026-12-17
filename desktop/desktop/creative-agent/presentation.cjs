@@ -4,6 +4,8 @@ const { prefixEstimates } = require('./tool-guide.cjs')
 const { shotNumbers } = require('../shot-numbers.mjs')
 const { sceneScript } = require('../agent-scene-revision.cjs')
 const { hasCutCandidate } = require('../agent-film-production.cjs')
+const { characterReferenceUrl } = require('../character-reference.mjs')
+const { isCurrentPortraitCandidate } = require('../cast-references.cjs')
 const {
   activeStates,
   workspaceChanged,
@@ -16,9 +18,21 @@ const {
 
 /** @param {T.PresentationDeps} deps */
 function createPresentation({ store, domain, executing, chatSummary }) {
-  /** @param {{id: string, name: string, role: string, instruction?: string}} candidate */
-  function portraitCandidate({ id, name, role, instruction }) {
-    return { id, name, role, outfit: Boolean(instruction) }
+  /** @param {string} projectId @param {Array<T.Portrait & {role: string}>} candidates @param {{name: string}[]} generated */
+  function portraitPlan(projectId, candidates, generated) {
+    const cast = domain.projectCast(projectId)
+    const pending = candidates.filter(item => cast.some(person => isCurrentPortraitCandidate(person, item)))
+    const references = cast.flatMap(person => {
+      const name = person.extracted_name
+      const url = characterReferenceUrl(person)
+      if ((!person.reference_name && !url) || generated.some(item => item.name === name)
+        || pending.some(item => item.id === person.id)) return []
+      return [{ id: person.id, name, libraryName: person.library_name || person.reference_name, url }]
+    })
+    return {
+      castReferences: references,
+      portraitCandidates: pending.map(({ id, name, role, instruction }) => ({ id, name, role, outfit: Boolean(instruction) })),
+    }
   }
 
   /** @param {T.ChatHistory} chat */
@@ -75,6 +89,10 @@ function createPresentation({ store, domain, executing, chatSummary }) {
   /** @param {T.Action} action @param {T.ShotLayout} layout */
   function shotScope(action, layout) {
     if (!action.segmentId || !layout) return action.scope
+    if (action.propShotIds) {
+      const shots = action.propShotIds.map((id) => layout.labels.get(id) || '已移除')
+      return [layout.title, action.name, '镜头 ' + shots.join('、')].join(' · ')
+    }
     const number = layout.labels.get(action.segmentId)
     if (!number) return [layout.title, action.shotNumber ? `原镜头 ${action.shotNumber} 已删除` : '镜头已删除'].filter(Boolean).join(' · ')
     let reference
@@ -158,9 +176,9 @@ function createPresentation({ store, domain, executing, chatSummary }) {
       inputCount: submission?.pages?.length || submission?.referenceAssetIds?.length,
       portraits: portraits.length ? portraits : undefined,
       storyboardDraft: finished && task?.result_json?.method === 'LOCAL_PARAGRAPHS',
-      portraitCandidates: finished && !action.portraitJobs
-        ? task?.result_json?.portrait_candidates?.map(portraitCandidate)
-        : undefined,
+      ...(finished && episode && (tool === 'create_story' || tool === 'cast')
+        ? portraitPlan(episode.project_id, action.portraitJobs ? [] : task?.result_json?.portrait_candidates || [], portraits)
+        : {}),
       scriptText: ['create_story', 'import_script'].includes(tool) ? episode?.script || task?.result_json?.content : undefined,
       promptBefore: domain.cleanShotPrompt(action.promptBefore),
       sourcePrompt: tool === 'apply_shot_prompt' ? domain.cleanShotPrompt(action.sourcePrompt) : undefined,
@@ -224,7 +242,7 @@ function createPresentation({ store, domain, executing, chatSummary }) {
     const anchorRemoved = tool === 'insert_shots' && layout && !layout.labels.has(action.afterSegmentId)
     const retryToken = deleted || anchorRemoved || tool === 'regroup_shots' ? undefined : action.task?.id || action.attemptId || id
     const reviewStatus = action.reviewStatus || null
-    const canReview = !action.submission && !action.splitStoryboard && !['stage3d', 'list_projects', 'create_project', 'add_shot_image', 'edit_subtitles', 'set_project_aspect_ratio', 'regroup_shots', 'replace_storyboard', 'apply_shot_prompt', 'rewrite_shot_prompts', 'revise_scene', 'produce_film', 'inspect_shot_appearance'].includes(tool)
+    const canReview = !action.submission && !action.splitStoryboard && !['bind_prop', 'stage3d', 'list_projects', 'create_project', 'add_shot_image', 'edit_subtitles', 'set_project_aspect_ratio', 'regroup_shots', 'replace_storyboard', 'apply_shot_prompt', 'rewrite_shot_prompts', 'revise_scene', 'produce_film', 'inspect_shot_appearance'].includes(tool)
     /** @type {T.VisibleAction} */
     const details = {
       id, label, autoStarting: status === 'PROPOSED' && Date.now() - action.submittedAt < 15000, ...actionPreview(action, layout), scope: action.submission && layout?.title ? layout.title : layout ? shotScope(action, layout) : scope, text, status, error, episodeId, segmentId, tool,

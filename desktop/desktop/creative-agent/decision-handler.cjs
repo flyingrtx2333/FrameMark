@@ -2,6 +2,7 @@
 /** @import * as T from '../services/types' */
 const { randomUUID } = require('node:crypto')
 const { archiveScene } = require('../agent-scene-archive.cjs')
+const { saveProp } = require('../shot-props.cjs')
 const { drawsImage } = require('../agent-photo-research.cjs')
 
 /** @param {T.DecisionHandlerDeps} deps */
@@ -112,7 +113,10 @@ function createDecisionHandler({
           }
           /** @type {T.Chat} */
           const latest = domain.require(chatId, kind)
-          const nextResult = decision === 'reject' && action.rollback?.createdCast && action.result
+          const propId = decision === 'accept' && action.tool === 'create_prop'
+            ? saveProp({ store, domain, failure }, action, current.asset?.id) : null
+          const nextResult = propId ? { ...action.result, propId }
+            : decision === 'reject' && action.rollback?.createdCast && action.result
             ? { ...action.result, characterId: null } : action.result
           const archivedSceneKey = decision === 'accept' && action.tool === 'scene'
             ? archiveScene(store, domain, action, store.get(current.asset?.id), chatId) : null

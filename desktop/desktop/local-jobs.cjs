@@ -1,4 +1,4 @@
-const mediaTypes = new Set(['STORYBOARD_FIRST_FRAME','MEDIA_AUDIO','MEDIA_REGION','SCENE_IMAGE','CHARACTER_IMAGE'])
+const mediaTypes = new Set(['STORYBOARD_FIRST_FRAME','MEDIA_AUDIO','MEDIA_REGION','SCENE_IMAGE','CHARACTER_IMAGE','PROP_IMAGE'])
 const active = new WeakMap()
 
 function createJobs(store,isClosing,notify) {

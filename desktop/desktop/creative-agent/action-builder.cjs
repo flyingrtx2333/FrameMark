@@ -2,7 +2,8 @@
 /** @import * as T from '../services/types' */
 const { randomUUID } = require('node:crypto')
 const { readLightCut } = require('../film-light-cut.cjs')
-const { requireText, shotLayout, projectAspectRatios } = require('../domain.cjs')
+const { requireText, shotLayout, projectAspectRatios, characterReferenceUrl } = require('../domain.cjs')
+const { propLibrary } = require('../shot-props.cjs')
 const { normalizeVideoModelName } = require('../vgenv-model.mjs')
 const { planSceneRevision } = require('../agent-scene-revision.cjs')
 const { planSceneLayout } = require('../scene-layout.cjs')
@@ -46,6 +47,43 @@ function createActionBuilder({
       return { id: randomUUID(), tool: raw.tool, label: tool.label, status: 'DONE', result: { projects } }
     }
     const { episode, shot } = context
+    if (raw.tool === 'create_prop' || raw.tool === 'bind_prop') {
+      if (!episode) throw failure('请先打开目标剧集', 422)
+      const binding = raw.tool === 'bind_prop'
+      const { props } = propLibrary(store, episode.id)
+      const matches = props.filter(item => raw.propId ? item.id === raw.propId : item.name === name)
+      const prop = matches[0]
+      if (matches.length > 1 || (prop && name && name !== prop.name)) throw failure('请指定唯一的道具版本', 422)
+      if ((raw.propId && !prop) || (binding && !prop?.url)) throw failure('当前剧集没有对应的道具图', 422)
+      const propName = prop?.name || requireText(name, '道具名称', 100)
+      const numbers = raw.shots ?? (raw.shot != null || binding ? [raw.shot] : [])
+      if (!Array.isArray(numbers) || (binding && !numbers.length)) throw failure('请指定目标镜头', 422)
+      const targets = [...new Set(numbers.map(number => {
+        const target = resolveShot(number, context)
+        if (!target || (!number && (raw.shots || !binding))) throw failure('找不到道具的目标镜头', 422)
+        return target.id
+      }))]
+      const labels = targets.map(id => context.labels.get(id))
+      let reference
+      if (!binding && raw.source?.kind === 'character') {
+        const url = characterReferenceUrl(context.castByName.get(raw.source.name))
+        reference = url && store.mediaForUrl(url)
+        if (!reference) throw failure('角色没有可用的参考图', 422)
+      } else if (!binding && raw.source) {
+        reference = resolveShotImageSource(raw.source, 'generate', context, attachmentList, previousImageId, visualImages).asset
+      }
+      const useOriginal = !binding && raw.useOriginal === true
+      if (useOriginal && !reference) throw failure('请指定要保存为道具的原图', 422)
+      return {
+        id: randomUUID(), tool: raw.tool, label: binding ? tool.label : useOriginal ? '原图存为道具' : prop ? '生成道具新版本' : '新建道具并生成图片',
+        status: 'PROPOSED', name: propName, episodeId: episode.id, segmentId: targets[0], shotNumber: labels[0],
+        propId: prop?.id, propUrl: prop?.url, propShotIds: targets,
+        scope: [episode.project.title, propName, ...labels].join(' · '),
+        ...(!binding && { useOriginal, text: requireText(raw.text || (useOriginal && propName), '道具描述', 4000), attachmentId: reference?.id ||
+          (raw.reference === 'none' ? null : raw.reference === 'previous' ? previousImageId : attachmentId || prop?.mediaId),
+          ratio: projectAspectRatios.includes(raw.ratio) ? raw.ratio : '16:9' }),
+      }
+    }
     if (raw.tool === 'stage3d') {
       const target = resolveShot(raw.shot, context)
       if (!target) throw failure('请选中三维镜头', 422)

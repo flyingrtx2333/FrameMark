@@ -90,6 +90,7 @@ export interface CastMemberRecord extends StoreDocument {
   full_body_url?: string
   looks?: CharacterLookRecord[]
   character_version_id?: string | null
+  reference_name?: string
 }
 
 export interface ShotImageRef {
@@ -277,6 +278,9 @@ export interface CreativeAction {
   episodeId?: string | null
   segmentId?: string | null
   shotNumber?: string | null
+  propShotIds?: string[]
+  propId?: string
+  propUrl?: string
   castId?: string
   lookId?: string
   drafts?: Array<Partial<ShotDraft & SegmentRecord>>
@@ -322,6 +326,7 @@ export interface CreativeChatRecord extends StoreDocument {
 export type DocumentInput = Partial<StoreDocument>
 export type CastInput = {
   name: string, aliases: string[], description?: string, role?: string, referenceVersionId?: string,
+  referenceName?: string, referenceProject?: string,
   looks?: Array<Partial<CharacterLookRecord> & { name: string, shotNumbers?: number[] }>
 }
 export type ShotContext = {

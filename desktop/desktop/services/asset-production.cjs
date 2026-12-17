@@ -1,6 +1,7 @@
 // @ts-check
 /** @import * as T from './types' */
 const { snake, characterReferenceUrl } = require('../domain.cjs')
+const { isCurrentPortraitCandidate } = require('../cast-references.cjs')
 const { renderScene } = require('../scene-images.cjs')
 const { prepareCharacterSheet } = require('../character-sheet.cjs')
 const { hasShotImageMention, nextShotImageNumber, removeShotImageMention } = require('../shot-image-mention.mjs')
@@ -148,9 +149,7 @@ function createAssetProduction({
     /** @type {T.Cast} */
     const cast = domain.require(castId, 'cast')
     if (cast.project_id !== episode.project_id) throw failure('角色不属于此项目')
-    if (candidate && (cast.extracted_name !== candidate.name || cast.role_type === 'EXTRA'
-      || (cast.character_version_id || null) !== candidate.versionId
-      || (!candidate.instruction && characterReferenceUrl(domain.cast(cast))))) {
+    if (candidate && !isCurrentPortraitCandidate(domain.cast(cast), candidate)) {
       throw failure('角色设定已更新', 409)
     }
     const look = cast.looks?.find((item) => item.id === data.lookId)

@@ -24,7 +24,7 @@ function buildGuide(scope,hasResearch) {
   const hasSegments = hasEpisode && scope!=='episode'
   const entries = availableToolEntries({hasEpisode,hasSegments})
   const known = new Set(entries.map(([key])=>key))
-  const loaded = new Set(scope==='home' ? known : [...initial[scope],'list_projects'])
+  const loaded = new Set(scope==='home' ? known : [...initial[scope],'list_projects','create_prop','bind_prop'])
   /** @type {Array<[string, (string|false)[]]>} */
   const blocks = [
     ['stage3d', [
@@ -47,7 +47,7 @@ function buildGuide(scope,hasResearch) {
     ]],
     ['create_project create_story import_script', [
       `create_project、create_story 与 import_script 的 name 使用以下命名要求。\n${projectTitleGuidance}`,
-      '空项目用 create_project。创意成剧用 create_story，自动写剧本并拆镜。导入新项目用 import_script，保留原文。',
+      '空项目用 create_project。创意成剧用 create_story，自动写剧本并拆镜。text 逐人写明用户指定沿用的角色设定图、对应库名和来源项目。导入新项目用 import_script，保留原文。',
     ]],
     ['set_project_aspect_ratio', [
       hasEpisode && '全项目改画幅用 set_project_aspect_ratio，影响全部剧集和剪辑画布，旧素材与导出规格保留。缺目标比例先问，先提交画幅，确认后按需重新生成。',
@@ -62,9 +62,13 @@ function buildGuide(scope,hasResearch) {
     ['image', [
       hasEpisode && '用户发出制作封面的指令时，每个新的用户回合都提交 image 且 destination=episode_cover，即使此前已经有候选封面或用户再次发送相同要求。发送重试由系统按请求编号处理。只有要求查看已有作品时才用 images 展示旧图。工具自行查阅本集剧本、定稿分镜及角色实图。source 只填用户明确指向的图。用户接受成品后保存到当前剧集封面。',
     ]],
+    ['create_prop bind_prop', [
+      hasEpisode && '道具图用 create_prop，新建或重画并给分镜参考时在同一操作填 shots，接受后保存到本集道具库并绑定。用户要求直接采用附图为道具时用 create_prop 并填 useOriginal=true、source。已有道具只引用用 bind_prop。仅要求绑定时保留分镜脚本、分镜图和采用视频。',
+      hasEpisode && '按用户指定的素材类别操作，载具和物件可作为道具。即使曾误建同名角色，也禁止为道具调用角色、三视图或分镜图工具。已定装的角色可单独用 character。道具参考角色外观时可用 source={kind:"character",name:"项目角色名"}，只提取指定设计元素。',
+    ]],
     ['create_character character cast', [
       hasEpisode && '独立新角色（含从别名或造型独立）只发 create_character，填新档案名和设定，默认生成三视图，仅建档时 generateSheet=false。相关附图用 source 选择并在 referenceUsage 写明参考部位。',
-      hasEpisode && '批量提取、整理角色或增加造型用 cast。已有角色三视图用 character，name 填档案名，指定造型填 look。两种建图工具 text 写外貌、服装和体型，纯白背景。只预览用 image。',
+      hasEpisode && '沿用角色库已有设定图、批量提取、整理角色或增加造型用 cast，text 逐人保留沿用要求。为已有角色新画三视图用 character，name 填档案名，指定造型填 look。两种建图工具 text 写外貌、服装和体型，纯白背景。只预览用 image。',
     ]],
     ['scene', [
       hasEpisode && '为具体镜头制作场景图时用 scene，并填 shot 或 continueActionId，接受后会把原图追加到该镜头的分镜图。继续调整画风、陈设或光线时保留对话已确定的目标镜头，即使用户切到设定页。单独制作场景图才省略目标。scene 的 source 与分镜图工具的来源格式相同，修改已有场景图时按图片编号选择实际要改的图。',

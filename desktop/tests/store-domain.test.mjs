@@ -8,6 +8,8 @@ import { test } from 'node:test'
 const require = createRequire(import.meta.url)
 const { Store } = require('../desktop/store.cjs')
 const { Domain } = require('../desktop/domain.cjs')
+const { parseCreativeScript } = require('../desktop/creative-script.cjs')
+const { resolveCastReferences, needsPortrait, isCurrentPortraitCandidate } = require('../desktop/cast-references.cjs')
 
 function withTempWorkspace(fn) {
   const dir = mkdtempSync(path.join(tmpdir(), 'framemark-store-test-'))
@@ -19,6 +21,30 @@ function withTempWorkspace(fn) {
     rmSync(dir, { recursive: true, force: true })
   }
 }
+
+test('Requested sheets stay out of portrait generation even when a match is missing or a prior choice changes', () => {
+  withTempWorkspace((store, domain) => {
+    const asset = domain.createLibrary('character', { name:'船长', aliases:['Captain'], faceUrl:'/media/one.png' })
+    const adopted = store.put('character-version', { ...asset.versions[0], status:'LOCKED' }, asset.id)
+    const newer = domain.version('character', asset.id, { faceUrl:'/media/two.png' })
+    store.put('character-version', { ...newer, status:'LOCKED' }, asset.id)
+    store.put('cast', { project_id:'prior', extracted_name:'队长', character_version_id:adopted.id }, 'prior')
+    const { characters } = parseCreativeScript(JSON.stringify({ characters:[
+      { name:'队长', referenceName:'队长' }, { name:'来客', referenceName:'不存在' },
+      { name:'船长', referenceName:null }, { name:'水手', referenceName:'captain' },
+    ] }))
+    resolveCastReferences(store, 'current', characters, [])
+    domain.mergeCast('current', characters)
+    const [leader, guest, fresh, sailor] = domain.projectCast('current')
+    assert.equal(leader.character_version_id, adopted.id)
+    assert.equal(sailor.character_version_id, newer.id)
+    assert.ok(!guest.character_version_id && !fresh.character_version_id)
+    assert.deepEqual([leader, guest, fresh, sailor].map(person => needsPortrait(person)), [false, false, true, false])
+    assert.equal(needsPortrait(leader, '雨衣'), true)
+    const pending = { id:fresh.id, name:fresh.extracted_name, versionId:null }
+    assert.equal(isCurrentPortraitCandidate({ ...fresh, character_version_id:adopted.id }, pending), false)
+  })
+})
 
 test('Saving a typed character mention restores image inputs without replacing shot images or frame mode', () => {
   withTempWorkspace((store, domain) => {

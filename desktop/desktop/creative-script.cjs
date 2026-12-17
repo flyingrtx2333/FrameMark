@@ -1,6 +1,8 @@
 const rosterGuide = [
   'characters 为角色数组。每项包含 name（剧本中的固定称呼）、aliases（剧本中的其他称呼数组）、description（具体外貌、年龄、服装和辨识细节）、role（PROTAGONIST 或 SUPPORTING）。',
   '列出每个有独立行动、特写或推动剧情的角色，包括无对白角色和共同说话的每个角色。群体背景人物不用单独建档。人物性别、身份、衣着及剧情变化按原要求保留。',
+  '每个角色都填写 referenceName。创作者明确要求沿用已有设定图时填要查找的角色库名称，未单独指定库名就填原称呼。按原始名单顺序和指代逐人展开，只有指定来源项目时另填 referenceProject（准确片名）。其余角色填 null，同名也不自动沿用。',
+  '沿用角色的外形由设定图提供，description 只写本次明确指定的特征、服装变化和道具。查图要求只写入结构化字段。',
 ].join('\n')
 const projectTitleGuidance = '项目名称使用片名。大纲或剧本已有明确片名时沿用，保留片名内的引号，去掉外层书名号及版本、时长等说明。其余按故事核心冲突拟一个简洁、能辨识的片名。片名为单行，最多 48 字。'
 
@@ -9,7 +11,7 @@ function creativeScriptRequest({idea, currentScript, adjustment, targetSeconds, 
     `根据原始想法编写中文短剧。只返回 JSON 对象，包含 script（剧本文本）、characters${nameProject ? ' 和 title（项目片名）' : ''}。`,
     nameProject && projectTitleGuidance,
     rosterGuide,
-    referenceVersions?.length && 'referenceVersions 是创作者已选用的角色图版本。需要使用其中一个版本的角色填写 referenceVersionId，取对应 id。新角色省略此字段。',
+    referenceVersions?.length && 'referenceVersions 是创作者手选的角色图版本，优先使用。对应角色必须填写 referenceVersionId，取对应 id。其余角色省略此字段。',
     `剧本需适合约 ${targetSeconds} 秒的演出。用「场次1：地点 时间」标明场次。对白单独一行，使用「角色名：台词」。`,
     '保持原想法中指定的角色、动作、叙事顺序和对白。已有剧本时按调整要求修订相关内容。',
     JSON.stringify({idea, currentScript, adjustment, cast, referenceVersions}),
@@ -48,6 +50,9 @@ function parseCreativeScript(content, withScript = false, { nameProject = false,
     if (!name || name.length > 120 || names.has(name)) throw invalid()
     names.add(name)
     const referenceVersionId = character.referenceVersionId
+    const referenceName = typeof character.referenceName === 'string' ? character.referenceName.trim() : ''
+    const referenceProject = typeof character.referenceProject === 'string' ? character.referenceProject.trim() : ''
+    if (character.referenceName != null && !referenceName || referenceName.length > 120 || referenceProject.length > 120) throw invalid()
     if (referenceVersionId != null) {
       if (selected.has(referenceVersionId) || !referenceVersions.some(version => version.id === referenceVersionId)) throw invalid()
       selected.add(referenceVersionId)
@@ -70,6 +75,7 @@ function parseCreativeScript(content, withScript = false, { nameProject = false,
       description:typeof character.description === 'string' ? character.description.trim().slice(0,3000) : '',
       role:['PROTAGONIST','SUPPORTING'].includes(character.role) ? character.role : 'SUPPORTING',
       looks:[...looks.values()],
+      ...(referenceName && !referenceVersionId ? { referenceName, referenceProject } : {}),
       ...(referenceVersionId != null ? { referenceVersionId } : {}),
     }
   })

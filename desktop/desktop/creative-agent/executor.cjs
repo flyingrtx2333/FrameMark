@@ -1,5 +1,6 @@
 // @ts-check
 const { saveRevision } = require('../revisions.cjs')
+const { checkProp, saveProp } = require('../shot-props.cjs')
 /** @import * as T from '../services/types' */
 const { requireText, shotLayout, characterReferenceUrl, snake } = require('../domain.cjs')
 const { shotNumbers } = require('../shot-numbers.mjs')
@@ -307,6 +308,23 @@ function createExecutor({
         } catch (error) {
           return { result, error: error.message, rollback }
         }
+      }
+      case 'bind_prop': {
+        const propId = store.transaction(() => saveProp({ store, domain, failure }, action))
+        return { result: { episodeId, segmentId, step:'shots', propId } }
+      }
+      case 'create_prop': {
+        checkProp({ store, domain, failure }, action)
+        const result = { episodeId, segmentId, step:segmentId ? 'shots' : 'assets' }
+        if (action.useOriginal) {
+          const media = imageAsset(attachmentId)
+          if (!media) throw failure('道具原图已失效', 422)
+          return { result: { ...result, asset:{ id:media.id, url:media.url, mediaType:'image' } } }
+        }
+        const generated = await invoke(episodePath + '/workbench/media', {
+          operation:'image', targetKind:'prop', confirm:true, name, prompt:text, aspectRatio:ratio, referenceMediaIds,
+        })
+        return { task: { kind:'job', id:generated.id }, result }
       }
       case 'scene':
         task = await invoke(episodePath + '/workbench/media', {

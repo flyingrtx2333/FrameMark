@@ -124,6 +124,7 @@ export function useVideoInputs({ session, drafts, script, pickers, roles }) {
       const ordered = !localH3 ? [...cast,...scene,...custom,...current,...frames,...extras] : segment.comic_source_asset_id
         ? [...frames,...current,...cast,...scene,...extras,...custom]
         : [...frames,...current,...scene,...cast,...extras,...custom]
+      for (const prop of wb.propRefs(segment)) ordered.push({ key:'prop:' + prop.id, url:prop.url })
       const pictures = new Map()
       return ordered.filter(item=>item.url).map(({key,url})=>{
         const picture = pictures.get(url)
@@ -159,6 +160,9 @@ export function useVideoInputs({ session, drafts, script, pickers, roles }) {
         count: usesCompshareH3Direct(settings) ? 1 : Math.max(1, characterReferenceCount(character, settings.modelName)),
       })
     })
+    for (const prop of wb.propRefs(segment)) {
+      if (prop.url) descriptors.push({ key:'prop:' + prop.id, count:1 })
+    }
     return descriptors
   }
 

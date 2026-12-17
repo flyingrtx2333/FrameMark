@@ -9,6 +9,7 @@ const { defaultVgenvTier, vgenvTiers, vgenvResolutions } = require('../vgenv-mod
 const { validateH3Input, comicH3Prompt } = require('../h3-prompt.cjs')
 const { formatShotImageMention, shotImageMentionNameFor } = require('../shot-image-mention.mjs')
 const { shotNumbers } = require('../shot-numbers.mjs')
+const { propImages } = require('../shot-props.cjs')
 
 /** @param {T.VideoLocalServiceDeps} deps */
 function createVideoLocalService({
@@ -276,6 +277,7 @@ function createVideoLocalService({
         images.get(image.url).shot_image_number = image.number
       }
       if (data.customReferenceAssetId) addImage(domain.require(data.customReferenceAssetId, 'media').url, '自定义参考图', '按分镜说明使用')
+      for (const prop of propImages(store, segment)) addImage(prop.url, prop.name, '道具外观和标识')
       if (data.videoReferenceAssetId) videoUrls.push(domain.require(data.videoReferenceAssetId, 'media').url)
     }
     const referenceImageUrls = [...images.keys()]

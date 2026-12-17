@@ -45,6 +45,10 @@ export function useAgentSync({ session, drafts, jobs, script, pickers, shots }) 
       return
     }
     if (action?.episodeId !== episode.value?.id) return
+    if (action.tool === 'bind_prop' || (action.tool === 'create_prop' && action.reviewStatus === 'ACCEPTED')) {
+      await wb.loadDocument()
+      return
+    }
     const id = action.episodeId
     if (['storyboard', 'insert_shots', 'revise_scene'].includes(action.tool)) {
       const script = scriptDraft.value !== episode.value.script ? scriptDraft.value : null

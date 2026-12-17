@@ -12,6 +12,7 @@ const { appendVideoStyle } = require('../video-style.mjs')
 const { DEFAULT_MINIMAX_BASE_URL } = require('../minimax-context-ir.cjs')
 const { validateH3Prompt, removeRetentionAnalysis, h3RewriteRequest, h3ActionGuidance, h3RewriteResult } = require('../h3-prompt.cjs')
 const { checkShotMentions, reviewShotInput } = require('../agent-shot-preflight.cjs')
+const { propImages, shotProps } = require('../shot-props.cjs')
 const { withShotLooks } = require('../agent-shot-looks.cjs')
 const { shotPromptDialogue, readStoredShotDialogue, applyShotAliases, characterNameIndex } = require('../shot-prompt.cjs')
 const { formatShotImageMention } = require('../shot-image-mention.mjs')
@@ -110,7 +111,7 @@ function createVideoOrchestrator({
         .filter((item) => item.kind === 'image' && item.url)
         .map((item) => ({
           url: item.url,
-          label: [item.label, aliases.get(item.name), item.role === 'composition' ? '参考画面（可按剧情作为起帧、落帧或构图参考）' : item.purpose].filter(Boolean).join(' — '),
+          label: [item.label, aliases.get(item.name) || item.name, item.role === 'composition' ? '参考画面（可按剧情作为起帧、落帧或构图参考）' : item.purpose].filter(Boolean).join(' — '),
         }))
     if (optimize) {
       for (const reference of rewriteReferences.filter((item) => item.kind === 'video')) {
@@ -242,9 +243,7 @@ function createVideoOrchestrator({
   /** @param {T.Shot} segment @param {string} source */
   function checkTakeSource(segment, source) {
     const shot = domain.segment(segment, source)
-    const assets = store.get('workbench-' + segment.episode_id)?.data
-    const props = assets?.shotAssets?.[segment.id]?.props || []
-    checkShotMentions(source, shot, (assets?.props || []).filter(/** @param {{id: string}} p */ (p) => props.includes(p.id)))
+    checkShotMentions(source, shot, shotProps(store, segment))
     return shot
   }
 
@@ -316,6 +315,14 @@ function createVideoOrchestrator({
     const segment = quick ? null : shotForTake(segmentId, agentRequest && data.lookChoices, data.sourcePrompt)
     const episode = segment?.comic_source_asset_id && store.get(segment.episode_id)
     if (episode?.comic_enrich && !episode.comic_analysis_complete) throw failure('请先完成漫画解析', 409)
+    if (data.creationIntent != null) {
+      if (data.creationIntent !== 'person_replacement' || !segment || data.modelName !== vgenvModelName) {
+        throw failure('人物替换需要使用 vgenv 分镜视频', 422)
+      }
+      const provider = cloudProviderForModel(vgenvModelName)
+      if (!(await vault.load())[provider.key]) throw failure('请在「AI 接口」保存 vgenv 密钥', 422)
+      return generateCloudVideo(segment, data, false, data.prompt ?? '', provider.model, provenance)
+    }
     if (segment) data = { ...data, prompt: domain.cleanShotPrompt(data.prompt || segment.video_prompt), sourcePrompt: domain.cleanShotPrompt(data.sourcePrompt) }
     const prompt = requireText(data.prompt, '视频提示词')
     if (segment && !provenance?.shot_preflight) checkTakeSource(segment, data.sourcePrompt || prompt)
@@ -351,6 +358,11 @@ function createVideoOrchestrator({
       if (data.customReferenceAssetId) {
         const media = domain.require(data.customReferenceAssetId, 'media')
         references.push({ url: media.url, role: 'reference_image' })
+      }
+    }
+    if (segment && !data.firstFrameUrl && !data.firstFrameInput?.url && data.continuityMode !== 'STRICT_FIRST_FRAME') {
+      for (const prop of propImages(store, segment)) {
+        if (!references.some(item => (item.url || item) === prop.url)) references.push({ url:prop.url, role:'reference_image' })
       }
     }
     if (references.length > 9) throw failure('最多使用 9 张参考图片', 422)

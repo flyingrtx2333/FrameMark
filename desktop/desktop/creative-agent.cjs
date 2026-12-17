@@ -3,6 +3,7 @@
 const { randomUUID } = require('node:crypto')
 const { requireText, characterReferenceUrl } = require('./domain.cjs')
 const { shotNumbers } = require('./shot-numbers.mjs')
+const { propLibrary } = require('./shot-props.cjs')
 const { prefixEstimates } = require('./creative-agent/tool-guide.cjs')
 const { researchReads } = require('./project-research-reads.cjs')
 const { shotWindow } = require('./creative-agent/context-budget.cjs')
@@ -146,6 +147,7 @@ function creativeAgent({ store, domain, ai, invoke, job, failure, imageAsset, im
     const labels = shotNumbers(episode?.segments || [])
     const byNumber = new Map(episode?.segments.map(item => [labels.get(item.id), item]))
     const style = episode ? projectStyle(episode.project_id) : ''
+    const library = episode && propLibrary(store, episode.id)
     const castByName = characterNameIndex(episode?.cast || [])
     const shotCast = /** @param {T.Shot} item */ item => item.characters.map(character => ({ name: character.extracted_name, look: character.look_name,
       hasReference: Boolean(characterReferenceUrl(character)) }))
@@ -157,6 +159,10 @@ function creativeAgent({ store, domain, ai, invoke, job, failure, imageAsset, im
     /** @type {any} */
     const summary = episode ? {
       project: episode.project.title,
+      props: library.props.slice(0, 60).map(prop => ({
+        id: prop.id, name: prop.name, hasReference: Boolean(prop.url),
+        shots: episode.segments.filter(s => library.shotAssets[s.id]?.props?.includes(prop.id)).map(s => labels.get(s.id)),
+      })),
       ...(selectedCharacters.length ? { selectedCharacters } : {}),
       aspectRatio: episode.project.aspect_ratio || '16:9',
       idea: limit(episode.project.idea || episode.project.summary, 2500),

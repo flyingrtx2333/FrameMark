@@ -185,6 +185,8 @@ function createTurnPlanner({
       if (production) plans = [production]
       const rejectedRebuild = context.episode?.segments.length && plans.some(plan => plan.tool === 'storyboard')
       if (rejectedRebuild) plans = plans.filter(plan => plan.tool !== 'storyboard')
+      const propNames = new Set(plans.filter(plan => ['create_prop','bind_prop'].includes(plan.tool)).map(plan => limit(plan.name, 100)).filter(Boolean))
+      plans = plans.filter(plan => !['character','create_character'].includes(plan.tool) || !propNames.has(limit(plan.name, 100)))
       const combined = new Set()
       plans = plans.map(plan => {
         if (plan.tool !== 'create_character' || plan.generateSheet === false) return plan

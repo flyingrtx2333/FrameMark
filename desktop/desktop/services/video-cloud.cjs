@@ -9,6 +9,7 @@ const { characterNameIndex } = require('../shot-prompt.cjs')
 const { formatShotFrameMentions, formatShotImageMention, shotImageMentionNameFor } = require('../shot-image-mention.mjs')
 const { promptMentionParts } = require('../prompt-mentions.mjs')
 const { replacementInput } = require('./person-replacement.cjs')
+const { propImages } = require('../shot-props.cjs')
 
 /** @param {T.VideoCloudServiceDeps} deps */
 function createVideoCloudService({
@@ -210,11 +211,15 @@ function createVideoCloudService({
         images.get(image.url).shot_image_number = image.number
       }
     }
+    const props = shot && !first ? propImages(store, segment) : []
+    for (const prop of props) addImage(prop.url, 'custom_reference', { name:prop.name, media_asset_id:prop.mediaId })
     const frame = segment?.frame_url
     const urls = [...images.keys()]
     const frameIndex = data.useCurrentFrame && frame ? urls.indexOf(frame) : -1
-    if (['compshare', 'vgenv'].includes(providerKey) && characterImages.size) {
-      const mentions = []
+    if (['compshare', 'vgenv'].includes(providerKey) && (characterImages.size || props.length)) {
+      const mentions = props.map(prop => ({
+        id:prop.id, name:prop.name, kind:'物', label:prop.name + '（<Picture ' + (urls.indexOf(prop.url) + 1) + '>）',
+      }))
       for (const [name, character] of characterNameIndex(store.list('cast', segment.project_id))) {
         const image = characterImages.get(character.id)
         if (image) {
@@ -279,7 +284,8 @@ function createVideoCloudService({
       const label = role === 'frame' ? (item.frame_role === 'first' ? '首帧' : '尾帧')
         : `<${referenceTypes[item.media_type]} ${++counts[item.media_type]}>`
       return {
-        label, kind: item.media_type, url: item.url, role: item.role || role, name: item.name || item.label || name || label, purpose,
+        label, kind: item.media_type, url: item.url, role: item.role || role, name: item.name || item.label || name || label,
+        purpose: props.some(prop => prop.url === item.url) ? '道具外观和标识' : purpose,
         ...(item.shot_image_number ? { shot_image_number: item.shot_image_number } : {}),
       }
     })

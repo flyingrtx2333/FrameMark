@@ -23,6 +23,8 @@ const tools = {
   cast: { label: '整理角色设定', fields: 'text=从剧本批量提取角色，或整理已有角色、别名和造型的要求', needs: 'episode' },
   create_character: { label: '新建角色', fields: 'name=新角色档案名称，text=角色设定，默认建档并生成三视图，明确只建档时填 generateSheet=false；source=参考图来源，referenceUsage=参考图用于角色的哪部分（有图时填写）', needs: 'episode' },
   character: { label: '生成角色三视图', fields: 'name=项目角色的档案名称，castId=角色档案编号（可空），look=已有造型名称（可空），lookId=造型编号（可空），text=本次出图要求（可空）', needs: 'episode' },
+  create_prop: { label: '生成道具图', fields: 'name=道具名，text=外形、材质、标识与视角。shots=引用的镜头号数组，单镜可用 shot，仅建道具时省略。source=参考图来源（可选），用户要求直接保存指定原图时填 useOriginal=true 和 source，免生图。重画已有道具填 propId，保留旧版', needs: 'episode' },
+  bind_prop: { label: '绑定分镜道具', fields: 'propId=本集已有道具编号或 name=准确名称。shots=目标镜头号数组，单镜可用 shot，默认当前镜头。直接使用已有道具图', needs: 'shot' },
   scene: { label: '生成场景图', fields: 'name=场景名，text=空间、光线和画面要求，source=参考图来源（可空）；要把接受的结果追加到分镜图时填 shot=当前镜头号或 continueActionId=目标镜头的历史操作编号，二选一；单独出场景图可省略', needs: 'episode' },
   image: { label: '生成图片', fields: 'text=画面要求，ratio=16:9、9:16 或 1:1；为当前剧集制作封面时填 destination=episode_cover' },
   add_shot_image: { label: '添加原图', fields: 'shot=用户明确指定的镜头号，省略时用当前选中的镜头；source=要添加的已有图片来源（必填）', needs: 'shot' },

@@ -1,5 +1,6 @@
 // @ts-check
 /** @import * as T from './types' */
+const { propImages } = require('../shot-props.cjs')
 const fs = require('node:fs')
 const fsp = require('node:fs/promises')
 const path = require('node:path')
@@ -234,6 +235,7 @@ function createCreativeDirection({
     const selectedImages = new Set(getAssetProduction().shotImageReferences(shot, target?.shotImageReferenceIds).map((image) => image.media_id))
     const boards = (shot.shot_images || []).filter((image) => selectedImages.has(image.media_id) || hasShotImageMention(source || '', image.number))
     const images = [...supplied, ...boards.map((image) => ({ url: image.url, label: '本镜构图参考 @' + shotImageMentionNameFor(image.number) })), ...castDirectionImages(cast)]
+    for (const prop of propImages(store, shot)) images.push({ url:prop.url, label:'分镜道具 @' + prop.name })
     const referenceId = shotVideoInputs(shot, target, false).videoReferenceAssetId
     const referenceVideo = referenceId && domain.require(referenceId, 'media')
     const referenceFrames = referenceVideo && await takeFrames({ output_url: referenceVideo.url })

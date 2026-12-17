@@ -232,20 +232,20 @@ class Domain {
   }
   /** @param {string} projectId @param {T.CastInput[]} characters */ mergeCast(projectId, characters) {
     /** @type {T.CastMemberRecord[]} */ const cast = this.store.list('cast',projectId)
-    for (const {name, aliases, description, role, looks = [], referenceVersionId} of characters) {
+    for (const {name, aliases, description, role, looks = [], referenceName, referenceVersionId} of characters) {
       const existing = cast.find(item => item.extracted_name === name)
         || cast.find(item => aliases.includes(item.extracted_name) || castNames(item).includes(name))
       const appearance = new Map((existing?.looks || []).map(look=>[look.name,look]))
       for (const {name, description, character_version_id, face_media_id} of looks) {
-        const previous = appearance.get(name)
-        appearance.set(name,{id:randomUUID(),...previous,name,description,
+        appearance.set(name,{id:randomUUID(),...appearance.get(name),name,description,
           ...(character_version_id ? {character_version_id,face_media_id} : {})})
       }
       const saved = this.store.put('cast',{
         ...existing, project_id:projectId, extracted_name:existing?.extracted_name || name,
         aliases:[...new Set([...castNames(existing || {}),name,...aliases])].filter(alias => alias !== (existing?.extracted_name || name)),
         description:description || existing?.description || '', role_type:role,
-        ...(referenceVersionId ? { character_version_id: referenceVersionId } : {}),
+        ...(referenceName ? { reference_name: referenceName } : {}),
+        ...(referenceVersionId && !(referenceName && existing?.character_version_id) ? { character_version_id: referenceVersionId } : {}),
         ...(appearance.size ? {looks:[...appearance.values()]} : {}),
       },projectId)
       if (existing) cast[cast.indexOf(existing)] = saved
