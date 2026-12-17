@@ -1,4 +1,5 @@
 import {prepareRife} from './prepare-rife.mjs'
+import './prepare-speech.mjs'
 import fs from 'node:fs/promises'
 import {createWriteStream} from 'node:fs'
 import path from 'node:path'

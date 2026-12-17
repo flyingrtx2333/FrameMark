@@ -4,7 +4,7 @@
   "private": true,
   "type": "module",
   "scripts": {
-    "predev": "node scripts/prepare-film-vision.mjs && node scripts/prepare-rife.mjs",
+    "predev": "node scripts/prepare-film-vision.mjs && node scripts/prepare-rife.mjs && node scripts/prepare-speech.mjs",
     "dev": "vite --host 127.0.0.1",
     "prebuild": "npm run check:styles && node scripts/prepare-film-vision.mjs && node scripts/build-stage-native.mjs",
     "build": "vite build",
@@ -24,6 +24,7 @@
     "@e965/xlsx": "0.20.3",
     "cannon-es": "^0.20.0",
     "mmd-parser": "1.1.4",
+    "sherpa-onnx-node": "2.0.4",
     "tar": "^7.5.23",
     "three": "^0.187.0",
     "undici": "7.30.2",
@@ -74,6 +75,7 @@
       }
     ],
     "asar": true,
+    "asarUnpack": ["node_modules/sherpa-onnx-*/**/*"],
     "mac": {
       "files": [
         "desktop/machine-defaults.mac.cjs"
@@ -109,6 +111,11 @@
       ]
     },
     "extraResources": [
+      {
+        "from": ".vendor/speech",
+        "to": "speech",
+        "filter": ["model.int8.onnx", "tokens.txt", "MODEL_LICENSE", "silero_vad.onnx", "VAD_LICENSE", "NOTICE.txt"]
+      },
       {
         "from": ".vendor/${os}/${arch}",
         "to": ".",

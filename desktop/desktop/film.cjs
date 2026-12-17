@@ -741,4 +741,4 @@ async function editVideoClip({ filename, mode, startSeconds, endSeconds, totalDu
     await fs.rm(temporary, { recursive: true, force: true })
   }
 }
-module.exports={renderRifeTake,renderPostTake,exportFilm,previewFilmExport,exportStoryboardPreview,burnFilmSubtitles,saveSubtitles,extractAudio,referenceVideo,editVideoClip,probeMedia,videoThumbnail,shotReviewFrames,shotCutFrames,shotStill,videoTailFrame,muteVideo,cancelAll:()=>{for(const child of children)child.kill()}}
+module.exports={planFilm,renderRifeTake,renderPostTake,exportFilm,previewFilmExport,exportStoryboardPreview,burnFilmSubtitles,saveSubtitles,extractAudio,referenceVideo,editVideoClip,probeMedia,videoThumbnail,shotReviewFrames,shotCutFrames,shotStill,videoTailFrame,muteVideo,cancelAll:()=>{for(const child of children)child.kill()}}

@@ -296,12 +296,12 @@ function createFilmPostJobs({
   const hasSavedFilmSubtitles = /** @param {T.SubtitleSource} result */ (result) => ['audio', 'edited'].includes(result?.subtitle_source) && result.subtitle_url
   const filmSubtitleUrl = /** @param {T.SubtitleSource} result */ (result) => result.burned_subtitle_url || hasSavedFilmSubtitles(result) || null
 
-  /** @param {string} episodeId */
-  async function readFilmSubtitles(episodeId) {
-    const exported = completedFilmExport(filmExportJobs(episodeId))
+  /** @param {string} episodeId @param {T.Job} [selected] */
+  async function readFilmSubtitles(episodeId, selected) {
+    const exported = selected || completedFilmExport(filmExportJobs(episodeId))
     if (!exported) return null
     const result = exported.result_json
-    const subtitleUrl = filmSubtitleUrl(result)
+    const subtitleUrl = selected ? result.subtitle_url : filmSubtitleUrl(result)
     const track = { exportId: exported.id, subtitleUrl, durationSeconds: result.duration_seconds, cues: /** @type {T.SubtitleCue[]} */ ([]), error: '' }
     if (!subtitleUrl) return track
     if (typeof subtitleUrl !== 'string') return { ...track, error: '成片字幕文件无效' }
