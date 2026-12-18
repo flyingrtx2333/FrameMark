@@ -1,23 +1,16 @@
 /* Shared animations */
 @keyframes preview-in { from { opacity: 0; transform: scale(.985) translateY(7px); } }
-@keyframes project-in { from { opacity: 0; transform: translateY(14px); } }
-@keyframes profile-bar-rise { from { opacity: .25; transform: scaleY(0); } to { opacity: 1; transform: scaleY(1); } }
 @keyframes creation-progress-sheen { to { transform: translateX(100%); } }
 @keyframes creation-stage-pulse { 50% { transform: scale(1.45); opacity: .68; } }
 @keyframes layer-in { from { opacity: 0; transform: translateY(12px) scale(.985); } }
-@keyframes project-cover-enter { from { transform: scale(1.07); } to { transform: scale(1.025); } }
 @keyframes spin { to { transform: rotate(360deg); } }
 @keyframes shot-row-in { from { opacity: 0; transform: translateY(7px); } }
 @keyframes ai-row-updated { 0%,100% { background: var(--color-surface-input); } 35% { background: rgb(var(--color-accent-rgb) / .075); } }
 @keyframes frame-pulse { 50% { opacity: .35; } }
-@keyframes prompt-spark { 0%,100% { opacity: .65; transform: scale(.86) rotate(-8deg); } 50% { opacity: 1; transform: scale(1.12) rotate(6deg); filter: drop-shadow(0 0 4px rgb(var(--color-accent-rgb) / .65)); } }
 @keyframes prompt-save { 0%,100% { transform: translateY(2px); } 50% { transform: translateY(-2px); } }
 @keyframes prompt-reference-menu-in { from { opacity: 0; transform: translateY(5px) scale(.98); } }
 @keyframes production-preview-spin { to { transform: rotate(360deg); } }
 @keyframes story-home-rise { from { opacity: 0; transform: translateY(12px); } to { opacity: 1; transform: none; } }
-@keyframes story-project-menu-in { from { opacity: 0; transform: translateY(-4px) scale(.98); } to { opacity: 1; transform: none; } }
-@keyframes story-dialog-fade-in { from { opacity: 0; } to { opacity: 1; } }
-@keyframes story-dialog-rise-in { from { opacity: 0; transform: translateY(8px) scale(.985); } to { opacity: 1; transform: none; } }
 @keyframes quick-video-placeholder { from { background-position: 100% 0; } to { background-position: -100% 0; } }
 @keyframes story-quick-message-in {
   from { opacity: 0; transform: translateY(8px); }

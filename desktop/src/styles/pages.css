@@ -42,7 +42,7 @@
 }
 
 /* Platform pages share the reference navigation and control density. */
-main:has(> .story-platform-header) { --app-rail-width:0px; --story-rail-width:0px; --button-height:var(--control-height); --button-height-compact:28px; --button-font-size:var(--font-size-control); }
+main:has(> .story-platform-header) { --app-rail-width:0px; --button-height:var(--control-height); --button-height-compact:28px; --button-font-size:var(--font-size-control); }
 .story-platform-header { position:fixed; inset:0 0 auto; z-index:90; height:72px; display:flex; align-items:center; gap:22px; padding:0 32px; border-bottom:1px solid var(--color-border-subtle); background:var(--color-header); color:var(--color-text); }
 .story-platform-brand { flex:none; display:flex; align-items:center; color:var(--color-text); text-decoration:none; }
 .story-platform-brand .brand-mark { font-size:18px; }
@@ -102,7 +102,6 @@ main:has(> .story-platform-header) { --app-rail-width:0px; --story-rail-width:0p
 .story-platform-account .library-account__identity > img,.story-platform-account .library-account__identity > b { width:32px; height:32px; }
 .story-platform-account .library-account__identity > span,.story-platform-account .library-account__chevron { display:none; }
 .story-platform-account .library-account-menu { top:calc(100% + 12px); bottom:auto; right:0; left:auto; width:min(424px,calc(100vw - 32px)); }
-.story-home-page:has(> .story-platform-header) .story-quick-masthead { display:none; }
 .story-home-page:has(> .story-platform-header) .story-home-main { width:calc(100% - 64px); max-width:1760px; margin:0 auto; padding:104px 0 48px; }
 .story-home-page.is-project-library:has(> .story-platform-header) .story-home-projects > header { min-height:36px; margin-bottom:18px; }
 .story-home-page.is-project-library:has(> .story-platform-header) .story-home-project-actions { display:flex; align-items:center; gap:8px; margin-left:auto; }
@@ -426,7 +425,6 @@ button:has(> .story-close-icon) { display:inline-flex; align-items:center; justi
 .is-creation-home .creation-inline-quick .story-quick-advanced { grid-template-columns:repeat(2,minmax(0,1fr)); gap:12px; padding:16px; }
 .is-creation-home .creation-inline-quick .story-quick-advanced__model { grid-column:1 / -1; }
 .is-creation-home .creation-inline-quick .story-quick-duration-icon { display:none; }
-.is-creation-home .creation-inline-quick .story-quick-chat-result video { max-height:230px; }
 @media(max-width:600px) {
  .creation-inline-quick { padding:14px; }
  .is-creation-home .creation-inline-quick .story-quick-composer__input textarea { padding:14px; }

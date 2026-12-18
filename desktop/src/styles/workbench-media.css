@@ -330,7 +330,6 @@
   .episode-cover-latest img { max-width: 96px; height: 54px; }
   .episode-cover-latest > b { display: none; }
 }
-.video-model-resolution-row .video-resolution-setting { width: 78px; }
 
 @media (min-width: 901px) {
   .shot-prompt-composer { min-height: 370px; display: flex; flex-direction: column; }
@@ -353,7 +352,6 @@
 .library-notice { min-height: 40px; display: flex; align-items: center; gap: 9px; margin-bottom: 14px; padding: 0 12px; border: 1px solid rgb(var(--color-accent-rgb) / .28); background: rgb(var(--color-accent-rgb) / .06); color: var(--color-accent-strong); font-size: var(--font-size-xs); }
 .library-notice button { margin-left: auto; border: 0; background: transparent; color: var(--color-text-muted); }
 .character-library-heading { grid-template-columns: 1fr 110px 155px; margin-bottom: 12px; }
-.character-library-heading.has-bulk-action { grid-template-columns: minmax(280px,1fr) auto 110px 155px; }
 .character-library-page .library-topbar { grid-template-columns: minmax(150px,1fr) auto minmax(170px,220px) minmax(210px,270px) auto; }
 .character-library-topbar .character-source-tabs { align-self: center; height: 36px; border: 1px solid var(--line); }
 .character-library-topbar .character-source-tabs button { height: 34px; }
