@@ -266,6 +266,50 @@ export interface AgentApi {
   decideAgentAction(id: string, actionId: string, decision: string, retryToken?: string, referenceKey?: string, portraitIds?: string[]): Promise<CreativeChatRecord>
 }
 
+export interface GenerationHistoryOverview {
+  range: 'today' | '7d' | '30d' | 'all'
+  granularity: 'hour' | 'day' | 'month'
+  summary: {
+    total: number
+    succeeded: number
+    active: number
+    failed: number
+    success_rate: number | null
+    total_duration_seconds: number
+    avg_duration_seconds: number
+    quick_count: number
+    segment_count: number
+    today_count: number
+    today_duration_seconds: number
+  }
+  trend: Array<{
+    key: string
+    label: string
+    total: number
+    succeeded: number
+    failed: number
+    active: number
+    duration_seconds: number
+  }>
+  models: Array<{
+    model_name: string
+    count: number
+    succeeded: number
+    failed: number
+    duration_seconds: number
+    share: number
+  }>
+  projects: Array<{
+    id: string
+    title: string
+    source_type: string
+    count: number
+    succeeded: number
+    duration_seconds: number
+    share: number
+  }>
+}
+
 export interface GenerationApi extends LegacyGeneration {
   generateStoryboards(episodeId: string): Promise<JobRecord>
   regenerateSegment(segmentId: string, chain?: boolean, payload?: Payload): Promise<JobRecord>
@@ -276,6 +320,7 @@ export interface GenerationApi extends LegacyGeneration {
   quickVideoConversation(options?: { limit?: number, cursor?: { created_at: string, id: string } }): Promise<Items<VideoTakeRecord> & {has_more:boolean,next_cursor:Payload|null}>
   quickVideoHistory(params?: Record<string, string>): Promise<VideoPage>
   generationHistory(params?: Record<string, string>): Promise<VideoPage>
+  generationHistoryOverview(params?: Record<string, string>): Promise<GenerationHistoryOverview>
   quickVideo(videoId: string): Promise<VideoTakeRecord>
   deleteQuickVideo(videoId: string): Promise<Deleted>
   generateQuickVideo(payload: Payload): Promise<VideoTakeRecord>

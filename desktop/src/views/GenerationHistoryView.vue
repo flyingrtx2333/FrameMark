@@ -2,6 +2,7 @@
 import StoryCloseIcon from '@/components/StoryCloseIcon.vue'
 import StoryLoading from '@/components/StoryLoading.vue'
 import H3MachineStatus from '@/components/H3MachineStatus.vue'
+import GenerationHistoryOverview from '@/components/GenerationHistoryOverview.vue'
 import WorkbenchIcon from '@/components/WorkbenchIcon.vue'
 import { formatCnyCredits } from '@/utils/billingUnits.js'
 import { localH3ProgressLabel } from '@/utils/videoProgress.js'
@@ -23,7 +24,9 @@ const total = ref(0)
 const page = ref(1)
 const pageSize = 20
 const state = ref('ALL')
+const range = ref('all')
 const keyword = ref('')
+const overview = ref(null)
 const loading = ref(true)
 const refreshing = ref(false)
 const deleting = ref(false)
@@ -68,14 +71,23 @@ async function loadHistory(resetPage = false, silent = false) {
   if (!silent) refreshing.value = true
   error.value = ''
   try {
-    const payload = await storyApi.generationHistory({
-      keyword: keyword.value.trim(),
-      state: state.value,
-      limit: pageSize,
-      offset: (page.value - 1) * pageSize,
-    })
+    const trimmedKeyword = keyword.value.trim()
+    const [payload, overviewPayload] = await Promise.all([
+      storyApi.generationHistory({
+        keyword: trimmedKeyword,
+        state: state.value,
+        range: range.value,
+        limit: pageSize,
+        offset: (page.value - 1) * pageSize,
+      }),
+      storyApi.generationHistoryOverview({
+        keyword: trimmedKeyword,
+        range: range.value,
+      }),
+    ])
     records.value = payload.items || []
     total.value = Number(payload.total || 0)
+    overview.value = overviewPayload || null
     await openRequestedRecord()
     if (previewRecord.value) {
       const latest = records.value.find((item) => item.id === previewRecord.value.id)
@@ -110,6 +122,18 @@ watch(() => route.query.record, openRequestedRecord)
 function selectState(value) {
   if (state.value === value) return
   state.value = value
+  loadHistory(true)
+}
+
+function selectRange(value) {
+  if (range.value === value) return
+  range.value = value
+  loadHistory(true)
+}
+
+function filterByProject(projectTitle) {
+  const next = keyword.value.trim() === projectTitle ? '' : projectTitle
+  keyword.value = next
   loadHistory(true)
 }
 
@@ -319,6 +343,18 @@ function logout() {
       <div class="library-content generation-history-content">
         <header class="generation-history-heading"><h1>生成记录</h1><span>共 {{ total }} 条</span></header>
         <H3MachineStatus />
+        <GenerationHistoryOverview
+          v-if="!loading || overview"
+          :overview="overview"
+          :range="range"
+          :active-state="state"
+          :keyword="keyword"
+          :loading="refreshing"
+          :resolve-model-name="modelLabel"
+          @update:range="selectRange"
+          @select-state="selectState"
+          @select-project="filterByProject"
+        />
 
         <p v-if="error" class="quick-message error">{{ error }}</p>
         <p v-else-if="notice" class="quick-message">{{ notice }}</p>

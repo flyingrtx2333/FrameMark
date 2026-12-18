@@ -130,12 +130,19 @@ function createProjectsAndQuickRoutes({
     if (parts[2] === 'jobs' && method === 'GET') return domain.require(parts[3], 'job')
     if (parts[2] === 'videos' && method === 'GET') return domain.require(parts[3], 'video')
     if (p === '/api/story/quick-videos/conversation') return { items: store.list('video', 'quick').reverse(), has_more: false, next_cursor: null }
+    if (p === '/api/story/generation-history/overview') {
+      const { buildVideoHistoryOverview } = require('../history-overview.cjs')
+      const range = url.searchParams.get('range') || 'all'
+      const keyword = (url.searchParams.get('keyword') || '').trim().toLowerCase()
+      return buildVideoHistoryOverview(store, { range, keyword })
+    }
     if (p === '/api/story/quick-videos/history' || p === '/api/story/generation-history') {
       const state = url.searchParams.get('state') || 'ALL'
+      const range = url.searchParams.get('range') || 'all'
       const keyword = (url.searchParams.get('keyword') || '').trim().toLowerCase()
       const offset = Math.max(0, parseInt(url.searchParams.get('offset'), 10) || 0)
       const limit = Math.max(1, Math.min(100, parseInt(url.searchParams.get('limit'), 10) || 20))
-      const { items, total } = store.videoHistory(state, offset, limit, keyword)
+      const { items, total } = store.videoHistory(state, offset, limit, keyword, range)
       /** @param {T.Video} video */
       function generationProviderInfo(video) {
         let original = video

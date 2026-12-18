@@ -127,14 +127,20 @@ class Store {
   revisionList(id, scope) {
     return this.history.all(id).filter(item => !scope || item.scope === scope)
   }
-  /** @param {string} state @param {number} offset @param {number} limit @param {string} keyword */
-  videoHistory(state, offset, limit, keyword) {
+  /** @param {string} state @param {number} offset @param {number} limit @param {string} keyword @param {string} [range] */
+  videoHistory(state, offset, limit, keyword, range = 'all') {
+    const { rangeCutoffIso } = require('./history-overview.cjs')
     let where = `kind='video' AND coalesce(json_extract(body,'$.copied_from_video_id'),'')=''`
     const args = []
     if (state === 'ACTIVE') where += ` AND json_extract(body,'$.status') IN ('PENDING','SUBMITTING','QUEUED','RUNNING')`
     else if (state !== 'ALL') {
       where += ` AND json_extract(body,'$.status')=?`
       args.push(state)
+    }
+    const cutoffIso = rangeCutoffIso(range)
+    if (cutoffIso) {
+      where += ` AND coalesce(json_extract(body,'$.created_at'), updated) >= ?`
+      args.push(cutoffIso)
     }
     if (keyword) {
       this.checkExternalWrites()
