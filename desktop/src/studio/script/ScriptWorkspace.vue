@@ -1,14 +1,14 @@
 <script setup>
 import WorkbenchIcon from '@/components/WorkbenchIcon.vue'
 import WorkbenchProjectOptions from '@/components/WorkbenchProjectOptions.vue'
-import { inject } from 'vue'
+import { computed, inject, ref, watch } from 'vue'
 import WorkbenchCoverPanel from '@/components/WorkbenchCoverPanel.vue'
 import { roleLabel } from '@/utils/labels.js'
 import { sessionKey, scriptKey, catalogKey, assetsKey, filmKey, deliveryKey, libraryKey } from '@/studio/keys.js'
 
 const { project, projectAspectOptions, segments, imagePreview, wb, router, route, episode, jobRunning,
   projectCast } = inject(sessionKey)
-const { savingProjectAspect, updateProjectAspectRatio, scriptOverview, focusScriptScene, showPlan,
+const { savingProjectAspect, savingProjectTitle, updateProjectAspectRatio, updateProjectTitle, scriptOverview, focusScriptScene, showPlan,
   scriptMode, originalIdea, scriptDraft, saveScript, durationPlanValid, targetDuration,
   plannedSegmentCount, segmentDuration, customSegmentCount, minCustomSegmentCount,
   maxCustomSegmentCount, storyBrief, confirmScriptCreation } = inject(scriptKey)
@@ -17,6 +17,32 @@ const { openStylePicker, toggleVersion } = inject(assetsKey)
 const { latestCoverPoster, completedExport } = inject(filmKey)
 const { openCoverDesigner } = inject(deliveryKey)
 const { confirmScriptAnalysis } = inject(libraryKey)
+
+const projectTitleDraft = ref(project.value?.title || '')
+watch(() => project.value?.title, (value) => { projectTitleDraft.value = value || '' }, { immediate: true })
+const projectTitleDirty = computed(() => {
+  const next = projectTitleDraft.value.trim()
+  return Boolean(next) && next !== String(project.value?.title || '').trim()
+})
+
+async function commitProjectTitle() {
+  const next = projectTitleDraft.value.trim()
+  if (!next) {
+    projectTitleDraft.value = project.value?.title || ''
+    return
+  }
+  if (next === String(project.value?.title || '').trim()) {
+    projectTitleDraft.value = next
+    return
+  }
+  const saved = await updateProjectTitle(next)
+  if (saved) projectTitleDraft.value = project.value?.title || next
+}
+
+function resetProjectTitle(event) {
+  projectTitleDraft.value = project.value?.title || ''
+  event?.currentTarget?.blur?.()
+}
 </script>
 
 <template>
@@ -24,7 +50,35 @@ const { confirmScriptAnalysis } = inject(libraryKey)
     <h1>项目设置</h1>
     <WorkbenchProjectOptions :ratio="project.aspect_ratio" :ratio-options="projectAspectOptions"
       :aspect-saving="savingProjectAspect" :style-name="currentStyle?.style_name" :style-image="currentStyle?.reference_url"
-      @update:ratio="updateProjectAspectRatio" @select-style="openStylePicker" />
+      @update:ratio="updateProjectAspectRatio" @select-style="openStylePicker">
+      <template #leading>
+        <div class="workbench-project-option workbench-project-title">
+          <span>项目名称</span>
+          <input
+            v-model="projectTitleDraft"
+            class="workbench-project-title-input"
+            type="text"
+            maxlength="120"
+            aria-label="项目名称"
+            placeholder="输入项目名称"
+            :disabled="savingProjectTitle"
+            @keydown.enter.prevent="commitProjectTitle"
+            @keydown.esc.prevent="resetProjectTitle"
+            @blur="commitProjectTitle"
+          />
+          <button
+            v-if="projectTitleDirty || savingProjectTitle"
+            class="workbench-project-title-save"
+            type="button"
+            :disabled="savingProjectTitle || !projectTitleDirty"
+            @mousedown.prevent
+            @click="commitProjectTitle"
+          >
+            {{ savingProjectTitle ? '保存中…' : '保存' }}
+          </button>
+        </div>
+      </template>
+    </WorkbenchProjectOptions>
   </header>
   <div class="workbench-script-layout">
     <div class="workbench-script-sidebar">

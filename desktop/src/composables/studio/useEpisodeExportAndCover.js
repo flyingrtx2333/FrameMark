@@ -79,7 +79,24 @@ export function useEpisodeExportAndCover({ session, drafts, status, jobs, film, 
     const position = filmPlayheadOffset.value
     const clip = currentFilmClip.value
     const focus = clip && { id: clip.id, label: clip.segment ? '镜头 ' + wb.shotLabel(clip.segment) : '当前片段' }
-    exportConfirmation.value = { episodeId: episode.value.id, film, output, position, focus, busy: false, error: '' }
+    const segmentById = new Map(segments.value.map(segment => [segment.id, segment]))
+    /** @type {Record<string, string>} */
+    const clipLabels = {}
+    const seenShotCounts = new Map()
+    const clips = Array.isArray(film?.clips) ? film.clips : []
+    for (const item of clips) {
+      if (!item?.id) continue
+      const segment = item.segmentId ? segmentById.get(item.segmentId) : null
+      if (segment) {
+        const base = `分镜 ${wb.shotLabel(segment)}`
+        const count = (seenShotCounts.get(base) || 0) + 1
+        seenShotCounts.set(base, count)
+        clipLabels[item.id] = count > 1 ? `${base} (${count})` : base
+      } else {
+        clipLabels[item.id] = item.label || item.title || '插入片段'
+      }
+    }
+    exportConfirmation.value = { episodeId: episode.value.id, film, output, position, focus, clipLabels, busy: false, error: '' }
     if (!film) return
     await nextTick()
     await seekFilmPreview(0)

@@ -21,6 +21,7 @@ export function useScriptEditor({ session, catalog, jobs }) {
   const aiInstruction = ref(DEFAULT_AI_INSTRUCTION)
 
   const savingProjectAspect = ref(false)
+  const savingProjectTitle = ref(false)
 
   const originalIdea = computed(() => project.value.idea || episode.value?.script_record?.story_brief || '')
 
@@ -175,10 +176,36 @@ export function useScriptEditor({ session, catalog, jobs }) {
     }
   }
 
+  /** @param {string} nextTitle */
+  async function updateProjectTitle(nextTitle) {
+    const id = project.value.id
+    const title = String(nextTitle || '').trim().slice(0, 120)
+    if (!id || !title || title === project.value.title || savingProjectTitle.value) return false
+    savingProjectTitle.value = true
+    error.value = ''
+    try {
+      const updated = await storyApi.updateProject(id, { title })
+      const finalTitle = updated?.title || title
+      if (project.value.id === id) {
+        project.value.title = finalTitle
+        if (episode.value?.project && episode.value.project !== project.value) {
+          episode.value.project.title = finalTitle
+        }
+        notice.value = '项目名称已更新'
+      }
+      return true
+    } catch (requestError) {
+      if (project.value.id === id) error.value = requestError.message || '更新项目名称失败'
+      return false
+    } finally {
+      savingProjectTitle.value = false
+    }
+  }
+
   return {
     aiInstruction, scriptDraft, storyBrief, DEFAULT_AI_INSTRUCTION, targetDuration, segmentDuration,
-    scriptMode, analyzeScript, generateCharacterImages, savingProjectAspect,
-    updateProjectAspectRatio, scriptOverview, focusScriptScene, showPlan, originalIdea, saveScript,
+    scriptMode, analyzeScript, generateCharacterImages, savingProjectAspect, savingProjectTitle,
+    updateProjectAspectRatio, updateProjectTitle, scriptOverview, focusScriptScene, showPlan, originalIdea, saveScript,
     durationPlanValid, plannedSegmentCount, customSegmentCount, minCustomSegmentCount,
     maxCustomSegmentCount, confirmScriptCreation, confirmInitialStoryboard, generateCharacterDraft,
     run,

@@ -60,7 +60,14 @@ function createProjectsAndQuickRoutes({
       }
       if (!suffix) {
         if (method === 'GET') return domain.project(id)
-        if (method === 'PATCH') return updateEntity('project', id, data)
+        if (method === 'PATCH') {
+          if (Object.prototype.hasOwnProperty.call(data, 'title')) {
+            const title = String(data.title || '').trim()
+            if (!title) throw failure('项目名称不能为空', 422)
+            data = { ...data, title: title.slice(0, 120) }
+          }
+          return updateEntity('project', id, data)
+        }
         if (method === 'DELETE') {
           store.transaction(() => {
             const episodes = store.list('episode', id).map((item) => item.id)

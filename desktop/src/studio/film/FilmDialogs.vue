@@ -36,7 +36,7 @@ const { completedVideoSegments } = inject(statusKey)
     </template>
   </WorkbenchOverlay>
   <FilmExportDialog v-if="exportConfirmation" :episode-id="exportConfirmation.episodeId"
-    :focus="exportConfirmation.focus" :last-comparison="lastRifeComparison" @compare="reviewRifeComparison"
+    :focus="exportConfirmation.focus" :clip-labels="exportConfirmation.clipLabels" :last-comparison="lastRifeComparison" @compare="reviewRifeComparison"
     :film="exportConfirmation.film" :output="exportConfirmation.output" :busy="exportConfirmation.busy"
     :position="filmPlayheadOffset" @timing="exportConfirmation.clipEnds = $event" @seek="seekFilmPreview" @select-range="selectExportRange"
     :error="exportConfirmation.error" @close="closeExportPreview" @confirm="confirmVideoExport">

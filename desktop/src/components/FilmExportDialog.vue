@@ -5,7 +5,7 @@ import StoryVideoPlayer from './StoryVideoPlayer.vue'
 import { filmTargetKbps, rifeRates } from '../../desktop/film-target.mjs'
 import { storyApi } from '@/api/story.js'
 
-const props = defineProps({ episodeId: String, film: Object, output: Object, busy: Boolean, error: String, position: Number, focus: Object, lastComparison: Object })
+const props = defineProps({ episodeId: String, film: Object, output: Object, busy: Boolean, error: String, position: Number, focus: Object, clipLabels: Object, lastComparison: Object })
 const emit = defineEmits(['close', 'confirm', 'seek', 'selectRange', 'timing', 'compare'])
 const info = ref(null)
 const rifeFps = ref(null)
@@ -43,6 +43,52 @@ const range = computed(() => {
   return {start,end}
 })
 const partial = computed(() => range.value && (range.value.start > 0 || range.value.end < info.value.duration))
+const clipChoices = computed(() => {
+  const ids = info.value?.clipIds || []
+  const ends = info.value?.clipEnds || []
+  return ends.map((end, index) => ({
+    index,
+    id: ids[index] || String(index),
+    start: index > 0 ? ends[index - 1] : 0,
+    end,
+    label: props.clipLabels?.[ids[index]] || `分镜 ${index + 1}`,
+  }))
+})
+const selectedClipRange = computed(() => {
+  const clips = clipChoices.value
+  if (!clips.length) return { from: 0, to: 0, exact: false }
+  const current = range.value
+  if (!current || !info.value?.fps) return { from: 0, to: clips.length - 1, exact: true }
+  const tol = 0.5 / info.value.fps + 1e-4
+  const foundFrom = clips.findIndex((clip) => clip.end > current.start + tol)
+  const from = foundFrom >= 0 ? foundFrom : clips.length - 1
+  let to = clips.length - 1
+  for (let i = clips.length - 1; i >= from; i -= 1) {
+    if (clips[i].start < current.end - tol) {
+      to = i
+      break
+    }
+  }
+  const exact = Math.abs(clips[from].start - current.start) <= tol
+    && Math.abs(clips[to].end - current.end) <= tol
+  return { from, to, exact }
+})
+function selectShotRange(fromIndex, toIndex) {
+  const clips = clipChoices.value
+  if (!clips.length) return
+  const startIdx = Math.max(0, Math.min(clips.length - 1, fromIndex))
+  const endIdx = Math.max(startIdx, Math.min(clips.length - 1, toIndex))
+  const start = clips[startIdx].start
+  const end = clips[endIdx].end
+  fields.value = [clock(start), clock(end)]
+  emit('seek', start)
+}
+function selectShotStart(nextFrom) {
+  selectShotRange(nextFrom, Math.max(nextFrom, selectedClipRange.value.to))
+}
+function selectShotEnd(nextTo) {
+  selectShotRange(Math.min(selectedClipRange.value.from, nextTo), nextTo)
+}
 const outputFps = computed(() => rifeFps.value || info.value?.fps)
 const rifeCount = computed(() => {
   if (!range.value || !rifeFps.value) return 0
@@ -151,6 +197,21 @@ onMounted(readInfo)
         <input v-for="(label,i) in labels" :key="label" type="range" min="0" :max="Math.round(info.duration*info.fps)"
           :value="Math.round((bounds[i] || 0)*info.fps)" :aria-label="'拖动'+label" :disabled="busy"
           @input="mark(i,Number($event.target.value)/info.fps,false)" @change="mark(i,Number($event.target.value)/info.fps)" />
+      </div>
+      <div v-if="clipChoices.length > 1" class="export-range-shots">
+        <span>分镜范围</span>
+        <select aria-label="起始分镜" :value="selectedClipRange.from" :disabled="busy"
+          @change="selectShotStart(Number($event.target.value))">
+          <option v-for="clip in clipChoices" :key="clip.id" :value="clip.index">{{ clip.label }}</option>
+        </select>
+        <i>至</i>
+        <select aria-label="结束分镜" :value="selectedClipRange.to" :disabled="busy"
+          @change="selectShotEnd(Number($event.target.value))">
+          <option v-for="clip in clipChoices" :key="clip.id" :value="clip.index">{{ clip.label }}</option>
+        </select>
+        <small v-if="selectedClipRange.exact">
+          {{ partial ? `已选 ${selectedClipRange.to - selectedClipRange.from + 1} 个分镜` : `全片共 ${clipChoices.length} 个分镜` }}
+        </small>
       </div>
       <div class="export-range-controls">
         <div v-for="(label,i) in labels" :key="label">

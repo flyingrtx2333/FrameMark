@@ -87,6 +87,21 @@ test('Local HTTP server binds to 127.0.0.1 and enforces core project & security 
     assert.equal(fetched.title, '契约测试项目')
     assert.equal(fetched.episodes.length, 1)
 
+    // 3b. Rename project trims valid title and rejects blank title
+    const blankRenameRes = await fetch(`${srv.origin}/api/story/projects/${projectId}`, {
+      method: 'PATCH',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ title: '   ' }),
+    })
+    assert.equal(blankRenameRes.status, 422)
+    const renameRes = await fetch(`${srv.origin}/api/story/projects/${projectId}`, {
+      method: 'PATCH',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ title: '  重命名后的项目  ' }),
+    })
+    assert.equal(renameRes.status, 200)
+    assert.equal((await renameRes.json()).title, '重命名后的项目')
+
     // 4. Non-existent project returns structured 404
     const missingRes = await fetch(`${srv.origin}/api/story/projects/does-not-exist`)
     assert.equal(missingRes.status, 404)

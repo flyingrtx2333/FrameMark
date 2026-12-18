@@ -15,6 +15,7 @@ defineEmits(['update:ratio', 'select-style'])
 
 <template>
   <div class="workbench-project-options">
+    <slot name="leading" />
     <div class="workbench-project-option">
       <span>画幅</span>
       <StorySelect :model-value="ratio" :options="ratioOptions" :disabled="aspectSaving" aria-label="项目画幅"
