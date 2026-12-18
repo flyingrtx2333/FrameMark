@@ -135,12 +135,9 @@ body:has(> .creative-agent-panel[aria-hidden="false"]) .studio-alert {
 .workbench-film-empty button { min-height: var(--button-height); padding: var(--button-padding); }
 
 @media (max-width: 1100px) {
-  .wb-video-history-tab { display:none; }
   .workbench-topbar { grid-template-columns: 1fr auto; gap: 12px; }
   .workbench-steps { grid-row: 2; grid-column: 1 / -1; justify-self: center; }
   .workbench-account { grid-column: 2; grid-row: 1; }
-  .workbench-account .creative-agent-trigger { width:32px; padding:0; }
-  .workbench-account .creative-agent-trigger-label { display:none; }
   .workbench-project > strong { max-width: 180px; }
   .workbench-account .library-account__identity span { display: none; }
   .workbench-toolbar { flex-wrap: wrap; }

@@ -2,6 +2,7 @@
 import { computed, defineAsyncComponent, onBeforeUnmount, onMounted, provide, shallowRef } from 'vue'
 import { RouterView, useRoute, useRouter } from 'vue-router'
 import CreativeAgent from '@/components/CreativeAgent.vue'
+import CreativeAgentTrigger from '@/components/CreativeAgentTrigger.vue'
 import { aiSettingsOpen } from '@/composables/aiSettings.js'
 
 const AiSettingsDialog = defineAsyncComponent(() => import('@/components/AiSettingsDialog.vue'))
@@ -32,5 +33,6 @@ onBeforeUnmount(() => window.removeEventListener('story:unauthorized', handleUna
 <template>
   <RouterView :key="route.name === 'studio' ? route.params.episodeId : undefined" />
   <CreativeAgent ref="agentPanel" />
+  <CreativeAgentTrigger />
   <AiSettingsDialog v-if="aiSettingsOpen || legacyAiSettings" @close="closeAiSettings" />
 </template>

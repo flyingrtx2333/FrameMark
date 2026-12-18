@@ -4,7 +4,6 @@ import { useRoute } from 'vue-router'
 
 import { hasStorySession } from '@/api/story.js'
 import BrandMark from '@/components/BrandMark.vue'
-import CreativeAgentTrigger from '@/components/CreativeAgentTrigger.vue'
 import CreatorAccount from '@/components/CreatorAccount.vue'
 import ThemeToggle from '@/components/ThemeToggle.vue'
 import { openAiSettings } from '@/composables/aiSettings.js'
@@ -32,7 +31,6 @@ const signedIn = computed(() => props.authenticated && hasStorySession())
       <RouterLink to="/history" :class="{active:route.name==='generation-history'}">生成记录</RouterLink>
     </nav>
     <div class="story-platform-account">
-      <CreativeAgentTrigger />
       <button v-if="signedIn" type="button" class="story-platform-recharge" @click="openAiSettings">AI 接口</button>
       <ThemeToggle />
       <CreatorAccount v-if="signedIn" compact :tenant-name="tenantName" @logout="emit('logout')" />

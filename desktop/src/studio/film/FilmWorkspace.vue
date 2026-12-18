@@ -53,26 +53,30 @@ const { onShotPosterError } = inject(stripKey)
   <header class="workbench-toolbar film-workbench-toolbar">
     <div class="workbench-toolbar-start">
       <StorySelect v-model="sceneFilter" :options="sceneFilterOptions" menu-auto-width aria-label="短片筛选场次" />
-      <span>{{ currentFilmClip ? filmClipTitle(currentFilmClip) : '镜头 —' }} / 共 {{ visibleFilmClips.length }} 个</span>
-      <span v-if="previewExport" :title="filmExportInfo">{{ filmExportInfo }}</span>
-      <span v-else-if="completedExport" role="status">成片待更新</span>
+      <span class="film-toolbar-meta">{{ currentFilmClip ? filmClipTitle(currentFilmClip) : '镜头 —' }} / 共 {{ visibleFilmClips.length }} 个</span>
+      <span class="film-toolbar-chip">{{ completedVideoSegments.length }}/{{ segments.length }} 已完成</span>
+      <span v-if="previewExport" class="film-toolbar-chip" :title="filmExportInfo">{{ filmExportInfo }}</span>
+      <span v-else-if="completedExport" class="film-toolbar-chip is-warn" role="status">成片待更新</span>
     </div>
     <div class="workspace-header-actions film-workbench-actions">
-      <span>{{ completedVideoSegments.length }}/{{ segments.length }} 已完成</span>
       <FilmUpscaleButton v-if="batchUpscaleTargets.length || batchUpscaling" :height="batchUpscaleHeight"
         :targets="batchUpscaleRows" :progress="batchUpscaling"
         :disabled="rifeBusy || Boolean(batchUpscaling) || subtitleBurning || exportRunning || jobRunning" @confirm="confirmBatchUpscale" />
       <FilmRifeButton :clips="visibleFilmClips" :task="rifeTask" @interpolate="startRife"
         :disabled="startingRife || !wb.ready || quickFilmSaving || Boolean(filmTrim || batchUpscaling || videoUpscaleTarget) || subtitleBurning || exportRunning || jobRunning" />
       <button type="button" :disabled="quickFilmSaving" @click="wb.filmEditor = true" aria-label="✂ 剪辑"><WorkbenchIcon name="scissors" /><span>剪辑</span></button>
-      <button type="button" @click="exportWorkbenchDialogue">导出台词</button>
-      <nav v-if="completedExport" class="episode-export-downloads" aria-label="成片操作">
-        <button v-if="canAddFilmSubtitles" class="film-add-subtitles" type="button"
-          :disabled="subtitleBurning || exportRunning || jobRunning" @click="addFilmSubtitles">{{ addFilmSubtitlesLabel }}</button>
-        <button v-if="previewExport" type="button" :aria-label="latestCoverPoster ? '重新生成封面' : '生成封面'" @click="openCoverDesigner">{{ latestCoverPoster ? '更新封面' : '生成封面' }}</button>
-        <button v-if="previewExport" type="button" :disabled="!filmTimeline.clips.length || subtitleBurning || exportRunning || jobRunning" @click="openExportConfirmation()">重新合并</button>
-        <a v-else :href="exportedFilmDownloadUrl(completedExport)" target="_blank" rel="noopener">下载已保存视频</a>
-      </nav>
+      <div class="wb-menu-wrap" data-wb-menu @keydown.esc.stop="wb.menu = ''; $event.currentTarget.querySelector('button')?.focus()">
+        <button type="button" aria-label="更多成片操作" aria-haspopup="menu" :aria-expanded="wb.menu === 'film-more'" @click="wb.toggleMenu('film-more')"><span>更多</span><WorkbenchIcon name="chevron" /></button>
+        <div v-if="wb.menu === 'film-more'" class="wb-menu film-more-menu" role="menu" aria-label="更多成片操作">
+          <button type="button" role="menuitem" @click="wb.menu = ''; exportWorkbenchDialogue()">导出台词</button>
+          <template v-if="completedExport">
+            <button v-if="canAddFilmSubtitles" type="button" role="menuitem" :disabled="subtitleBurning || exportRunning || jobRunning" @click="wb.menu = ''; addFilmSubtitles()">{{ addFilmSubtitlesLabel }}</button>
+            <button v-if="previewExport" type="button" role="menuitem" @click="wb.menu = ''; openCoverDesigner()">{{ latestCoverPoster ? '更新封面' : '生成封面' }}</button>
+            <button v-if="previewExport" type="button" role="menuitem" :disabled="!filmTimeline.clips.length || subtitleBurning || exportRunning || jobRunning" @click="wb.menu = ''; openExportConfirmation()">重新合并</button>
+            <a v-else :href="exportedFilmDownloadUrl(completedExport)" target="_blank" rel="noopener" role="menuitem" @click="wb.menu = ''">下载已保存视频</a>
+          </template>
+        </div>
+      </div>
       <button class="primary" :disabled="!wb.ready || quickFilmSaving || (!previewExport && !activeFilmDraftClips.length) || subtitleBurning || exportRunning || jobRunning" type="button" @click="openExportConfirmation(previewExport)">{{ exportRunning && !subtitleBurning ? '正在导出' : previewExport?.burned_subtitle_url ? '下载带字幕视频' : '导出视频' }}</button>
     </div>
   </header>
@@ -185,5 +189,5 @@ const { onShotPosterError } = inject(stripKey)
           @start="startFilmTrim" @preview="previewFilmTrim" @finish="finishFilmTrim" />
       </template>
     </FilmTimelineTracks>
-  </section><button class="wb-video-history-tab" type="button" @click="wb.openHistory('film')"><span>历史记录</span><WorkbenchIcon name="history" /></button>
+  </section>
 </template>
