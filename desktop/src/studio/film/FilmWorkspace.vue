@@ -93,27 +93,25 @@ const { onShotPosterError } = inject(stripKey)
           <div class="film-tool-actions">
             <button type="button" :disabled="!wb.ready || quickFilmSaving || Boolean(filmTrim)" @click="openFilmInsert"><WorkbenchIcon name="plus" />添加片段</button>
             <button v-if="inlineFilmEnabled" type="button" :aria-pressed="proxyEnabled" :disabled="filmPlayback.playing" @click="proxyEnabled = !proxyEnabled">{{ proxyStatus }}</button>
+            <button type="button" :disabled="!filmTrack?.canDeleteSelection" @click="filmTrack?.deleteSelection()">{{ filmTrack?.deleteLabel || '删除所选' }}</button>
+            <button v-if="missingFilmClipIds.size" type="button" :disabled="!wb.ready || quickFilmSaving || Boolean(filmTrim)"
+              @click="removeFilmItems({ video: [...missingFilmClipIds] }, true)">清理全部缺失片段（{{ missingFilmClipIds.size }}）</button>
           </div>
           <template v-if="inlineFilmEnabled && currentFilmClip && !missingFilmClipIds.has(currentFilmClip.id) && (!filmTrack?.selectionKind || filmTrack.selectionKind === 'video')">
-            <label class="film-inline-duration">时长
-              <input type="number" :value="Number(currentFilmClip.duration.toFixed(2))" min=".04" :max="formatVideoEditSecond(filmDurationLimit(currentFilmClip))" step=".01"
-                :disabled="!wb.ready || quickFilmSaving" @change="setInlineFilmDuration($event.target.valueAsNumber, $event.target)" @keydown.enter="$event.target.blur()" />
-              <span v-if="currentFilmClip.videoUrl && currentFilmClip.source?.duration > 0"
-                :title="`素材原长 ${formatVideoEditSecond(currentFilmClip.source.duration)} 秒`">/ {{ formatVideoEditSecond(filmDurationLimit(currentFilmClip)) }}</span>
-              秒
-            </label>
-            <div class="film-tool-actions">
+            <div class="film-tool-inline">
+              <label class="film-inline-duration">时长
+                <input type="number" :value="Number(currentFilmClip.duration.toFixed(2))" min=".04" :max="formatVideoEditSecond(filmDurationLimit(currentFilmClip))" step=".01"
+                  :disabled="!wb.ready || quickFilmSaving" @change="setInlineFilmDuration($event.target.valueAsNumber, $event.target)" @keydown.enter="$event.target.blur()" />
+                <span v-if="currentFilmClip.videoUrl && currentFilmClip.source?.duration > 0"
+                  :title="`素材原长 ${formatVideoEditSecond(currentFilmClip.source.duration)} 秒`">/ {{ formatVideoEditSecond(filmDurationLimit(currentFilmClip)) }}</span>
+                秒
+              </label>
               <button v-if="currentFilmClip.segment" type="button" @click="editFilmShot">编辑分镜</button>
               <MasterPanel v-if="currentFilmClip.source?.stage_master" :key="currentFilmClip.videoUrl"
                 :episode-id="episode.id" :master="currentFilmClip.source.stage_master" :proxy="currentFilmClip.videoUrl"
                 :time="filmSourceTime" @open="filmPlayer?.pause()" />
             </div>
           </template>
-          <div class="film-tool-actions">
-            <button type="button" :disabled="!filmTrack?.canDeleteSelection" @click="filmTrack?.deleteSelection()">{{ filmTrack?.deleteLabel || '删除所选' }}</button>
-            <button v-if="missingFilmClipIds.size" type="button" :disabled="!wb.ready || quickFilmSaving || Boolean(filmTrim)"
-              @click="removeFilmItems({ video: [...missingFilmClipIds] }, true)">清理全部缺失片段（{{ missingFilmClipIds.size }}）</button>
-          </div>
         </section>
         <template v-if="inlineFilmEnabled && currentFilmClip && !missingFilmClipIds.has(currentFilmClip.id) && (!filmTrack?.selectionKind || filmTrack.selectionKind === 'video')">
           <section class="film-tool-group">
@@ -143,16 +141,14 @@ const { onShotPosterError } = inject(stripKey)
                 @change="editInlineFilmCut" @preview="previewInlineFilmCut()" @remove="editInlineFilmCut(null)" />
             </div>
           </section>
-          <section class="film-tool-group film-tool-source">
-            <div class="film-tool-actions">
-              <FilmSourceInfo :url="currentFilmClip.videoUrl" :video-id="filmShotVideoId"
-                :disabled="rifeBusy || !wb.ready || quickFilmSaving || Boolean(filmTrim || batchUpscaling || videoUpscaleTarget) || exportRunning" :progress="shotRifeProgress"
-                @pause="filmPlayer?.pause()" @interpolate="startRife([{segmentId:currentFilmClip.segmentId,videoId:filmShotVideoId}],$event)" />
-            </div>
-          </section>
         </template>
         <p v-if="quickFilmError" class="wb-error" role="alert">{{ quickFilmError }}</p>
       </div>
+      <footer v-if="inlineFilmEnabled && currentFilmClip && !missingFilmClipIds.has(currentFilmClip.id) && (!filmTrack?.selectionKind || filmTrack.selectionKind === 'video')" class="film-tool-panel__footer">
+        <FilmSourceInfo :url="currentFilmClip.videoUrl" :video-id="filmShotVideoId"
+          :disabled="rifeBusy || !wb.ready || quickFilmSaving || Boolean(filmTrim || batchUpscaling || videoUpscaleTarget) || exportRunning" :progress="shotRifeProgress"
+          @pause="filmPlayer?.pause()" @interpolate="startRife([{segmentId:currentFilmClip.segmentId,videoId:filmShotVideoId}],$event)" />
+      </footer>
     </aside>
     <div class="film-stage-main">
   <div v-if="!previewExport" class="workbench-film-preview">
