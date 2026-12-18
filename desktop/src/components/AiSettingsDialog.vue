@@ -350,7 +350,8 @@ onMounted(loadInitialSettings)
             <button type="button" :disabled="!config.baseUrl?.trim()" @click="loadModels">{{ action === 'models' ? '正在获取…' : '获取模型' }}</button>
             <button type="button" :disabled="!config.baseUrl?.trim() || !config.textModel?.trim()" @click="confirmTest=true">{{ action === 'test' ? '正在测试…' : '测试文本连接' }}</button>
           </div>
-          <p v-if="textFeedback" class="desktop-ai-text-feedback" :class="{ 'wb-error':textFeedback.error }"
+          <p v-if="action === 'test'" class="desktop-ai-text-feedback is-pending" role="status">正在测试文本连接，请稍候…</p>
+          <p v-else-if="textFeedback" class="desktop-ai-text-feedback" :class="{ 'wb-error':textFeedback.error }"
             :role="textFeedback.error ? 'alert' : 'status'">{{ textFeedback.message }}</p>
           <h2 class="desktop-upscale-heading">音声生成</h2>
           <div class="desktop-select-field">
