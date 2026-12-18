@@ -250,6 +250,7 @@ export interface SegmentsApi {
   createSegment(episodeId: string, afterSegmentId?: string, durationSeconds?: number): Promise<EpisodeView>
   deleteSegment(segmentId: string): Promise<EpisodeView>
   reorderSegments(episodeId: string, segmentIds: string[], expectedOrder: string[]): Promise<EpisodeView>
+  updateSceneLayout(episodeId: string, payload: Payload): Promise<EpisodeView>
   mergeSegment(segmentId: string, direction: string): Promise<EpisodeView>
   aiWriteSegments(episodeId: string, payload: Payload): Promise<JobRecord>
 }

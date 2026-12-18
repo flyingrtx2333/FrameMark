@@ -78,6 +78,10 @@ export const projectsApi = {
     request(`/api/story/episodes/${episodeId}/segments/order`, {
       method: 'PUT', body: JSON.stringify({ segmentIds, expectedOrder }),
     }),
+  updateSceneLayout: (episodeId, payload) =>
+    request(`/api/story/episodes/${episodeId}/scene-layout`, {
+      method: 'PUT', body: JSON.stringify(payload),
+    }),
   mergeSegment: (segmentId, direction) => request(`/api/story/segments/${segmentId}/merge`, {
     method: 'POST', body: JSON.stringify({ direction }),
   }),

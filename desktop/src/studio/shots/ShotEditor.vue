@@ -4,19 +4,28 @@ import WorkbenchIcon from '@/components/WorkbenchIcon.vue'
 import { usesArkCharacterAssets } from '@/utils/videoCharacterReferences.js'
 import { inject } from 'vue'
 import { statusLabel } from '@/utils/labels.js'
+import { shotSceneKey } from '../../../desktop/shot-numbers.mjs'
 import { sessionKey, draftsKey, pickersKey, stripKey, shotsKey, jobsKey, castKey, libraryKey, localKey, uploadsKey, executionKey } from '@/studio/keys.js'
 import ShotReferences from './ShotReferences.vue'
 import ShotReferenceMenu from './ShotReferenceMenu.vue'
 import ShotGeneration from './ShotGeneration.vue'
 import ShotOutput from './ShotOutput.vue'
 
-const { visibleShots, wb, jobRunning, agentPanel, imagePreview, creatingAllCharacterAssets } = inject(sessionKey)
+const { visibleShots, segments, wb, jobRunning, agentPanel, imagePreview, creatingAllCharacterAssets } = inject(sessionKey)
 const { recentlyAiWritten, segmentDrafts, aiWritingScope, savingSegmentId, savingFilmParticipation,
   storyboardPromptText, aiPromptHistory, segmentDraftChanged, segmentTimeline, segmentSettings,
   segmentMissingReferenceCharacters, shotPromptEditor } = inject(draftsKey)
 const { addingFilmstripFrame, draggingShotImage, pastingPromptImages, shotSettingsOpen } = inject(pickersKey)
 const { acceptsFilmstripReference, allowPromptReferenceDrop, dropPromptReference } = inject(stripKey)
-const { toggleShotFilmParticipation, adjustShotPrompt, saveSegment } = inject(shotsKey)
+const { toggleShotFilmParticipation, adjustShotPrompt, saveSegment, savingSceneLayout,
+  splitSceneBefore, mergeSceneBefore } = inject(shotsKey)
+
+function sceneActionFor(segment) {
+  const index = segments.value.findIndex((item) => item.id === segment.id)
+  if (index <= 0) return ''
+  const sameAsPrev = String(shotSceneKey(segment) || '') === String(shotSceneKey(segments.value[index - 1]) || '')
+  return sameAsPrev ? 'split' : 'merge'
+}
 const { openAiPromptProposal } = inject(jobsKey)
 const { recognizeShotReferences, promptMentionReferences, bindPromptMention,
   removePromptCharacterReference } = inject(castKey)
@@ -60,6 +69,8 @@ const { createCurrentAccountCharacterAssets } = inject(executionKey)
                 <button class="wb-prompt-icon" type="button" aria-label="更多镜头操作" title="更多镜头操作" :aria-expanded="wb.menu === 'prompt-more'" @click="wb.toggleMenu('prompt-more')"><WorkbenchIcon name="more" /></button>
                 <div v-if="wb.menu === 'prompt-more'" class="wb-menu" role="menu">
                   <button v-if="segment.comic_original_frame_url" type="button" role="menuitem" @click="wb.menu = ''; imagePreview = { src: segment.comic_original_frame_url, title: '原始漫画画格' }">查看原始漫画画格</button>
+                  <button v-if="sceneActionFor(segment) === 'split'" type="button" role="menuitem" :disabled="jobRunning || savingSceneLayout" @click="wb.menu = ''; splitSceneBefore(segment)">从此镜新开一幕</button>
+                  <button v-else-if="sceneActionFor(segment) === 'merge'" type="button" role="menuitem" :disabled="jobRunning || savingSceneLayout" @click="wb.menu = ''; mergeSceneBefore(segment)">并入上一幕</button>
                   <button type="button" role="menuitem" @click="wb.menu = ''; restoreWorkbenchPrompt(segment)">恢复默认提示词</button>
                   <button type="button" role="menuitem" @click="shotSettingsOpen = !shotSettingsOpen; wb.menu = ''">镜头设置</button>
                   <button type="button" role="menuitem" @click="wb.menu = ''; localVideoInput.click()">导入本机视频</button>

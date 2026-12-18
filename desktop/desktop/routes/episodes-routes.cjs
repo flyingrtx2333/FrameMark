@@ -4,6 +4,7 @@ const fsp = require('node:fs/promises')
 const path = require('node:path')
 const { randomUUID } = require('node:crypto')
 const { workbenchRoute, workbenchRoutes } = require('../../shared/contracts/workbench.mjs')
+const { applyEpisodeSceneLayout } = require('../scene-layout.cjs')
 const { selectedShots } = require('./studio-entry.cjs')
 const { handleWorkbench } = require('./workbench-routes.cjs')
 const { packEpisode } = require('../../shared/contracts/episode-transfer.mjs')
@@ -226,6 +227,7 @@ function createEpisodesRoutes({
     }
     if (suffix === 'segments' && parts.length === 5 && method === 'POST') return domain.newSegment(id, data)
     if (suffix === 'segments' && parts[5] === 'order' && method === 'PUT') return domain.reorderSegments(id, /** @type {T.OrderInput} */ (data))
+    if (suffix === 'scene-layout' && parts.length === 5 && method === 'PUT') return applyEpisodeSceneLayout(domain, store, id, data)
     if (suffix === 'cast' && parts[6] === 'generate-character') return queueCastPortrait(episode, parts[5], data)
     if (suffix === 'segments' && parts[5] === 'ai-write') {
       const fullEpisode = domain.episode(id)

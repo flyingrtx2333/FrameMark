@@ -83,4 +83,115 @@ function planSceneLayout(shots, labels, { splitBefore = [], mergeBefore = [] }, 
   }
 }
 
-module.exports = { sceneRanges, sceneLayout, planSceneLayout }
+function invalidSceneLayout(message, status = 422) {
+  return Object.assign(new Error(message), { status })
+}
+
+function buildSceneLayoutFromGroups(shots, rawGroups) {
+  if (!Array.isArray(rawGroups) || !rawGroups.length) {
+    throw invalidSceneLayout('请至少保留一个场次')
+  }
+  const existingKeys = new Set(shots.map(shot => shot.scene_key).filter(Boolean))
+  const usedKeys = new Set()
+  const after = []
+  const locations = new Map()
+  let cursor = 0
+
+  for (const [groupIndex, rawGroup] of rawGroups.entries()) {
+    const ids = Array.isArray(rawGroup?.segmentIds) ? rawGroup.segmentIds : []
+    if (!ids.length) throw invalidSceneLayout('每个场次至少包含一个分镜')
+    const requestedKey = typeof rawGroup?.sceneKey === 'string' ? rawGroup.sceneKey.trim() : ''
+    let scene_key = requestedKey && existingKeys.has(requestedKey) && !usedKeys.has(requestedKey)
+      ? requestedKey
+      : ''
+    if (!scene_key) {
+      const firstShot = shots[cursor]
+      const fallbackKey = firstShot?.scene_key || ''
+      scene_key = fallbackKey && !usedKeys.has(fallbackKey) ? fallbackKey : 'scene-' + randomUUID()
+    }
+    usedKeys.add(scene_key)
+    const nextLocation = typeof rawGroup?.location === 'string' ? rawGroup.location.trim().slice(0, 120) : ''
+    for (const id of ids) {
+      const expected = shots[cursor]
+      if (!expected || expected.id !== id) {
+        throw invalidSceneLayout('分镜顺序已变化，请刷新后再编排场次', 409)
+      }
+      after.push({ id, scene_key, scene_order: groupIndex + 1 })
+      if (nextLocation) locations.set(id, nextLocation)
+      cursor += 1
+    }
+  }
+  if (cursor !== shots.length) {
+    throw invalidSceneLayout('分镜数量已变化，请刷新后再编排场次', 409)
+  }
+  return { before: sceneLayout(shots), after, locations }
+}
+
+function applyEpisodeSceneLayout(domain, store, episodeId, data = {}) {
+  const shots = store.list('segment', episodeId).sort((a, b) => a.segment_index - b.segment_index)
+  if (!shots.length) throw invalidSceneLayout('当前剧集暂无分镜')
+
+  if (Array.isArray(data.expectedOrder)) {
+    const matches = data.expectedOrder.length === shots.length
+      && shots.every((shot, index) => shot.id === data.expectedOrder[index])
+    if (!matches) throw invalidSceneLayout('分镜顺序已变化，请刷新后再编排场次', 409)
+  }
+
+  let before
+  let after
+  let locations = new Map()
+
+  if (Array.isArray(data.groups)) {
+    ({ before, after, locations } = buildSceneLayoutFromGroups(shots, data.groups))
+  } else {
+    const labels = shotNumbers(shots)
+    const idToLabel = new Map(shots.map(shot => [shot.id, labels.get(shot.id)]))
+    const resolveTarget = (value) => {
+      const text = String(value || '').trim()
+      return idToLabel.get(text) || text
+    }
+    const splitBefore = Array.isArray(data.splitBefore) ? data.splitBefore.map(resolveTarget) : []
+    const mergeBefore = Array.isArray(data.mergeBefore) ? data.mergeBefore.map(resolveTarget) : []
+    const planned = planSceneLayout(shots, labels, { splitBefore, mergeBefore }, (value) => String(value || '').trim())
+    before = planned.before
+    after = planned.after
+  }
+
+  const layoutChanged = JSON.stringify(before) !== JSON.stringify(after)
+  const locationChanged = shots.some(shot => {
+    const next = locations.get(shot.id)
+    return Boolean(next) && next !== (shot.location || '')
+  })
+
+  if (layoutChanged || locationChanged) {
+    store.transaction(() => {
+      store.put('revision', {
+        episode_id: episodeId,
+        scope: 'shots',
+        label: '调整分场前',
+        scene_layout: before,
+        data: { segments: shots },
+      }, episodeId)
+      for (const [index, shot] of shots.entries()) {
+        const nextLayout = after[index]
+        const nextLocation = locations.get(shot.id)
+        const updatedLocation = nextLocation || shot.location
+        if (
+          shot.scene_key !== nextLayout.scene_key
+          || shot.scene_order !== nextLayout.scene_order
+          || shot.location !== updatedLocation
+        ) {
+          store.put('segment', {
+            ...shot,
+            scene_key: nextLayout.scene_key,
+            scene_order: nextLayout.scene_order,
+            location: updatedLocation,
+          }, episodeId)
+        }
+      }
+    })
+  }
+  return domain.episode(episodeId)
+}
+
+module.exports = { sceneRanges, sceneLayout, planSceneLayout, buildSceneLayoutFromGroups, applyEpisodeSceneLayout }

@@ -24,6 +24,7 @@ export function useShotCommands({ session, drafts, catalog, jobs, script, picker
   const { persistPromptFrameRoles } = roles
 
   const addingSegmentAfterId = ref('')
+  const savingSceneLayout = ref(false)
   const segmentRemoval = ref(null)
   const segmentMerge = ref(null)
 
@@ -396,11 +397,46 @@ export function useShotCommands({ session, drafts, catalog, jobs, script, picker
     }
   }
 
+  /** @param {T.Payload} payload @param {string} [successMessage] */
+  async function applySceneLayout(payload, successMessage = '场次编排已更新（可在历史版本恢复）') {
+    if (savingSceneLayout.value || jobRunning.value || !episode.value?.id) return false
+    savingSceneLayout.value = true
+    error.value = ''
+    try {
+      const updated = await storyApi.updateSceneLayout(episode.value.id, {
+        ...payload,
+        expectedOrder: segments.value.map(item => item.id),
+      })
+      applyEpisodePayloadInPlace(updated)
+      notice.value = successMessage
+      return true
+    } catch (requestError) {
+      error.value = requestError.message || '更新场次编排失败'
+      return false
+    } finally {
+      savingSceneLayout.value = false
+    }
+  }
+
+  /** @param {T.Shot} segment */
+  function splitSceneBefore(segment) {
+    if (!segment?.id) return Promise.resolve(false)
+    const label = wb.shotLabel(segment)
+    return applySceneLayout({ splitBefore: [segment.id] }, `已从分镜 ${label} 拆分为新场（可在历史版本恢复）`)
+  }
+
+  /** @param {T.Shot} segment */
+  function mergeSceneBefore(segment) {
+    if (!segment?.id) return Promise.resolve(false)
+    const label = wb.shotLabel(segment)
+    return applySceneLayout({ mergeBefore: [segment.id] }, `已将分镜 ${label} 所在场次并入前场（可在历史版本恢复）`)
+  }
+
   return {
     openFrameConfirmation, saveSegment, aiWriterSegmentContext, segmentRemoval, segmentMerge,
     toggleShotFilmParticipation, adjustShotPrompt, shotDurationOptions, updateSegmentDuration,
-    addingSegmentAfterId, addSegment, canMergeSegment, openSegmentMerge, openSegmentRemoval,
-    saveCombat, confirmSegmentRemoval, confirmSegmentMerge, confirmFrameGeneration,
-    acceptAiPromptProposal,
+    addingSegmentAfterId, savingSceneLayout, addSegment, canMergeSegment, openSegmentMerge,
+    openSegmentRemoval, saveCombat, confirmSegmentRemoval, confirmSegmentMerge,
+    confirmFrameGeneration, acceptAiPromptProposal, applySceneLayout, splitSceneBefore, mergeSceneBefore,
   }
 }
