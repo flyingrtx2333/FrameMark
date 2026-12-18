@@ -5,6 +5,16 @@ const itemSelector = '[data-film-kind][data-film-id]'
 const itemKey = element => `${element.dataset.filmKind}:${element.dataset.filmId}`
 const clamp = (value, minimum, maximum) => Math.min(maximum, Math.max(minimum, value))
 
+export function selectedFilmItems(clips, audio, subtitles, isSelected) {
+  const pick = (kind, items) => items.filter(item => isSelected(kind, item.id)).map(item => item.id)
+  const ids = { video: pick('video', clips), audio: pick('audio', audio), subtitle: pick('subtitle', subtitles) }
+  const kinds = Object.keys(ids).filter(key => ids[key].length)
+  const kind = kinds.length > 1 ? 'mixed' : kinds[0] || ''
+  const count = ids.video.length + ids.audio.length + ids.subtitle.length
+  const action = { video: '删除片段', audio: '删除音频', subtitle: '删除字幕' }[kind] || '删除所选'
+  return { ids, kind, label: count > 1 ? `${action}（${count}）` : action }
+}
+
 export function useFilmTimelineSelection({ track, canMove, planMove, drop }) {
   const selection = ref(new Set())
   const boxMode = ref(false)
@@ -38,11 +48,13 @@ export function useFilmTimelineSelection({ track, canMove, planMove, drop }) {
     const bottom = Math.max(start.y, end.y)
     marquee.value = { left: `${left}px`, top: `${top}px`, width: `${right - left}px`, height: `${bottom - top}px` }
     const chosen = new Set(gesture.additive ? previous : [])
+    // Keep items already swept into the box when auto-scrolling to the right.
+    gesture.minScroll = Math.min(gesture.minScroll, surface.scrollLeft)
     for (const element of surface.querySelectorAll(itemSelector)) {
       const rect = element.getBoundingClientRect()
       const rail = element.closest('.film-detail-track')?.firstElementChild
-      const visibleLeft = Math.max(rect.left, rail?.getBoundingClientRect().right ?? bounds.left)
-      const itemLeft = visibleLeft - bounds.left + surface.scrollLeft
+      const railWidth = rail?.getBoundingClientRect().width ?? 0
+      const itemLeft = Math.max(rect.left - bounds.left + surface.scrollLeft, gesture.minScroll + railWidth)
       const itemRight = rect.right - bounds.left + surface.scrollLeft
       const itemTop = rect.top - bounds.top
       if (itemLeft < Math.min(itemRight, right) && itemRight > left && itemTop < bottom && itemTop + rect.height > top) {
@@ -71,6 +83,7 @@ export function useFilmTimelineSelection({ track, canMove, planMove, drop }) {
       if (gesture.mode === 'move' && gesture.key && !gesture.previous.has(gesture.key)) {
         selection.value = new Set([gesture.key])
       }
+      if (gesture.mode === 'box') track.value.focus({ preventScroll: true })
       track.value.setPointerCapture(event.pointerId)
       updateFrame()
     } else {
@@ -112,12 +125,12 @@ export function useFilmTimelineSelection({ track, canMove, planMove, drop }) {
     const key = item && itemKey(item)
     const chosen = key && selection.value.has(key)
     const additive = event.shiftKey || event.metaKey || event.ctrlKey
-    const mode = !key || event.shiftKey || (boxMode.value && !chosen) ? 'box' : 'move'
+    const mode = !key || event.shiftKey || boxMode.value ? 'box' : 'move'
     if (mode === 'move' && !canMove(chosen ? selection.value : new Set([key]))) return
     const start = point(event.clientX, event.clientY, track.value.getBoundingClientRect())
     gesture = {
       pointerId: event.pointerId, mode, key, start, active: false,
-      previous: selection.value, additive,
+      previous: selection.value, additive, minScroll: track.value.scrollLeft,
       alt: event.altKey,
       downX: event.clientX, downY: event.clientY, x: event.clientX, y: event.clientY,
     }

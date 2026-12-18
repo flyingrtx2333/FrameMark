@@ -5,7 +5,7 @@ import { captionPresets, captionPreview, captionsAt, captionStyle } from '../../
 import { defaultFilmEdge, defaultFilmFps, filmTargetEdge, filmResolutions, filmFrameRates } from '../../desktop/film-target.mjs'
 import { computed, nextTick, onBeforeUnmount, ref, watch } from 'vue'
 import { storyApi } from '@/api/story.js'
-import { planFilmTimelineMove, useFilmTimelineSelection } from '@/composables/useFilmTimelineSelection.js'
+import { planFilmTimelineMove, selectedFilmItems, useFilmTimelineSelection } from '@/composables/useFilmTimelineSelection.js'
 import FilmTimelineMarkers from './FilmTimelineMarkers.vue'
 import WorkbenchIcon from './WorkbenchIcon.vue'
 import { syncFilmAudio } from '@/utils/filmPlayback.js'
@@ -151,11 +151,12 @@ async function setTarget(field, event) {
 }
 
 function timelineKey(event) {
-  if (event.target.closest('input, textarea, select, [contenteditable="true"]') || event.metaKey || event.ctrlKey || event.altKey || event.repeat) return
+  if (event.defaultPrevented || event.isComposing || event.repeat || event.ctrlKey || event.altKey ||
+      event.target.isContentEditable || event.target.closest('input, textarea, select, [role="textbox"]')) return
   if (['Backspace', 'Delete'].includes(event.key) && !event.shiftKey && canDeleteSelection.value) {
     event.preventDefault(); event.stopPropagation(); void deleteSelection(); return
   }
-  if (event.key.toLowerCase() === 'm' && props.editable && !props.trimming) { event.preventDefault(); void addMarker() }
+  if (!event.metaKey && event.key.toLowerCase() === 'm' && props.editable && !props.trimming) { event.preventDefault(); void addMarker() }
 }
 
 async function setZoom(value) {
@@ -181,16 +182,9 @@ const { selection, boxMode, marquee, dragPlan, isSelected, start, finish, click 
   drop: moveSelection,
 })
 
-const selectedItems = computed(() => ({
-  video: props.clips.filter(item => isSelected('video', item.id)).map(item => item.id),
-  audio: audio.value.filter(item => isSelected('audio', item.id)).map(item => item.id),
-  subtitle: subtitles.value.filter(item => isSelected('subtitle', item.id)).map(item => item.id),
-}))
-const selectionKind = computed(() => {
-  const kinds = Object.keys(selectedItems.value).filter(kind => selectedItems.value[kind].length)
-  return kinds.length > 1 ? 'mixed' : kinds[0] || ''
-})
-const deleteLabel = computed(() => ({ video: '删除片段', audio: '删除音频', subtitle: '删除字幕' })[selectionKind.value] || '删除所选')
+const selectedItems = computed(() => selectedFilmItems(props.clips, audio.value, subtitles.value, isSelected))
+const selectionKind = computed(() => selectedItems.value.kind)
+const deleteLabel = computed(() => selectedItems.value.label)
 const canDeleteSelection = computed(() => Boolean(selectionKind.value && props.editable && !props.trimming && !dragPlan.value && !marquee.value))
 function clearSelection() {
   trackEditor.value = null
@@ -199,7 +193,7 @@ function clearSelection() {
   markerEditor.value = null
 }
 async function deleteSelection() {
-  if (canDeleteSelection.value && await props.removeItems(selectedItems.value)) clearSelection()
+  if (canDeleteSelection.value && await props.removeItems(selectedItems.value.ids)) clearSelection()
 }
 watch(selection, () => {
   if (editor.value && !editor.value.adding && (selection.value.size !== 1 || !isSelected(editor.value.kind, editor.value.item.id))) editor.value = null

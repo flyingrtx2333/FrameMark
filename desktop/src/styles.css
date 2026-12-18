@@ -5170,7 +5170,8 @@ button:has(> .story-close-icon) { display:inline-flex; align-items:center; justi
 .film-target { display:flex; align-items:center; margin-left:auto; gap:6px; white-space:nowrap; }
 .film-target select { width:auto; min-height:28px; height:28px; padding:0 6px; font:inherit; color:inherit; background:var(--color-surface-input); border:1px solid var(--color-border-subtle); border-radius:6px; }
 .film-timeline-tools output { min-width:4ch; font-variant-numeric:tabular-nums; }
-.has-film-tracks [data-film-selected="true"] { outline:2px solid #6897ec; outline-offset:-2px; }
+.production-workbench .has-film-tracks [data-film-selected="true"] { outline:2px solid #6897ec; outline-offset:-2px; }
+.film-box-mode :is(.film-inline-cuts,.film-clip-trim) { visibility:hidden; }
 .production-workbench .has-film-tracks.film-box-mode :is([data-film-kind],.film-detail-track) { cursor:crosshair; }
 .film-timeline-marquee { position:absolute; z-index:3; pointer-events:none; border:1px solid #6897ec; background:rgb(104 151 236 / .17); }
 .film-clip-trim { --clip-width:calc(var(--clip-duration) * var(--timeline-second)); position:absolute; z-index:6; top:70px; left:calc(var(--timeline-origin) + var(--timeline-offset) * var(--timeline-second)); width:calc(var(--clip-width) - min(4px, var(--clip-width) * .2)); height:78px; pointer-events:none; }
