@@ -16,6 +16,7 @@ type Workbench = UnwrapNestedRefs<ReturnType<typeof import('../composables/useWo
 type SessionPort = {
   project: Ref<Partial<ProjectRecord>>
   segments: Ref<Shot[]>
+  filteredSegments: Ref<Shot[]>
   error: Ref<string>
   notice: Ref<string>
   episode: Ref<EpisodeView>

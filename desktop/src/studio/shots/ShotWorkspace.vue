@@ -1,5 +1,6 @@
 <script setup>
 import WorkbenchIcon from '@/components/WorkbenchIcon.vue'
+import StorySelect from '@/components/StorySelect.vue'
 import WorkbenchProjectOptions from '@/components/WorkbenchProjectOptions.vue'
 import { openAiSettings } from '@/composables/aiSettings.js'
 import { defineAsyncComponent, inject, ref } from 'vue'
@@ -9,11 +10,11 @@ import ShotAssets from '@/studio/shots/ShotAssets.vue'
 import { sessionKey, deliveryKey, scriptKey, catalogKey, assetsKey, draftsKey, shotsKey, statusKey } from '@/studio/keys.js'
 
 const SceneOrganizerDialog = defineAsyncComponent(() => import('@/components/SceneOrganizerDialog.vue'))
-const { wb, segments, storyboardPreviewOpen, jobRunning, project, projectAspectOptions, splittingScript,
+const { wb, segments, filteredSegments, sceneFilter, storyboardPreviewOpen, jobRunning, project, projectAspectOptions, splittingScript,
   openWorkbenchStep, episode } = inject(sessionKey)
 const { copyEpisodeStoryboard } = inject(deliveryKey)
 const { savingProjectAspect, updateProjectAspectRatio, scriptDraft, confirmInitialStoryboard } = inject(scriptKey)
-const { currentStyle } = inject(catalogKey)
+const { currentStyle, sceneFilterOptions } = inject(catalogKey)
 const { openStylePicker } = inject(assetsKey)
 const { videoOptions } = inject(draftsKey)
 const { savingSceneLayout, applySceneLayout } = inject(shotsKey)
@@ -31,7 +32,8 @@ async function submitSceneLayout(payload) {
     <div class="workspace-header-actions">
       <button type="button" :disabled="!segments.length || !wb.ready" @click="storyboardPreviewOpen = true"><WorkbenchIcon name="play" /><span>分镜预演</span></button>
       <button type="button" :disabled="!segments.length || jobRunning || savingSceneLayout" @click="sceneOrganizerOpen = true"><WorkbenchIcon name="library" /><span>编排场次</span></button>
-      <button type="button" :disabled="!segments.length" @click="copyEpisodeStoryboard"><WorkbenchIcon name="copy" /><span>复制整集分镜</span></button>
+      <button type="button" :disabled="!filteredSegments.length" @click="copyEpisodeStoryboard"><WorkbenchIcon name="copy" /><span>复制全部分镜</span></button>
+      <StorySelect v-if="segments.length" v-model="sceneFilter" :options="sceneFilterOptions" menu-auto-width aria-label="分镜筛选场次" />
       <div class="wb-menu-wrap" data-wb-menu @keydown.esc.stop="wb.menu = ''; $event.currentTarget.querySelector('button')?.focus()"><button type="button" :aria-expanded="wb.menu === 'batch'" aria-haspopup="menu" @click="wb.toggleMenu('batch')" aria-label="批量生成"><WorkbenchIcon name="batch" /><span>批量生成</span><WorkbenchIcon name="chevron" /></button><div v-if="wb.menu === 'batch'" class="wb-menu" role="menu"><button v-for="item in [{key:'video',label:'视频'},{key:'frame',label:'分镜图'},{key:'position',label:'站位图'}]" :key="item.key" type="button" role="menuitem" @click="wb.openBatch(item.key)">{{ item.label }}</button></div></div>
       <div class="wb-menu-wrap" data-wb-menu @keydown.esc.stop="wb.menu = ''; $event.currentTarget.querySelector('button')?.focus()"><button type="button" aria-label="更多分镜操作" title="更多分镜操作" aria-haspopup="menu" :aria-expanded="wb.menu === 'shots-more'" @click="wb.toggleMenu('shots-more')"><WorkbenchIcon name="more" /></button><div v-if="wb.menu === 'shots-more'" class="wb-menu shot-header-more" role="menu" aria-label="更多分镜操作">
         <button type="button" role="menuitem" @click="wb.menu = ''; wb.openImport()">导入分镜脚本</button>

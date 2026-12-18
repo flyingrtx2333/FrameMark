@@ -15,7 +15,7 @@ export function formatExportTimecode(value) {
 
 /** @param {T.EpisodeExportAndCoverDeps} deps */
 export function useEpisodeExportAndCover({ session, drafts, status, jobs, film, timeline }) {
-  const { route, project, episode, segments, activeStep, activeJob, jobRunning, error, notice, wb, load } = session
+  const { route, project, episode, segments, filteredSegments, activeStep, activeJob, jobRunning, error, notice, wb, load } = session
   const { bypassedFilmShots, completedVideoSegments } = status
   const { filmLibraryLoading, filmLibraryError, missingFilmSource, quickFilmSaving, quickFilmError, filmTrim,
     filmPlayer, currentFilmClip, exportConfirmation, pollingExportJobId, subtitleBurning,
@@ -93,7 +93,7 @@ export function useEpisodeExportAndCover({ session, drafts, status, jobs, film, 
         seenShotCounts.set(base, count)
         clipLabels[item.id] = count > 1 ? `${base} (${count})` : base
       } else {
-        clipLabels[item.id] = item.label || item.title || '插入片段'
+        clipLabels[item.id] = item.label || item.title || (item.kind === 'color' ? '纯黑画面' : '插入片段')
       }
     }
     exportConfirmation.value = { episodeId: episode.value.id, film, output, position, focus, clipLabels, busy: false, error: '' }
@@ -114,7 +114,7 @@ export function useEpisodeExportAndCover({ session, drafts, status, jobs, film, 
   }
 
   async function copyEpisodeStoryboard() {
-    const shots = segments.value
+    const shots = filteredSegments.value
     if (!shots.length) return
     const text = formatStoryboardTable(shots.map(segment => ({
       number: wb.shotLabel(segment),

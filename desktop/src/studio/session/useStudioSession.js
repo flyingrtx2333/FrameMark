@@ -110,7 +110,7 @@ export function useStudioSession({ callbacks }) {
 
   const filteredSegments = computed(() => sceneFilter.value ? segments.value.filter(item => String(item.scene_key || item.location) === sceneFilter.value) : segments.value)
   const currentShot = computed(() => {
-    const items = segments.value
+    const items = sceneFilter.value && filteredSegments.value.length ? filteredSegments.value : segments.value
     return items.find(item => item.id === selectedShotId.value) || items[0] || null
   })
 

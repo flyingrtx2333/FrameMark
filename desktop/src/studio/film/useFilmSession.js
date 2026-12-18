@@ -1,6 +1,6 @@
 // @ts-check
 /** @import * as T from '@/studio/ports' */
-import { filmBypassKey, isFilmClipIncluded } from '../../../desktop/film-shot-participation.mjs'
+import { filterFilmClipsBySegments, filmBypassKey, isFilmClipIncluded } from '../../../desktop/film-shot-participation.mjs'
 import { blackFilmMedia, filmMediaKey, filmShotMedia, filmShotPlaceholder } from '@/utils/filmMedia.js'
 import { filmClipAt } from '@/utils/filmPlayback.js'
 import { formatVideoEditSecond } from '@/composables/studio/useVideoHistoryAndEdit.js'
@@ -189,8 +189,9 @@ export function useFilmSession({ session, status }) {
   })
   const filmTimeline = computed(() => {
     let duration = 0
-    const inline = !inlineFilmEnabled.value ? [] : sceneFilter.value && !previewExport.value && !exportConfirmation.value
-      ? inlineFilmClips.value.filter(clip => filteredSegments.value.some(segment => segment.id === clip.segmentId))
+    const visibleIds = sceneFilter.value ? new Set(filteredSegments.value.map(segment => segment.id)) : null
+    const inline = !inlineFilmEnabled.value ? [] : visibleIds && !previewExport.value && !exportConfirmation.value
+      ? filterFilmClipsBySegments(inlineFilmClips.value, visibleIds)
       : inlineFilmClips.value
     const source = inlineFilmEnabled.value || (wb.data.film?.clips && !activeFilmDraftClips.value.length)
       ? inline.map(clip => ({ ...clip, trimStart: clip.start, duration: filmClipDuration(clip) }))
@@ -208,7 +209,7 @@ export function useFilmSession({ session, status }) {
   const visibleFilmClips = computed(() => {
     if (!sceneFilter.value) return filmTimeline.value.clips
     const visibleIds = new Set(filteredSegments.value.map(segment => segment.id))
-    return filmTimeline.value.clips.filter(clip => !clip.segment || visibleIds.has(clip.segment.id))
+    return filterFilmClipsBySegments(filmTimeline.value.clips, visibleIds)
   })
   const postClipIds = computed(() => filmPostClipIds(filmTimeline.value.clips))
   const currentFilmClip = computed(() => {

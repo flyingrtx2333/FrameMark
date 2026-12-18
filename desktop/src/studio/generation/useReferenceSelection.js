@@ -4,7 +4,7 @@ import { computed, ref, shallowRef, watch } from 'vue'
 
 /** @param {Pick<T.Modules, 'session' | 'drafts' | 'status' | 'catalog'>} deps */
 export function useReferenceSelection({ session, drafts, status, catalog }) {
-  const { segments, jobRunning, currentShot, wb, project } = session
+  const { segments, sceneFilter, jobRunning, currentShot, wb, project } = session
   const { shotImageTask } = catalog
   const { segmentSettings, previousSegment, usesCloudVideo, modelForSegment } = drafts
   const { previousTailReady } = status
@@ -28,7 +28,7 @@ export function useReferenceSelection({ session, drafts, status, catalog }) {
   const customReferenceDragSegmentId = ref('')
 
   const shotStrip = ref(null)
-  const canSortFilmstrip = computed(() => segments.value.length > 1 && !savingFilmstripOrder.value && !jobRunning.value)
+  const canSortFilmstrip = computed(() => !sceneFilter.value && segments.value.length > 1 && !savingFilmstripOrder.value && !jobRunning.value)
   watch([shotStrip, () => currentShot.value?.id], ([track]) => {
     track?.querySelector('[aria-pressed="true"]')?.scrollIntoView({ block: 'nearest', inline: 'nearest', container: 'nearest' })
   }, { flush: 'post' })
