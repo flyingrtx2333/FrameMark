@@ -11,24 +11,22 @@ import WorkbenchIcon from './WorkbenchIcon.vue'
 import { syncFilmAudio } from '@/utils/filmPlayback.js'
 import { filmSnapPoints, snapFilmDelta } from '@/utils/filmSnapping.js'
 import { reorderFilmClipSlots, retainFilmTransitions, timelineRows } from '@/utils/filmTimeline.js'
+import { scopeAudioItems, scopeSubtitleCues, useScopedTimelineZoom } from '@/composables/film/useFilmScope.js'
 import { filmTracks, trackFor, mixedAudio } from '../../desktop/film-tracks.mjs'
 
 const props = defineProps({
-  episodeId: String,
-  currentClipId: String,
+  episodeId: String, currentClipId: String,
   film: Object,
   output: Object,
-  duration: Number,
-  clips: { type: Array, default: () => [] },
+  duration: Number, clips: { type: Array, default: () => [] },
   movable: Boolean,
   editDuration: Number,
   position: Number,
   seekRevision: Number,
   editPosition: Number,
-  playing: Boolean,
-  muted: Boolean,
-  editable: Boolean,
-  trimming: Boolean,
+  scoped: Boolean, timeOffset: { type: Number, default: 0 },
+  playing: Boolean, muted: Boolean,
+  editable: Boolean, trimming: Boolean,
   save: { type: Function, required: true },
   removeItems: { type: Function, required: true },
 })
@@ -39,20 +37,18 @@ const players = new Map()
 const audio = computed(() => props.film?.audio || [])
 const subtitles = computed(() => props.film?.subtitles ?? inheritedSubtitles.value)
 const subtitleFollowSpeed = computed(() => props.film?.subtitleFollowSpeed !== false)
-const playbackAudio = computed(() => mixedAudio(props.film))
-const trackEditor = ref(null)
-const scanning = ref(false)
+const scopeOffset = computed(() => props.scoped ? Math.max(0, props.timeOffset || 0) : 0)
+const displayAudio = computed(() => scopeAudioItems(audio.value, scopeOffset.value, props.duration))
+const displaySubtitles = computed(() => scopeSubtitleCues(subtitles.value, scopeOffset.value, props.duration))
+const playbackAudio = computed(() => scopeAudioItems(mixedAudio(props.film), scopeOffset.value, props.duration))
+const trackEditor = ref(null), scanning = ref(false)
 const captionEdit = computed(()=>trackEditor.value?.kind==='subtitle' ? trackEditor.value : null)
-const editedCues = computed(()=>{
-  const list=filmTracks(props.film,'subtitle')
-  return subtitles.value.filter(c=>trackFor(list,c).id===captionEdit.value?.id)
-})
+const editedCues = computed(()=>{ const list=filmTracks(props.film,'subtitle'); return subtitles.value.filter(c=>trackFor(list,c).id===captionEdit.value?.id) })
 const activeLyric = computed(()=>editedCues.value.find(c=>c.start<=props.position && props.position<c.end))
 function flipLyric() {
   const edit=captionEdit.value
   if(!edit || !activeLyric.value) return
-  const key=activeLyric.value.id
-  const flips={...edit.flipCues}
+  const key=activeLyric.value.id, flips={...edit.flipCues}
   if(flips[key]) delete flips[key]
   else flips[key]=true
   edit.flipCues=Object.keys(flips).length ? flips : null
@@ -61,9 +57,9 @@ function moveCaption(point) {
   const edit=captionEdit.value
   if(edit && !scanning.value) Object.assign(edit,{style:{...captionStyle(edit.style),...point},flipCues:null})
 }
-const visibleSubtitles = computed(() => captionPreview(props.film,subtitles.value,captionEdit.value))
+const visibleSubtitles = computed(() => captionPreview(props.film,displaySubtitles.value,captionEdit.value))
 const activeCaptions = computed(() => captionsAt(visibleSubtitles.value,props.position,props.playing ? null : captionEdit.value,props.film?.ratio))
-const layerEnd = computed(() => Math.max(0, ...audio.value.map(item => item.offset + item.end - item.start), ...subtitles.value.map(item => item.end)))
+const layerEnd = computed(() => Math.max(0, ...displayAudio.value.map(item => item.offset + item.end - item.start), ...displaySubtitles.value.map(item => item.end)))
 const trackExtent = computed(() => Math.max(props.duration, layerEnd.value))
 const fitDuration = computed(() => Math.min(900, Math.max(props.editDuration, layerEnd.value)))
 const assetById = computed(() => new Map(audioAssets.value.map(asset => [asset.id, asset])))
@@ -99,8 +95,8 @@ function inWindow(start, length) {
 const snapping = ref(true), snapGuide = ref(null), markerEditor = ref(null)
 const markerOffset = computed(() => Math.round((props.editPosition - props.position) * 1e6) / 1e6)
 const markers = computed(() => (props.film?.markers || []).map(marker => ({ ...marker, time: marker.time - markerOffset.value }))
-  .filter(marker => marker.time >= 0))
-const fixedSnapPoints = computed(() => filmSnapPoints({ clips: props.clips, audio: audio.value, subtitles: subtitles.value,
+  .filter(marker => marker.time >= 0 && marker.time <= props.duration))
+const fixedSnapPoints = computed(() => filmSnapPoints({ clips: props.clips, audio: displayAudio.value, subtitles: displaySubtitles.value,
   markers: markers.value, duration: props.duration }))
 // Snapshot the playhead once at pointer-down, so it cannot follow a dragged edge.
 function snapPoints() {
@@ -169,6 +165,7 @@ async function setZoom(value) {
   await nextTick()
   track.scrollLeft = origin + time * pixelsPerSecond.value - anchor
 }
+useScopedTimelineZoom({ scoped: computed(() => Boolean(props.scoped)), duration: computed(() => props.duration), zoom, track: scrollContainer })
 
 const { selection, boxMode, marquee, dragPlan, isSelected, start, finish, click } = useFilmTimelineSelection({
   track: scrollContainer,
@@ -300,7 +297,7 @@ watch([() => props.episodeId, () => audio.value.map(item => item.mediaId).join('
 
 const uploadTrack = ref('')
 const trackList = kind => filmTracks(props.film, kind)
-const tracks = computed(() => timelineRows(props.film, audio.value, subtitles.value))
+const tracks = computed(() => timelineRows(props.film, displayAudio.value, displaySubtitles.value))
 
 async function addTrack(kind) {
   clearSelection()

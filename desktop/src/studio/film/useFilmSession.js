@@ -189,7 +189,7 @@ export function useFilmSession({ session, status }) {
   })
   const filmTimeline = computed(() => {
     let duration = 0
-    const inline = !inlineFilmEnabled.value ? [] : sceneFilter.value && !wb.data.film?.clips && !previewExport.value && !exportConfirmation.value
+    const inline = !inlineFilmEnabled.value ? [] : sceneFilter.value && !previewExport.value && !exportConfirmation.value
       ? inlineFilmClips.value.filter(clip => filteredSegments.value.some(segment => segment.id === clip.segmentId))
       : inlineFilmClips.value
     const source = inlineFilmEnabled.value || (wb.data.film?.clips && !activeFilmDraftClips.value.length)

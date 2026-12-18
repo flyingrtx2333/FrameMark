@@ -94,13 +94,15 @@ export function useFilmTimelineControls({ session, status, film }) {
   watch([activeFilmCut, filmPlayheadOffset, filmPlayback, activeStep], syncFilmSound)
 
   const editClock = computed(() => filmClipClock(inlineFilmClips.value))
-  const filmTrackEditDuration = computed(() => inlineFilmEnabled.value ? editClock.value.duration : filmTimeline.value.duration)
-  const filmTrackEditPosition = computed(() => {
-    const current = currentFilmClip.value
-    if (!current || previewExport.value || !sceneFilter.value || wb.data.film?.clips) return filmPlayheadOffset.value
-    const start = editClock.value.offsets.get(current.id) ?? editClock.value.duration
-    return start + (filmPlayheadOffset.value - current.start)
+  const filmSceneScoped = computed(() => Boolean(sceneFilter.value) && !previewExport.value && !exportConfirmation.value)
+  const filmSceneOffset = computed(() => {
+    if (!filmSceneScoped.value) return 0
+    const first = filmTimeline.value.clips[0]
+    if (!first) return 0
+    return editClock.value.offsets.get(first.id) ?? 0
   })
+  const filmTrackEditDuration = computed(() => inlineFilmEnabled.value ? editClock.value.duration : filmTimeline.value.duration)
+  const filmTrackEditPosition = computed(() => filmPlayheadOffset.value + filmSceneOffset.value)
   const filmActiveCaptions = computed(() => filmTrack.value?.activeCaptions || [])
 
   /** @param {T.Clip} clip */
@@ -269,9 +271,13 @@ export function useFilmTimelineControls({ session, status, film }) {
     filmSourceTime.value = currentFilmClip.value?.trimStart || 0
     lookPreview.value = null
   })
-  watch(sceneFilter, () => {
+  watch(sceneFilter, async (filter) => {
+    filmPlayer.value?.pause()
     filmSelectedClipId.value = ''
     quickFilmCutId.value = ''
+    await nextTick()
+    if (!filmTimeline.value.clips.length) return
+    await seekFilmPreview(filter ? 0 : (currentFilmClip.value?.start ?? 0))
   })
 
   const {
@@ -316,6 +322,8 @@ export function useFilmTimelineControls({ session, status, film }) {
     syncFilmSound,
     filmPlayheadOffset,
     editClock,
+    filmSceneScoped,
+    filmSceneOffset,
     filmTrackEditDuration,
     filmTrackEditPosition,
     filmActiveCaptions,

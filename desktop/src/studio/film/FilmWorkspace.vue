@@ -38,7 +38,7 @@ const { filmClipTitle, filmMotion, displayLook, filmDissolve, updateFilmPreview,
   advanceFilmPreview, filmActiveCaptions, filmPlayheadOffset, syncFilmSound, openFilmInsert,
   setInlineFilmDuration, editFilmShot, toggleFilmLookPanel, toggleInlineFilmMirror, lookPreview,
   editInlineFilmLook, setInlineFilmSpeed, quickFilmCut, editInlineFilmCut, previewInlineFilmCut,
-  removeFilmItems, selectFilmClip, filmTrackEditDuration, filmTrackEditPosition, saveQuickFilm,
+  removeFilmItems, selectFilmClip, filmSceneScoped, filmSceneOffset, filmTrackEditDuration, filmTrackEditPosition, saveQuickFilm,
   seekFilmRuler, startFilmScrub, finishFilmScrub, visibleFilmCuts, selectInlineFilmCut,
   startFilmTrim, previewFilmTrim, finishFilmTrim } = inject(timelineKey)
 const { completedVideoSegments, batchUpscaling, videoUpscaleTarget, bypassedFilmShots } = inject(statusKey)
@@ -73,7 +73,7 @@ const { onShotPosterError } = inject(stripKey)
         <button v-if="previewExport" type="button" :disabled="!filmTimeline.clips.length || subtitleBurning || exportRunning || jobRunning" @click="openExportConfirmation()">重新合并</button>
         <a v-else :href="exportedFilmDownloadUrl(completedExport)" target="_blank" rel="noopener">下载已保存视频</a>
       </nav>
-      <button class="primary" :disabled="!wb.ready || quickFilmSaving || (!previewExport && !filmTimeline.clips.length) || subtitleBurning || exportRunning || jobRunning" type="button" @click="openExportConfirmation(previewExport)">{{ exportRunning && !subtitleBurning ? '正在导出' : previewExport?.burned_subtitle_url ? '下载带字幕视频' : '导出视频' }}</button>
+      <button class="primary" :disabled="!wb.ready || quickFilmSaving || (!previewExport && !activeFilmDraftClips.length) || subtitleBurning || exportRunning || jobRunning" type="button" @click="openExportConfirmation(previewExport)">{{ exportRunning && !subtitleBurning ? '正在导出' : previewExport?.burned_subtitle_url ? '下载带字幕视频' : '导出视频' }}</button>
     </div>
   </header>
   <p v-if="subtitleBurnError && !productionPreview" class="wb-error" role="alert">{{ subtitleBurnError }}</p>
@@ -147,9 +147,10 @@ const { onShotPosterError } = inject(stripKey)
     </div>
     <FilmTimelineTracks ref="filmTrack" :remove-items="removeFilmItems" :key="episode.id" :episode-id="episode.id" :film="wb.data.film" :output="previewExport"
       :current-clip-id="currentFilmClip?.id" @select-clip="selectFilmClip" :clips="filmTimeline.clips" :movable="!sceneFilter" :duration="filmTimeline.duration" :edit-duration="filmTrackEditDuration"
+      :scoped="filmSceneScoped" :time-offset="filmSceneOffset"
       :position="filmPlayheadOffset" :edit-position="filmTrackEditPosition"
       :playing="filmPlayback.playing" :muted="filmPlayback.muted" :seek-revision="filmSeekRevision"
-      :editable="wb.ready && (inlineFilmEnabled || wb.data.film?.clips?.length === 0) && !quickFilmSaving" :trimming="Boolean(filmTrim)" :save="saveQuickFilm" @seek="seekFilmPreview">
+      :editable="wb.ready && (inlineFilmEnabled || wb.data.film?.clips?.length === 0) && !quickFilmSaving && !sceneFilter" :trimming="Boolean(filmTrim)" :save="saveQuickFilm" @seek="seekFilmPreview">
       <template #default="{ inWindow, isSelected, pixelsPerSecond, videoShifts, snapping, snapPoints, snapTime, setSnapGuide, trackExtent }">
         <FilmTimelineRuler :extent="trackExtent" :duration="filmTimeline.duration" :position="filmPlayheadOffset" :pixels-per-second="pixelsPerSecond"
           :snap-time="snapTime" @snap-end="setSnapGuide(null)"
