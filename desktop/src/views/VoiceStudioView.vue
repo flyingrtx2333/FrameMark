@@ -1,18 +1,20 @@
 <script setup>
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { onBeforeRouteLeave, useRouter } from 'vue-router'
+import VoiceSpeaker from '@/components/VoiceSpeaker.vue'
 import VoiceParagraphs from '@/components/VoiceParagraphs.vue'
 import { paragraphs, splitScript } from '../../shared/contracts/voice.mjs'
 import StoryAppChrome from '@/components/StoryAppChrome.vue'
 import Icon from '@/components/WorkbenchIcon.vue'
 import WorkbenchOverlay from '@/components/WorkbenchOverlay.vue'
-import { storyApi, clearStorySession } from '@/api/story.js'
+import { clearStorySession } from '@/api/story.js'
 import { voiceApi } from '@/api/voice.js'
 import { jobPending, waitForJob } from '@/api/jobs.js'
-import { aiSettingsRevision, openAiSettings } from '@/composables/aiSettings.js'
+import { aiSettingsRevision } from '@/composables/aiSettings.js'
 
 const router = useRouter()
-const blank = () => ({ title:'',script:'',blockIds:[crypto.randomUUID()],style:'calm',speed:1,pause:0.65,direction:'' })
+const speakers = ref([])
+const blank = () => ({ speakerId:'xiaoy',blockSpeakers:{},title:'',script:'',blockIds:[crypto.randomUUID()],style:'calm',speed:1,pause:0.65,direction:'' })
 const draft = ref(blank())
 const items = ref([])
 const query = ref('')
@@ -39,7 +41,6 @@ const meter = computed(()=>{
   const count = Math.floor((job.completed || 0)*total/(job.total || 1))
   return Array.from({length:total},(_,index)=>index<count?'done':index===count?'live':'')
 })
-const settings = ref({})
 const versions = ref([])
 const track = ref(null)
 const task = ref(null)
@@ -90,14 +91,6 @@ async function run(action) {
   finally { busy.value = false }
 }
 
-async function refreshSettings() {
-  try {
-    const {voiceHost,voiceModel} = await storyApi.aiSettings()
-    settings.value = {voiceHost,voiceModel}
-  } catch (reason) { error.value = reason.message }
-}
-watch(aiSettingsRevision,refreshSettings)
-
 let clipRead = 0
 async function refreshClips() {
   const request = ++clipRead
@@ -110,12 +103,21 @@ async function refreshClips() {
     if (request===clipRead && work===draft.value) error.value = reason.message
   }
 }
-function resetClips() {
-  clipRead++
-  clips.value = {}
-  if (track.value?.block) selectTrack(versions.value[0])
+function setStyle(style) {
+  if (draft.value.style===style) return
+  draft.value.style = style
+  changed()
 }
-watch(aiSettingsRevision,()=>{resetClips(); refreshClips()})
+watch(aiSettingsRevision,refreshClips)
+function chooseTake(block,clipId) {
+  run(async ()=>{
+    await flush()
+    await voiceApi.selectTake(draft.value,block,clipId)
+    await refreshClips()
+    const clip = clips.value[block]
+    if (clip && track.value?.block===block) selectTrack({...clip,block,preview:'paragraph',jobId:clip.id})
+  })
+}
 function select(start,end) {
   selected.value = end>start ? {start,end} : null
 }
@@ -132,8 +134,21 @@ function edit(script,ids) {
   clips.value = keep
   if (track.value?.block && !keep[track.value.block]) selectTrack(versions.value[0])
   selected.value = null
+  const remaining = new Set(keys)
+  for (const id of Object.keys(work.blockSpeakers)) if (!remaining.has(id)) delete work.blockSpeakers[id]
   work.blockIds = keys
   work.script = script
+  changed()
+}
+function setSpeaker(id,block) {
+  const work = draft.value
+  if (block) {
+    if (id) work.blockSpeakers[block] = id
+    else delete work.blockSpeakers[block]
+  } else {
+    if (id===work.speakerId) return
+    work.speakerId = id
+  }
   changed()
 }
 function changed() {
@@ -236,8 +251,11 @@ async function open(id) {
   await flush()
   const result = id ? await voiceApi.read(id) : null
   observer?.abort()
-  resetClips()
+  clipRead++
+  clips.value = {}
   draft.value = result?.work || blank()
+  draft.value.speakerId ||= 'xiaoy'
+  draft.value.blockSpeakers ||= {}
   draft.value.blockIds ||= paragraphs(draft.value.script).map((_,i)=>'line-'+i)
   if (id) localStorage.setItem(lastKey,id)
   selected.value = null
@@ -334,11 +352,18 @@ function beforeClose(event) {
 }
 onMounted(()=>{
   window.addEventListener('beforeunload',beforeClose)
-  refreshSettings()
   run(async ()=>{
-    items.value = (await voiceApi.list()).items
+    const wanted = router.currentRoute.value.query.speaker
+    const [works,library] = await Promise.all([voiceApi.list(),voiceApi.speakers()])
+    items.value = works.items
+    speakers.value = library.items
     const last = items.value.find(item=>item.id===localStorage.getItem(lastKey))
     if (alive) await open(last?.id || items.value[0]?.id)
+    if (alive && wanted && speakers.value.some(s=>s.id===wanted)) {
+      await router.replace({name:'voice'})
+      if (pending.value) error.value = '请等当前生成结束后再切换声线'
+      else setSpeaker(wanted)
+    }
   })
 })
 onBeforeRouteLeave(async ()=>{
@@ -381,9 +406,9 @@ onBeforeUnmount(()=>{
       </header>
       <textarea v-if="fullText" ref="editor" :value="draft.script" aria-label="剧本" placeholder="在这里写入或粘贴剧本…" :readonly="busy || pending"
         spellcheck="false" @input="edit($event.target.value)" @select="selection" @keyup="selection" @mouseup="selection" />
-      <VoiceParagraphs v-else :work="draft" :clips="clips" :pending="pending" :busy="busy" :task="task"
+      <VoiceParagraphs v-else :speakers="speakers" @speaker="setSpeaker" :work="draft" :clips="clips" :pending="pending" :busy="busy" :task="task"
         :track="track" :playing="playing" :playhead="playhead" @edit="edit" @play="playClip" @select="select"
-        :submitting="submitting" @generate="enqueue" @dequeue="dequeue" />
+        :submitting="submitting" @generate="enqueue" @dequeue="dequeue" @take="chooseTake" />
       <footer>
         <small :class="{over:draft.script.length>50000}">{{ draft.script.length.toLocaleString() }} / 50,000 字</small>
         <small>预计 {{ estimate }}</small>
@@ -392,26 +417,19 @@ onBeforeUnmount(()=>{
       </footer>
     </section>
     <aside class="voice-params" aria-label="配音设置">
-      <header><h2>配音设置</h2>
-        <button class="voice-host" @click="openAiSettings"><Icon name="server" />{{ settings.voiceHost || 'AI 接口' }}</button>
-      </header>
-      <div class="voice-speaker">
-        <span><Icon name="audio" /></span>
-        <div><strong>小Y</strong><small>{{ settings.voiceModel }}</small></div>
-        <button :disabled="busy || pending" @click="generate('sample')"><Icon name="volume" />试听</button>
-      </div>
-      <div class="voice-modes" role="group" aria-label="小Y声线">
+      <VoiceSpeaker :speakers="speakers" :speaker-id="draft.speakerId" @speaker="setSpeaker" :busy="busy" :pending="pending" @sample="generate('sample')" />
+      <div class="voice-modes" role="group" aria-label="语气">
         <button v-for="(label,style) in {calm:'平静',soft:'轻声'}" :key="style" :aria-pressed="draft.style===style"
-          :disabled="busy || pending" @click="draft.style=style; resetClips(); changed()">{{ label }}</button>
+          :disabled="busy || pending" @click="setStyle(style)">{{ label }}</button>
       </div>
       <label>语速 <output>{{ draft.speed.toFixed(2) }}×</output>
-        <input v-model.number="draft.speed" :disabled="busy || pending" type="range" min="0.75" max="1.2" step="0.01" @input="resetClips(); changed()" />
+        <input v-model.number="draft.speed" :disabled="busy || pending" type="range" min="0.75" max="1.2" step="0.01" @input="changed" />
       </label>
       <label>段间停顿 <output>{{ draft.pause.toFixed(2) }} 秒</output>
         <input v-model.number="draft.pause" :disabled="busy || pending" type="range" min="0" max="2" step="0.05" @input="changed" />
       </label>
       <label>语气要求
-        <textarea v-model="draft.direction" :disabled="busy || pending" rows="3" placeholder="选填" maxlength="120" @input="resetClips(); changed()" />
+        <textarea v-model="draft.direction" :disabled="busy || pending" rows="3" placeholder="选填" maxlength="120" @input="changed" />
       </label>
       <div class="voice-submit">
         <p v-if="error" role="alert">{{ error }}</p>

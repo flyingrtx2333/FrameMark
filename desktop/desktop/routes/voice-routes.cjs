@@ -5,29 +5,32 @@ const path = require('node:path')
 const remote = require('../voice/remote.cjs')
 const {render,splitScript,cacheDirectory} = require('../voice/render.cjs')
 const {paragraphs} = require('../../shared/contracts/voice.mjs')
-const {blocks,resolveClips,savedClips,produce} = require('../voice/paragraphs.cjs')
+const {blocks,resolveClips,savedClips,produce,selectTake} = require('../voice/paragraphs.cjs')
 const {editQueue,consume} = require('../voice/queue.cjs')
+const {speakerRoutes,voiceFields} = require('../voice/speakers.cjs')
 const {cancelVoice} = require('../local-jobs.cjs')
 
-/** @param {T.Input} input */
-function draftFields(input) {
+/** @param {T.Input} input @param {T.VoiceRoutesDeps['store']} store */
+function draftFields(input,store) {
   const { title = '', script = '', direction = '', speed = 1, pause = 0.65, style = 'calm' } = input
   const invalid = (/** @type {string} */ message) => Object.assign(new Error(message),{status:422})
   if (typeof title !== 'string' || title.length > 80) throw invalid('标题最多 80 字')
   if (typeof script !== 'string' || script.length > 50000) throw invalid('剧本最多 50000 字')
   if (typeof direction !== 'string' || direction.length > 120) throw invalid('语气最多 120 字')
-  if (!['calm','soft'].includes(style)) throw invalid('请选择小Y声线')
+  if (!['calm','soft'].includes(style)) throw invalid('请选择语气')
   if (!Number.isFinite(speed) || speed < 0.75 || speed > 1.2 ||
       !Number.isFinite(pause) || pause < 0 || pause > 2) throw invalid('语速或停顿超出范围')
   const lines = paragraphs(script)
   const blockIds = input.blockIds ?? lines.map((_,index)=>'line-'+index)
   if (!Array.isArray(blockIds) || blockIds.length!==lines.length || new Set(blockIds).size!==lines.length ||
       blockIds.some(id=>typeof id!=='string' || !/^(?:line-\d+|[a-f0-9-]{36})$/.test(id))) throw invalid('段落编号无效')
-  return {title,script,direction,speed,pause,style,blockIds}
+  return {title,script,direction,speed,pause,style,blockIds,...voiceFields(input,blockIds,store)}
 }
 
 /** @param {T.VoiceRoutesDeps} deps */
-function createVoiceRoutes({store,domain,directory,settings,failure,job,mediaController}) {
+function createVoiceRoutes(deps) {
+  const {store,domain,directory,settings,failure,job,mediaController} = deps
+  const speakers = speakerRoutes(deps)
   mediaController.signal.addEventListener('abort',require('../voice/resident.cjs').close,{once:true})
   /** @param {T.Doc} work */
   function lastJob(work) {
@@ -41,12 +44,21 @@ function createVoiceRoutes({store,domain,directory,settings,failure,job,mediaCon
       ? 'DRAFT' : task.result_json.preview ? 'PREVIEW' : 'DONE'
     return {id:work.id,title:work.title,updated_at:work.updated_at,status,jobId:task?.id}
   }
-  /** @param {string} method @param {string[]} parts @param {T.Input} data */
-  return async function voiceRoute(method,parts,data) {
+  /** @param {string} method @param {string[]} parts @param {T.Input} data @param {import("node:http").ServerResponse} [response] */
+  return async function voiceRoute(method,parts,data,response) {
     const [,,,id,action] = parts
+    if (id==='speakers') return speakers(method,action,data,response)
+    if (id==='model' && !action) {
+      const config = settings()
+      if (method==='GET') return remote.modelState(config,null,mediaController.signal)
+      if (method!=='POST' || !['preload','unload'].includes(data.action)) throw failure('不支持的模型操作',405)
+      const target = remote.connection(config)
+      if (target.voiceHost!==data.voiceHost || target.voiceModel!==data.voiceModel) throw failure('音声接口已切换，请重试',409)
+      return remote.modelState(config,data.action,mediaController.signal)
+    }
     if (id === 'probe' && method === 'POST') return remote.probe(data)
     if (!id && method === 'GET') return {items:store.list('voice-work').map(summary)}
-    if (!id && method === 'POST') return store.put('voice-work',{...draftFields(data),revision:1})
+    if (!id && method === 'POST') return store.put('voice-work',{...draftFields(data,store),revision:1})
     const work = domain.require(id,'voice-work')
     const task = lastJob(work)
     const busy = ['PENDING','RUNNING'].includes(task?.status)
@@ -60,15 +72,13 @@ function createVoiceRoutes({store,domain,directory,settings,failure,job,mediaCon
     }
     if (data.revision !== work.revision) throw failure('剧本已更新，请重新打开',409)
     if (!action && method === 'PUT') {
-      return store.put('voice-work',{...work,...draftFields(data),revision:work.revision+1})
+      return store.put('voice-work',{...work,...draftFields(data,store),revision:work.revision+1})
     }
     if (method==='POST' && action==='clips') {
       const config = remote.connection(settings())
       const rows = blocks(work,config)
-      const clips = busy ? savedClips(store,rows) : await resolveClips({
-        store,directory,workId:id,draft:work,config,signal:mediaController.signal,
-      },rows)
-      return {clips}
+      const context = {store,directory,workId:id,draft:work,config,signal:mediaController.signal}
+      return {clips:await (busy ? savedClips(context,rows) : resolveClips(context,rows))}
     }
     if (method==='POST' && action==='dequeue') {
       if (!busy || !task.queue || task.id!==data.jobId) throw failure('音声队列已结束',409)
@@ -76,6 +86,14 @@ function createVoiceRoutes({store,domain,directory,settings,failure,job,mediaCon
     }
     const append = method==='POST' && action==='generate' && data.preview==='paragraph' && task?.queue
     if (busy && !append) throw failure('音声正在生成',409)
+    if (method==='POST' && action==='take') {
+      const config = remote.connection(settings())
+      const [row] = blocks(work,config,data.block)
+      if (!row || row.block!==data.block || !selectTake({store,workId:id,draft:work,config},row,data.clipId)) {
+        throw failure('该段录音不可用',404)
+      }
+      return {id:data.clipId}
+    }
     if (!action && method === 'DELETE') {
       store.transaction(()=>{
         for (const row of store.list('voice-clip',id)) store.delete(row.id)
@@ -88,7 +106,7 @@ function createVoiceRoutes({store,domain,directory,settings,failure,job,mediaCon
     }
     if (method !== 'POST' || action !== 'generate') throw failure('不支持此音声操作',405)
     const config = remote.connection(settings())
-    const draft = draftFields(work)
+    const draft = draftFields(work,store)
     const preview = data.preview ?? ''
     const single = preview==='paragraph'
     const rows = blocks(work,config,single ? data.block ?? '' : null)
@@ -106,6 +124,8 @@ function createVoiceRoutes({store,domain,directory,settings,failure,job,mediaCon
       if (!Number.isInteger(start) || !Number.isInteger(end) || start < 0 || end > draft.script.length || start >= end) {
         throw failure('请先选中一段台词',422)
       }
+      const index = paragraphs(draft.script.slice(0,start)).length-1
+      draft.speakerId = draft.blockSpeakers[draft.blockIds[index]] || draft.speakerId
       draft.script = draft.script.slice(start,end)
     } else if (preview === 'sample') {
       draft.script = '雨已经小了。你把书放在床头，留一盏灯就好。'

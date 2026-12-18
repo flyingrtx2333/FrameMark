@@ -17,6 +17,7 @@ export type DocumentKind =
   | 'voice-work'
   | 'voice-version'
   | 'voice-clip'
+  | 'voice-speaker'
   | 'film-asset'
   | 'job'
   | 'revision'

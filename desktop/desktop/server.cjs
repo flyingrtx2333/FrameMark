@@ -104,7 +104,6 @@ async function startServer({
     await fsp.writeFile(path.join(directory, 'media', name), bytes, { mode: 0o600 })
     return store.put('media', { url: '/media/' + name, name, mime_type: type, size: bytes.length, ...metadata })
   }
-
   function resizeImageForVision(bytes, mimeType, { maxDimension, jpegQuality = 80 } = {}) {
     if (!maxDimension) return { bytes, mimeType }
     try {
@@ -348,7 +347,7 @@ async function startServer({
     preferredVgenvTier: videoLocal.preferredVgenvTier, videoModels: videoLocal.videoModels, comicOptions,
     h3, cloudH3, cloudKey: videoCloud.cloudKey, ai, storage, scheduler, frameLibrary, checkUpdate, performanceSnapshot, failure,
   })
-  const voiceRoute = require('./routes/voice-routes.cjs').createVoiceRoutes({ store, domain, directory, settings, failure, job, mediaController })
+  const voiceRoute = require('./routes/voice-routes.cjs').createVoiceRoutes({ store, domain, directory, settings, failure, job, mediaController, saveMedia })
   const handleLibraryRoute = createLibraryRoutes({
     UNHANDLED, store, domain, directory, ffmpeg, filmAudioTypes, styleFamilies, selectedCastImage: assets.selectedCastImage, updateEntity,
     job, projectVisualStyle: direction.projectVisualStyle, generateCharacterSheet: assets.generateCharacterSheet,
@@ -392,7 +391,7 @@ async function startServer({
     if ((parts[2] === 'episodes' && parts[4] === 'stage3d') || (parts[2] === 'projects' && parts[4] === 'assets-3d')) {
       return stage.route(method, parts, data)
     }
-    if (parts[1] === 'story' && parts[2] === 'voice') return voiceRoute(method,parts,data)
+    if (parts[1] === 'story' && parts[2] === 'voice') return voiceRoute(method,parts,data,response)
     if (parts[2] === 'creative-agent') {
       const [, , , chatId, action, actionId] = parts
       if (chatId === 'prompt-budget' && !action && method === 'GET') return require('./creative-agent/tool-guide.cjs').prefixEstimates()

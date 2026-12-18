@@ -4,14 +4,31 @@ const {randomInt,createHash} = require('node:crypto')
 const {paragraphs,splitScript} = require('../../shared/contracts/voice.mjs')
 const {pieceKey,render,cacheDirectory,writeWave,rate} = require('./render.cjs')
 
+const identity = values=>'voice-clip-'+createHash('sha256').update(JSON.stringify(values)).digest('hex')
+const clipId = (workId,block,signature)=>identity([workId,block,signature])
+
+function takeFields(draft,config) {
+  const {style,speed,direction} = draft
+  const {voiceHost,voiceModel} = config
+  return {style,speed,direction,voiceHost,voiceModel}
+}
+
+function forRow(draft,row) {
+  return {...draft,speakerId:row.speakerId}
+}
+
 function blocks(work,config,only=null) {
   return paragraphs(work.script).map((text,index)=>{
     const block = work.blockIds?.[index] ?? 'line-'+index
     if (only!==null && block!==only) return null
     const parts = splitScript(text).map(part=>({...part,block}))
-    const signature = pieceKey(config,work,text)
-    const id = 'voice-clip-'+createHash('sha256').update(JSON.stringify([work.id,block,signature])).digest('hex')
-    return {id,block,parts,index}
+    const speakerId = work.blockSpeakers?.[block] || work.speakerId || 'xiaoy'
+    const signature = pieceKey(config,{...work,speakerId},text)
+    const id = clipId(work.id,block,signature)
+    // Queue validation includes the synthesis settings. A take stays attached
+    // to its paragraph and exact text when the defaults for new speech change.
+    const sourceId = identity(['text',work.id,block,text])
+    return {id,block,parts,index,sourceId,text,speakerId}
   }).filter(row=>row?.parts.length)
 }
 
@@ -40,18 +57,80 @@ async function waveform(filename,size) {
   return peaks.map(value=>Math.round(Math.sqrt(value/peak)*100))
 }
 
-function savedClips(store,rows) {
+// Older clips only have the settings-dependent ID. Recover associations
+// only when the original ID matches, never by paragraph position alone.
+function indexLegacy(context,rows,legacy) {
+  const {store,workId,draft,config} = context
+  const settings = new Map()
+  const add = (work,host)=>{
+    for (const style of ['calm','soft']) {
+      const fields = {...takeFields(work,host),style}
+      settings.set(JSON.stringify(fields),fields)
+    }
+  }
+  add(draft,config)
+  add({speed:1,direction:''},config)
+  for (const version of store.list('voice-version',workId)) add(version,version)
+  for (const row of rows) {
+    for (const fields of settings.values()) {
+      const key = pieceKey(fields,fields,row.text)
+      const clip = legacy.get(clipId(workId,row.block,key))
+      if (!clip) continue
+      Object.assign(clip,fields,{sourceId:row.sourceId,selectedAt:clip.updated_at})
+      store.put('voice-clip',clip,workId)
+      legacy.delete(clip.id)
+    }
+    if (!legacy.size) break
+  }
+}
+
+function recordings(context,rows) {
+  const {store,workId} = context
+  const all = store.list('voice-clip',workId)
+  const legacy = new Map(all.filter(clip=>!clip.sourceId).map(clip=>[clip.id,clip]))
+  if (legacy.size) store.transaction(()=>indexLegacy(context,rows,legacy))
+  const bySource = new Map()
+  for (const clip of all) {
+    if (!clip.sourceId) continue
+    if (!bySource.has(clip.sourceId)) bySource.set(clip.sourceId,[])
+    bySource.get(clip.sourceId).push(clip)
+  }
+  return bySource
+}
+
+async function savedClips(context,rows,checkFiles=false) {
+  const {directory,signal} = context
+  const bySource = recordings(context,rows)
   const clips = {}
   for (const row of rows) {
-    const clip = store.get(row.id,'voice-clip')
-    if (clip) clips[row.block] = clip
+    const takes = []
+    for (const clip of bySource.get(row.sourceId) || []) {
+      signal.throwIfAborted()
+      if (checkFiles) {
+        const stat = await fs.stat(mediaPath(directory,clip.name)).catch(()=>null)
+        if (stat?.size!==clip.size) continue
+      }
+      takes.push(clip)
+    }
+    if (!takes.length) continue
+    takes.sort((a,b)=>b.selectedAt.localeCompare(a.selectedAt))
+    clips[row.block] = {...takes[0],takes:takes.map(({id,style,speed,direction,speakerId,speakerName})=>({id,style,speed,direction,speakerId,speakerName}))}
   }
   return clips
 }
 
+function selectTake(context,row,id) {
+  const {store,workId} = context
+  const hits = recordings(context,[row]).get(row.sourceId)
+  const clip = hits?.find(take=>take.id===id)
+  if (!clip) return false
+  store.put('voice-clip',{...clip,selectedAt:new Date().toISOString()},workId)
+  return true
+}
+
 async function saveClip(context,row) {
   const {store,directory,signal,workId} = context
-  const output = await render({...context,parts:row.parts,update:()=>{},cacheOnly:true})
+  const output = await render({...context,draft:forRow(context.draft,row),parts:row.parts,update:()=>{},cacheOnly:true})
   if (!output) return null
   const filename = mediaPath(directory,output.name)
   try {
@@ -60,7 +139,9 @@ async function saveClip(context,row) {
     if (!store.get(workId,'voice-work')) throw Error('作品已删除')
     return store.transaction(()=>{
       const media = store.put('media',{name:output.name,url:output.url,size:output.size,mime_type:'audio/wav'})
-      return store.put('voice-clip',{...output,id:row.id,mediaId:media.id,peaks},workId)
+      return store.put('voice-clip',{...output,id:row.id,mediaId:media.id,peaks,
+        speakerId:row.speakerId,speakerName:store.get(row.speakerId,'voice-speaker')?.name || '小Y',
+        ...takeFields(context.draft,context.config),sourceId:row.sourceId,selectedAt:new Date().toISOString()},workId)
     })
   } catch (error) {
     await fs.rm(filename,{force:true}).catch(()=>{})
@@ -71,19 +152,15 @@ async function saveClip(context,row) {
 // Old works and interrupted batches may have only raw chunks. Rebuild finished
 // paragraphs from those chunks without starting the model.
 async function resolveClips(context,rows) {
-  const {store,directory,workId,config,draft,signal} = context
-  const clips = savedClips(store,rows)
+  const {directory,workId,config,draft,signal} = context
+  const clips = await savedClips(context,rows,true)
+  if (Object.keys(clips).length===rows.length) return clips
   const cache = cacheDirectory(directory,workId)
   const available = new Set(await fs.readdir(cache).catch(()=>[]))
   for (const row of rows) {
     signal.throwIfAborted()
-    const prior = clips[row.block]
-    if (prior) {
-      const stat = await fs.stat(mediaPath(directory,prior.name)).catch(()=>null)
-      if (stat?.size===prior.size) continue
-      delete clips[row.block]
-    }
-    if (!row.parts.every(part=>available.has(pieceKey(config,draft,part.text)+'.pcm'))) continue
+    if (clips[row.block]) continue
+    if (!row.parts.every(part=>available.has(pieceKey(config,forRow(draft,row),part.text)+'.pcm'))) continue
     const clip = await saveClip(context,row)
     if (clip) clips[row.block] = clip
   }
@@ -113,9 +190,16 @@ async function produce(context,rows,redo) {
       completed++
       status()
     }
-    await render({...context,parts:missing.flatMap(row=>row.parts),
-      update:({progress,...fields})=>update(fields),
-      onPiece:async block=>publish(byId.get(block))})
+    // Keep script order and send the reference once per run of the same speaker.
+    for (let start=0;start<missing.length;) {
+      const first = missing[start]
+      let end = start+1
+      while (missing[end]?.speakerId===first.speakerId) end++
+      await render({...context,draft:forRow(draft,first),parts:missing.slice(start,end).flatMap(row=>row.parts),
+        update:({progress,...fields})=>update(fields),
+        onPiece:async block=>publish(byId.get(block))})
+      start = end
+    }
     // Identical lines share a single synthesis, but each keeps its own take.
     for (const row of byId.values()) await publish(row)
     if (byId.size) throw Error('有段落尚未生成，请重试')
@@ -133,4 +217,4 @@ async function produce(context,rows,redo) {
   })
   return writeWave({directory,cache,entries,signal,reused,generated:missing.length})
 }
-module.exports = {blocks,savedClips,resolveClips,produce}
+module.exports = {blocks,savedClips,resolveClips,produce,selectTake}

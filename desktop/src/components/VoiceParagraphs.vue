@@ -4,9 +4,13 @@ import { paragraphs, splitScript } from '../../shared/contracts/voice.mjs'
 import Icon from './WorkbenchIcon.vue'
 
 const props = defineProps({
-  work:Object, clips:Object, task:Object, submitting:Array, pending:Boolean, busy:Boolean, track:Object, playing:Boolean, playhead:Number,
+  work:Object, speakers:Array, clips:Object, task:Object, submitting:Array, pending:Boolean, busy:Boolean, track:Object, playing:Boolean, playhead:Number,
 })
-const emit = defineEmits(['edit','generate','dequeue','play','select'])
+const emit = defineEmits(['edit','generate','dequeue','play','select','take','speaker'])
+const tone = clip=>clip.style==='soft'?'轻声':'平静'
+const speakerNames = computed(()=>new Map(props.speakers.map(s=>[s.id,s.name])))
+const voice = clip=>speakerNames.value.get(clip.speakerId) || clip.speakerName || '小Y'
+const takeLabel = clip=>[voice(clip),tone(clip),clip.speed!==1 && clip.speed+'×',clip.direction].filter(Boolean).join(' · ')
 const liveLabel = computed(()=>({rendering:'生成中',video:'等待视频任务',waiting:'等待显卡'})[props.task?.stage] || '准备中')
 const container = ref()
 const locked = computed(()=>props.busy || (props.pending && !props.task.payload_json?.preview))
@@ -122,7 +126,7 @@ function seek(row,index,event) {
 <template>
   <div ref="container" class="voice-paragraphs">
     <article v-for="(row,i) in rows" :key="row.id" class="voice-line"
-      v-memo="[i,rows.length,row.id,row.text,row.clip,row.current,row.active,row.waiting,row.position,row.sending,canGenerate,locked,pending,busy,dragging,target,task?.stage,row.current && playhead,row.current && playing]"
+      v-memo="[i,rows.length,work.blockSpeakers[row.id],work.speakerId,speakers,row.id,row.text,row.clip,row.current,row.active,row.waiting,row.position,row.sending,canGenerate,locked,pending,busy,dragging,target,task?.stage,row.current && playhead,row.current && playing]"
       :data-index="i" :class="{active:row.active,current:row.current && playing,dragging:dragging===i,
         'insert-after':target===i && dragging<i,'insert-before':target===i && dragging>i}">
       <div class="voice-line-index" title="拖动排序" @pointerdown="beginMove($event,i)" @pointermove="hoverMove"
@@ -145,6 +149,11 @@ function seek(row,index,event) {
               </svg>
             </button>
             <small>{{ row.clip.duration.toFixed(1) }}s</small>
+            <select v-if="row.clip.takes?.length>1" :aria-label="'第 '+(i+1)+' 段录音'" :title="takeLabel(row.clip)"
+              :value="row.clip.id" :disabled="busy || pending" @change="emit('take',row.id,$event.target.value)">
+              <option v-for="take in row.clip.takes" :key="take.id" :value="take.id">{{ takeLabel(take) }}</option>
+            </select>
+            <small v-else :title="takeLabel(row.clip)">{{ voice(row.clip) }} · {{ tone(row.clip) }}</small>
           </template>
           <span v-if="row.active" class="voice-line-live" role="status"><i /><i /><i /><i />{{ liveLabel }}</span>
           <button v-else-if="row.position>0" class="voice-line-queued" :disabled="busy" title="移出队列"
@@ -158,6 +167,11 @@ function seek(row,index,event) {
             <Icon :name="row.clip?'reset':'audio'" />{{ row.clip?'重录':'生成' }}
           </button>
           <small v-else-if="row.text.trim()">不朗读</small>
+          <select v-if="speakers.length>1 && row.speak && !row.waiting && !row.active" :value="work.blockSpeakers[row.id] || ''"
+            :aria-label="'第 '+(i+1)+' 段声线'" :disabled="locked || row.sending" @change="emit('speaker',$event.target.value,row.id)">
+            <option value="">默认 · {{ speakerNames.get(work.speakerId) }}</option>
+            <option v-for="s in speakers" :key="s.id" :value="s.id">{{ s.name }}</option>
+          </select>
           <div v-if="!locked && !row.active && !row.waiting" class="voice-line-actions">
             <button title="上移" :disabled="busy || i===0" @click="move(i,i-1)"><Icon name="arrowUp" /></button>
             <button title="下移" :disabled="busy || i===rows.length-1" @click="move(i,i+1)"><Icon name="arrowDown" /></button>

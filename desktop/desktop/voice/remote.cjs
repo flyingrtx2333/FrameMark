@@ -35,13 +35,21 @@ async function options(settings) {
     voiceHosts:[...aliases], voiceModels }
 }
 
-async function run(settings,batch,signal,report,receive) {
+const connect = config => (lifetime,first,onClose)=>exchange(config.voiceHost,lifetime,first,onClose)
+
+function modelState(settings,action,signal) {
   const config = connection(settings)
-  return resident.run(config,signal,batch,report,receive,
-    (lifetime,first)=>exchange(config.voiceHost,lifetime,first))
+  if (action==='preload') return resident.preload(config,signal,connect(config))
+  if (action==='unload') return resident.unload(config)
+  return resident.status(config)
 }
 
-async function* exchange(host,signal,request) {
+async function run(settings,batch,signal,report,receive) {
+  const config = connection(settings)
+  return resident.run(config,signal,batch,report,receive,connect(config))
+}
+
+async function* exchange(host,signal,request,onClose) {
   let {batch,report,receive} = request || {}
   request = null
   const flags = sshArgs(host)
@@ -73,6 +81,7 @@ async function* exchange(host,signal,request) {
       child.on('error', () => resolve(-1))
       child.on('close', resolve)
     })
+    if (onClose) child.once('close',onClose)
     signal.addEventListener('abort',stop,{once:true})
     child.stderr.resume()
     child.stdin.on('error',()=>{})
@@ -131,4 +140,13 @@ const probe = async settings => exchange(connection(settings).voiceHost,AbortSig
   if (error.name === 'TimeoutError') throw Object.assign(new Error('音声连接超时'),{status:504})
   throw error
 })
-module.exports = { options, connection, probe, run }
+async function builtinSample(config,signal) {
+  const host = config.voiceHost
+  const script = "[Convert]::ToBase64String([IO.File]::ReadAllBytes('D:/ASMR/_xiaoyan_clean/frontdesk.wav'))"
+  const args = [...sshArgs(host),'-T','--',host,'powershell','-NoProfile','-NonInteractive','-EncodedCommand',Buffer.from(script,'utf16le').toString('base64')]
+  const {stdout} = await exec('ssh',args,{signal,timeout:20000,windowsHide:true}).catch(()=>{throw Error('无法读取小Y录音，请检查音声接口')})
+  const wav = Buffer.from(stdout.trim(),'base64')
+  if (createHash('sha256').update(wav).digest('hex')!=='2c184d5fdcda169462e964ef4c7a1d8f88b6542ce853309b9d81be4f2b906992') throw Error('小Y参考音频版本不一致')
+  return wav.toString('base64')
+}
+module.exports = { builtinSample, options, connection, probe, run, modelState }

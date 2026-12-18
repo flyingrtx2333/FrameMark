@@ -175,7 +175,7 @@ export type SegmentsRoutesDeps = Pick<Services,
   'shotSourcePrompt' | 'shotReferenceImage' | 'shotImageInput' | 'shotCreativeContext' | 'characterSourceImage'
   | 'appendProjectStyle' | 'bindGeneratedFrame' | 'rulesFor' | 'job' | 'failure'>
 
-export type VoiceRoutesDeps = Pick<Server, 'store'|'domain'|'directory'|'settings'|'failure'|'job'|'mediaController'>
+export type VoiceRoutesDeps = Pick<Server, 'store'|'domain'|'directory'|'settings'|'failure'|'job'|'mediaController'|'saveMedia'>
 export type SettingsRoutesDeps = Pick<Services,
   'UNHANDLED' | 'store' | 'domain' | 'directory' | 'vault' | 'settings' | 'getProfile' | 'textConnection' |
   'validateTextReasoningEffort' | 'sameProvider' | 'providerKeys' | 'localVideoConfig' | 'preferredVgenvTier' |

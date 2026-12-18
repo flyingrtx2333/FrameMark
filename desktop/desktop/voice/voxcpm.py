@@ -11,6 +11,7 @@ import queue
 import shutil
 import subprocess
 import sys
+import tempfile
 import threading
 import time
 
@@ -109,12 +110,29 @@ def load_model():
 
 
 def render(job, model, rate, np, sf):
+    if job.get("design"):
+        synthesize(job, None, model, rate, np, sf)
+    elif job.get("reference"):
+        data = base64.b64decode(job["reference"], validate=True)
+        if len(data) > 2160044:
+            raise ValueError("声线录音过长")
+        with tempfile.TemporaryDirectory(dir=Path(__file__).parent) as folder:
+            reference = Path(folder) / "reference.wav"
+            reference.write_bytes(data)
+            synthesize(job, str(reference), model, rate, np, sf)
+    else:
+        synthesize(job, str(REFERENCE), model, rate, np, sf)
+
+
+def synthesize(job, reference, model, rate, np, sf):
     seed, style = STYLES[job["style"]]
-    direction = (style + " " + job["direction"]).strip()
+    if job.get("reference"):
+        style = style.replace("普通话女声", "普通话")
+    direction = job.get("design") or (style + " " + job["direction"]).strip()
     for index, text in enumerate(job["texts"]):
         event("rendering", index=index)
         audio = np.asarray(model.generate(
-            text=f"({direction}){text}", reference_wav_path=str(REFERENCE),
+            text=f"({direction}){text}", reference_wav_path=reference,
             cfg_value=2.0, inference_timesteps=16, seed=job["seeds"][index] or seed,
             max_len=max(48, min(450, len(text) * 5)),
         ), dtype=np.float32).reshape(-1)
@@ -168,7 +186,8 @@ def main():
         acquire(lock)
         model = load_model()
         while job:
-            render(job, *model)
+            if not job.get("preload"):
+                render(job, *model)
             event("next")
             try:
                 job = json.loads(requests.get(timeout=600))

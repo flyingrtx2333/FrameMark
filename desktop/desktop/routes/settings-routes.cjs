@@ -175,7 +175,7 @@ function createSettingsRoutes({
       if (data.confirm !== true) throw failure('请确认导入备份，已有相同编号内容将被覆盖', 422)
       const backup = data.backup
       if (backup?.format !== 'framemark-desktop' || backup.version !== 1 || !Array.isArray(backup.documents) || !Array.isArray(backup.media) || backup.documents.length > 100000) throw failure('不是有效的帧章备份', 422)
-      const kinds = new Set(['stage', 'stage-prefab', 'stage-asset', 'stage-version', 'retired-segment', 'segment-archived', 'project', 'episode', 'segment', 'cast', 'video', 'job', 'workbench', 'revision', 'character', 'character-version', 'scene', 'scene-version', 'style', 'style-version', 'media', 'film-asset', 'sound-asset', 'voice-work', 'voice-version', 'voice-clip', 'profile', 'settings', 'template', 'cover', 'production-rules', 'creative-agent-chat'])
+      const kinds = new Set(['stage', 'stage-prefab', 'stage-asset', 'stage-version', 'retired-segment', 'segment-archived', 'project', 'episode', 'segment', 'cast', 'video', 'job', 'workbench', 'revision', 'character', 'character-version', 'scene', 'scene-version', 'style', 'style-version', 'media', 'film-asset', 'sound-asset', 'voice-work', 'voice-version', 'voice-clip', 'voice-speaker', 'profile', 'settings', 'template', 'cover', 'production-rules', 'creative-agent-chat'])
       for (const row of backup.documents) if (!kinds.has(row.kind) || typeof row.body?.id !== 'string' || row.body.id.length > 100 || row.body.apiKey || row.body.videoApiKey) throw failure('备份数据无效，未导入', 422)
       for (const row of backup.documents) {
         if (row.kind === 'creative-agent-chat' && (!Array.isArray(row.body.messages)

@@ -168,3 +168,75 @@ test('Same-host video preempts speech and resumes only unfinished audio after vi
   assert.deepEqual(events,['甲乙','other','released','video','done','乙'])
   assert.deepEqual(results,[[0,'甲'],[1,'乙']])
 })
+
+test('Voice settings preserve verified legacy takes and a mix uses each chosen recording',async t=>{
+  const {Store} = await import('../desktop/store.cjs')
+  const {blocks,resolveClips,produce,selectTake} = await import('../desktop/voice/paragraphs.cjs')
+  const directory = await mkdtemp(path.join(tmpdir(),'voice-takes-'))
+  const store = new Store(directory)
+  t.after(async()=>{store.close(); await rm(directory,{recursive:true,force:true})})
+  const draft = store.put('voice-work',{script:'你好。\n\n晚安。',style:'calm',speed:1,direction:'',pause:0})
+  const config = {voiceHost:'studio',voiceModel:'VoxCPM2'}
+  const context = {store,directory,workId:draft.id,draft,config,signal:new AbortController().signal,update(){}}
+  let calls = 0
+  t.mock.method(remote,'run',async (_,batch,signal,report,receive)=>{
+    for (let i=0;i<batch.texts.length;i++) await receive(i,Buffer.alloc(48,++calls))
+  })
+  const rows = ()=>blocks(draft,config)
+  const record = i=>produce({...context,single:true},[rows()[i]],true)
+  const first = await record(0)
+  const {sourceId,selectedAt,style,speed,direction,voiceHost,voiceModel,...legacy} = first
+  store.put('voice-clip',legacy,draft.id)
+  Object.assign(draft,{style:'soft',speed:0.9,direction:'温柔'})
+  const soft = await record(1)
+  const clips = await resolveClips(context,rows())
+  assert.equal(clips['line-0'].url,first.url)
+  assert.equal(clips['line-0'].style,'calm')
+  const alternate = await record(0)
+  assert.equal((await resolveClips(context,rows()))['line-0'].url,alternate.url)
+  assert.equal(selectTake(context,rows()[0],soft.id),false)
+  assert.equal(selectTake(context,rows()[0],first.id),true)
+  draft.direction = ''
+  const mixed = await produce(context,rows(),false)
+  const wav = await readFile(path.join(directory,'media',mixed.name))
+  assert.equal(calls,3)
+  assert.equal(wav[44],1)
+  assert.equal(wav[92],2)
+  draft.script = '换一句。\n\n晚安。'
+  assert.deepEqual(Object.keys(await resolveClips(context,rows())),['line-1'])
+})
+
+test('Preload waits for model readiness, shares the first generation and clears a disconnected session',async t=>{
+  const pool = await import('../desktop/voice/resident.cjs').then(m=>m.default)
+  t.after(()=>pool.close())
+  const config = {voiceHost:'warm-studio',voiceModel:'VoxCPM2'}
+  const signal = new AbortController().signal
+  const loaded = Promise.withResolvers()
+  let loads = 0, disconnect
+  async function* worker(lifetime,request,onClose) {
+    loads++
+    disconnect = onClose
+    assert.deepEqual(request.batch.texts,[])
+    request.report('ready',0)
+    assert.equal(pool.status(config).state,'connecting')
+    request.report('loading',0)
+    await loaded.promise
+    const speech = yield
+    speech.report('rendering',0)
+    await speech.receive(0,'sample')
+    yield
+  }
+  pool.preload(config,signal,worker)
+  await new Promise(resolve=>setImmediate(resolve))
+  assert.equal(pool.preload(config,signal,worker).state,'loading')
+  const data = []
+  const queued = pool.run(config,signal,{texts:['你好'],seeds:[42]},()=>{},(i,v)=>data.push(v),worker)
+  loaded.resolve()
+  await queued
+  assert.equal(loads,1)
+  assert.deepEqual(data,['sample'])
+  assert.equal(pool.status(config).state,'loaded')
+  disconnect()
+  await new Promise(resolve=>setImmediate(resolve))
+  assert.equal(pool.status(config).state,'unloaded')
+})
