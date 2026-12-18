@@ -289,7 +289,7 @@ html[data-theme='dark'] .generation-state-tabs button.active { color: var(--colo
   .story-home-projects.is-project-library .story-home-project-card__media > b { right: 9px; bottom: 10px; color: #f6c85f; font-size: var(--font-size-xs); }
   .story-home-projects.is-project-library .story-home-project-card__fallback span { color: rgb(246 200 95 / .7); font-size: 25px; }
   .story-home-projects.is-project-library .story-home-project-card__tools { top: 6px; right: 6px; display: flex; opacity: 1; transform: none; gap: 4px; }
-  .story-home-projects.is-project-library .story-home-project-card__tools > button { width: var(--button-height-compact); height: var(--button-height-compact); background: color-mix(in srgb,var(--button-secondary-bg) 90%,transparent); backdrop-filter: blur(8px); }
+  .story-home-projects.is-project-library .story-home-project-card__tools > button { width: var(--button-height-compact); height: var(--button-height-compact); background: color-mix(in srgb,var(--button-secondary-bg) 95%,transparent); }
   .story-home-projects.is-project-library .story-home-project-card__tools svg { width:13px; stroke:currentColor; }
   .story-home-projects.is-project-library .home-project-empty { min-height: 42svh; border-radius: 16px; background: color-mix(in srgb,var(--color-surface) 92%,var(--color-accent) 8%); }
 }

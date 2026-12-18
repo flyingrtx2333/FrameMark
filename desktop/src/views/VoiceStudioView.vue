@@ -11,6 +11,7 @@ import { clearStorySession } from '@/api/story.js'
 import { voiceApi } from '@/api/voice.js'
 import { jobPending, waitForJob } from '@/api/jobs.js'
 import { aiSettingsRevision } from '@/composables/aiSettings.js'
+import { onBattery, previewHidden } from '@/composables/previewVisibility.js'
 
 const router = useRouter()
 const speakers = ref([])
@@ -66,20 +67,24 @@ const stamp = value => new Date(value).toLocaleString('zh-CN',{month:'2-digit',d
 const lastKey = 'framemark.lastVoiceWork'
 let timer, savingTask, observer, alive = true
 // A running work stays visible in the sidebar after switching drafts.
-watch(()=>items.value.filter(row=>row.id!==draft.value.id && jobPending(row)).map(row=>row.id).join(','),
+watch(()=>!previewHidden.value && items.value.filter(row=>row.id!==draft.value.id && jobPending(row)).map(row=>row.id).join(','),
   (ids,_,cleanup)=>{
     if (!ids) return
-    const interval = setInterval(async ()=>{
+    let stopped = false, pollTimer
+    async function poll() {
       try {
         const {items:latest} = await voiceApi.list()
+        if (stopped) return
         for (const row of items.value) {
           if (row.id===draft.value.id || !jobPending(row)) continue
           const next = latest.find(item=>item.id===row.id)
           if (next) row.status = next.status
         }
       } catch { /* Retry while a background work is pending. */ }
-    },4000)
-    cleanup(()=>clearInterval(interval))
+      finally { if (!stopped) pollTimer = setTimeout(poll, onBattery.value ? 8000 : 4000) }
+    }
+    cleanup(()=>{ stopped = true; clearTimeout(pollTimer) })
+    pollTimer = setTimeout(poll, onBattery.value ? 8000 : 4000)
   })
 
 async function run(action) {

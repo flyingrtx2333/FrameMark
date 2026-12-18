@@ -54,11 +54,24 @@ class Store {
     this.history = this.db.prepare(`SELECT id,json_extract(body,'$.scope') AS scope,json_extract(body,'$.label') AS label,
       json_extract(body,'$.version_no') AS version_no,json_extract(body,'$.created_at') AS created_at,updated AS updated_at
       FROM documents INDEXED BY documents_revision_list WHERE kind='revision' AND parent=? ORDER BY updated`)
+    this.historyByScope = this.db.prepare(`SELECT id,json_extract(body,'$.scope') AS scope,json_extract(body,'$.label') AS label,
+      json_extract(body,'$.version_no') AS version_no,json_extract(body,'$.created_at') AS created_at,updated AS updated_at
+      FROM documents INDEXED BY documents_revision_list WHERE kind='revision' AND parent=? AND json_extract(body,'$.scope')=? ORDER BY updated`)
     this.byId = this.db.prepare('SELECT kind, body FROM documents WHERE id=?')
     this.kindById = this.db.prepare('SELECT kind FROM documents WHERE id=?')
     this.byKind = this.db.prepare('SELECT body FROM documents WHERE kind=? ORDER BY updated DESC')
     this.byParent = this.db.prepare('SELECT body FROM documents WHERE kind=? AND parent=? ORDER BY updated ASC')
+    this.countByKind = this.db.prepare('SELECT count(*) AS total FROM documents WHERE kind=?')
     this.parentCount = this.db.prepare('SELECT count(*) AS total FROM documents WHERE kind=? AND parent=?')
+    this.mediaPageCount = this.db.prepare('SELECT count(*) AS total FROM documents INDEXED BY documents_media_page WHERE ' + visibleMedia)
+    this.mediaPageRows = this.db.prepare('SELECT body FROM documents INDEXED BY documents_media_page WHERE ' + visibleMedia + ' ORDER BY updated DESC,rowid LIMIT ? OFFSET ?')
+    this.recoveryVideos = this.db.prepare(`SELECT body FROM documents INDEXED BY documents_video_resume WHERE ${recoveryWhere} ORDER BY updated DESC`)
+    this.styleCount = this.db.prepare(`SELECT count(*) AS n FROM documents
+      WHERE kind='style' AND NOT coalesce(json_extract(body,'$.is_preset'),0)`)
+    this.generationCount = this.db.prepare(`SELECT count(*) AS n FROM documents INDEXED BY documents_video_history
+      WHERE kind='video' AND coalesce(json_extract(body,'$.copied_from_video_id'),'')=''`)
+    this.putDoc = this.db.prepare('INSERT INTO documents(id,kind,parent,body,updated) VALUES(?,?,?,?,?) ON CONFLICT(id) DO UPDATE SET kind=excluded.kind,parent=excluded.parent,body=excluded.body,updated=excluded.updated')
+    this.deleteDoc = this.db.prepare('DELETE FROM documents WHERE id=?')
     this.projectQueries = new ProjectReads(this.db)
   }
   get projectReads() {
@@ -118,14 +131,13 @@ class Store {
   }
   /** @param {number} limit @param {number} offset */
   mediaPage(limit, offset) {
-    const base = ' FROM documents INDEXED BY documents_media_page WHERE ' + visibleMedia
-    const total = Number(this.db.prepare('SELECT count(*) AS total' + base).get().total)
-    const rows = this.db.prepare('SELECT body' + base + ' ORDER BY updated DESC,rowid LIMIT ? OFFSET ?').all(limit, offset)
+    const total = Number(this.mediaPageCount.get().total)
+    const rows = this.mediaPageRows.all(limit, offset)
     return { items:rows.map(row => JSON.parse(String(row.body))), total }
   }
   /** @param {string} id @param {string} scope */
   revisionList(id, scope) {
-    return this.history.all(id).filter(item => !scope || item.scope === scope)
+    return scope ? this.historyByScope.all(id, scope) : this.history.all(id)
   }
   /** @param {string} state @param {number} offset @param {number} limit @param {string} keyword @param {string} [range] */
   videoHistory(state, offset, limit, keyword, range = 'all') {
@@ -188,7 +200,7 @@ class Store {
   }
   /** @param {string} kind @param {string} [parent] */
   count(kind, parent) {
-    return Number(parent === undefined ? this.db.prepare('SELECT count(*) AS total FROM documents WHERE kind=?').get(kind).total
+    return Number(parent === undefined ? this.countByKind.get(kind).total
       : this.parentCount.get(kind, parent).total)
   }
   /** @param {string} projectId */
@@ -206,18 +218,15 @@ class Store {
   }
   /** @returns {T.VideoTakeRecord[]} */
   videosForRecovery() {
-    return this.db.prepare(`SELECT body FROM documents INDEXED BY documents_video_resume WHERE ${recoveryWhere} ORDER BY updated DESC`)
-      .all().map(row => JSON.parse(String(row.body)))
+    return this.recoveryVideos.all().map(row => JSON.parse(String(row.body)))
   }
   profileCounts() {
     this.checkExternalWrites()
     if (!this.cachedCounts) {
       this.cachedCounts = {
         projects: this.count('project'), characters: this.count('character'),
-        styles: Number(this.db.prepare(`SELECT count(*) AS n FROM documents
-          WHERE kind='style' AND NOT coalesce(json_extract(body,'$.is_preset'),0)`).get().n),
-        generations: Number(this.db.prepare(`SELECT count(*) AS n FROM documents INDEXED BY documents_video_history
-          WHERE kind='video' AND coalesce(json_extract(body,'$.copied_from_video_id'),'')=''`).get().n),
+        styles: Number(this.styleCount.get().n),
+        generations: Number(this.generationCount.get().n),
       }
     }
     return { ...this.cachedCounts }
@@ -231,12 +240,12 @@ class Store {
   put(kind, body, parent = null) {
     const now = new Date().toISOString()
     const value = { ...body, id: body.id || randomUUID(), created_at: body.created_at || now, updated_at: now }
-    this.db.prepare('INSERT INTO documents(id,kind,parent,body,updated) VALUES(?,?,?,?,?) ON CONFLICT(id) DO UPDATE SET kind=excluded.kind,parent=excluded.parent,body=excluded.body,updated=excluded.updated').run(value.id, kind, parent, JSON.stringify(value), now)
+    this.putDoc.run(value.id, kind, parent, JSON.stringify(value), now)
     this.changed(kind,value.id,parent)
     return value
   }
   /** @param {string} id */
-  delete(id) { this.db.prepare('DELETE FROM documents WHERE id=?').run(id); this.changed() }
+  delete(id) { this.deleteDoc.run(id); this.changed() }
   /** @template Result
    * @param {() => Result} action
    */

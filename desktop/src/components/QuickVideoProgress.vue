@@ -2,25 +2,32 @@
 import { onBeforeUnmount, ref, watch } from 'vue'
 
 import { formatVideoElapsed, localH3ProgressLabel, videoElapsedSeconds } from '@/utils/videoProgress.js'
+import { previewHidden } from '@/composables/previewVisibility.js'
 
 const props = defineProps({ video: { type: Object, required: true } })
 const elapsed = ref(null)
 let timer = null
+let clockBase = null
+let clockStart = 0
 
 function stopClock() {
   if (timer !== null) window.clearInterval(timer)
   timer = null
 }
 
-watch(() => props.video, (video) => {
+watch([() => props.video, previewHidden], ([video, hidden], old) => {
   stopClock()
   const baseline = videoElapsedSeconds(video.elapsed_seconds)
-  elapsed.value = baseline
-  if (baseline === null || !['PENDING', 'SUBMITTING', 'QUEUED', 'RUNNING'].includes(video.status)) return
   const receivedAt = performance.now()
-  timer = window.setInterval(() => {
-    elapsed.value = baseline + Math.floor((performance.now() - receivedAt) / 1000)
-  }, 1000)
+  if (!old || old[0] !== video) {
+    elapsed.value = baseline
+    clockBase = baseline
+    clockStart = receivedAt
+  }
+  if (hidden || clockBase === null || !['PENDING', 'SUBMITTING', 'QUEUED', 'RUNNING'].includes(video.status)) return
+  const update = () => { elapsed.value = clockBase + Math.floor((performance.now() - clockStart) / 1000) }
+  update()
+  timer = window.setInterval(update, 1000)
 }, { immediate: true })
 
 onBeforeUnmount(stopClock)

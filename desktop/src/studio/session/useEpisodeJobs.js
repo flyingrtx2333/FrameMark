@@ -1,7 +1,7 @@
 // @ts-check
 /** @import * as T from '@/studio/ports' */
 import { episodeChanges } from './episodeChanges.js'
-import { previewHidden } from '@/composables/previewVisibility.js'
+import { onBattery, previewHidden } from '@/composables/previewVisibility.js'
 import { onBeforeUnmount, watch } from 'vue'
 import { storyApi } from '@/api/story.js'
 import { waitForJob, requireCompleted } from '@/api/jobs.js'
@@ -84,6 +84,7 @@ export function useEpisodeJobs({ session, drafts, callbacks }) {
     /** @type {number} */
     let timer
     async function sync() {
+      let hasActive = false
       try {
         const states = await storyApi.shotVideoState(id)
         if (stopped) return
@@ -93,7 +94,10 @@ export function useEpisodeJobs({ session, drafts, callbacks }) {
           const shot = shots.get(segment_id)
           if (!shot) continue
           const taskId = active_id || shot.pending_local_video?.id
-          if (taskId) void pollVideo(taskId, segment_id)
+          if (taskId) {
+            hasActive = true
+            void pollVideo(taskId, segment_id)
+          }
           if ((shot.current_video_id || null) !== current_id
             || duration_seconds != null && Number(shot.duration_seconds) !== Number(duration_seconds)) changed.push(segment_id)
         }
@@ -102,7 +106,12 @@ export function useEpisodeJobs({ session, drafts, callbacks }) {
         else if (states.length !== shots.size) await refreshEpisodeInPlace()
         else if (changed.length) await refreshChanges({segmentIds:changed})
       } catch { /* Retry on the next pass while the shot workspace is open. */ }
-      finally { if (!stopped) timer = window.setTimeout(sync, 2500) }
+      finally {
+        if (!stopped) {
+          const delay = hasActive ? (onBattery.value ? 5000 : 2500) : (onBattery.value ? 10000 : 6000)
+          timer = window.setTimeout(sync, delay)
+        }
+      }
     }
     onCleanup(() => { stopped = true; window.clearTimeout(timer) })
     void sync()

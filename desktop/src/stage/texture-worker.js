@@ -41,6 +41,14 @@ self.onmessage = ({ data }) => {
   if (!source) return
   if (data.drop) {
     source.image.close()
+    for (let i = 1; i < source.levels.length; i++) {
+      const mipCanvas = source.levels[i]
+      if (mipCanvas) {
+        mipCanvas.width = 0
+        mipCanvas.height = 0
+      }
+    }
+    source.levels.length = 0
     images.delete(id)
     return
   }

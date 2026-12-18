@@ -37,19 +37,14 @@ const { createProjectsAndQuickRoutes } = require('./routes/projects-and-quick-ro
 const presets = require('./style-presets.json')
 
 const styleFamilies = new Map(presets.filter((preset) => preset.family).map((preset) => [preset.key, preset.family]))
-const types = {
-  '.wasm': 'application/wasm', '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8',
-  '.css': 'text/css; charset=utf-8', '.json': 'application/json', '.svg': 'image/svg+xml', '.webp': 'image/webp',
-  '.png': 'image/png', '.jpg': 'image/jpeg', '.jpeg': 'image/jpeg', '.gif': 'image/gif', '.mp4': 'video/mp4',
-  '.webm': 'video/webm', '.mp3': 'audio/mpeg', '.wav': 'audio/wav', '.woff2': 'font/woff2', '.srt': 'text/plain; charset=utf-8',
-}
 const filmAudioTypes = {
   '.mp3': 'audio/mpeg', '.wav': 'audio/wav', '.m4a': 'audio/mp4', '.aac': 'audio/aac',
   '.flac': 'audio/flac', '.ogg': 'audio/ogg', '.opus': 'audio/ogg',
 }
-Object.assign(types, filmAudioTypes, { '.glb': 'model/gltf-binary', '.hdr': 'image/vnd.radiance' })
 
 const failure = (message, status = 400) => Object.assign(new Error(message), { status })
+const { createStaticFileServer } = require('./routes/static-files.cjs')
+const { serveFile, types } = createStaticFileServer(filmAudioTypes, failure)
 const sameProvider = (left, right) => URL.canParse(left) && URL.canParse(right) && new URL(left).origin === new URL(right).origin
 const textReasoningEfforts = new Set(['', 'low', 'medium', 'high', 'xhigh', 'max'])
 
@@ -312,7 +307,7 @@ async function startServer({
     exportFilm: (episode, clips, onProgress) => scheduledExport({ episode, film: { clips, ratio: episode.project.aspect_ratio }, store, directory, ffmpeg, onProgress }),
   })
 
-  const agent = creativeAgent({
+  const agent = creativeAgent({ scheduledExport,
     store, domain, directory, ffmpeg, ai, job, failure, imageAsset: direction.shotReferenceImage, imageInput: direction.shotImageInput,
     saveCover: async (bytes, ratio) => saveMedia(await comicImages(ffmpeg).fitAspectRatio(bytes, ratio), '.png', 'image/png'),
     savePhotoReference: (image, source) => saveMedia(image.bytes, path.extname(image.filename), image.mimeType, { source }),
@@ -433,39 +428,10 @@ async function startServer({
     throw failure(method === 'GET' ? '本地版没有此数据接口' : '此功能暂未接入本地引擎，当前数据未修改', method === 'GET' ? 404 : 501)
   }
 
-  async function serveFile(req, res, filename, downloadFilename = '') {
-    let stat
-    try { stat = await fsp.stat(filename); if (!stat.isFile()) throw new Error() } catch { throw failure('文件不存在', 404) }
-    res.setHeader('Content-Type', types[path.extname(filename)] || 'application/octet-stream')
-    res.setHeader('Accept-Ranges', 'bytes')
-    if (downloadFilename) {
-      const ext = path.extname(filename)
-      const safeName = String(downloadFilename).replace(/[<>:"/\\|?*\u0000-\u001f]/g, '_').trim().slice(0, 150)
-      if (safeName) {
-        const finalName = ext && !safeName.toLowerCase().endsWith(ext.toLowerCase()) ? `${safeName}${ext}` : safeName
-        res.setHeader('Content-Disposition', `attachment; filename="export${ext}"; filename*=UTF-8''${encodeURIComponent(finalName)}`)
-      }
-    }
-    let start = 0
-    let end = stat.size - 1
-    let status = 200
-    if (req.headers.range) {
-      const match = req.headers.range.match(/^bytes=(\d+)-(\d*)$/)
-      if (!match) throw failure('不支持此文件范围', 416)
-      start = Number(match[1])
-      end = match[2] ? Math.min(Number(match[2]), end) : end
-      if (start > end || start >= stat.size) throw failure('文件范围无效', 416)
-      status = 206
-      res.setHeader('Content-Range', `bytes ${start}-${end}/${stat.size}`)
-    }
-    res.writeHead(status, { 'Content-Length': Math.max(0, end - start + 1) })
-    if (req.method === 'HEAD') return res.end()
-    fs.createReadStream(filename, { start, end }).on('error', () => res.destroy()).pipe(res)
-  }
-
+  let originHost = ''
   const server = http.createServer(async (req, res) => {
     try {
-      if (req.headers.host !== new URL(origin).host) throw failure('无效主机', 403)
+      if (req.headers.host !== originHost) throw failure('无效主机', 403)
       const url = new URL(req.url, origin)
       res.setHeader('X-Content-Type-Options', 'nosniff')
       res.setHeader('Referrer-Policy', 'no-referrer')
@@ -519,6 +485,7 @@ async function startServer({
       let filename = path.resolve(base, relative || 'index.html')
       if (!filename.startsWith(path.resolve(base) + path.sep)) throw failure('无效路径', 403)
       if (!relative.startsWith('media/') && !path.extname(relative)) filename = path.join(staticDirectory, 'index.html')
+      else if (relative.startsWith('assets/')) res.setHeader('Cache-Control', 'private, max-age=31536000, immutable')
       const downloadFilename = relative.startsWith('media/') ? (url.searchParams.get('filename') || '') : ''
       return await serveFile(req, res, filename, downloadFilename)
     } catch (error) {
@@ -530,6 +497,7 @@ async function startServer({
 
   await new Promise((resolve, reject) => { server.once('error', reject); server.listen(port, '127.0.0.1', resolve) })
   origin = 'http://127.0.0.1:' + server.address().port
+  originHost = new URL(origin).host
   resumeVideos(store, videoLocal, videoCloud)
   for (const project of store.list('project').filter((item) => item.entry_mode === 'COMIC')) {
     for (const episode of store.list('episode', project.id)) comic.exportComicWhenReady(episode.id)

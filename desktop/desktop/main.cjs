@@ -99,11 +99,17 @@ async function runBadgeCanvas(label, baseUrl) {
 async function applyDarwinDockBadge(label, token) {
   try {
     let icon = dockBadgeCache.get(label)
-    if (!icon) {
+    if (icon) {
+      dockBadgeCache.delete(label)
+      dockBadgeCache.set(label, icon)
+    } else {
       const baseUrl = await getBaseDockIconDataUrl()
       const pngUrl = await runBadgeCanvas(label, baseUrl)
       icon = nativeImage.createFromDataURL(pngUrl)
-      if (!icon.isEmpty()) dockBadgeCache.set(label, icon)
+      if (!icon.isEmpty()) {
+        dockBadgeCache.set(label, icon)
+        if (dockBadgeCache.size > 20) dockBadgeCache.delete(dockBadgeCache.keys().next().value)
+      }
     }
     if (token === badgeGeneration && icon && !icon.isEmpty()) {
       app.dock?.setIcon(icon)
@@ -214,7 +220,6 @@ if (!app.requestSingleInstanceLock()) app.quit()
 else {
   app.whenReady().then(async () => {
     if (process.platform === 'darwin') {
-      app.setAccessibilitySupportEnabled(true)
       if (!app.isPackaged) app.dock.setIcon(path.join(__dirname, '..', 'build', 'icon.png'))
       Menu.setApplicationMenu(Menu.buildFromTemplate([{ role: 'appMenu', label: '帧章' }, { role: 'editMenu' }, { role: 'viewMenu' }, { role: 'windowMenu' }]))
     }
