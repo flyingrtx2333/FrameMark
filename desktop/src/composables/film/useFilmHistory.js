@@ -10,7 +10,7 @@ export function useFilmHistory(
     texts,
     audio,
     transitions,
-    markers,
+    markers, adjustment,
     subtitleFollowSpeed,
     subtitles,
     targetShortEdge,
@@ -56,6 +56,7 @@ export function useFilmHistory(
       ...trackSettings.value,
       subtitleFollowSpeed: subtitleFollowSpeed.value,
       markers: markers.value,
+      ...(adjustment?.value?{adjustment:adjustment.value}:{}),
       storyboardIds: props.episode.segments.map((item) => item.id),
       clips: allClips.value,
       text: text.value,
@@ -99,6 +100,7 @@ export function useFilmHistory(
     trackSettings.value = copy(definitions(value))
     subtitleFollowSpeed.value = value.subtitleFollowSpeed !== false
     markers.value = copy(value.markers || [])
+    if(adjustment)adjustment.value=copy(value.adjustment||null)
     allClips.value = copy(value.clips || [])
     text.value = value.text || ''
     texts.value = copy(value.texts || [])

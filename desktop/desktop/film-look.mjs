@@ -24,7 +24,8 @@ export function filmLookCss(value, filterId) {
   const look = filmLook(value)
   const grade = filterId && readFilmFilter(value?.filter)?.strength ? `url(#${filterId}) ` : ''
   const post = filterId && activePost(readPost(value?.post)) ? `url(#${filterId}-post) ` : ''
-  return post + grade + `sepia(${look.warmth * .55}) saturate(${1 - look.warmth * .12}) brightness(${1 + look.glow * .08})`
+  const layer=value?.layer && filterId ? `url(#${filterId}-adjust)` : ''
+  return post + grade + `sepia(${look.warmth * .55}) saturate(${1 - look.warmth * .12}) brightness(${1 + look.glow * .08}) ${layer}`
 }
 
 // Applied to each normalized clip before transitions, captions and soundtrack.

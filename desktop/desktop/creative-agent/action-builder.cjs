@@ -1,6 +1,7 @@
 // @ts-check
 /** @import * as T from '../services/types' */
 const { randomUUID } = require('node:crypto')
+const { adjustmentFields } = require('../film-edit/adjustment.cjs')
 const { readLightCut } = require('../film-light-cut.cjs')
 const { requireText, shotLayout, projectAspectRatios, characterReferenceUrl } = require('../domain.cjs')
 const { propLibrary } = require('../shot-props.cjs')
@@ -127,6 +128,21 @@ function createActionBuilder({
       const titleRanges = rows.filter(row => row.text === original).map(({ start, end }) => ({ start, end }))
       return { ...action, original, titleRanges,
         text:raw.tool === 'delete_scene_title' ? original : requireText(raw.text, '新题字', 500) }
+    }
+    if (raw.tool === 'edit_film') {
+      if (!episode?.segments.length) throw failure('请打开已有分镜的剧集',422)
+      const range = [raw.firstShot,raw.lastShot].map(n=>n ? resolveShot(n,context)?.id : undefined)
+      const reviewOnly = raw.reviewOnly === true
+      const constraints = {
+        ...(raw.originalSpeed===true?{originalSpeed:true}:{}),
+        ...(raw.continuousMusic===true?{continuousMusic:true}:{}),
+        ...(raw.captionDesign==='letterbox'?{captionDesign:'letterbox'}:{}),
+        ...(raw.titleInMatte===true?{titleInMatte:true,captionDesign:'letterbox'}:{}),
+      }
+      return {id:randomUUID(),tool:raw.tool,label:reviewOnly?'视听审片':tool.label,reviewOnly,status:'PROPOSED',episodeId:episode.id,
+        constraints,...adjustmentFields(raw),versionName:limit(raw.versionName,80),
+        text:limit(raw.text,2000),userRequest:message,editRange:range,musicQuery:limit(raw.musicQuery,80),
+        scope:episode.project.title+' · 第'+episode.episode_no+'集'}
     }
     if (raw.tool === 'score_film') {
       if (!episode) throw failure('请先打开目标剧集', 422)

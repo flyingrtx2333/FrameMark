@@ -101,7 +101,7 @@ function createSettingsRoutes({
         }
       }
       if (method === 'PUT') {
-        const allowed = ['baseUrl', 'textModel', 'imageBackend', 'imageBaseUrl', 'imageModel', 'comicVisionModel', 'comicEditModel', 'imageHost', 'imagePort', 'comfyImageModel', 'videoBaseUrl', 'videoModel', 'videoBackend', 'h3RenderHost', 'h3RenderPort', 'h3EncodeHost', 'h3EncodePort', 'h3RestartScript', 'upscaleHost', 'rifeHost', 'rifeDevice', 'minimaxBaseUrl']
+        const allowed = ['baseUrl', 'textModel', 'filmReviewModel', 'imageBackend', 'imageBaseUrl', 'imageModel', 'comicVisionModel', 'comicEditModel', 'imageHost', 'imagePort', 'comfyImageModel', 'videoBaseUrl', 'videoModel', 'videoBackend', 'h3RenderHost', 'h3RenderPort', 'h3EncodeHost', 'h3EncodePort', 'h3RestartScript', 'upscaleHost', 'rifeHost', 'rifeDevice', 'minimaxBaseUrl']
         for (const field of ['baseUrl', 'imageBaseUrl', 'videoBaseUrl']) {
           if (data[field]) {
             try { require('../ai.cjs').endpoint(data[field], '') } catch (error) { throw failure(error.message, 422) }

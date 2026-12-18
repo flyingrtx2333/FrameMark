@@ -12,10 +12,10 @@ const { workspaceSteps } = require('../../shared/contracts/agent-context.mjs')
 const initial = {
   episode:['apply_script','storyboard','character','cast','image'],
   script:['apply_script','replace_storyboard','regroup_shots','rewrite_shot_prompts'],
-  assets:['cast','character','create_character','scene','image'],
-  shots:['video','shot_image','apply_shot_prompt','add_shot_image'],
+  assets:['cast','character','create_character','scene','image','create_prop','bind_prop'],
+  shots:['video','shot_image','apply_shot_prompt','add_shot_image','create_prop','bind_prop'],
   stage3d:['stage3d'],
-  film:['produce_film','inspect_shot_appearance','post_shot','list_subtitles','edit_subtitles'],
+  film:['edit_film','produce_film','inspect_shot_appearance','post_shot','list_subtitles','edit_subtitles','score_film',...timelineSubtitleTools,...sceneTitleTools],
 }
 
 /** @param {string} scope @param {boolean} hasResearch */
@@ -24,7 +24,7 @@ function buildGuide(scope,hasResearch) {
   const hasSegments = hasEpisode && scope!=='episode'
   const entries = availableToolEntries({hasEpisode,hasSegments})
   const known = new Set(entries.map(([key])=>key))
-  const loaded = new Set(scope==='home' ? known : [...initial[scope],'list_projects','score_film',...timelineSubtitleTools,...sceneTitleTools,'create_prop','bind_prop'])
+  const loaded = new Set(scope==='home' ? known : [...initial[scope],'list_projects'])
   /** @type {Array<[string, (string|false)[]]>} */
   const blocks = [
     ['stage3d', [
@@ -49,8 +49,12 @@ function buildGuide(scope,hasResearch) {
     ['score_film', [
       hasEpisode && '配乐、音效和本轮同时要求的字幕合入一次 score_film。例：“帮我把bgm和字幕配好”用 mode=music,captions=add。字幕看当前集 timelineDialogueCount，其他集的任务不算。仅咨询时先回答。默认一首连贯配乐，仅用户指定分段、留白或范围时用 sections。未指定风格让工具看片决定，勿自行编排落点。保留原声和手工音轨，更新同类助手音轨。',
     ]],
+    ['edit_film', [
+      hasSegments && '仅调色、加或修改全局胶片图层并保持其他剪辑与声音时，必须用 edit_film 的 adjustmentOnly=true 和 adjustment 对象，锁定时间线导出审片。省略字段沿用，replace=true 接管片段饱和度和颗粒，enabled=false 停用。默认作用当前导出段，整条时间线用 layerScope=all。需要同时重剪才用 adjustmentOnly=false。',
+      hasSegments && '仅审看或试听现有成片、检查声画同步和配乐时，使用 edit_film 并设置 reviewOnly=true，保留现有剪辑。已有视频按时间码、剪辑表、镜序、裁切、交叉剪辑、变速、声画分离、混音、转场、统一调色或返修成片，只用一次 edit_film，字幕与声音一起完成。可重复用镜。工具读取原始要求、实拍与当前剪辑，勿转交用户手动操作。无需生成新镜头时优先于 produce_film。',
+    ]],
     ['produce_film', [
-      hasSegments && '成场、连续数镜或整集出片只发一个 produce_film，按工作台顺序逐镜拍摄、审音画、返修和剪辑。续做用 reviewFrom 指首个待审镜头，纳入前面采用镜头。同场优先参考已采用的地点全景，text 写相关角色和结尾要求。',
+      hasSegments && '需要拍摄的成场、连续数镜或整集出片只发一个 produce_film，按工作台顺序逐镜拍摄、审音画、返修和剪辑。续做用 reviewFrom 指首个待审镜头，纳入前面采用镜头。同场优先参考已采用的地点全景，text 写相关角色和结尾要求。',
       hasSegments && '按本轮要求和实际素材判断媒介。单镜自动审片重拍或检查修复已有视频用 produce_film，range 起止同镜，先审采用版再修正、生成、复查。仅明确要图或续改图片时用 shot_image。',
       hasSegments && '修复视频的 text 写要求和检查项，沿用工作台剧情与规格。未改剧情省略 shotEdits，勿用旧稿覆盖提示词或拆开审片和重拍。',
       hasSegments && '点名视频版本（含未采用版）必须按 videoVersions 填 produce_film.shotEdits 对应镜头的 version，仅写 text 无效。只换审片版本时逐字保留工作台 prompt 及当前 duration。',

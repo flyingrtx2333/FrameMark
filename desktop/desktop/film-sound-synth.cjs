@@ -95,6 +95,14 @@ function effect(c,left,right) {
     air+=(.13+.24*u)*(white-air)
     let a
     switch(c.sound) {
+      case 'ping': a=(sin(p*c.hz+4*(1-exp(-55*t)))+.22*sin(p*2.007*c.hz))*exp(-4*t)*ramp(t/.005)
+        +.19*sin(p*.996*c.hz)*ramp((t-.15)/.05)*exp(-2.8*t);break
+      case 'static': a=white-.15*air;break
+      case 'tone': a=sin(p*c.hz)+.06*sin(3*p*c.hz);break
+      case 'hum': a=(sin(p*c.hz)+.38*sin(p*2*c.hz))*(.15+.85*u);break
+      case 'scratch': a=(white-air)*(.65+.35*sin(146*t))*sin(Math.PI*u);break
+      case 'shutter': a=(white+sin(p*2200)+.4*sin(p*345))*(
+        exp(-80*t)+.8*exp(-100*Math.abs(t-.071)));break
       case 'hit': {
         const phase=tau*(49*t+2.2*(1-exp(-62*t)))
         a=Math.tanh((sin(phase)+.43*sin(2*phase)+.28*sin(3*phase)+low*3)*exp(-10*t)

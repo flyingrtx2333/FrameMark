@@ -30,7 +30,7 @@ const { createDecisionHandler } = require('./creative-agent/decision-handler.cjs
 const { createTurnPlanner } = require('./creative-agent/turn-planner.cjs')
 
 /** @param {T.CreativeAgentDeps} input */
-function creativeAgent({ store, domain, directory, ffmpeg, ai, invoke, job, failure, imageAsset, imageInput, saveCover, savePhotoReference, projectStyle, directShotPrompt, directInsertedShots, sampleImageVideo, videoModels, generateVideo, filmProduction, inspectShotAppearance, bindGeneratedFrame, queueCastPortrait, readFilmSubtitles, editFilmSubtitles, fetchPublic, readableImage }) {
+function creativeAgent({ scheduledExport, store, domain, directory, ffmpeg, ai, invoke, job, failure, imageAsset, imageInput, saveCover, savePhotoReference, projectStyle, directShotPrompt, directInsertedShots, sampleImageVideo, videoModels, generateVideo, filmProduction, inspectShotAppearance, bindGeneratedFrame, queueCastPortrait, readFilmSubtitles, editFilmSubtitles, fetchPublic, readableImage }) {
   const runningTurns = new Set()
   const executing = new Set()
   const kind = 'creative-agent-chat'
@@ -250,7 +250,7 @@ function creativeAgent({ store, domain, directory, ffmpeg, ai, invoke, job, fail
   })
 
   const { execute, revertAction } = createExecutor({
-    store, directory, ffmpeg,
+    scheduledExport, store, directory, ffmpeg,
     domain,
     ai,
     invoke,

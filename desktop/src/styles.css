@@ -12,6 +12,7 @@
 @import './styles/pages.css';
 @import './styles/prompt-editor.css';
 @import './styles/overrides.css';
+@import './styles/film-adjustment.css';
 @import './styles/stage.css';
 @import './styles/voice.css';
 @import './styles/history.css';

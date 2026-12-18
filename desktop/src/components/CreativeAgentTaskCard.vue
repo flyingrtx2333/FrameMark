@@ -24,10 +24,21 @@ const icons = {
   create_prop:'image', bind_prop:'link',
   create_story: 'file', import_script: 'import', apply_script: 'file', storyboard: 'batch',
   revise_scene: 'batch', regroup_shots: 'batch', insert_shots: 'batch', replace_storyboard: 'batch', rewrite_shot_prompts: 'batch', apply_shot_prompt: 'edit', polish_prompt: 'sparkles', create_project: 'plus',
-  comic: 'image', quick_video: 'play', video: 'play', produce_film: 'play', upscale_video: 'sparkles', character: 'image', create_character: 'image',
+  comic: 'image', quick_video: 'play', video: 'play', edit_film: 'play', produce_film: 'play', upscale_video: 'sparkles', character: 'image', create_character: 'image',
   cast: 'batch', shot_image: 'image', image: 'image', scene: 'image', add_shot_image: 'image',
 }
 const tool = computed(() => props.action.tool)
+const inputStates = {sending:'发送中',accepted:'接口已返回',failed:'请求失败'}
+const inputKinds = {speech:'听写',source:'原片',motion:'动态',screen:'成片',mix:'混音',music:'配乐',effect:'音效',original:'原声',track:'已有音轨'}
+function inputSummary(input) {
+  const items = input.attachments || []
+  return Object.entries(inputKinds).flatMap(([kind,title])=>{
+    const group=items.filter(item=>item.kind===kind)
+    if(!group.length)return []
+    const seconds=group.reduce((n,p)=>n+(p.seconds||0),0)
+    return [title+' '+(seconds?Number(seconds.toFixed(3))+' 秒':group.reduce((n,p)=>n+p.frames,0)+' 帧')]
+  }).join(' · ')
+}
 const postValues = computed(() => {
   const post = props.action.post
   if (!post) return ''
@@ -146,6 +157,38 @@ async function copyPrompt() {
         </ul>
       </details>
     </div>
+    <details v-if="action.mediaInputs?.length" class="agent-task-script agent-media-report">
+      <summary>视听输入 · {{ action.mediaInputs.length }} 次请求</summary>
+      <details v-for="(input, i) in action.mediaInputs" :key="i">
+        <summary>{{ input.stage }} · {{ input.images }} 张图 · {{ input.audioSeconds }} 秒音频 · {{ inputStates[input.status] }}</summary>
+        <p>{{ input.model }} {{ input.code }}<template v-if="input.inputTokens"> · {{ input.inputTokens }} 输入词元</template></p>
+        <p>{{ inputSummary(input) }}</p>
+        <details v-if="input.attachments?.length">
+          <summary>附件明细</summary>
+          <p v-for="(part, j) in input.attachments" :key="j">{{ part.label }}</p>
+        </details>
+        <p v-if="input.requestId">{{ input.requestId }}</p>
+      </details>
+    </details>
+    <details v-if="action.editReport" class="agent-task-script agent-media-report">
+      <summary>成片审查 · {{ action.editReport.metrics.frames }} 帧</summary>
+      <p v-if="action.editReport.metrics.blank">静黑 {{ action.editReport.metrics.blank }} 帧</p>
+      <p v-if="action.editReport.metrics.visual">画幅异常 {{ action.editReport.metrics.apertureErrors }} 帧 · 低对比角标 {{ action.editReport.metrics.visual.low.length }} 处</p>
+      <details v-if="action.editReport.metrics.alignment?.length">
+        <summary>对白校时</summary>
+        <p v-for="row in action.editReport.metrics.alignment" :key="row.index">{{ row.at ?? row.start }}s · {{ row.text }} · {{ { mix:'混音', source:'原声', review:'视听复核' }[row.evidence] }}</p>
+      </details>
+      <details v-if="action.editReport.sourceNotes">
+        <summary>素材试听</summary><p>{{ action.editReport.sourceNotes }}</p>
+      </details>
+      <template v-for="(review, i) in action.editReport.reviews" :key="i">
+        <p v-for="issue in review.issues" :key="issue">{{ issue }}</p>
+        <p v-if="review.captionChanges?.length">已调整字幕 {{ review.captionChanges.join('、') }}</p>
+        <details><summary>{{ i ? '返修画面' : '画面' }}</summary><p>{{ review.notes }}</p></details>
+        <details v-if="review.audioNotes"><summary>{{ i ? '返修混音' : '混音' }}</summary><p>{{ review.audioNotes }}</p></details>
+      </template>
+      <p v-for="credit in action.editReport.credits" :key="credit">{{ credit }}</p>
+    </details>
     <details v-if="action.reviewedShots?.length" class="agent-task-script">
       <summary>逐镜审片</summary>
       <p v-for="shot in action.reviewedShots" :key="shot.id">

@@ -16,6 +16,7 @@ const {
 const { cacheUsage, plannerUsage } = require('./cache-usage.cjs')
 const { buildTurnPromptParts } = require('./prompt.cjs')
 const { createActionEnricher } = require('./action-enricher.cjs')
+const { isReferenceImage } = require('./source-resolver.cjs')
 
 /** @param {T.TurnPlannerDeps} deps */
 function createTurnPlanner({
@@ -152,7 +153,10 @@ function createTurnPlanner({
         return image ? [{ ...image, label: reference.label }] : []
       })
     })
-    let visualImages = conversationImages(scopedMessages, attachments).filter(readableImage)
+    // Older action cards can label a rendered movie as an image. Validate
+    // optional history against the same media record the vision client reads.
+    let visualImages = conversationImages(scopedMessages, attachments).filter(image =>
+      isReferenceImage(store.mediaForUrl(image.url)) && readableImage(image))
     if (selectedImages.length) {
       const images = [...visualImages.filter(image => attachments.some(item => item.id === image.id)), ...selectedImages, ...visualImages]
       visualImages = images.filter((image, index) => images.findIndex(other => other.id === image.id) === index).slice(0, 8)
@@ -163,7 +167,7 @@ function createTurnPlanner({
       ...(message.images || []).map(image => image.id),
       ...(message.actions || []).filter(action => action.status !== 'CANCELLED').map(action => visibleAction(action))
         .map(action => action.asset?.mediaType === 'image' && action.reviewStatus !== 'REJECTED' ? action.asset.id : null),
-    ]).filter(Boolean).at(-1)
+    ]).findLast(id => id && isReferenceImage(store.get(id, 'media')))
     const memory = summaryContext(chat)
     const scopedIds = new Set(scopedMessages.map(message => message.id))
     if (chat.messages.slice(0, memory.messageCount).some(message => !scopedIds.has(message.id))) {
@@ -188,7 +192,9 @@ function createTurnPlanner({
       const timelineAction = score && subtitle
         ? { ...score, captions:subtitle.tool === 'align_subtitles' ? 'align' : 'add' }
         : score || subtitle
-      if (titles.length) plans = titles
+      const edit = plans.find(plan => plan.tool === 'edit_film')
+      if (edit) plans = [edit]
+      else if (titles.length) plans = titles
       else if (timelineAction) plans = [timelineAction]
       const lastPlan = scopedMessages.at(-1)?.scenePlan
       const scenePlan = lastPlan?.episodeId === context.episode?.id ? lastPlan : null

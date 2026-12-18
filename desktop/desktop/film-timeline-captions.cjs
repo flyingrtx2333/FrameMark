@@ -23,7 +23,7 @@ function sources(episode) {
   ]))
 }
 
-function saveTimeline({ episode, store, domain }, film, next, label, registerAssets) {
+function saveTimeline({ episode, store, domain }, film, next, label, registerAssets, savedLabel) {
   return store.transaction(() => {
     const id = episode.id
     const key = 'workbench-' + id
@@ -37,6 +37,7 @@ function saveTimeline({ episode, store, domain }, film, next, label, registerAss
     saveRevision(store, episode, { scope:'film', label })
     store.put('workbench', { ...current, episode_id:id, revision:(current.revision || 0) + 1,
       data:{ ...current.data, film:next } }, id)
+    if (savedLabel) saveRevision(store, episode, { scope:'film', label:savedLabel })
   })
 }
 

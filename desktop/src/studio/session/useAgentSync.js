@@ -52,6 +52,10 @@ export function useAgentSync({ session, drafts, jobs, script, pickers, shots, fi
       await wb.loadDocument()
       return
     }
+    if (action.tool === 'edit_film') {
+      if (action.status === 'DONE' && !action.reviewOnly) await load({ preserveDrafts:true })
+      return
+    }
     if (action.tool === 'score_film') {
       if (action.status === 'DONE') await wb.loadDocument()
       return

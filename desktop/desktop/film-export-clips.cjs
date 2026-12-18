@@ -5,6 +5,8 @@ const exec = promisify(require('node:child_process').execFile)
 const {encoderArgs} = require('./film-encoder.cjs')
 const {cacheKey,fileStamp} = require('./film-export-cache.cjs')
 const {transitionFilters,dissolveGraph} = require('./film-transitions.cjs')
+const {layerAt,underLayer}=require('./film-adjustment.mjs')
+const {applyLayer}=require('./film-adjustment-render.cjs')
 const {filmLookFilters} = require('./film-look.mjs')
 const {loadGradeMask} = require('./film-grade-render.cjs')
 const {postRender} = require('./film-post-render.cjs')
@@ -106,13 +108,15 @@ async function sourceGraph(ctx,row,progress) {
   const motion=item.interpolate ? await motionInput(ctx,row,progress) : null
   const args=motion?.args ?? (empty ? ['-f','lavfi','-i',`color=c=black:s=${width}x${height}:r=${fps}:d=${length}`]
     : image ? ['-f','image2','-framerate',String(fps),'-i',input] : sourceArgs(item))
-  const atlas=empty ? null : await loadGradeMask(clip.look?.post,input,ffmpeg)
-  const post=postRender(empty ? null : clip.look?.post,{width,height,start,speed,length,fps,input:1,atlas,mirrorX:clip.mirrorX===true})
+  const look=underLayer(clip.look,row.layer)
+  const atlas=empty ? null : await loadGradeMask(look?.post,input,ffmpeg)
+  const post=postRender(empty ? null : look?.post,{width,height,start,speed,length,fps,input:1,atlas,mirrorX:clip.mirrorX===true})
   const chain=['settb=AVTB','setpts=(PTS-STARTPTS)/'+(empty||motion?1:speed)]
   if (!empty && clip.mirrorX===true) chain.push('hflip')
   chain.push(`scale=${width}:${height}:force_original_aspect_ratio=decrease`,`pad=${width}:${height}:(ow-iw)/2:(oh-ih)/2`,
     'setsar=1','format=yuv420p',`tpad=stop_mode=clone:stop_duration=${length}`,
-    'fps='+fps, ...post.filters,...filmLookFilters(clip.look,width,height,start,speed),...fx)
+    'fps='+fps, ...post.filters,...filmLookFilters({...look,frame:'source'},width,height,start,speed),...fx,
+    ...filmLookFilters({frame:clip.look?.frame},width,height))
   return {...motion,args:[...args,...post.args],frames:post.frames,graph:'[0:v:0]'+chain.join(',')}
 }
 
@@ -135,6 +139,7 @@ async function encodePictures(ctx,row,{key,base=false,graph}) {
   }
   const source=await graph()
   const chain=[source.graph,`trim=start_frame=${skip}:end_frame=${skip+count}`,'settb=1/'+fps,'setpts=PTS-STARTPTS','format=yuv420p']
+  if(!base)applyLayer(source,chain,row.layer,item.clip.look?.frame,item.firstFrame+skip,count,preview)
   const outputs=[]
   function output(name,file,crf) {
     outputs.push('-map',name,'-an','-r',String(fps),'-frames:v',String(count),...encoderArgs(codec,crf,preview),file)
@@ -165,7 +170,7 @@ async function renderClips(ctx) {
   const {width,height,fps}=preview
   const durations=inputs.map(i=>i.length)
   const rows=[]
-  const copy=await canCopyVideo({...ctx,captions:!!captionFor})
+  const copy=(!ctx.adjustment||ctx.adjustment.enabled===false) && await canCopyVideo({...ctx,captions:!!captionFor})
   const stats={copied:0,cached:0,encoded:0}
   const interpolated=[]
   for (const [index,item] of inputs.entries()) {
@@ -179,9 +184,10 @@ async function renderClips(ctx) {
     const {clip}=item
     const mask=clip.look?.post?.grade?.track?.url
     const matte=mask && item.input ? await fileStamp(path.join(path.dirname(item.input),path.basename(mask))).catch(()=>null) : null
-    const key=cacheKey('visual',stamp,width,height,fps,codec,preview.baseCrf,item.start,item.effectiveEnd,
+    const layer=layerAt(ctx.adjustment,clip)
+    const key=cacheKey('visual-aperture',layer&&[layer,first],stamp,width,height,fps,codec,preview.baseCrf,item.start,item.effectiveEnd,
       item.length,item.speed,item.planned,item.image,item.interpolate,!!(item.interpolate && ctx.remote),!!clip.mirrorX,clip.look,matte,fx)
-    const row={item,index,stamp,key,fx,edges,skip:from-first,count:Math.max(0,to-from),caption:to>from && captionFor?.(from/fps,to/fps)}
+    const row={item,index,stamp,key,fx,edges,layer,skip:from-first,count:Math.max(0,to-from),caption:to>from && captionFor?.(from/fps,to/fps)}
     rows.push(row)
     progress(index,0)
     if (row.count) row.audio=await clipAudio(ctx,row)

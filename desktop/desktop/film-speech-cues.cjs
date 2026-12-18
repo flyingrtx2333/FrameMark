@@ -25,14 +25,14 @@ function speechRuns(tokens) {
     if (content(text)) words.push({ text, time, region })
     else if (words.length) words.at(-1).text += text
   }
-  // Detect words across VAD windows before deciding where a window can split speech.
+  // Detect words across speech segments before deciding where a window can split speech.
   const { offsets, ends } = boundaries(words)
   const runs = []
   for (const [i, word] of words.entries()) {
     const last = runs.at(-1)?.at(-1)
     const gap = word.time - last?.time
     const marked = last && punctuation.includes(last.text.trim().at(-1))
-    // A VAD restart after a single unpunctuated syllable can split the subject from its verb.
+    // A short pause after a single unpunctuated syllable can split the subject from its verb.
     const shortLead = runs.at(-1)?.length === 1 && content(last.text).length === 1 && !marked && gap < .4
     if (!last || gap >= .65 || (last.region !== word.region && !shortLead && ends.has(offsets[i])) ||
         (gap >= .32 && marked)) runs.push([])

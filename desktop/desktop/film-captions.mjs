@@ -19,6 +19,8 @@ export const captionFonts = {
 const clamp = (v,min,max) => Math.min(max,Math.max(min,v))
 export function captionStyle(raw = {}) {
   const s = { ...base, ...raw }
+  s.opacity=Number.isFinite(raw.opacity)?clamp(raw.opacity,0,1):1
+  s.shadowBlur=Number.isFinite(raw.shadowBlur)?clamp(raw.shadowBlur,0,20):0
   for (const [k,lo,hi] of [['size',18,120],['spacing',0,48],['x',0,100],['y',0,100],['outline',0,10],['shadow',0,12]]) {
     s[k] = Number.isFinite(+s[k]) ? clamp(+s[k],lo,hi) : base[k]
   }

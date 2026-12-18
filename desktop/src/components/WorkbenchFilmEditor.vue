@@ -4,6 +4,9 @@ import { useFilmHistory } from '@/composables/film/useFilmHistory.js'
 import { useFilmCaptions } from '@/composables/film/useFilmCaptions.js'
 import { useFilmRetiming } from '@/composables/film/useFilmRetiming.js'
 
+import FilmAdjustmentFields from '@/components/FilmAdjustmentFields.vue'
+import FilmAdjustmentOverlay from '@/components/FilmAdjustmentOverlay.vue'
+import {layerAt,monitorLook,monitorEdges} from '../../desktop/film-adjustment.mjs'
 import SoundLibrary from './SoundLibrary.vue'
 import { defaultFilmEdge, defaultFilmFps, filmTargetEdge, filmResolutions, filmFrameRates } from '../../desktop/film-target.mjs'
 import FilmQualityWarning from './FilmQualityWarning.vue'
@@ -121,12 +124,15 @@ function toggleMirror() {
   clip.mirrorX = clip.mirrorX !== true
   changed()
 }
+const adjustment=ref(copy(props.wb.data.film?.adjustment||null)),adjustPreview=ref(undefined)
+const activeLayer=computed(()=>layerAt(adjustPreview.value===undefined?adjustment.value:adjustPreview.value,selectedClip.value))
+const adjustedLook=computed(()=>monitorLook(displayLook.value,activeLayer.value,position.value))
 const videoStyle=computed(()=>{
   const {width,height}=monitorSize.value
   const {x,y,rotation,scale,opacity,blend}=visualTransform.value
   return {
     transform:`translate(${(x/100+(motion.value?.shift||0))*width}px,${y*height/100}px) rotate(${rotation}deg) scale(${scale/100*(motion.value?.scale||1)})${selectedClip.value?.mirrorX === true ? ' scaleX(-1)' : ''}`,
-    filter:`${filmLookCss(displayLook.value, filterId)} ${motion.value?.blur?`blur(${width*motion.value.blur}px)`:''}`,
+    filter:`${filmLookCss(adjustedLook.value, filterId)} ${motion.value?.blur?`blur(${width*motion.value.blur}px)`:''}`,
     opacity:opacity/100,
     mixBlendMode:blend,
   }
@@ -140,7 +146,7 @@ const documentFields = {
   texts,
   audio,
   transitions,
-  markers,
+  markers, adjustment,
   subtitleFollowSpeed,
   subtitles,
   targetShortEdge,
@@ -341,9 +347,10 @@ watch(()=>props.episode.project.aspect_ratio,value=>{ratio.value=value},{flush:'
   <img v-if="source(selectedClip)?.kind==='image'" :src="source(selectedClip).url" :style="videoStyle" alt="当前片段" />
   <FilmShotPrompt v-else-if="clipMedia?.prompt && clipMedia.kind === 'placeholder'" :key="selectedClip.id" :placeholder="clipMedia" />
   <span v-else-if="!clipMedia">暂无片段</span>
-  <FilmLookOverlay :source="clipMedia?.url" :look="displayLook" :area="monitorSize" :mirror-x="selectedClip?.mirrorX" :filter-id="filterId" :source-time="(selectedClip?.start || 0) + clipTime * (selectedClip?.speed || 1)" />
-    <FilmDissolveOverlay :layer="dissolve" :area="monitorSize" />
+  <FilmLookOverlay :source="clipMedia?.url" :look="adjustedLook" :area="monitorSize" :mirror-x="selectedClip?.mirrorX" :filter-id="filterId" :source-time="(selectedClip?.start || 0) + clipTime * (selectedClip?.speed || 1)" />
+    <FilmDissolveOverlay :layer="monitorEdges(dissolve,activeLayer,position)" :area="monitorSize" />
     <i v-if="motion?.veil" class="film-transition-veil" :style="{background:motion.veil,opacity:motion.opacity}" aria-hidden="true"></i>
+    <FilmAdjustmentOverlay :layer="activeLayer" :position="position" :fps="fps" :area="monitorSize" :frame="displayLook?.frame" />
     <p v-if="text" class="wb-film-legacy-text">{{ text }}</p>
     <FilmPreviewCaptions :cues="activeSubtitles" :area="monitorSize" :position="position" />
     <button v-for="item in activeTexts" :key="item.id" class="wb-film-text-overlay" :class="{active:selectedKind==='text'&&selected===item.id}" type="button" :style="{left:`${item.x}%`,top:`${item.y}%`,background:item.background||'transparent',opacity:item.opacity}" @click="selectText(item)">
@@ -359,7 +366,7 @@ watch(()=>props.episode.project.aspect_ratio,value=>{ratio.value=value},{flush:'
     <input v-if="selectedClip" type="range" :value="selectedClip.start+clipTime*(selectedClip.speed||1)" :min="selectedClip.start" :max="selectedClip.end" :step="1/fps" aria-label="片段播放位置" @input="seek" />
     <p v-if="error" class="wb-error" role="alert">{{ error }}</p>
   </section>
-<aside class="wb-film-properties"><header>草稿参数</header><template v-if="currentCut">
+<aside class="wb-film-properties"><header>草稿参数</header><FilmAdjustmentFields :value="adjustment" @preview="adjustPreview=$event" @change="checkpoint();adjustment=$event;adjustPreview=undefined;changed()" /><template v-if="currentCut">
   <div class="wb-film-transition-actions">
     <FilmTransitionFields :effect="currentCut.effect" @change="editTransition" @preview="previewTransition" @remove="remove" />
   </div>

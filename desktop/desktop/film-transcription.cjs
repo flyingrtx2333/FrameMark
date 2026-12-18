@@ -2,7 +2,7 @@ const { randomUUID } = require('node:crypto')
 const { captionTimeline, saveCaptions } = require('./film-timeline-captions.cjs')
 const { filmTracks, trackFor } = require('./film-tracks.mjs')
 const { captionStyle, captionArea } = require('./film-captions.mjs')
-const { openRecognizer, recognizeClip } = require('./film-speech.cjs')
+const { hearClips } = require('./film-speech.cjs')
 const { captionGroups, proofread } = require('./film-speech-cues.cjs')
 const { dialogueRows, speechFrames, alignSubtitles } = require('./film-subtitle-alignment.cjs')
 
@@ -58,17 +58,16 @@ async function prepareCaptions({ episode, film, store, ffmpeg, ai, update, signa
   const { fps } = plan.preview
   const audible = plan.inputs.filter(({ clip, probe }) => probe.hasAudio && !clip.muted && (clip.volume ?? 1) > 0)
   if (!audible.length) throw new Error('当前剪辑没有可识别的原声，请检查片段和静音设置')
-  const recognizer = recognized ? null : await openRecognizer()
+  const transcripts = recognized || await hearClips({ ai, ffmpeg, signal, update }, audible, '视听模型听写原声')
   const groups = []
   const speech = []
   const { width, height } = captionArea(film?.ratio || episode.project.aspect_ratio)
   const style = captionStyle(dialogueLane(film).dialogue.style)
   const availableWidth = Math.floor((style.vertical ? height * .72 : width * .88) / (style.size + style.spacing))
   let detected = 0
-  for (const [index, item] of audible.entries()) {
+  for (const item of audible) {
     ensureActive()
-    if (!recognized) update({ progress: 5 + Math.floor(index / audible.length * 75), message: `识别原声 ${index + 1}/${audible.length}` })
-    const words = recognized ? recognized.get(item) || [] : await recognizeClip(recognizer, ffmpeg, item, signal)
+    const words = transcripts.get(item) || []
     if (align) {
       speech.push(...speechFrames(words, item, fps))
       continue

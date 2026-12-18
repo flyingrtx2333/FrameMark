@@ -52,7 +52,8 @@ function startDrag(event,layout) {
       <g v-for="({layout:r,id:key,trackId},k) in cues" :key="key" :fill="r.style.color"
         :font-family="captionFonts[r.style.font].slice(1).join(',')" :font-size="r.size" :font-weight="r.style.bold?700:400"
         text-anchor="middle" dominant-baseline="central" paint-order="stroke" stroke="#06090bca" stroke-linejoin="round"
-        :stroke-width="2*r.style.outline" :style="{filter:r.style.shadow?'drop-shadow('+r.style.shadow+'px '+r.style.shadow+'px 0 #0009)':''}">
+        :stroke-width="2*r.style.outline" :fill-opacity="r.style.opacity"
+        :style="{filter:r.style.shadow?'drop-shadow('+(r.style.shadowBlur?0:r.style.shadow)+'px '+r.style.shadow+'px '+r.style.shadowBlur+'px #000c)':''}">
         <g v-for="(g,i) in glyphs[k]" :key="i" :opacity="g.opacity">
           <clipPath v-if="r.style.animation==='write'" :id="id+'-'+k+'-'+i">
             <rect :x="g.x-r.size*.65" :y="g.y-r.size*.65" :width="r.size*1.3" :height="r.size*1.3*g.reveal" />

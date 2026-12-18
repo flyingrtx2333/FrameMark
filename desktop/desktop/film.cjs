@@ -3,7 +3,7 @@ const fs=require('node:fs/promises')
 const {execFile,spawn}=require('node:child_process')
 const {randomUUID}=require('node:crypto')
 const {promisify}=require('node:util')
-const {Readable}=require('node:stream')
+const {feedFrames}=require('./film-adjustment-render.cjs')
 const {filmResolutions,filmFrameRates,rifeRates,filmDimensions,filmTargetEdge,defaultFilmFps}=require('./film-target.mjs')
 const {postRender}=require('./film-post-render.cjs')
 const {loadGradeMask}=require('./film-grade-render.cjs')
@@ -23,15 +23,9 @@ const exec=promisify(execFile)
 
 function run(executable,args,onTime,cwd,frames,onLog) {
   return new Promise((resolve,reject)=>{
-    const child=spawn(executable,args,{cwd,windowsHide:true})
+    const child=spawn(executable,args,{cwd,windowsHide:true,stdio:frames?.layer?['pipe','pipe','pipe','pipe']:'pipe'})
     children.add(child)
-    if (frames) {
-      const masks=Readable.from(frames(),{objectMode:false})
-      child.stdin.on('error',()=>masks.destroy())
-      child.once('close',()=>masks.destroy())
-      masks.on('error',()=>child.kill())
-      masks.pipe(child.stdin)
-    }
+    if(frames)feedFrames(child,frames)
     let tail=''
     child.stderr.on('data',chunk=>{
       const text=chunk.toString('utf8')
@@ -332,7 +326,7 @@ async function encodeFilm({film,store,directory,episode,ffmpeg,onProgress,remote
   try {
     report(2,fast && !hardware ? '硬件编码不可用，已切换高画质' : `准备合并 ${clips.length} 个视频片段`)
     const windows=transitionWindows(clips,inputs.map(i=>i.length),film?.transitions)
-    const parts=await renderClips({ffmpeg,run,remote,inputs,preview,range,windows,temporary,codec,cache,progress,captionFor})
+    const parts=await renderClips({adjustment:film?.adjustment,ffmpeg,run,remote,inputs,preview,range,windows,temporary,codec,cache,progress,captionFor})
     const skip=range ? range.start-range.origin : 0
     const sounds=windows.filter(w=>w.sound && w.time+w.half>skip && w.time-w.half<skip+duration)
       .map(w=>({...w,time:w.time-skip}))

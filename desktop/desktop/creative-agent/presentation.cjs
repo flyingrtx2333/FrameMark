@@ -51,6 +51,7 @@ function createPresentation({ store, domain, executing, chatSummary }) {
     const url = result?.output_url || result?.face_url || result?.reference_url || result?.url
     const media = result?.id && store.get(result.id)
     const item = url && (media?.url === url ? media : store.mediaForUrl(url))
+    if (item?.mime_type?.startsWith('video/')) mediaType = 'video'
     return url ? { asset: { id: item?.id, url, mediaType } } : {}
   }
 
@@ -244,9 +245,10 @@ function createPresentation({ store, domain, executing, chatSummary }) {
     const anchorRemoved = tool === 'insert_shots' && layout && !layout.labels.has(action.afterSegmentId)
     const retryToken = deleted || anchorRemoved || tool === 'regroup_shots' ? undefined : action.task?.id || action.attemptId || id
     const reviewStatus = action.reviewStatus || null
-    const canReview = !action.submission && !action.splitStoryboard && !['bind_prop', 'stage3d', 'list_projects', 'create_project', 'add_shot_image', ...sceneTitleTools, ...timelineSubtitleTools, 'score_film', 'edit_subtitles', 'set_project_aspect_ratio', 'regroup_shots', 'replace_storyboard', 'apply_shot_prompt', 'rewrite_shot_prompts', 'revise_scene', 'produce_film', 'inspect_shot_appearance'].includes(tool)
+    const canReview = !action.submission && !action.splitStoryboard && !['bind_prop', 'stage3d', 'list_projects', 'create_project', 'add_shot_image', ...sceneTitleTools, ...timelineSubtitleTools, 'score_film', 'edit_film', 'edit_subtitles', 'set_project_aspect_ratio', 'regroup_shots', 'replace_storyboard', 'apply_shot_prompt', 'rewrite_shot_prompts', 'revise_scene', 'produce_film', 'inspect_shot_appearance'].includes(tool)
     /** @type {T.VisibleAction} */
     const details = {
+      ...(action.adjustment ? {adjustment:action.adjustment,adjustmentOnly:action.adjustmentOnly,versionName:action.versionName,layerScope:action.layerScope} : {}),
       id, label, autoStarting: status === 'PROPOSED' && Date.now() - action.submittedAt < 15000, ...actionPreview(action, layout), scope: action.submission && layout?.title ? layout.title : layout ? shotScope(action, layout) : scope, text, status, error, episodeId, segmentId, tool,
       shotNumber: layout ? layout.labels.get(segmentId) : action.shotNumber,
       originalShotNumber: layout && layout.labels.get(segmentId) !== action.shotNumber ? action.shotNumber : undefined,
@@ -277,6 +279,10 @@ function createPresentation({ store, domain, executing, chatSummary }) {
     }
     const task = store.get(action.task.id)
     if (!task) return { ...details, status: 'FAILED', error: '任务记录已移除' }
+    if (tool === 'edit_film' || tool === 'score_film' || timelineSubtitleTools.includes(tool)) {
+      details.reviewOnly = action.reviewOnly === true
+      details.mediaInputs = task.media_inputs || task.result_json?.edit_report?.inputs
+    }
     if (activeStates.has(task.status)) return { ...details, status: 'RUNNING', progress: task.progress, phase: task.message }
     if (task.status === 'FAILED') return { ...failed(task.error_message), ...(task.retryable === false && !(tool === 'produce_film' && hasCutCandidate(task)) ? { retryToken: undefined } : {}) }
     if (task.status === 'CANCELLED') return { ...details, status: 'CANCELLED' }
@@ -288,7 +294,11 @@ function createPresentation({ store, domain, executing, chatSummary }) {
     if (details.portraits?.some((item) => activeStates.has(item.status))) return { ...details, status: 'RUNNING', phase: '正在生成角色设定图' }
     const take = tool === 'post_shot' ? store.get(result?.video_id) : task
     return {
-      ...details, status: 'DONE', ...assetResult(result, action.task.kind === 'video' || (tool === 'stage3d' && action.stagePlan.render === 'shot') || ['produce_film', 'edit_subtitles', 'post_shot'].includes(tool) ? 'video' : 'image'),
+      ...details, status: 'DONE', ...assetResult(result, action.task.kind === 'video' || (tool === 'stage3d' && action.stagePlan.render === 'shot') || ['produce_film', 'edit_film', 'edit_subtitles', 'post_shot'].includes(tool) ? 'video' : 'image'),
+      ...(tool === 'edit_film' && result.edit_report ? {
+        targetDuration:result.duration_seconds,
+        editReport:{ sourceNotes:result.edit_report.sourceNotes, metrics:result.edit_report.metrics, reviews:result.edit_report.reviews, credits:result.edit_report.credits }
+      } : {}),
       ...(result?.inspection ? { inspection: result.inspection } : {}),
       ...(tool === 'post_shot' && take ? { postVersion: take.version_no, post: take.edit?.post } : {}),
       ...(take?.candidate_only && take.appearance_review ? { inspection: take.appearance_review } : {}),

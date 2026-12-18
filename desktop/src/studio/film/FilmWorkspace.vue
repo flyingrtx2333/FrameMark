@@ -1,4 +1,8 @@
 <script setup>
+import FilmAdjustmentFields from '@/components/FilmAdjustmentFields.vue'
+import FilmAdjustmentOverlay from '@/components/FilmAdjustmentOverlay.vue'
+import {layerAt,monitorLook,monitorEdges} from '../../../desktop/film-adjustment.mjs'
+import {computed,ref} from 'vue'
 import StoryVideoPlayer from '@/components/StoryVideoPlayer.vue'
 import WorkbenchIcon from '@/components/WorkbenchIcon.vue'
 import FilmUpscaleButton from '@/components/FilmUpscaleButton.vue'
@@ -47,6 +51,12 @@ const { startRife } = inject(rifeKey)
 const { exportWorkbenchDialogue } = inject(localKey)
 const { addFilmSubtitles, openCoverDesigner, openExportConfirmation, exportedFilmDownloadUrl } = inject(deliveryKey)
 const { onShotPosterError } = inject(stripKey)
+const layerPreview=ref(undefined)
+const activeLayer=computed(()=>layerAt(layerPreview.value===undefined?wb.data.film?.adjustment:layerPreview.value,currentFilmClip.value))
+async function changeLayer(layer){
+  await saveQuickFilm(draft=>{if(layer)draft.adjustment=layer;else delete draft.adjustment})
+  layerPreview.value=undefined
+}
 </script>
 
 <template>
@@ -88,6 +98,7 @@ const { onShotPosterError } = inject(stripKey)
         <span v-if="currentFilmClip">{{ filmClipTitle(currentFilmClip) }}</span>
       </header>
       <div class="film-tool-panel__body">
+        <FilmAdjustmentFields :value="wb.data.film?.adjustment" :disabled="!wb.ready||quickFilmSaving||!!filmTrim||exportRunning" @preview="layerPreview=$event" @change="changeLayer" />
         <section class="film-tool-group">
           <h3>片段</h3>
           <div class="film-tool-actions">
@@ -156,8 +167,9 @@ const { onShotPosterError } = inject(stripKey)
     <StoryVideoPlayer v-if="currentFilmClip" ref="filmPlayer" window-fullscreen :src="proxySource || currentFilmClip.videoUrl" @error="proxyFallback" :still="currentFilmClip.kind === 'image' ? currentFilmClip.source?.url : undefined" :placeholder-aspect="wb.data.film?.ratio || project.aspect_ratio" :next-video="nextFilmVideo"
       :shot-placeholder="currentFilmPlaceholder" :poster="currentFilmClip.source?.poster || undefined" :clip-navigation="!exportConfirmation"
       @previous="filmTrack?.selectAdjacent(-1)" @next="filmTrack?.selectAdjacent(1)"
-      :timeline="{ offset: currentFilmClip.start, duration: filmTimeline.duration, clip: inlineFilmEnabled ? { id: currentFilmClip.id, start: currentFilmClip.trimStart || 0, end: currentFilmClip.end, speed: currentFilmClip.speed || 1, muted: currentFilmClip.muted, volume: currentFilmClip.volume } : undefined }" :motion="filmMotion" :mirror-x="currentFilmClip.mirrorX === true" :look="displayLook" :dissolve="filmDissolve" film
+      :timeline="{ offset: currentFilmClip.start, duration: filmTimeline.duration, clip: inlineFilmEnabled ? { id: currentFilmClip.id, start: currentFilmClip.trimStart || 0, end: currentFilmClip.end, speed: currentFilmClip.speed || 1, muted: currentFilmClip.muted, volume: currentFilmClip.volume } : undefined }" :motion="filmMotion" :mirror-x="currentFilmClip.mirrorX === true" :look="monitorLook(displayLook,activeLayer,filmPlayheadOffset)" :dissolve="monitorEdges(filmDissolve,activeLayer,filmPlayheadOffset)" film
       @metadata="recordFilmSourceDuration" @timeupdate="updateFilmPreview" @playback="filmPlayback = $event" @seek="seekFilmPreview" @ended="advanceFilmPreview" v-slot="{ videoArea }">
+      <FilmAdjustmentOverlay :layer="activeLayer" :position="filmPlayheadOffset" :fps="wb.data.film?.fps" :area="videoArea" :frame="displayLook?.frame" />
       <FilmPreviewCaptions :cues="filmActiveCaptions" :area="videoArea" :position="filmPlayheadOffset" :editing="filmPlayback.playing ? undefined : filmTrack?.captionEdit?.id" @move="filmTrack?.moveCaption($event)" />
       <div v-if="quickFilmLook === 'post' && videoArea" ref="filmFocusMonitor" class="film-post-monitor"
         :style="{left:videoArea.left+'px',top:videoArea.top+'px',width:videoArea.width+'px',height:videoArea.height+'px'}"></div>

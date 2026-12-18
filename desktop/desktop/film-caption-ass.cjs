@@ -19,7 +19,9 @@ function captionScript(film,duration,rows=layoutCaptions(film)) {
     const face=captionFonts[s.font][faces]
     // libass scales the CJK sans font by line height, SVG uses the em square.
     const em=s.font==='sans' && process.platform==='darwin' ? size*1.13 : size
-    const tags=`\\fn${face}\\b${s.bold?1:0}\\fs${round(em)}\\1c&H${color}&\\bord${s.outline}\\shad${s.shadow}`
+    const alpha=round(255*(1-s.opacity)).toString(16).padStart(2,'0')
+    const font=`\\fn${face}\\b${s.bold?1:0}\\fs${round(em)}`
+    const tags=`${font}\\1c&H${color}&\\1a&H${alpha}&\\bord${s.outline}\\shad${s.shadowBlur?0:s.shadow}`
     for(const [i,{char,dx,dy}] of chars.entries()) {
       const start=Math.max(0,cue.start+i*delay)
       if(start>=end) break
@@ -29,7 +31,11 @@ function captionScript(film,duration,rows=layoutCaptions(film)) {
         const d=Math.ceil(size*.65)
         animation+=`\\clip(${px-d},${py-d},${px+d},${py-d})\\t(0,${ms},\\clip(${px-d},${py-d},${px+d},${py+d}))`
       }
-      events.push(`Dialogue: 0,${stamp(start)},${stamp(end)},Caption,,0,0,0,,{\\pos(${px},${py})${tags}${animation}}${escapes[char] || char}`)
+      if(s.shadowBlur&&s.shadow){
+        const shadow=`${font}\\1c&H000000&\\1a&H38&\\bord0\\shad0\\blur${s.shadowBlur}`
+        events.push(`Dialogue: 0,${stamp(start)},${stamp(end)},Caption,,0,0,0,,{\\pos(${px},${py+s.shadow})${shadow}${animation}}${escapes[char] || char}`)
+      }
+      events.push(`Dialogue: 1,${stamp(start)},${stamp(end)},Caption,,0,0,0,,{\\pos(${px},${py})${tags}${animation}}${escapes[char] || char}`)
     }
   }
   return `[Script Info]

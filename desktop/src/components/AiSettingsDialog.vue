@@ -39,6 +39,7 @@ const manualModel = '__custom_model__'
 const textModelFields = [
   { key:'textModel', group:'text', label:'文本模型', placeholder:'选择文本模型' },
   { key:'comicVisionModel', group:'vision', label:'漫画解析模型', placeholder:'默认文本模型' },
+  { key:'filmReviewModel', group:'vision', label:'剪辑视听模型', placeholder:'默认文本模型' },
 ]
 const imageModelFields = [
   { key:'imageModel', group:'image', label:'图像模型', placeholder:'选择图像模型' },

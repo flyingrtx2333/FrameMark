@@ -1,7 +1,7 @@
 const { execFile } = require('node:child_process')
 const { promisify } = require('node:util')
 const { shotStill } = require('./film.cjs')
-const { openRecognizer, recognizeClip } = require('./film-speech.cjs')
+const { hearClips } = require('./film-speech.cjs')
 const { timedCues } = require('./film-speech-cues.cjs')
 const { dialogueRows } = require('./film-subtitle-alignment.cjs')
 
@@ -75,10 +75,21 @@ async function sampleWindow(ffmpeg, item, local, span, start, fps, signal) {
     times:indices.map(time), changes:events.sort((a,b)=>a.i-b.i).map(({at,change,light})=>[at,change,light]) }
 }
 
-async function evidence({ film, ffmpeg, update, signal, isClosing }, { inputs, preview }, recognized) {
+async function evidence(deps, { inputs, preview }, recognized) {
+  const {film,ffmpeg,update,signal,isClosing}=deps
   const { fps, duration } = preview
   const speech = [], windows = [], levels = []
-  let engine
+  const audibleItems=inputs.filter(item=>item.input&&item.probe.hasAudio&&!item.image&&!item.clip.muted&&(item.clip.volume??1)>0)
+  const transcripts=await hearClips(deps,audibleItems,'配乐原声听写',(item,samples,offset,rate)=>{
+    const origin=item.firstFrame/fps,volume=item.clip.volume??1
+    const step=Math.max(1,Math.round(rate*.1*item.speed))
+    for(let j=0;j<samples.length;j+=step){
+      const end=Math.min(samples.length,j+step)
+      let sum=0
+      for(let k=j;k<end;k++)sum+=samples[k]**2
+      levels.push({at:round(origin+(offset+j/rate)/item.speed),level:db(volume*Math.sqrt(sum/(end-j)))})
+    }
+  })
   for (const [i,item] of inputs.entries()) {
     signal.throwIfAborted()
     if (isClosing()) throw new Error('配乐已中断')
@@ -87,16 +98,7 @@ async function evidence({ film, ffmpeg, update, signal, isClosing }, { inputs, p
     const origin = item.firstFrame/fps
     const volume = item.clip.muted ? 0 : item.clip.volume ?? 1
     if (item.probe.hasAudio && volume > 0 && !item.image) {
-      engine ??= await openRecognizer()
-      const words = await recognizeClip(engine, ffmpeg, item, signal, (samples,offset,rate) => {
-        const step = Math.round(rate*.1*item.speed)
-        for (let j=0;j<samples.length;j+=step) {
-          const end = Math.min(samples.length,j+step)
-          let sum = 0
-          for (let k=j;k<end;k++) sum += samples[k]**2
-          levels.push({ at:round(origin+(offset+j/rate)/item.speed), level:db(volume*Math.sqrt(sum/(end-j))) })
-        }
-      })
+      const words = transcripts.get(item) || []
       recognized?.set(item, words)
       speech.push(...timedCues(words,item,fps))
     }
@@ -108,7 +110,11 @@ async function evidence({ film, ffmpeg, update, signal, isClosing }, { inputs, p
       const sample = item.image
         ? { dataUrl:'data:image/jpeg;base64,'+(await shotStill({filename:item.input,seconds:0,ffmpeg})).toString('base64'),times:[round(start)],changes:[] }
         : await sampleWindow(ffmpeg,item,local,span/count,start,fps,signal)
-      windows.push({ ...sample, clip:i+1, start:round(start), end:round(end) })
+      const from=item.start+local*item.speed
+      const length=Math.min(6,span/count*item.speed,item.effectiveEnd-from)
+      const original=item.probe.hasAudio&&volume>0&&!item.image&&length>.01
+        ? {file:item.input,from,length,speed:item.speed,volume} : null
+      windows.push({ ...sample, clip:i+1, start:round(start), end:round(end), original })
     }
   }
   if (!windows.length) throw new Error('剪辑中没有可分析的画面')

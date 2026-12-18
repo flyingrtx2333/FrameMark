@@ -119,6 +119,7 @@ function aiClient(settings, credentials, saveMedia, localImage) {
       throw error
     }
   }
+  const filmMedia = require('./film-edit/provider.cjs').createFilmMedia(settings, credentials, endpoint, providerRequest)
   const testText = draft => chat('只回复 OK', false, false, draft)
   async function models({baseUrl, apiKey}) {
     const result = await providerRequest(endpoint(baseUrl, '/models'), apiKey, { signal:AbortSignal.timeout(15000) })
@@ -258,6 +259,6 @@ function aiClient(settings, credentials, saveMedia, localImage) {
     }
     throw new Error('视频任务仍在服务商处理，请使用任务编号 '+task.id+' 查询；没有重复提交任务')
   }
-  return {text,textWithUsage,vision,visionWithUsage,multimodalText,testText,models,image,video,download,comicVision,comicEdit}
+  return {text,textWithUsage,vision,visionWithUsage,multimodalText,filmMedia,testText,models,image,video,download,comicVision,comicEdit}
 }
 module.exports = { aiClient, endpoint }

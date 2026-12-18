@@ -11,6 +11,7 @@ const { activeStates, workspaceChanged } = require('./tools.cjs')
 
 /** @param {T.ExecutorDeps} deps */
 function createExecutor({
+  scheduledExport,
   store,
   domain,
   ai,
@@ -149,6 +150,10 @@ function createExecutor({
           return { inspection: check }
         })
         return { task: { kind: 'job', id: inspection.id }, result: { episodeId, segmentId, step: 'shots' } }
+      }
+      case 'edit_film': {
+        task = require('../film-edit/session.cjs').startEdit({episode,domain,store,ffmpeg,directory,ai,job,scheduledExport},action)
+        return {task:{kind:'job',id:task.id},result:{episodeId,step:'film'}}
       }
       case 'produce_film': {
         const production = filmProduction.start(action)

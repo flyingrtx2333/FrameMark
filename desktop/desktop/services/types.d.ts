@@ -195,7 +195,7 @@ export type DecisionHandlerDeps = Pick<Services & AgentBoundary & Presentation &
   'kind' | 'store' | 'domain' | 'failure' | 'executing' | 'visibleAction' | 'visibleChat' | 'filmProduction' |
   'bindGeneratedFrame' | 'queueCastPortrait' | 'execute' | 'revertAction'>
 
-export type ExecutorDeps = { generateVideo: VideoOrchestrator['generateAgentVideo'] } & Pick<Services & AgentBoundary,
+export type ExecutorDeps = { scheduledExport: Server['scheduledExport'], generateVideo: VideoOrchestrator['generateAgentVideo'] } & Pick<Services & AgentBoundary,
   'store' | 'domain' | 'ai' | 'invoke' | 'job' | 'failure' | 'imageAsset' | 'imageInput' | 'saveCover' |
   'projectStyle' | 'videoModels' | 'filmProduction' | 'inspectShotAppearance' |
   'editFilmSubtitles' | 'readFilmSubtitles' | 'directory' | 'ffmpeg'>

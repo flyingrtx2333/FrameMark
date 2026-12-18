@@ -4,6 +4,11 @@ const { characterReferenceUrl } = require('../domain.cjs')
 const { describeCue } = require('../subtitle-cues.cjs')
 const { normalizeShotNumber, scriptLimit, limit } = require('./tools.cjs')
 
+/** @param {T.MediaAsset | null} asset */
+function isReferenceImage(asset) {
+  return !!asset && ['image/png', 'image/jpeg', 'image/webp'].includes(asset.mime_type) && !(asset.size > 10 * 1024 * 1024)
+}
+
 /** @param {T.SourceResolverDeps} deps */
 function createSourceResolver({ store, imageAsset, readableImage, failure }) {
   /** @param {unknown} value @param {T.ProjectContext} context */
@@ -21,7 +26,7 @@ function createSourceResolver({ store, imageAsset, readableImage, failure }) {
       : [...frames.map(image => image.url), ...(allowScene ? [shot.scene?.reference_url] : [])]
     for (const url of urls) {
       const asset = url && store.mediaForUrl(url)
-      if (asset && ['image/png', 'image/jpeg', 'image/webp'].includes(asset.mime_type) && !(asset.size > 10 * 1024 * 1024)) return asset
+      if (isReferenceImage(asset)) return asset
     }
     return null
   }
@@ -228,4 +233,4 @@ function createSourceResolver({ store, imageAsset, readableImage, failure }) {
   }
 }
 
-module.exports = { createSourceResolver }
+module.exports = { createSourceResolver, isReferenceImage }
