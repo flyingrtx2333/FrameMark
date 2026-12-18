@@ -81,6 +81,80 @@ const { onShotPosterError } = inject(stripKey)
     </div>
   </header>
   <p v-if="subtitleBurnError && !productionPreview" class="wb-error" role="alert">{{ subtitleBurnError }}</p>
+  <div class="film-stage">
+    <aside class="film-inline-tools film-tool-panel" aria-label="片段工具">
+      <header class="film-tool-panel__header">
+        <strong>片段工具</strong>
+        <span v-if="currentFilmClip">{{ filmClipTitle(currentFilmClip) }}</span>
+      </header>
+      <div class="film-tool-panel__body">
+        <section class="film-tool-group">
+          <h3>片段</h3>
+          <div class="film-tool-actions">
+            <button type="button" :disabled="!wb.ready || quickFilmSaving || Boolean(filmTrim)" @click="openFilmInsert"><WorkbenchIcon name="plus" />添加片段</button>
+            <button v-if="inlineFilmEnabled" type="button" :aria-pressed="proxyEnabled" :disabled="filmPlayback.playing" @click="proxyEnabled = !proxyEnabled">{{ proxyStatus }}</button>
+          </div>
+          <template v-if="inlineFilmEnabled && currentFilmClip && !missingFilmClipIds.has(currentFilmClip.id) && (!filmTrack?.selectionKind || filmTrack.selectionKind === 'video')">
+            <label class="film-inline-duration">时长
+              <input type="number" :value="Number(currentFilmClip.duration.toFixed(2))" min=".04" :max="formatVideoEditSecond(filmDurationLimit(currentFilmClip))" step=".01"
+                :disabled="!wb.ready || quickFilmSaving" @change="setInlineFilmDuration($event.target.valueAsNumber, $event.target)" @keydown.enter="$event.target.blur()" />
+              <span v-if="currentFilmClip.videoUrl && currentFilmClip.source?.duration > 0"
+                :title="`素材原长 ${formatVideoEditSecond(currentFilmClip.source.duration)} 秒`">/ {{ formatVideoEditSecond(filmDurationLimit(currentFilmClip)) }}</span>
+              秒
+            </label>
+            <div class="film-tool-actions">
+              <button v-if="currentFilmClip.segment" type="button" @click="editFilmShot">编辑分镜</button>
+              <MasterPanel v-if="currentFilmClip.source?.stage_master" :key="currentFilmClip.videoUrl"
+                :episode-id="episode.id" :master="currentFilmClip.source.stage_master" :proxy="currentFilmClip.videoUrl"
+                :time="filmSourceTime" @open="filmPlayer?.pause()" />
+            </div>
+          </template>
+          <div class="film-tool-actions">
+            <button type="button" :disabled="!filmTrack?.canDeleteSelection" @click="filmTrack?.deleteSelection()">{{ filmTrack?.deleteLabel || '删除所选' }}</button>
+            <button v-if="missingFilmClipIds.size" type="button" :disabled="!wb.ready || quickFilmSaving || Boolean(filmTrim)"
+              @click="removeFilmItems({ video: [...missingFilmClipIds] }, true)">清理全部缺失片段（{{ missingFilmClipIds.size }}）</button>
+          </div>
+        </section>
+        <template v-if="inlineFilmEnabled && currentFilmClip && !missingFilmClipIds.has(currentFilmClip.id) && (!filmTrack?.selectionKind || filmTrack.selectionKind === 'video')">
+          <section class="film-tool-group">
+            <h3>画面</h3>
+            <div class="film-tool-grid">
+              <button type="button" :aria-expanded="quickFilmSpeed" :disabled="!wb.ready || quickFilmSaving" @click="quickFilmSpeed = !quickFilmSpeed; quickFilmCutId = ''; quickFilmLook = false">变速 · {{ Number((currentFilmClip.speed || 1).toFixed(3)) }}×</button>
+              <button type="button" :aria-expanded="quickFilmLook === 'filter'" :disabled="!wb.ready || quickFilmSaving" @click="toggleFilmLookPanel('filter')">滤镜</button>
+              <button v-if="currentFilmClip.videoUrl || currentFilmClip.kind==='image'" type="button" :aria-expanded="quickFilmLook === 'post'"
+                :class="{ 'film-post-applied': currentFilmClipHasPost }" :title="currentFilmClipHasPost ? '已应用后期' : undefined"
+                :disabled="!wb.ready || quickFilmSaving" @click="toggleFilmLookPanel('post')">后期</button>
+              <button v-if="currentFilmClip.videoUrl" type="button" :aria-pressed="currentFilmClip.mirrorX === true"
+                :disabled="!wb.ready || quickFilmSaving || Boolean(filmTrim)" @click="toggleInlineFilmMirror">左右镜像</button>
+            </div>
+            <FilmLookFields v-if="quickFilmLook === 'filter'" :look="displayLook" :clip-start="currentFilmClip.trimStart || 0" :clip-end="currentFilmClip.end" :speed="currentFilmClip.speed || 1" :disabled="quickFilmSaving" @preview="lookPreview = $event" @change="editInlineFilmLook" />
+            <FilmPostFields v-if="quickFilmLook === 'post' && (currentFilmClip.videoUrl || currentFilmClip.kind==='image')" :key="currentFilmClip.id"
+              :clip="gradeChoices.find(c=>c.id===currentFilmClip.id)" :choices="gradeChoices"
+              :look="currentFilmClip.look" :source-time="filmSourceTime" :clip-start="currentFilmClip.trimStart || 0" :clip-end="currentFilmClip.end"
+              :speed="currentFilmClip.speed" :monitor="filmFocusMonitor" :disabled="quickFilmSaving"
+              @pause="filmPlayer?.pause()" @seek="seekFilmPreview(currentFilmClip.start + $event)"
+              @preview="lookPreview = $event" @change="editInlineFilmLook" />
+            <div v-if="quickFilmSpeed" class="film-inline-fields">
+              <label>倍速 <input type="number" :value="Number((currentFilmClip.speed || 1).toFixed(3))" min=".25" max="4" step=".01" :disabled="quickFilmSaving" @change="setInlineFilmSpeed($event.target.valueAsNumber, $event.target)" @keydown.enter="$event.target.blur()" /> ×</label>
+              <button v-for="speed in filmSpeedPresets" :key="speed" type="button" :disabled="quickFilmSaving" :aria-pressed="(currentFilmClip.speed || 1) === speed" @click="setInlineFilmSpeed(speed)">{{ speed }}×</button>
+            </div>
+            <div v-else-if="quickFilmCut" class="film-inline-fields">
+              <FilmTransitionFields :effect="quickFilmCut.effect" :disabled="quickFilmSaving"
+                @change="editInlineFilmCut" @preview="previewInlineFilmCut()" @remove="editInlineFilmCut(null)" />
+            </div>
+          </section>
+          <section class="film-tool-group film-tool-source">
+            <div class="film-tool-actions">
+              <FilmSourceInfo :url="currentFilmClip.videoUrl" :video-id="filmShotVideoId"
+                :disabled="rifeBusy || !wb.ready || quickFilmSaving || Boolean(filmTrim || batchUpscaling || videoUpscaleTarget) || exportRunning" :progress="shotRifeProgress"
+                @pause="filmPlayer?.pause()" @interpolate="startRife([{segmentId:currentFilmClip.segmentId,videoId:filmShotVideoId}],$event)" />
+            </div>
+          </section>
+        </template>
+        <p v-if="quickFilmError" class="wb-error" role="alert">{{ quickFilmError }}</p>
+      </div>
+    </aside>
+    <div class="film-stage-main">
   <div v-if="!previewExport" class="workbench-film-preview">
     <Teleport :to="exportScreen || 'body'" :disabled="!exportScreen">
     <StoryVideoPlayer v-if="currentFilmClip" ref="filmPlayer" window-fullscreen :src="proxySource || currentFilmClip.videoUrl" @error="proxyFallback" :still="currentFilmClip.kind === 'image' ? currentFilmClip.source?.url : undefined" :placeholder-aspect="wb.data.film?.ratio || project.aspect_ratio" :next-video="nextFilmVideo"
@@ -102,53 +176,9 @@ const { onShotPosterError } = inject(stripKey)
       </StoryVideoPlayer></div>
     <a v-if="latestCoverPoster" class="episode-cover-latest" :href="latestCoverPoster.url" target="_blank" rel="noopener"><img :src="latestCoverPoster.url" alt="最新成片封面" /><span><small>最新封面</small><strong>{{ latestCoverPoster.title }}</strong><em v-if="latestCoverPoster.frame_time_seconds != null">{{ Number(latestCoverPoster.frame_time_seconds).toFixed(2) }} 秒画面</em></span><b>查看大图</b></a>
   </section>
-  <section class="episode-production-timeline">
-    <div class="film-inline-tools">
-      <button v-if="inlineFilmEnabled" type="button" :aria-pressed="proxyEnabled" :disabled="filmPlayback.playing" @click="proxyEnabled = !proxyEnabled">{{ proxyStatus }}</button>
-      <button type="button" :disabled="!wb.ready || quickFilmSaving || Boolean(filmTrim)" @click="openFilmInsert"><WorkbenchIcon name="plus" />添加片段</button>
-      <template v-if="inlineFilmEnabled && currentFilmClip && !missingFilmClipIds.has(currentFilmClip.id) && (!filmTrack?.selectionKind || filmTrack.selectionKind === 'video')">
-        <label class="film-inline-duration">时长
-          <input type="number" :value="Number(currentFilmClip.duration.toFixed(2))" min=".04" :max="formatVideoEditSecond(filmDurationLimit(currentFilmClip))" step=".01"
-            :disabled="!wb.ready || quickFilmSaving" @change="setInlineFilmDuration($event.target.valueAsNumber, $event.target)" @keydown.enter="$event.target.blur()" />
-          <span v-if="currentFilmClip.videoUrl && currentFilmClip.source?.duration > 0"
-            :title="`素材原长 ${formatVideoEditSecond(currentFilmClip.source.duration)} 秒`">/ {{ formatVideoEditSecond(filmDurationLimit(currentFilmClip)) }}</span>
-          秒
-        </label>
-        <button v-if="currentFilmClip.segment" type="button" @click="editFilmShot">编辑分镜</button>
-        <MasterPanel v-if="currentFilmClip.source?.stage_master" :key="currentFilmClip.videoUrl"
-          :episode-id="episode.id" :master="currentFilmClip.source.stage_master" :proxy="currentFilmClip.videoUrl"
-          :time="filmSourceTime" @open="filmPlayer?.pause()" />
-        <button type="button" :aria-expanded="quickFilmSpeed" :disabled="!wb.ready || quickFilmSaving" @click="quickFilmSpeed = !quickFilmSpeed; quickFilmCutId = ''; quickFilmLook = false">变速 · {{ Number((currentFilmClip.speed || 1).toFixed(3)) }}×</button>
-        <button type="button" :aria-expanded="quickFilmLook === 'filter'" :disabled="!wb.ready || quickFilmSaving" @click="toggleFilmLookPanel('filter')">滤镜</button>
-        <button v-if="currentFilmClip.videoUrl || currentFilmClip.kind==='image'" type="button" :aria-expanded="quickFilmLook === 'post'"
-          :class="{ 'film-post-applied': currentFilmClipHasPost }" :title="currentFilmClipHasPost ? '已应用后期' : undefined"
-          :disabled="!wb.ready || quickFilmSaving" @click="toggleFilmLookPanel('post')">后期</button>
-        <button v-if="currentFilmClip.videoUrl" type="button" :aria-pressed="currentFilmClip.mirrorX === true"
-          :disabled="!wb.ready || quickFilmSaving || Boolean(filmTrim)" @click="toggleInlineFilmMirror">左右镜像</button>
-        <FilmLookFields v-if="quickFilmLook === 'filter'" :look="displayLook" :clip-start="currentFilmClip.trimStart || 0" :clip-end="currentFilmClip.end" :speed="currentFilmClip.speed || 1" :disabled="quickFilmSaving" @preview="lookPreview = $event" @change="editInlineFilmLook" />
-        <FilmPostFields v-if="quickFilmLook === 'post' && (currentFilmClip.videoUrl || currentFilmClip.kind==='image')" :key="currentFilmClip.id"
-          :clip="gradeChoices.find(c=>c.id===currentFilmClip.id)" :choices="gradeChoices"
-          :look="currentFilmClip.look" :source-time="filmSourceTime" :clip-start="currentFilmClip.trimStart || 0" :clip-end="currentFilmClip.end"
-          :speed="currentFilmClip.speed" :monitor="filmFocusMonitor" :disabled="quickFilmSaving"
-          @pause="filmPlayer?.pause()" @seek="seekFilmPreview(currentFilmClip.start + $event)"
-          @preview="lookPreview = $event" @change="editInlineFilmLook" />
-        <div v-if="quickFilmSpeed" class="film-inline-fields">
-          <label>倍速 <input type="number" :value="Number((currentFilmClip.speed || 1).toFixed(3))" min=".25" max="4" step=".01" :disabled="quickFilmSaving" @change="setInlineFilmSpeed($event.target.valueAsNumber, $event.target)" @keydown.enter="$event.target.blur()" /> ×</label>
-          <button v-for="speed in filmSpeedPresets" :key="speed" type="button" :disabled="quickFilmSaving" :aria-pressed="(currentFilmClip.speed || 1) === speed" @click="setInlineFilmSpeed(speed)">{{ speed }}×</button>
-        </div>
-        <div v-else-if="quickFilmCut" class="film-inline-fields">
-          <FilmTransitionFields :effect="quickFilmCut.effect" :disabled="quickFilmSaving"
-            @change="editInlineFilmCut" @preview="previewInlineFilmCut()" @remove="editInlineFilmCut(null)" />
-        </div>
-        <FilmSourceInfo :url="currentFilmClip.videoUrl" :video-id="filmShotVideoId"
-          :disabled="rifeBusy || !wb.ready || quickFilmSaving || Boolean(filmTrim || batchUpscaling || videoUpscaleTarget) || exportRunning" :progress="shotRifeProgress"
-          @pause="filmPlayer?.pause()" @interpolate="startRife([{segmentId:currentFilmClip.segmentId,videoId:filmShotVideoId}],$event)" />
-      </template>
-      <button type="button" :disabled="!filmTrack?.canDeleteSelection" @click="filmTrack?.deleteSelection()">{{ filmTrack?.deleteLabel || '删除所选' }}</button>
-      <button v-if="missingFilmClipIds.size" type="button" :disabled="!wb.ready || quickFilmSaving || Boolean(filmTrim)"
-        @click="removeFilmItems({ video: [...missingFilmClipIds] }, true)">清理全部缺失片段（{{ missingFilmClipIds.size }}）</button>
-      <p v-if="quickFilmError" class="wb-error" role="alert">{{ quickFilmError }}</p>
     </div>
+  </div>
+  <section class="episode-production-timeline">
     <FilmTimelineTracks ref="filmTrack" :remove-items="removeFilmItems" :key="episode.id" :episode-id="episode.id" :film="wb.data.film" :output="previewExport"
       :current-clip-id="currentFilmClip?.id" @select-clip="selectFilmClip" :clips="filmTimeline.clips" :movable="!sceneFilter" :duration="filmTimeline.duration" :edit-duration="filmTrackEditDuration"
       :scoped="filmSceneScoped" :time-offset="filmSceneOffset"
