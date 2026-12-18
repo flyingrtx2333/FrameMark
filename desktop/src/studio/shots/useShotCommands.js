@@ -6,21 +6,20 @@ import { ref } from 'vue'
 import { storyApi } from '@/api/story.js'
 import { formatSeconds } from '@/utils/labels.js'
 
-/** @param {Pick<T.Modules, 'session' | 'drafts' | 'catalog' | 'jobs' | 'script' | 'pickers' | 'roles' | 'inputs'>} deps */
-export function useShotCommands({ session, drafts, catalog, jobs, script, pickers, roles, inputs }) {
+/** @param {Pick<T.Modules, 'session' | 'drafts' | 'catalog' | 'jobs' | 'script' | 'pickers' | 'roles'>} deps */
+export function useShotCommands({ session, drafts, catalog, jobs, script, pickers, roles }) {
   const { wb, agentPanel, jobRunning, error, notice, segments, episode, project, load, selectedShotId,
     activeStep, currentShot } = session
-  const { scriptDraft, aiInstruction } = script
+  const { scriptDraft } = script
   const { storyboardPromptText, segmentSettings, savingSegmentDurationId, supportedVideoDurations,
     modelForSegment, savingFilmParticipation, segmentDrafts, frameSettings,
-    promptOptimizationErrors, recentlyAiWritten, savingSegmentId, aiWritingScope, usesCloudVideo,
-    usesCompshareH3Direct, aiPromptProposalDialog, frameConfirmation, onCurrentFrameChange,
+    promptOptimizationErrors, recentlyAiWritten, savingSegmentId,
+    aiPromptProposalDialog, frameConfirmation, onCurrentFrameChange,
     savingCombatId } = drafts
   const { applyEpisodePayloadInPlace, run } = jobs
   const { sceneSelections, shotImageTask } = catalog
   const { pastingPromptImages, extraShotImageReferences, shotImageBusy, shotImages, shotImageTab,
     selectedShotImageNumber } = pickers
-  const { shotVideoPromptRequest } = inputs
   const { persistPromptFrameRoles } = roles
 
   const addingSegmentAfterId = ref('')
@@ -277,48 +276,6 @@ export function useShotCommands({ session, drafts, catalog, jobs, script, picker
     }
   }
 
-  /** @param {T.Shot} [segment] */
-  async function aiWriteSegments(segment = null) {
-    if (jobRunning.value || aiWritingScope.value) return
-    const episodeId = episode.value.id
-    const settings = segment && segmentSettings.value[segment.id]
-    const h3Prompt = settings && (modelForSegment(segment.id)?.provider_key === 'local-h3'
-      || (usesCloudVideo(settings) && !usesCompshareH3Direct(settings)))
-    aiWritingScope.value = segment?.id || 'ALL'
-    const targets = segment ? [segment] : segments.value
-    try {
-      if (h3Prompt) {
-        error.value = ''
-        notice.value = ''
-        delete promptOptimizationErrors.value[segment.id]
-        const result = await storyApi.optimizeVideoPrompt(segment.id, {
-          ...shotVideoPromptRequest(segment, settings),
-          persistDraft: true,
-        })
-        if (episode.value?.id === episodeId) {
-          const current = segments.value.find(item => item.id === segment.id)
-          if (current && result.segment) Object.assign(current, result.segment)
-          notice.value = '提示词已优化并保存'
-        }
-        return
-      }
-      await run(() => storyApi.aiWriteSegments(episodeId, {
-        segmentIds: segment ? [segment.id] : [],
-        instruction: aiInstruction.value.trim(),
-        previewOnly: true,
-        segmentContexts: targets.map(aiWriterSegmentContext),
-      }))
-    } catch (requestError) {
-      if (episode.value?.id === episodeId) {
-        const message = requestError.message || '提示词优化失败'
-        if (h3Prompt) promptOptimizationErrors.value[segment.id] = message
-        else error.value = message
-      }
-    } finally {
-      aiWritingScope.value = ''
-    }
-  }
-
   async function acceptAiPromptProposal() {
     const { segment, prompt, framing } = aiPromptProposalDialog.value
     const draft = segmentDrafts.value[segment.id]
@@ -330,10 +287,6 @@ export function useShotCommands({ session, drafts, catalog, jobs, script, picker
     }
     const saved = await saveSegment(segment)
     if (saved) aiPromptProposalDialog.value = null
-  }
-
-  async function generateStoryboards() {
-    await run(() => storyApi.generateStoryboards(episode.value.id))
   }
 
   /** @param {T.Shot} segment */

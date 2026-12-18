@@ -1,6 +1,5 @@
 <script setup>
 import StoryCloseIcon from './StoryCloseIcon.vue'
-import { formatBillingAmount } from '@/utils/billingUnits.js'
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { openAiSettings } from '@/composables/aiSettings.js'
@@ -27,8 +26,6 @@ const workspaceName = computed(() => {
   if (rawName.endsWith('创作空间')) return `${rawName.slice(0, -4)}的创作空间`
   return `${rawName}的创作空间`
 })
-
-function balanceCredits(field) { return formatBillingAmount(profile.value.wallet, field).replace(/\s*积分$/, '') }
 
 function syncProfile(event) {
   profile.value = event?.detail || storyCreatorProfile()

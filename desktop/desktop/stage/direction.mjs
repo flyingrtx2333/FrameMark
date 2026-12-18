@@ -5,7 +5,6 @@ import { directed } from './direction-schema.mjs'
 import { cameraAt, evaluate, localMatrix, rotation } from './timeline.mjs'
 
 const vec = (v) => new Vector3(...v)
-const clamp = (n, a, b) => Math.max(a, Math.min(n, b))
 const identity = new Matrix4()
 
 export function directionSubjects(shot) {

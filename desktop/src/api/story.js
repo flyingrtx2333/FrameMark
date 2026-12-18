@@ -7,8 +7,6 @@ import { assetsApi } from './assets.js'
 import { editingApi } from './editing.js'
 import { generationApi, loadCompshareH3Settings } from './generation.js'
 export {
-  compshareH3Settings,
-  applyCompshareH3Status,
   isCompshareH3Enabled,
 } from './compshare-h3.js'
 export {
@@ -22,9 +20,6 @@ export {
 
 export {
   loadCompshareH3Settings,
-  createCompshareH3Video,
-  getCompshareH3Video,
-  syncCompshareH3SegmentVideo,
 } from './generation.js'
 
 /** @type {import('../../shared/types/api.d.ts').AuthApi} */

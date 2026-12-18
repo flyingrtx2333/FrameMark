@@ -57,8 +57,6 @@ const completedProjectIds = computed(() => new Set(projects.value.filter(p => (p
 const unreferencedCharacterIds = computed(() => characterCards.value.filter(({ character }) => !character.projects?.length).map(({ character }) => character.id))
 const completedProjectCharacterIds = computed(() => characterCards.value.filter(({ character }) => character.projects?.length && character.projects.every(p => completedProjectIds.value.has(p.id))).map(({ character }) => character.id))
 const thumbnailFallbackIds = ref([])
-const arkAssetDrafts = ref({})
-const savingArkAssetVersionId = ref('')
 const newCharacter = ref({ name: '', aliases: '', description: '', identityPrompt: '', roleType: 'MAJOR', identitySource: 'VIRTUAL', confirmVirtualRights: false })
 const newPreset = ref({ name: '', aliases: '', description: '', roleType: 'MAJOR', assetId: '', previewUrl: '', confirmAvailable: false })
 
@@ -131,7 +129,6 @@ async function load() {
   if (projectsResult.status === 'fulfilled') projects.value = projectsResult.value
   if (charactersResult.status === 'fulfilled') {
     characters.value = charactersResult.value
-    syncArkAssetDrafts(charactersResult.value)
   } else {
     error.value = charactersResult.reason?.message || '读取角色库失败'
   }
@@ -140,7 +137,6 @@ async function load() {
 
 async function reloadCharacters() {
   characters.value = await storyApi.characters({ latestOnly: true })
-  syncArkAssetDrafts(characters.value)
 }
 
 function characterThumbnailUrl(character, version) {
@@ -157,16 +153,6 @@ function handleCharacterThumbnailError(character) {
   if (!thumbnailFallbackIds.value.includes(character.id)) {
     thumbnailFallbackIds.value = [...thumbnailFallbackIds.value, character.id]
   }
-}
-
-function syncArkAssetDrafts(characterList) {
-  const drafts = { ...arkAssetDrafts.value }
-  for (const character of characterList) {
-    for (const version of character.versions || []) {
-      drafts[version.id] = version.ark_asset?.provider_asset_id || drafts[version.id] || ''
-    }
-  }
-  arkAssetDrafts.value = drafts
 }
 
 function openCreate() {
@@ -250,23 +236,6 @@ async function createCharacter() {
     error.value = requestError.message
   } finally {
     creating.value = false
-  }
-}
-
-async function createNextCharacterVersion(character) {
-  const latest = character.versions?.[0]
-  if (!latest) return
-  error.value = ''
-  try {
-    await storyApi.createCharacterVersion(character.id, {
-      roleType: latest.role_type,
-      identityPrompt: latest.identity_prompt || character.description,
-      imageStyle: latest.image_style,
-    })
-    await reloadCharacters()
-    notice.value = `已创建 ${character.name} 的新版本`
-  } catch (requestError) {
-    error.value = requestError.message
   }
 }
 
@@ -469,25 +438,6 @@ async function lockCharacter(version) {
   }
 }
 
-async function createVirtualAsset(version, characterName) {
-  if (jobRunning.value) return
-  if (!window.confirm(`确认将“${characterName}”当前版本的角色标准图提交到方舟私域虚拟人像库？`)) return
-  error.value = ''
-  notice.value = ''
-  try {
-    await pollJob(await storyApi.createCharacterVirtualAsset(version.id))
-  } catch (requestError) {
-    error.value = requestError.message
-    await reloadCharacters().catch(() => {})
-  }
-}
-
-function openBatchAssetConfirm() {
-  error.value = ''
-  notice.value = ''
-  showBatchAssetConfirm.value = true
-}
-
 async function pollBatchAssetJobs(initialJobs) {
   const jobs = await waitForJobs(initialJobs, {
     signal:lifetime.signal, interval:1400,
@@ -543,45 +493,6 @@ async function createAllVirtualAssets() {
 
 function characterVersionStatusLabel(status) {
   return status === 'LOCKED' ? '当前版本' : '编辑中'
-}
-
-async function saveArkAsset(version, characterName) {
-  if (savingArkAssetVersionId.value) return
-  const assetId = String(arkAssetDrafts.value[version.id] || '').trim()
-  if (!assetId) {
-    error.value = '请输入方舟真人素材 Asset ID'
-    return
-  }
-  if (!window.confirm(`请确认“${characterName}”的素材已在方舟详情页显示可用，并已由真人完成授权。`)) return
-  savingArkAssetVersionId.value = version.id
-  error.value = ''
-  notice.value = ''
-  try {
-    await storyApi.setCharacterArkAsset(version.id, { assetId, confirmAvailable: true })
-    await reloadCharacters()
-    notice.value = '方舟真人素材已录入'
-  } catch (requestError) {
-    error.value = requestError.message
-  } finally {
-    savingArkAssetVersionId.value = ''
-  }
-}
-
-async function removeArkAsset(version, characterName) {
-  if (savingArkAssetVersionId.value) return
-  if (!window.confirm(`确认移除“${characterName}”当前版本的方舟真人素材？`)) return
-  savingArkAssetVersionId.value = version.id
-  error.value = ''
-  try {
-    await storyApi.removeCharacterArkAsset(version.id)
-    arkAssetDrafts.value[version.id] = ''
-    await reloadCharacters()
-    notice.value = '方舟真人素材已移除'
-  } catch (requestError) {
-    error.value = requestError.message
-  } finally {
-    savingArkAssetVersionId.value = ''
-  }
 }
 
 function logout() {

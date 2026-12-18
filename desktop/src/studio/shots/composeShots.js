@@ -20,12 +20,12 @@ export function composeShots({ session, drafts, status, catalog, jobs, script, a
   const continuity = useContinuityFramePicker({ session, pickers })
   const roles = useContinuityFrameModal({ session, drafts, pickers, continuity })
   const inputs = useVideoInputs({ session, drafts, script, pickers, roles })
-  const shots = useShotCommands({ session, drafts, catalog, jobs, script, pickers, roles, inputs })
+  const shots = useShotCommands({ session, drafts, catalog, jobs, script, pickers, roles })
   const frames = useShotFrames({ session, drafts, catalog, assets, pickers, inputs, shots })
   const uploads = useCustomReferenceUploader({ session, drafts, pickers, inputs, frames })
   const references = useVideoReferencePicker({ session, drafts, pickers, frames, status })
   const prompt = usePromptReferences({
-    session, drafts, catalog, pickers, roles, inputs, references, uploads,
+    session, drafts, catalog, pickers, inputs, references, uploads,
   })
   const cast = useShotCast({ session, drafts, catalog, assets, pickers, inputs, frames, prompt })
   const strip = useFilmstripDragDrop({

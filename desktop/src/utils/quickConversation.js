@@ -114,19 +114,3 @@ export function quickConversationRequestAssets(video = {}) {
     .filter(Boolean)
   return [...references, ...audioReferences]
 }
-
-export function snapshotQuickConversationAttachments(attachments = [], audioUrls = []) {
-  return {
-    reference_assets_json: attachments.map((attachment) => ({
-      id: attachment.id,
-      url: attachment.previewUrl,
-      label: attachment.name,
-      purpose: attachment.sourceQuickVideoId
-        ? 'continuity_frame'
-        : (attachment.mediaType === 'video' ? 'motion_reference' : 'custom_reference'),
-      media_type: attachment.mediaType,
-      source_quick_video_id: attachment.sourceQuickVideoId || undefined,
-    })),
-    referenceAudioUrls: [...audioUrls],
-  }
-}

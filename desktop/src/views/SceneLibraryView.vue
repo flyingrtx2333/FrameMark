@@ -25,7 +25,6 @@ const notice = ref('')
 const keyword = ref('')
 const favoritesOnly = ref(false)
 const assetScope = ref(route.query.scope === 'project' || route.query.project ? 'project' : 'mine')
-function selectAssetScope(scope) { assetScope.value = scope; projectFilter.value = 'all'; router.replace({ query: { ...route.query, project: undefined, scope } }) }
 const projectFilter = ref(String(route.query.project || 'all'))
 const scenes = ref([])
 const projects = ref([])

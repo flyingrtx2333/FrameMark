@@ -1,5 +1,4 @@
 export const musicMoods = ['搞笑', '反转', '悬疑', '虐心', '甜宠', '高燃', '古风']
-export const musicLicense = 'https://creativecommons.org/licenses/by/4.0/'
 
 export const builtInMusic = [
   ['monkeys-spinning-monkeys', 'Monkeys Spinning Monkeys', '搞笑', '卡通闹剧、出糗、捧腹大笑', 'USUAN1400011'],

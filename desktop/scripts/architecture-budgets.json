@@ -16,7 +16,7 @@
     "desktop/stage/transport.py": 1054,
     "src/stage/StageInspector.vue": 874,
     "src/components/CreativeAgent.vue": 805,
-    "src/views/CharacterLibraryView.vue": 777,
+    "src/views/CharacterLibraryView.vue": 686,
     "desktop/film.cjs": 745,
     "desktop/stage/portrait.py": 625,
     "src/components/StoryPromptEditor.vue": 663,
@@ -24,8 +24,7 @@
     "src/components/FilmTimelineTracks.vue": 582,
     "src/views/SceneLibraryView.vue": 580,
     "src/stage/native.js": 578,
-    "desktop/stage/neural.py": 553,
-    "scripts/stage-amber.mjs": 529
+    "desktop/stage/neural.py": 553
   },
   "agentRegexBudgets": {
     "desktop/creative-agent/tools.cjs": 2,

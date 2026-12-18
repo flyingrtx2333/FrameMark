@@ -7,7 +7,7 @@ export function filmPostClipIds(clips) {
   return new Set(clips.filter(clip => activePost(readPost(clip.look?.post))).map(clip => clip.id))
 }
 
-export { filmSourceDuration, initialFilmClips, storyboardFilmClips } from '../../desktop/film-storyboard.mjs'
+export { filmSourceDuration, storyboardFilmClips } from '../../desktop/film-storyboard.mjs'
 
 export function filmClipDuration(clip) {
   return Math.max(.04, (Number(clip.end) - Number(clip.start)) / Number(clip.speed || 1))

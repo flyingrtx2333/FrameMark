@@ -1,16 +1,13 @@
 // @ts-check
 /** @import * as T from '@/studio/ports' */
 import { storyApi } from '@/api/story.js'
-import { styleLabel } from '@/utils/labels.js'
 
 /** @param {Pick<T.Modules, 'session' | 'drafts' | 'status' | 'catalog' | 'jobs'>} deps */
 export function useAssetBindings({ session, drafts, status, catalog, jobs }) {
-  const { selectedVersionIds, castPicker, castSearch, bindingCastId, creatingCastAssetId, stylePicker,
+  const { selectedVersionIds, castPicker, castSearch, bindingCastId, stylePicker,
     bindingStyleVersionId, styleVersions, sceneSelections, bindingSceneId, availableScenes,
-    scenePicker, referenceActionMenuSegmentId, sceneGenerator, sceneGroups, sceneLibrary,
-    currentStyle } = catalog
-  const { error, project, load, activeStep, notice, jobRunning, episode, wb, segments, imagePreview } = session
-  const { run } = jobs
+    scenePicker, referenceActionMenuSegmentId, sceneGenerator, sceneGroups, sceneLibrary } = catalog
+  const { error, project, load, activeStep, notice, episode, wb, segments, imagePreview } = session
   const { segmentSettings, supportsFrameInputs } = drafts
   const { videoUsesPreviousTail } = status
 
@@ -36,43 +33,10 @@ export function useAssetBindings({ session, drafts, status, catalog, jobs }) {
     }
   }
 
-  /** @param {T.Cast} cast */
-  function openCastPicker(cast) {
-    castPicker.value = cast
-    castSearch.value = ''
-  }
-
   function closeCastPicker() {
     if (bindingCastId.value) return
     castPicker.value = null
     castSearch.value = ''
-  }
-
-  /** @param {T.Cast} cast */
-  function castHasTrustedAsset(cast) {
-    const assetIds = Array.isArray(cast?.ark_asset_ids) ? cast.ark_asset_ids.filter(Boolean) : []
-    return Boolean(cast?.ark_asset_id || assetIds.length)
-  }
-
-  /** @param {T.Cast} cast */
-  function castAssetStatus(cast) {
-    if (!castHasTrustedAsset(cast)) {
-      if (cast?.identity_source === 'REAL_PERSON') return '真人授权素材未录入'
-      if (cast?.identity_source === 'ARK_PRESET') return '方舟预置素材未关联'
-      return '私域素材未创建'
-    }
-    if (cast?.identity_source === 'REAL_PERSON') return '真人授权素材可用'
-    if (cast?.identity_source === 'ARK_PRESET') return '方舟预置角色可用'
-    return '私域虚拟人像可用'
-  }
-
-  /** @param {T.Cast} cast */
-  function canCreateCastVirtualAsset(cast) {
-    return Boolean(
-      cast?.character_version_id
-      && cast?.identity_source === 'VIRTUAL'
-      && !castHasTrustedAsset(cast),
-    )
   }
 
   /** @param {string} versionId */
@@ -87,15 +51,6 @@ export function useAssetBindings({ session, drafts, status, catalog, jobs }) {
     const updated = await bindCast(cast, versionId)
     bindingCastId.value = ''
     if (updated) closeCastPicker()
-  }
-
-  /** @param {T.Cast} cast */
-  async function createCastVirtualAsset(cast) {
-    if (jobRunning.value || !canCreateCastVirtualAsset(cast)) return
-    creatingCastAssetId.value = cast.id
-    await run(() => storyApi.createCharacterVirtualAsset(cast.character_version_id))
-    creatingCastAssetId.value = ''
-    activeStep.value = 'assets'
   }
 
   function openStylePicker() {
@@ -186,11 +141,6 @@ export function useAssetBindings({ session, drafts, status, catalog, jobs }) {
     } finally {
       bindingSceneId.value = ''
     }
-  }
-
-  /** @param {T.SceneGroup} group */
-  function openScenePicker(group) {
-    scenePicker.value = { ...group, pickerMode: 'group', error: '' }
   }
 
   /** @param {T.Shot} segment */
@@ -341,16 +291,6 @@ export function useAssetBindings({ session, drafts, status, catalog, jobs }) {
     }
   }
 
-  /** @param {T.SceneGroup} group */
-  function openProjectScenePreview(group) {
-    if (!group.selectedScene?.reference_url) return
-    imagePreview.value = {
-      src: group.selectedScene.reference_url,
-      title: group.selectedScene.sceneName,
-      meta: `场景 ${group.sceneOrder} 参考图`,
-    }
-  }
-
   /** @param {T.Shot} segment */
   function markLocalContinuityVideosStaleAfter(segment) {
     const index = segments.value.findIndex((item) => item.id === segment.id)
@@ -361,15 +301,6 @@ export function useAssetBindings({ session, drafts, status, catalog, jobs }) {
         status: 'STALE',
         error_message: '分镜场景已调整，请重新生成连续视频',
       })
-    }
-  }
-
-  function openStylePreview() {
-    if (!currentStyle.value?.reference_url) return
-    imagePreview.value = {
-      src: currentStyle.value.reference_url,
-      title: currentStyle.value.style_name || styleLabel(currentStyle.value.preset_key),
-      meta: `第 ${currentStyle.value.version_no} 版`,
     }
   }
 

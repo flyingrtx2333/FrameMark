@@ -15,17 +15,6 @@ export function formatVideoElapsed(value) {
   return `${remainder}秒`
 }
 
-export function videoProgressPercent(video) {
-  if (video?.status === 'SUCCEEDED') return 100
-  // Only an explicit percentage is usable: task age, video duration and poll count
-  // do not measure the provider's generation progress.
-  const value = video?.progress_percent
-  if (value === null || value === undefined || value === '' || typeof value === 'boolean') return null
-  const percent = Number(value)
-  if (!Number.isFinite(percent) || percent < 0 || percent > 100) return null
-  return Math.round(percent * 10) / 10
-}
-
 export function localH3ProgressLabel(video) {
   if (video?.billing_mode !== 'LOCAL_H3') return ''
   const phase = { waiting: '等待调度', encode: '编码', transfer: '传输缓存', release: '释放编码模型', render: '生成视频', download: '导回帧章' }[video.phase]

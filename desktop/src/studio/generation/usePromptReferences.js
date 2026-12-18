@@ -3,12 +3,11 @@
 import { clearPromptFrameRoleForKey, clearPromptFrameRoles, promptFrameRoleSettings } from '@/composables/studio/useContinuityFrameModal.js'
 import { storyApi } from '@/api/story.js'
 
-/** @param {Pick<T.Modules, 'session' | 'drafts' | 'catalog' | 'pickers' | 'roles' | 'inputs' | 'references' | 'uploads'>} deps */
-export function usePromptReferences({ session, drafts, catalog, pickers, roles, inputs, references, uploads }) {
-  const { modelForSegment, segmentSettings, supportsFrameInputs, supportsVideoReference } = drafts
+/** @param {Pick<T.Modules, 'session' | 'drafts' | 'catalog' | 'pickers' | 'inputs' | 'references' | 'uploads'>} deps */
+export function usePromptReferences({ session, drafts, catalog, pickers, inputs, references, uploads }) {
+  const { modelForSegment, segmentSettings, supportsFrameInputs } = drafts
   const { jobRunning, notice, wb, error, imagePreview, segments } = session
   const { referenceActionMenuSegmentId, bindingSceneId } = catalog
-  const { persistPromptFrameRoles } = roles
   const { clearVideoReference } = references
   const { syncLegacyPreviousFrameFields } = pickers
   const { promptCharacterUrl } = inputs
@@ -182,24 +181,6 @@ export function usePromptReferences({ session, drafts, catalog, pickers, roles, 
       settings.useCharacterReferences = !selected
       error.value = requestError.message || '角色素材设置保存失败'
     }
-  }
-
-  /** @param {string} segmentId */
-  function onMotionVideoReferenceChange(segmentId) {
-    const settings = segmentSettings.value[segmentId]
-    if (!settings?.useVideoReference) return
-    if (!supportsVideoReference(settings)) {
-      settings.useVideoReference = false
-      error.value = '视频参考当前仅支持 MiniMax H3'
-      return
-    }
-    settings.continuityMode = 'REFERENCE'
-    settings.useCurrentFrame = false
-    clearPromptFrameRoles(settings)
-    const segment = segments.value.find((item) => item.id === segmentId)
-    if (segment) persistPromptFrameRoles(segment).catch((requestError) => {
-      error.value = requestError.message || '视频参考设置保存失败'
-    })
   }
 
   return {
