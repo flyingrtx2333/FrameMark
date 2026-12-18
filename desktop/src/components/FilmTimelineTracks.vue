@@ -1,8 +1,9 @@
 <script setup>
 import FilmCaptionFields from './FilmCaptionFields.vue'
 import FilmTimeInput from './FilmTimeInput.vue'
+import FilmTimelineToolbar from './FilmTimelineToolbar.vue'
 import { captionPresets, captionPreview, captionsAt, captionStyle } from '../../desktop/film-captions.mjs'
-import { defaultFilmEdge, defaultFilmFps, filmTargetEdge, filmResolutions, filmFrameRates } from '../../desktop/film-target.mjs'
+import { defaultFilmEdge, defaultFilmFps, filmTargetEdge } from '../../desktop/film-target.mjs'
 import { computed, nextTick, onBeforeUnmount, ref, watch } from 'vue'
 import { storyApi } from '@/api/story.js'
 import { planFilmTimelineMove, selectedFilmItems, useFilmTimelineSelection } from '@/composables/useFilmTimelineSelection.js'
@@ -165,6 +166,14 @@ async function setZoom(value) {
   await nextTick()
   track.scrollLeft = origin + time * pixelsPerSecond.value - anchor
 }
+async function fitZoom() {
+  const track = scrollContainer.value
+  if (!track) return
+  const origin = parseFloat(getComputedStyle(track).getPropertyValue('--timeline-origin')) || 0
+  const available = Math.max(120, track.clientWidth - origin - 16)
+  await setZoom(Math.max(50, Math.min(400, Math.round(available / Math.max(1, fitDuration.value) / 14 * 100 / 10) * 10)))
+  track.scrollLeft = 0
+}
 useScopedTimelineZoom({ scoped: computed(() => Boolean(props.scoped)), duration: computed(() => props.duration), zoom, track: scrollContainer })
 
 const { selection, boxMode, marquee, dragPlan, isSelected, start, finish, click } = useFilmTimelineSelection({
@@ -298,6 +307,7 @@ watch([() => props.episodeId, () => audio.value.map(item => item.mediaId).join('
 const uploadTrack = ref('')
 const trackList = kind => filmTracks(props.film, kind)
 const tracks = computed(() => timelineRows(props.film, displayAudio.value, displaySubtitles.value))
+const visibleTracks = computed(() => tracks.value.filter(track => track.layout.bars.length || trackList(track.kind).length > 1))
 
 async function addTrack(kind) {
   clearSelection()
@@ -506,33 +516,13 @@ defineExpose({ scrollContainer, activeCaptions, captionEdit, moveCaption, readSu
     <button type="button" :disabled="!editable || trimming" @click="saveMarker(markerEditor, true)">删除标记</button>
     <button type="button" @click="markerEditor = null">取消</button>
   </form>
-  <div class="film-timeline-tools" @keydown="timelineKey">
-    <button type="button" :aria-pressed="boxMode" @click="boxMode = !boxMode">框选</button>
-    <button type="button" :disabled="!editable || trimming" aria-label="添加标记" title="添加标记 (M)" @click="addMarker"><WorkbenchIcon name="plus" />标记</button>
-    <button type="button" :disabled="!editable || trimming" aria-label="添加音轨" @click="addTrack('audio')"><WorkbenchIcon name="plus" />音轨</button>
-    <button type="button" :disabled="!editable || trimming" aria-label="添加字幕轨" @click="addTrack('subtitle')"><WorkbenchIcon name="plus" />字幕轨</button>
-    <button type="button" :disabled="!editable || trimming" @click="addLocation"><WorkbenchIcon name="plus" />场景题字</button>
-    <button type="button" :aria-pressed="snapping" title="吸附，按住 Alt 临时关闭" @click="snapping = !snapping; snapGuide = null">吸附</button>
-    <button class="film-subtitle-follow" type="button" role="switch" :aria-checked="subtitleFollowSpeed"
-      :disabled="!editable || trimming" @click="toggleSubtitleFollowSpeed">
-      <WorkbenchIcon :name="subtitleFollowSpeed ? 'link' : 'unlink'" />字幕跟随变速
-    </button>
-    <label>缩放
-      <input :value="zoom" :disabled="Boolean(marquee || dragPlan || trimming)" type="range" min="50" max="400" step="10" aria-label="时间轴缩放"
-        @input="setZoom($event.target.valueAsNumber)" />
-      <output>{{ zoom }}%</output>
-    </label>
-    <div class="film-target" role="group" aria-label="短片目标">
-      目标
-      <select aria-label="目标分辨率" :value="filmTargetEdge(film?.targetShortEdge)" :disabled="!editable || trimming" @change="setTarget('targetShortEdge', $event)">
-        <option v-for="(label, edge) in filmResolutions" :key="edge" :value="edge">{{ label }}</option>
-      </select>
-      <select aria-label="目标帧率" :value="film?.fps ?? defaultFilmFps" :disabled="!editable || trimming" @change="setTarget('fps', $event)">
-        <option v-for="rate in filmFrameRates" :key="rate" :value="rate">{{ rate }} fps</option>
-      </select>
-    </div>
-  </div>
-  <div ref="scrollContainer" class="episode-production-track has-film-tracks" :class="{ 'film-box-mode': boxMode }"
+  <FilmTimelineToolbar :editable="editable" :trimming="trimming" :zoom="zoom" :zoom-disabled="Boolean(marquee || dragPlan || trimming)"
+    :box-mode="boxMode" :snapping="snapping" :subtitle-follow-speed="subtitleFollowSpeed" :film="film" :position="position" :duration="duration"
+    @toggle-box="boxMode = !boxMode" @toggle-snap="snapping = !snapping; snapGuide = null" @zoom="setZoom($event)"
+    @fit-zoom="fitZoom" @reset-zoom="setZoom(100)"
+    @add-marker="addMarker" @add-track="addTrack" @add-location="addLocation"
+    @toggle-subtitle-follow="toggleSubtitleFollowSpeed" @target="setTarget" @keydown="timelineKey" />
+  <div ref="scrollContainer" class="episode-production-track has-film-tracks" :class="{ 'film-box-mode': boxMode, 'has-markers': markers.length }"
     :style="{ '--timeline-second': `${pixelsPerSecond}px`, '--film-drag-x': `${(dragPlan?.delta || 0) * pixelsPerSecond}px` }"
     tabindex="0" aria-label="剪辑时间轴" @keydown="timelineKey"
     @pointerdown="start" @lostpointercapture="finish" @click.capture="click" @dragstart.prevent>
@@ -543,8 +533,14 @@ defineExpose({ scrollContainer, activeCaptions, captionEdit, moveCaption, readSu
       :snapping="snapping" :snap-points="snapPoints" :snap-time="snapTime" :track-extent="trackExtent" :set-snap-guide="value => snapGuide = value" />
     <i v-if="(dragPlan?.snapTarget ?? snapGuide) != null" class="film-snap-guide"
       :style="{ '--timeline-offset': dragPlan?.snapTarget ?? snapGuide }" aria-hidden="true"></i>
+    <div class="film-video-label" aria-hidden="true"><strong>视频</strong><em>{{ clips.length }} 段</em></div>
     <div class="film-detail-tracks" :style="{ '--timeline-length': Math.max(120, Math.ceil(trackExtent / 10) * 10) }">
-      <div v-for="track in tracks" :key="track.kind + track.id" :data-track-id="track.id" class="film-detail-track" :class="`film-detail-track--${track.kind}`"
+      <div v-if="!visibleTracks.length" class="film-track-empty">
+        <span>暂无音轨 / 字幕</span>
+        <button type="button" :disabled="!editable || trimming || loadingAudio" @click="addItem(trackList('audio')[0])"><WorkbenchIcon name="plus" />音轨</button>
+        <button type="button" :disabled="!editable || trimming" @click="addSubtitle(trackList('subtitle')[0].id)"><WorkbenchIcon name="plus" />字幕</button>
+      </div>
+      <div v-for="track in visibleTracks" :key="track.kind + track.id" :data-track-id="track.id" class="film-detail-track" :class="`film-detail-track--${track.kind}`"
         :style="{ '--track-rows': track.layout.rows }" :aria-label="track.name" role="group">
         <div class="film-track-label">
           <button class="film-track-title" type="button" :title="track.name + ' · 轨道设置'" :disabled="!editable || trimming" @click="editTrack(track)">{{ track.name }}</button>

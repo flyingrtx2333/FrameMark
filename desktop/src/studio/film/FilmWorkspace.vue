@@ -173,8 +173,8 @@ const { onShotPosterError } = inject(stripKey)
           <template v-if="currentFilmClip === clip || inWindow(clip.start, clip.duration) || videoShifts.has(clip.id)">
           <span :class="{ 'film-black-thumb': clip.kind === 'color' }">
             <img v-if="clip.source?.poster || clip.source?.kind === 'image'" :src="clip.source.poster || clip.source.url" :style="clip.mirrorX ? { transform: 'scaleX(-1)' } : undefined" alt="" @error="onShotPosterError" />
-            <video v-else-if="clip.videoUrl && !clip.segment" :src="clip.videoUrl" muted preload="metadata" playsinline></video>
-            <b v-else-if="clip.segment">{{ clip.videoUrl ? '▷' : '待生成' }}</b>
+            <video v-else-if="clip.videoUrl" :src="clip.videoUrl" :style="clip.mirrorX ? { transform: 'scaleX(-1)' } : undefined" muted preload="metadata" playsinline></video>
+            <b v-else-if="clip.segment">待生成</b>
           </span>
           <i v-if="postClipIds.has(clip.id)" class="film-post-badge" role="img" aria-label="已应用后期"></i>
           <FilmQualityWarning v-if="clip.videoUrl || (!clip.kind && clip.segment?.video?.output_url)" :url="clip.videoUrl || clip.segment.video.output_url" :ratio="wb.data.film?.ratio || project.aspect_ratio" :edge="wb.data.film?.targetShortEdge" :fps="wb.data.film?.fps" />

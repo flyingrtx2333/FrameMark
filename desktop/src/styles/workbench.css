@@ -432,7 +432,10 @@
 .workbench-account .story-theme-toggle { width:32px; height:32px; min-height:32px; flex:none; padding:0; }
 .workbench-account .library-account-menu { top:calc(100% + 10px); bottom:auto; left:auto; right:0; width:min(424px,calc(100vw - 32px)); }
 .production-workbench .workspace-header-actions > button,.production-workbench .shot-workspace-header .workspace-header-actions button { min-height:34px; height:34px; padding:0 12px; font-size:13px; white-space:nowrap; flex-shrink:0; }
-.production-workbench .workbench-toolbar .story-select > button,.production-workbench .shot-workspace-header .story-select > button { height:34px; min-height:34px; font-size:14px; }
+.production-workbench .workbench-toolbar .story-select > button { height:34px; min-height:34px; font-size:14px; }
+.production-workbench .shot-workspace-header .story-select > button { height:34px; min-height:34px; padding:0 12px; border-color:var(--color-border); border-radius:var(--button-radius); background:var(--button-secondary-bg); color:var(--color-text-secondary); font-size:13px; box-shadow:none; }
+.production-workbench .shot-workspace-header .story-select > button:hover:not(:disabled),.production-workbench .shot-workspace-header .story-select.open > button { border-color:var(--color-border-strong); background:var(--button-secondary-hover); color:var(--color-text); }
+.production-workbench .shot-workspace-header .story-select > button:focus-visible { border-color:rgb(var(--color-accent-rgb) / .65); box-shadow:var(--shadow-accent); }
 .production-workbench.workbench-assets .studio-workspace { padding-top:29px; }
 .workbench-account .library-account__identity { max-width: 200px; }
 .production-workbench .studio-shell { display: block; padding: 0; min-height: calc(100svh - 68px); }
@@ -544,7 +547,7 @@
 .shot-model-notice button { min-height:var(--button-height-compact); padding:0 10px; font-size:var(--font-size-sm); }
 .ai-settings-link { padding:0; border:0; background:transparent; color:var(--color-accent-strong); font:inherit; text-decoration:underline; white-space:nowrap; }
 .production-workbench .shot-workspace-header .workbench-toolbar-start { gap:12px; }
-.production-workbench .shot-workspace-header .story-select { width:136px; }
+.production-workbench .shot-workspace-header .workspace-header-actions .story-select { flex:none; width:auto; min-width:112px; max-width:min(320px,38vw); height:34px; }
 .wb-shot-image-header-actions > button { width:24px; height:24px; min-height:24px; padding:0; border:0; background:transparent; }
 .wb-shot-image-header-actions .wb-menu { min-width:124px; }
 .wb-shot-previz { position:relative; aspect-ratio:16/9; border:1px solid var(--color-border-subtle); border-radius:6px; overflow:hidden; background:repeating-conic-gradient(var(--color-surface-soft) 0 25%,var(--color-surface-strong) 0 50%) 50% / 16px 16px; }
