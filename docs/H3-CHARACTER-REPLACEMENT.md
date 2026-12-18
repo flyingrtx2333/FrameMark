@@ -139,7 +139,7 @@ powershell -NoProfile -ExecutionPolicy Bypass -File D:/ComfyUI-H3/start-h3.ps1 -
 
 本文保存在仓库；下列素材、JSON 和试片仍在原实验目录，**尚未随仓库归档**。迁移机器时应连同节点实现、启动配置及任务记录一起备份，不能只复制本文。
 
-Mac 原实验根目录：`~/Documents/Codex/2026-11-17/qu/`。
+Mac 原实验根目录（作者本机路径，未随仓库归档）：`~/Documents/Codex/2026-11-17/qu/`。
 
 | 相对实验根目录的位置 | 内容 |
 | --- | --- |
