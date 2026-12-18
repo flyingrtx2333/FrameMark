@@ -1,6 +1,6 @@
 # 帧章 FrameMark · macOS / Windows
 
-- Vue 组件仅用 src/styles.css。项目与媒体只存本地，与 iOS 分离。勿提交凭证、本地数据、安装包或验收截图。
+- Vue 组件仅用 src/styles.css（分域规则放 src/styles/*.css，由 styles.css 按序 @import）。项目与媒体只存本地，与 iOS 分离。勿提交凭证、本地数据、安装包或验收截图。
 - HTTP 仅监听 127.0.0.1。Electron 禁用 nodeIntegration，开启 contextIsolation 与 sandbox。
 - 助手优先用免凭证本机 API `http://127.0.0.1:<port>/api/story/`，端口见工作区 server.json（macOS 在 ~/Library/Application Support/FrameMark/workspace）。写入走 API，勿改运行中 SQLite。
 - 按[地图](../docs/ARCHITECTURE-MAP.md)分域，单文件 ≤500 行，旧大文件只减不增，收紧 scripts/architecture-budgets.json。场景交换同步 shared/schemas/shot.v2.schema.json。
