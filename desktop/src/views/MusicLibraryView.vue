@@ -69,8 +69,10 @@ function logout() {
         <AssetLibraryNav />
         <header class="music-library-heading">
           <h1>配乐库</h1>
-          <button class="asset-favorite-filter" type="button" :aria-pressed="favoritesOnly" @click="favoritesOnly = !favoritesOnly">收藏</button>
-          <input v-model="keyword" type="search" placeholder="搜索曲名、作者或场景" aria-label="搜索配乐" />
+          <div class="music-library-heading-tools">
+            <button class="asset-favorite-filter" type="button" :aria-pressed="favoritesOnly" @click="favoritesOnly = !favoritesOnly">收藏</button>
+            <input v-model="keyword" type="search" placeholder="搜索曲名、作者或场景" aria-label="搜索配乐" />
+          </div>
         </header>
         <nav class="music-library-scopes" aria-label="曲库来源">
           <button type="button" :aria-pressed="scope === 'built-in'" @click="selectScope('built-in')">内置配乐</button>

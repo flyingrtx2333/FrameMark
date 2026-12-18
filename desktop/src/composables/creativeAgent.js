@@ -2,6 +2,8 @@ import { ref, shallowRef } from 'vue'
 import { storyApi, storySession } from '@/api/story.js'
 
 export const creativeAgentOpen = ref(false)
+export const creativeAgentUnreadCount = ref(0)
+export const creativeAgentTrigger = shallowRef(null)
 export const creativeAgentContext = shallowRef(null)
 export const creativeAgentAttachments = ref([])
 export const filmstripReferenceMime = 'application/x-framemark-filmstrip-reference'

@@ -8,7 +8,8 @@ import { storyApi } from '@/api/story.js'
 import { openAiSettings } from '@/composables/aiSettings.js'
 import {
   addCreativeAgentAttachment, creativeAgentAttachments, creativeAgentContext, creativeAgentOpen, openCreativeAgent,
-  creativeAgentTaskChat, creativeAgentHandoff, quickPromptDraft,
+  creativeAgentTaskChat, creativeAgentHandoff, quickPromptDraft, creativeAgentTrigger,
+  creativeAgentUnreadCount as unreadCount,
   draggedFilmstripPreview, filmstripReferenceMime,
 } from '@/composables/creativeAgent.js'
 import ImagePreviewModal from '@/components/ImagePreviewModal.vue'
@@ -17,7 +18,6 @@ import StorySelect from '@/components/StorySelect.vue'
 import WorkbenchIcon from '@/components/WorkbenchIcon.vue'
 import WorkbenchOverlay from '@/components/WorkbenchOverlay.vue'
 import CreativeAgentTaskCard from './CreativeAgentTaskCard.vue'
-import { vFloatingDrag } from '@/utils/floatingDrag.js'
 
 const AgentReply = shallowRef(null)
 const route = useRoute()
@@ -51,7 +51,6 @@ const uploading = ref(false)
 const confirming = ref('')
 const error = ref('')
 const failedSend = ref(null)
-const unreadCount = ref(0)
 const addMenuOpen = ref(false)
 const libraryPickerOpen = ref(false)
 const addMenuWrap = ref(null)
@@ -62,7 +61,6 @@ const preview = ref(null)
 const transcript = ref(null)
 const composer = ref(null)
 const fileInput = ref(null)
-const launcher = ref(null)
 const contextMeter = ref(null)
 const contextPinned = ref(false)
 const ringRadius = 7.5
@@ -237,7 +235,7 @@ async function start() {
 
 function close() {
   creativeAgentOpen.value = false
-  void nextTick(() => launcher.value?.focus())
+  void nextTick(() => creativeAgentTrigger.value?.focus())
 }
 
 function newChat() {
@@ -603,11 +601,7 @@ function openResult(action) {
 
 <template>
   <Teleport to="body">
-    <button v-if="!creativeAgentOpen" v-floating-drag:launcher ref="launcher" class="creative-agent-launcher" type="button" @click="openCreativeAgent()">
-      <WorkbenchIcon name="sparkles" />创作 Agent
-      <span v-if="unreadCount" class="creative-agent-launcher-badge" :aria-label="`${unreadCount} 条未读消息`">{{ unreadCount > 99 ? '99+' : unreadCount }}</span>
-    </button>
-    <aside v-show="creativeAgentOpen" :aria-hidden="!creativeAgentOpen" v-floating-drag:panel="'.creative-agent-heading'" class="creative-agent-panel" aria-label="创作 Agent" @keydown.esc.stop="handlePanelEscape" @dragover="allowReferenceDrop" @drop.prevent="dropReference">
+    <aside id="creative-agent-panel" :aria-hidden="!creativeAgentOpen" :inert="!creativeAgentOpen || undefined" class="creative-agent-panel" aria-label="创作 Agent" @keydown.esc.stop="handlePanelEscape" @dragover="allowReferenceDrop" @drop.prevent="dropReference">
       <header class="creative-agent-heading">
         <div class="creative-agent-toolbar">
           <span class="creative-agent-brand" aria-hidden="true"><WorkbenchIcon name="sparkles" /></span>

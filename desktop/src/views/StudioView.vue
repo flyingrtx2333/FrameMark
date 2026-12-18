@@ -5,6 +5,7 @@ import WorkbenchIcon from '@/components/WorkbenchIcon.vue'
 import { openAiSettings } from '@/composables/aiSettings.js'
 import { computed, defineAsyncComponent } from 'vue'
 import CreatorAccount from '@/components/CreatorAccount.vue'
+import CreativeAgentTrigger from '@/components/CreativeAgentTrigger.vue'
 import ThemeToggle from '@/components/ThemeToggle.vue'
 import EpisodePicker from '@/components/EpisodePicker.vue'
 import AssetDialogs from '@/studio/assets/AssetDialogs.vue'
@@ -49,7 +50,7 @@ const { segmentCharacterPicker, castPicker, stylePicker, sceneGenerator } = cata
           @select="router.push({ name: 'studio', params: { episodeId: $event }, query: { step: activeStep } })" />
       </div>
       <nav class="workbench-steps" aria-label="制作步骤"><button v-for="step in workbenchSteps" :key="step.key" :class="{ active: activeStep === step.key }" :aria-current="activeStep === step.key ? 'step' : undefined" type="button" @click="openWorkbenchStep(step.key)"><svg viewBox="0 0 24 24" aria-hidden="true"><path :d="step.icon" /></svg>{{ step.label }}</button></nav>
-      <div class="workbench-account"><button class="workbench-recharge" type="button" @click="openAiSettings">AI 接口</button><ThemeToggle /><CreatorAccount compact :tenant-name="creatorProfile.tenant_name" @logout="logout" /></div>
+      <div class="workbench-account"><CreativeAgentTrigger /><button class="workbench-recharge" type="button" @click="openAiSettings">AI 接口</button><ThemeToggle /><CreatorAccount compact :tenant-name="creatorProfile.tenant_name" @logout="logout" /></div>
     </header>
 
     <StoryLoading v-if="loading" compact class="studio-loading-character" message="正在加载制作数据" />
