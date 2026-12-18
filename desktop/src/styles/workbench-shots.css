@@ -601,3 +601,7 @@ button.style-preview { width: 100%; padding: 0; border: 0; }
 .shot-header-more .wb-menu-divider { height: 1px; margin: 4px 2px; background: var(--color-border); }
 .shot-header-more .wb-menu-danger { color: var(--color-danger); }
 .shot-header-more .wb-menu-danger:hover:not(:disabled) { background: var(--color-danger-soft); }
+.production-workbench .shot-workspace-header .workspace-header-actions .wb-menu { min-width:140px; }
+.production-workbench .shot-workspace-header .workspace-header-actions .wb-menu > button { justify-content:flex-start; height:32px; min-height:32px; padding:0 10px; font-size:12px; text-align:left; }
+.wb-filmstrip-cell.is-scene-start:has(+ .wb-filmstrip-cell:not(.is-scene-start)) .wb-filmstrip-scene-head { position:relative; z-index:1; width:max-content; overflow:visible; }
+.wb-filmstrip-cell.is-scene-start:has(+ .wb-filmstrip-cell:not(.is-scene-start)) .wb-filmstrip-scene-head small { overflow:visible; text-overflow:clip; }

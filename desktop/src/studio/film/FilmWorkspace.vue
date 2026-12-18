@@ -52,7 +52,7 @@ const { onShotPosterError } = inject(stripKey)
 <template>
   <header class="workbench-toolbar film-workbench-toolbar">
     <div class="workbench-toolbar-start">
-      <StorySelect v-model="sceneFilter" :options="sceneFilterOptions" aria-label="短片筛选场次" />
+      <StorySelect v-model="sceneFilter" :options="sceneFilterOptions" menu-auto-width aria-label="短片筛选场次" />
       <span>{{ currentFilmClip ? filmClipTitle(currentFilmClip) : '镜头 —' }} / 共 {{ visibleFilmClips.length }} 个</span>
       <span v-if="previewExport" :title="filmExportInfo">{{ filmExportInfo }}</span>
       <span v-else-if="completedExport" role="status">成片待更新</span>

@@ -9,6 +9,7 @@ const props = defineProps({
   disabled: { type: Boolean, default: false },
   ariaLabel: { type: String, default: '选择选项' },
   menuMinWidth: { type: Number, default: 132 },
+  menuAutoWidth: { type: Boolean, default: false },
   menuTarget: { type: String, default: 'body' },
   menuClass: { type: String, default: '' },
 })
@@ -37,7 +38,14 @@ function updatePosition() {
   const rect = root.value?.getBoundingClientRect()
   if (!rect) return
   const gap = 6
-  const menuWidth = Math.min(window.innerWidth - 16, Math.max(rect.width, props.menuMinWidth))
+  const maxWidth = Math.max(132, window.innerWidth - 16)
+  let menuWidth = Math.min(maxWidth, Math.max(rect.width, props.menuMinWidth))
+  if (props.menuAutoWidth && menu.value) {
+    menu.value.style.width = 'max-content'
+    menu.value.style.maxWidth = `${maxWidth}px`
+    menuWidth = Math.min(maxWidth, Math.max(rect.width, menu.value.getBoundingClientRect().width))
+    menu.value.style.width = `${menuWidth}px`
+  }
   const preferredHeight = Math.min(280, Math.max(44, normalizedOptions.value.length * 38 + 8))
   const spaceBelow = window.innerHeight - rect.bottom - gap
   const openUp = spaceBelow < preferredHeight && rect.top > spaceBelow
