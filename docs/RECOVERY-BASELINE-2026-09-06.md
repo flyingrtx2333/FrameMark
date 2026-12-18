@@ -46,6 +46,8 @@
 rtk proxy python3 -B scripts/performance_baseline.py
 ```
 
+> 该脚本仅存在于当时的历史提交，当前仓库已移除，上述命令仅作记录。
+
 报告及原始样本：`build/performance/component-baseline.json`；编译执行日志：`build/performance/baseline.log`。报告保留运行时间、OS、CPU 数量、Release 配置、源码摘要、每个样本和 p50/p95。该命令运行实际仓库、缩图与缓存代码，但不运行完整 App，也不请求任何服务。
 
 历史样本为 10 个项目与固定长度测试提示词。每个规模重复 20 次，每次新建仓库实例并读取同一份 JSON；这里的“冷加载”指仓库内存状态为空，**没有清空操作系统文件缓存**。
