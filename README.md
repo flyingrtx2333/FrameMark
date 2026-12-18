@@ -219,7 +219,6 @@ npm start
 | [`docs/screenshots/`](docs/screenshots/) | README 界面截图（演示数据） |
 | [`design/`](design/) | 设计概念稿与历史归档 |
 | [`scripts/`](scripts/) | iOS 离线验证、清理与发布脚本 |
-| [`短剧/`](短剧/) | 示例创作项目与写作规范（未纳入 Git 跟踪） |
 | [`ci_scripts/`](ci_scripts/) | Xcode Cloud 云端预检入口 |
 
 更多文档：[三维演播厅使用说明](docs/STAGE3D-MANUAL.md) · [三维演播厅升级路线](docs/STAGE3D-ROADMAP.md) · [H3 人物替换方案与操作流程](docs/H3-CHARACTER-REPLACEMENT.md) · [短剧创作规范](docs/SHORT-DRAMA-WRITING.md) · [iOS 客户端说明](docs/IOS-NOTES.md) · [发布说明](TESTFLIGHT.md)。
@@ -266,5 +265,5 @@ iOS 端是原生视频创作客户端，使用 SwiftUI、URLSession、AVFoundati
 除另有说明外，本仓库的代码与文档采用 [MIT License](LICENSE) 授权，Copyright (c) 2026 FrameMark。
 
 - 第三方依赖、随应用分发的 FFmpeg、单独安装的 Blender 等保留各自许可证，详见 [desktop/README.md](desktop/README.md#第三方许可)。
-- 仓库内的示例创作素材（如 `短剧/`、`design/`）可能涉及第三方角色或作品，其权利归原权利人，不在 MIT 授权范围内。
+- 仓库内的示例创作素材（如 `design/`）可能涉及第三方角色或作品，其权利归原权利人，不在 MIT 授权范围内。
 - iOS 的官方线上服务（Flyingrtx 网关、账号与额度系统）不在本仓库中，也不在本许可证授权范围内。
