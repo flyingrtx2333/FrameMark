@@ -83,7 +83,7 @@ const { onShotPosterError } = inject(stripKey)
   <p v-if="subtitleBurnError && !productionPreview" class="wb-error" role="alert">{{ subtitleBurnError }}</p>
   <div v-if="!previewExport" class="workbench-film-preview">
     <Teleport :to="exportScreen || 'body'" :disabled="!exportScreen">
-    <StoryVideoPlayer v-if="currentFilmClip" ref="filmPlayer" :src="proxySource || currentFilmClip.videoUrl" @error="proxyFallback" :still="currentFilmClip.kind === 'image' ? currentFilmClip.source?.url : undefined" :placeholder-aspect="wb.data.film?.ratio || project.aspect_ratio" :next-video="nextFilmVideo"
+    <StoryVideoPlayer v-if="currentFilmClip" ref="filmPlayer" window-fullscreen :src="proxySource || currentFilmClip.videoUrl" @error="proxyFallback" :still="currentFilmClip.kind === 'image' ? currentFilmClip.source?.url : undefined" :placeholder-aspect="wb.data.film?.ratio || project.aspect_ratio" :next-video="nextFilmVideo"
       :shot-placeholder="currentFilmPlaceholder" :poster="currentFilmClip.source?.poster || undefined" :clip-navigation="!exportConfirmation"
       @previous="filmTrack?.selectAdjacent(-1)" @next="filmTrack?.selectAdjacent(1)"
       :timeline="{ offset: currentFilmClip.start, duration: filmTimeline.duration, clip: inlineFilmEnabled ? { id: currentFilmClip.id, start: currentFilmClip.trimStart || 0, end: currentFilmClip.end, speed: currentFilmClip.speed || 1, muted: currentFilmClip.muted, volume: currentFilmClip.volume } : undefined }" :motion="filmMotion" :mirror-x="currentFilmClip.mirrorX === true" :look="displayLook" :dissolve="filmDissolve" film
@@ -97,7 +97,7 @@ const { onShotPosterError } = inject(stripKey)
     <div v-else class="workbench-film-empty"><span>▷</span><strong>{{ bypassedFilmShots.size && !activeFilmDraftClips.length ? '没有参与剪辑的片段' : segments.length ? '暂无可播放镜头' : '暂无镜头' }}</strong><button type="button" @click="openWorkbenchStep('shots')">进入分镜制作</button></div>
   </div>
   <section v-if="previewExport" class="episode-export-result">
-    <div class="episode-export-player" :class="`ratio-${project.aspect_ratio.replace(':','-')}`"><StoryVideoPlayer ref="filmPlayer" :key="previewExport.output_url" :src="previewExport.output_url" film clip-navigation @previous="filmTrack?.selectAdjacent(-1)" @next="filmTrack?.selectAdjacent(1)" @timeupdate="filmExportTime = $event" v-slot="{ videoArea }">
+    <div class="episode-export-player" :class="`ratio-${project.aspect_ratio.replace(':','-')}`"><StoryVideoPlayer ref="filmPlayer" window-fullscreen :key="previewExport.output_url" :src="previewExport.output_url" film clip-navigation @previous="filmTrack?.selectAdjacent(-1)" @next="filmTrack?.selectAdjacent(1)" @timeupdate="filmExportTime = $event" v-slot="{ videoArea }">
         <FilmPreviewCaptions v-if="!previewExport.burned_subtitle_url" :cues="filmActiveCaptions" :area="videoArea" :position="filmPlayheadOffset" :editing="filmPlayback.playing ? undefined : filmTrack?.captionEdit?.id" @move="filmTrack?.moveCaption($event)" />
       </StoryVideoPlayer></div>
     <a v-if="latestCoverPoster" class="episode-cover-latest" :href="latestCoverPoster.url" target="_blank" rel="noopener"><img :src="latestCoverPoster.url" alt="最新成片封面" /><span><small>最新封面</small><strong>{{ latestCoverPoster.title }}</strong><em v-if="latestCoverPoster.frame_time_seconds != null">{{ Number(latestCoverPoster.frame_time_seconds).toFixed(2) }} 秒画面</em></span><b>查看大图</b></a>

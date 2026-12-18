@@ -6,7 +6,7 @@ import FilmShotPrompt from './FilmShotPrompt.vue'
 import FilmDissolveOverlay from './FilmDissolveOverlay.vue'
 import { filmLookCss } from '../../desktop/film-look.mjs'
 import WorkbenchIcon from './WorkbenchIcon.vue'
-const props = defineProps({ src: String, still: String, shotPlaceholder: Object, poster: String, label: { type: String, default: '视频预览' }, film: Boolean, clipNavigation: Boolean, compact: Boolean, trackFrames: Boolean, timeline: Object, motion: Object, mirrorX: Boolean, look: Object, dissolve: Array, nextVideo: Object, placeholderAspect: { type: String, default: '16:9' } })
+const props = defineProps({ src: String, still: String, shotPlaceholder: Object, poster: String, label: { type: String, default: '视频预览' }, film: Boolean, clipNavigation: Boolean, compact: Boolean, trackFrames: Boolean, timeline: Object, motion: Object, mirrorX: Boolean, look: Object, dissolve: Array, nextVideo: Object, placeholderAspect: { type: String, default: '16:9' }, windowFullscreen: Boolean })
 const emit = defineEmits(['timeupdate', 'ended', 'error', 'frame', 'seek', 'playback', 'metadata', 'previous', 'next'])
 const filterId = useId()
 const root = ref(null)
@@ -26,7 +26,9 @@ const speedList = ref(null)
 const speedOptions = [0.5, 1, 1.5, 2]
 const failed = ref(false)
 const fullscreenActive = ref(false)
+const windowFullscreenActive = ref(false)
 const fullscreenError = ref(false)
+const isFullscreen = computed(() => fullscreenActive.value || windowFullscreenActive.value)
 const controlDuration = computed(() => props.timeline?.duration ?? duration.value)
 const clip = computed(() => props.timeline?.clip)
 const blank = computed(() => Boolean(clip.value) && !props.src)
@@ -274,8 +276,13 @@ function speedMenuKeyboard(event) {
 function syncFullscreen() {
   fullscreenActive.value = Boolean(root.value && document.fullscreenElement === root.value)
 }
+function toggleWindowFullscreen() {
+  windowFullscreenActive.value = !windowFullscreenActive.value
+  if (windowFullscreenActive.value) void nextTick().then(() => root.value?.focus({ preventScroll: true }))
+}
 async function fullscreen() {
   fullscreenError.value = false
+  if (props.windowFullscreen) { toggleWindowFullscreen(); return }
   try {
     if (fullscreenActive.value) await document.exitFullscreen()
     else await root.value.requestFullscreen()
@@ -283,6 +290,13 @@ async function fullscreen() {
     fullscreenError.value = true
   }
 }
+function windowKeydown(event) {
+  if (!windowFullscreenActive.value || event.defaultPrevented || event.metaKey || event.ctrlKey || event.altKey) return
+  if (event.target.closest?.('input, textarea, select, [contenteditable="true"], [role="textbox"]')) return
+  if (event.key === ' ') { event.preventDefault(); if (!event.repeat) toggle() }
+  else if (event.key === 'Escape') { event.preventDefault(); windowFullscreenActive.value = false }
+}
+watch(windowFullscreenActive, active => document.documentElement.classList.toggle('film-window-fullscreen', active))
 function closeMenu(event) { if (!root.value?.querySelector('.story-video-player__menu')?.contains(event.target)) menu.value = false }
 onMounted(() => {
   measureVideo()
@@ -290,6 +304,7 @@ onMounted(() => {
   if (root.value) videoObserver.observe(root.value)
   document.addEventListener('pointerdown', closeMenu)
   document.addEventListener('fullscreenchange', syncFullscreen)
+  window.addEventListener('keydown', windowKeydown)
 })
 onBeforeUnmount(() => {
   videoObserver?.disconnect()
@@ -297,8 +312,11 @@ onBeforeUnmount(() => {
   stopBlankClock()
   document.removeEventListener('pointerdown', closeMenu)
   document.removeEventListener('fullscreenchange', syncFullscreen)
+  window.removeEventListener('keydown', windowKeydown)
+  document.documentElement.classList.remove('film-window-fullscreen')
 })
 function keyboard(event) {
+  if (event.key === 'Escape' && windowFullscreenActive.value) { event.preventDefault(); event.stopPropagation(); windowFullscreenActive.value = false; return }
   if (event.key === 'Escape' && menu.value) { event.stopPropagation(); dismissSpeedMenu(); return }
   if (['INPUT', 'BUTTON', 'A'].includes(event.target.tagName)) return
   if (event.key === ' ' || event.key === 'k') { event.preventDefault(); toggle() }
@@ -353,7 +371,7 @@ defineExpose({ seek, play, playing, pause })
 </script>
 
 <template>
-  <section ref="root" class="story-video-player" :class="{ 'is-film': film, 'is-compact': compact }" :style="compact ? { '--preview-aspect': aspect } : undefined" tabindex="0" :aria-label="label" @keydown="keyboard">
+  <section ref="root" class="story-video-player" :class="{ 'is-film': film, 'is-compact': compact, 'is-window-fullscreen': windowFullscreenActive }" :style="compact ? { '--preview-aspect': aspect } : undefined" tabindex="0" :aria-label="label" @keydown="keyboard">
     <template v-for="(source, slot) in sources" :key="slot">
       <video v-if="source" :ref="media => setPlayer(slot, media)" :src="source" :poster="slot === activeSlot ? poster : undefined"
         :class="{ 'story-video-player__standby': slot !== activeSlot || blank }" :aria-hidden="slot !== activeSlot || blank"
@@ -380,8 +398,8 @@ defineExpose({ seek, play, playing, pause })
         <button type="button" :aria-label="muted ? '取消静音' : '静音'" @click="mute">
           <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 9h4l5-5v16l-5-5H4ZM17 8a6 6 0 0 1 0 8" fill="none" stroke="currentColor" stroke-width="1.6" /><path v-if="muted" d="m16 5 5 14" fill="none" stroke="currentColor" stroke-width="1.6" /></svg>
         </button>
-        <button type="button" :aria-label="fullscreenActive ? '退出全屏' : '全屏播放'" :title="fullscreenActive ? '退出全屏' : '全屏播放'" @click="fullscreen">
-          <WorkbenchIcon :name="fullscreenActive ? 'shrink' : 'expand'" />
+        <button type="button" :aria-label="isFullscreen ? '退出全屏' : '全屏播放'" :title="isFullscreen ? '退出全屏' : '全屏播放'" @click="fullscreen">
+          <WorkbenchIcon :name="isFullscreen ? 'shrink' : 'expand'" />
         </button>
         <div v-if="!clip" class="story-video-player__menu" @focusout="menu = menu && $event.currentTarget.contains($event.relatedTarget)">
           <button ref="speedTrigger" class="story-video-player__speed-trigger" type="button" aria-label="播放速度" aria-haspopup="menu" :aria-expanded="menu" @click="toggleSpeedMenu">

@@ -44,6 +44,57 @@ const imageModelFields = [
   { key:'imageModel', group:'image', label:'图像模型', placeholder:'选择图像模型' },
   { key:'comicEditModel', group:'image', label:'漫画修图模型', placeholder:'默认图像模型' },
 ]
+const manualBaseUrl = '__custom_base_url__'
+const textProviders = [
+  { value:'https://api.openai.com/v1', label:'OpenAI', menuLabel:'OpenAI · https://api.openai.com/v1' },
+  { value:'https://api.deepseek.com', label:'DeepSeek', menuLabel:'DeepSeek · https://api.deepseek.com' },
+  { value:'https://dashscope.aliyuncs.com/compatible-mode/v1', label:'通义千问', menuLabel:'通义千问 · https://dashscope.aliyuncs.com/compatible-mode/v1' },
+  { value:'https://open.bigmodel.cn/api/paas/v4', label:'智谱 GLM', menuLabel:'智谱 GLM · https://open.bigmodel.cn/api/paas/v4' },
+  { value:'https://api.moonshot.cn/v1', label:'月之暗面 Kimi', menuLabel:'月之暗面 Kimi · https://api.moonshot.cn/v1' },
+  { value:'https://api.siliconflow.cn/v1', label:'硅基流动', menuLabel:'硅基流动 · https://api.siliconflow.cn/v1' },
+  { value:'https://ark.cn-beijing.volces.com/api/v3', label:'火山方舟', menuLabel:'火山方舟 · https://ark.cn-beijing.volces.com/api/v3' },
+  { value:'https://openrouter.ai/api/v1', label:'OpenRouter', menuLabel:'OpenRouter · https://openrouter.ai/api/v1' },
+  { value:'https://generativelanguage.googleapis.com/v1beta/openai', label:'Gemini', menuLabel:'Gemini · https://generativelanguage.googleapis.com/v1beta/openai' },
+]
+const textVendorOptions = [...textProviders, { value: manualBaseUrl, label:'自定义', menuLabel:'自定义接口地址…' }]
+const customBaseUrl = ref(false)
+const baseUrlVendor = computed(() => {
+  const url = config.value?.baseUrl?.trim() || ''
+  if (customBaseUrl.value || (url && !textProviders.some(item => item.value === url))) return manualBaseUrl
+  return url
+})
+const rifeDeviceOptions = [
+  { value:'local', label:'本机' },
+  { value:'remote', label:'远程机器 · Windows SSH' },
+]
+const imageBackendOptions = [
+  { value:'openai', label:'OpenAI / 兼容接口' },
+  { value:'comfyui', label:'远程 ComfyUI (SSH)' },
+]
+const reasoningOptions = [
+  { value:'', label:'模型默认' },
+  { value:'low', label:'低' },
+  { value:'medium', label:'中' },
+  { value:'high', label:'高' },
+  { value:'xhigh', label:'很高' },
+  { value:'max', label:'最高' },
+]
+const voiceHostOptions = computed(() => {
+  const hosts = [...(config.value?.voiceHosts || [])]
+  const current = config.value?.voiceHost
+  if (current && !hosts.includes(current)) hosts.unshift(current)
+  return [...hosts.map(host => ({ value: host, label: host })), { value:'', label:'手动输入…' }]
+})
+function modelSelectOptions(field) {
+  const current = config.value?.[field.key]
+  const list = modelOptions.value[field.group] || []
+  return [
+    { value:'', label: field.placeholder },
+    ...(current && !list.includes(current) ? [{ value: current, label: current }] : []),
+    ...list.map(id => ({ value: id, label: id })),
+    { value: manualModel, label:'手动输入…' },
+  ]
+}
 const originOf = url => URL.canParse(url) ? new URL(url).origin : ''
 const textOrigin = computed(() => originOf(config.value?.baseUrl))
 const hasSavedTextKey = computed(() => config.value?.hasApiKey && textOrigin.value === savedTextOrigin.value)
@@ -71,6 +122,7 @@ async function load() {
   const saved = await storyApi.aiSettings()
   customVoiceHost.value = Boolean(saved.voiceHost && !saved.voiceHosts?.includes(saved.voiceHost))
   savedTextOrigin.value = originOf(saved.baseUrl)
+  customBaseUrl.value = Boolean(saved.baseUrl && !textProviders.some(item => item.value === saved.baseUrl))
   config.value = { textReasoningEffort: '', imageBackend: 'openai', imageBaseUrl: '', imageHost: '', imagePort: 8194, comfyImageModel: 'juggernautXL_juggXIByRundiffusion.safetensors', minimaxBaseUrl: 'https://api.minimaxi.com', useMinimaxIr: false, ...saved, apiKey: '', imageApiKey: '', videoApiKey: '', compshareApiKey: '', autodlApiKey: '', vgenvApiKey: '', minimaxApiKey: '' }
 }
 
@@ -114,6 +166,30 @@ function resetModelList() {
   modelRequest++
   providerModels.value = null
   textFeedback.value = null
+}
+
+function applyTextVendor(value) {
+  if (value === manualBaseUrl) {
+    customBaseUrl.value = true
+    return
+  }
+  customBaseUrl.value = false
+  if (config.value.baseUrl === value) return
+  config.value.baseUrl = value
+  config.value.textReasoningEffort = ''
+  customModels.value = {}
+  resetModelList()
+}
+
+function onTextBaseUrlInput() {
+  config.value.textReasoningEffort = ''
+  resetModelList()
+}
+
+function applyVoiceHost(value) {
+  config.value.voiceHost = value
+  customVoiceHost.value = !value
+  voiceFeedback.value = null
 }
 
 function selectModel(key, model) {
@@ -206,11 +282,10 @@ onMounted(loadInitialSettings)
           <AiKeyField v-else-if="config.videoBackend==='autodl'" v-model="config.autodlApiKey" kind="autodl" label="AutoDL API Token" :saved="config.hasAutodlApiKey" :masked="config.maskedKeys?.autodl" />
           <template v-else-if="config.videoBackend==='vgenv'">
             <AiKeyField v-model="config.vgenvApiKey" kind="vgenv" label="vgenv 项目 API Key" :saved="config.hasVgenvApiKey" :masked="config.maskedKeys?.vgenv" @update:model-value="videoFeedback = null" />
-            <label>默认视频档位
-              <select v-model="config.vgenvTier">
-                <option v-for="tier in config.vgenvTiers" :key="tier.value" :value="tier.value">{{ tier.label }}</option>
-              </select>
-            </label>
+            <div class="desktop-select-field">
+              <span>默认视频档位</span>
+              <StorySelect v-model="config.vgenvTier" :options="config.vgenvTiers || []" :disabled="Boolean(action)" aria-label="默认视频档位" menu-target=".wb-overlay--ai-settings" />
+            </div>
             <div class="desktop-settings-actions">
               <button type="button" :disabled="!config.hasVgenvApiKey && !config.vgenvApiKey.trim()" @click="testVgenv">
                 {{ action === 'vgenv-test' ? '正在测试…' : '测试连接' }}
@@ -232,52 +307,45 @@ onMounted(loadInitialSettings)
           </template>
           <h2 class="desktop-upscale-heading">视频超分</h2>
           <label>单机 SSH 主机<input v-model.trim="config.upscaleHost" placeholder="SSH 主机名" /></label>
-          <label>超分模型
-            <select v-model="config.upscaleModel" :disabled="Boolean(action)">
-              <option v-for="model in config.upscaleModels" :key="model" :value="model">{{ model }}</option>
-            </select>
-          </label>
+          <div class="desktop-select-field">
+            <span>超分模型</span>
+            <StorySelect v-model="config.upscaleModel" :options="config.upscaleModels || []" :disabled="Boolean(action)" aria-label="超分模型" menu-target=".wb-overlay--ai-settings" />
+          </div>
           <h2 class="desktop-upscale-heading">视频补帧</h2>
-          <label>补帧设备
-            <select v-model="config.rifeDevice" :disabled="Boolean(action)">
-              <option value="local">本机</option>
-              <option value="remote">远程机器 · Windows SSH</option>
-            </select>
-          </label>
+          <div class="desktop-select-field">
+            <span>补帧设备</span>
+            <StorySelect v-model="config.rifeDevice" :options="rifeDeviceOptions" :disabled="Boolean(action)" aria-label="补帧设备" menu-target=".wb-overlay--ai-settings" />
+          </div>
           <label v-if="config.rifeDevice === 'remote'">补帧 SSH 主机
             <input v-model.trim="config.rifeHost" required placeholder="SSH 主机名" />
           </label>
         </section>
         <section aria-labelledby="settings-text-image-heading">
           <h2 id="settings-text-image-heading">文本与视觉</h2>
-          <label>接口地址<input v-model="config.baseUrl" type="url" placeholder="https://你的接口地址/v1" @input="config.textReasoningEffort = ''; resetModelList()" /></label>
+          <div class="desktop-select-field">
+            <span>接口地址</span>
+            <StorySelect :model-value="baseUrlVendor" :options="textVendorOptions" :disabled="Boolean(action)"
+              aria-label="接口地址服务商" placeholder="选择服务商" menu-auto-width menu-target=".wb-overlay--ai-settings" @change="applyTextVendor" />
+          </div>
+          <label v-if="baseUrlVendor === manualBaseUrl">自定义接口地址<input v-model.trim="config.baseUrl" type="url" placeholder="https://你的接口地址/v1" @input="onTextBaseUrlInput" /></label>
           <AiKeyField v-model="config.apiKey" kind="text" :saved="hasSavedTextKey" :masked="hasSavedTextKey ? config.maskedKeys?.text : ''" @update:model-value="resetModelList" />
           <div class="desktop-settings-columns desktop-ai-models">
             <div v-for="field in textModelFields" :key="field.key">
               <label>{{ field.label }}
-                <select :value="customModels[field.key] ? manualModel : config[field.key] || ''"
-                  @change="selectModel(field.key, $event.target.value)">
-                  <option value="">{{ field.placeholder }}</option>
-                  <option v-if="config[field.key] && !modelOptions[field.group].includes(config[field.key])" :value="config[field.key]">{{ config[field.key] }}</option>
-                  <option v-for="id in modelOptions[field.group]" :key="id" :value="id">{{ id }}</option>
-                  <option :value="manualModel">手动输入…</option>
-                </select>
+                <StorySelect :model-value="customModels[field.key] ? manualModel : config[field.key] || ''" :options="modelSelectOptions(field)"
+                  :disabled="Boolean(action)" :aria-label="field.label" menu-auto-width menu-target=".wb-overlay--ai-settings"
+                  @change="selectModel(field.key, $event)" />
               </label>
               <input v-if="customModels[field.key]" v-model.trim="config[field.key]"
                 :aria-label="field.label + '名称'" placeholder="模型名称"
                 @input="field.key === 'textModel' && (config.textReasoningEffort = ''); textFeedback = null" />
             </div>
           </div>
-          <label>思考程度
-            <select v-model="config.textReasoningEffort" :disabled="!config.textModel?.trim()" @change="textFeedback = null">
-              <option value="">模型默认</option>
-              <option value="low">低</option>
-              <option value="medium">中</option>
-              <option value="high">高</option>
-              <option value="xhigh">很高</option>
-              <option value="max">最高</option>
-            </select>
-          </label>
+          <div class="desktop-select-field">
+            <span>思考程度</span>
+            <StorySelect v-model="config.textReasoningEffort" :options="reasoningOptions" :disabled="!config.textModel?.trim() || Boolean(action)"
+              aria-label="思考程度" menu-target=".wb-overlay--ai-settings" @change="textFeedback = null" />
+          </div>
           <div class="desktop-settings-actions desktop-ai-text-actions">
             <button type="button" :disabled="!config.baseUrl?.trim()" @click="loadModels">{{ action === 'models' ? '正在获取…' : '获取模型' }}</button>
             <button type="button" :disabled="!config.baseUrl?.trim() || !config.textModel?.trim()" @click="confirmTest=true">{{ action === 'test' ? '正在测试…' : '测试文本连接' }}</button>
@@ -285,21 +353,23 @@ onMounted(loadInitialSettings)
           <p v-if="textFeedback" class="desktop-ai-text-feedback" :class="{ 'wb-error':textFeedback.error }"
             :role="textFeedback.error ? 'alert' : 'status'">{{ textFeedback.message }}</p>
           <h2 class="desktop-upscale-heading">音声生成</h2>
-          <label>远程 SSH 主机
-            <select :value="customVoiceHost ? '' : config.voiceHost" @change="config.voiceHost=$event.target.value; customVoiceHost=!config.voiceHost; voiceFeedback=null">
-              <option v-for="host in config.voiceHosts" :key="host" :value="host">{{ host }}</option>
-              <option value="">手动输入…</option>
-            </select>
-          </label>
+          <div class="desktop-select-field">
+            <span>远程 SSH 主机</span>
+            <StorySelect :model-value="customVoiceHost ? '' : config.voiceHost" :options="voiceHostOptions" :disabled="Boolean(action)"
+              aria-label="远程 SSH 主机" menu-target=".wb-overlay--ai-settings" @change="applyVoiceHost" />
+          </div>
           <input v-if="customVoiceHost || !config.voiceHost" v-model.trim="config.voiceHost" aria-label="音声 SSH 主机名"
             placeholder="SSH 主机名" @input="customVoiceHost=true; voiceFeedback=null" />
           <div class="desktop-settings-columns">
-            <label>音声模型
-              <select v-model="config.voiceModel" @change="voiceFeedback=null">
-                <option v-for="model in config.voiceModels" :key="model" :value="model">{{ model }}</option>
-              </select>
-            </label>
-            <label>默认声线<select disabled><option>小Y</option></select></label>
+            <div class="desktop-select-field">
+              <span>音声模型</span>
+              <StorySelect v-model="config.voiceModel" :options="config.voiceModels || []" :disabled="Boolean(action)"
+                aria-label="音声模型" menu-target=".wb-overlay--ai-settings" @change="voiceFeedback = null" />
+            </div>
+            <div class="desktop-select-field">
+              <span>默认声线</span>
+              <StorySelect model-value="小Y" :options="['小Y']" disabled aria-label="默认声线" menu-target=".wb-overlay--ai-settings" />
+            </div>
           </div>
           <div class="desktop-settings-actions desktop-ai-text-actions">
             <button type="button" :disabled="!config.voiceHost" @click="testVoice">{{ action==='voice-test' ? '正在检测…' : '测试音声连接' }}</button>
@@ -309,12 +379,11 @@ onMounted(loadInitialSettings)
         </section>
         <section aria-labelledby="settings-image-heading">
           <h2 id="settings-image-heading">绘图与图片编辑</h2>
-          <label>绘图引擎
-            <select v-model="config.imageBackend">
-              <option value="openai">OpenAI / 兼容接口</option>
-              <option value="comfyui">远程 ComfyUI (SSH)</option>
-            </select>
-          </label>
+          <div class="desktop-select-field">
+            <span>绘图引擎</span>
+            <StorySelect v-model="config.imageBackend" :options="imageBackendOptions" :disabled="Boolean(action)"
+              aria-label="绘图引擎" menu-target=".wb-overlay--ai-settings" />
+          </div>
           <template v-if="config.imageBackend === 'comfyui'">
             <div class="desktop-settings-columns desktop-machine-fields">
               <label>SSH 主机<input v-model.trim="config.imageHost" placeholder="SSH 主机名" required /></label>
@@ -329,13 +398,9 @@ onMounted(loadInitialSettings)
             <div class="desktop-settings-columns desktop-ai-models">
               <div v-for="field in imageModelFields" :key="field.key">
                 <label>{{ field.label }}
-                  <select :value="customModels[field.key] ? manualModel : config[field.key] || ''"
-                    @change="selectModel(field.key, $event.target.value)">
-                    <option value="">{{ field.placeholder }}</option>
-                    <option v-if="config[field.key] && !modelOptions[field.group].includes(config[field.key])" :value="config[field.key]">{{ config[field.key] }}</option>
-                    <option v-for="id in modelOptions[field.group]" :key="id" :value="id">{{ id }}</option>
-                    <option :value="manualModel">手动输入…</option>
-                  </select>
+                  <StorySelect :model-value="customModels[field.key] ? manualModel : config[field.key] || ''" :options="modelSelectOptions(field)"
+                    :disabled="Boolean(action)" :aria-label="field.label" menu-auto-width menu-target=".wb-overlay--ai-settings"
+                    @change="selectModel(field.key, $event)" />
                 </label>
                 <input v-if="customModels[field.key]" v-model.trim="config[field.key]"
                   :aria-label="field.label + '名称'" placeholder="模型名称" />
