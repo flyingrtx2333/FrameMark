@@ -52,7 +52,7 @@ const editImageNotice = ref('')
 const savingCharacterId = ref('')
 const deleteCandidate = ref(null)
 const deletingCharacterId = ref('')
-const { selecting, selectedIds, selectedCount, isSelected, toggleSelect, toggleSelectAll, toggleSelectGroup, setSelecting, deleteSelected } = useLibrarySelection()
+const { selectedIds, selectedCount, isSelected, toggleSelect, toggleSelectAll, toggleSelectGroup, setSelecting, deleteSelected } = useLibrarySelection()
 const completedProjectIds = computed(() => new Set(projects.value.filter(p => (p.production_status || p.status) === 'COMPLETED').map(p => p.id)))
 const unreferencedCharacterIds = computed(() => characterCards.value.filter(({ character }) => !character.projects?.length).map(({ character }) => character.id))
 const completedProjectCharacterIds = computed(() => characterCards.value.filter(({ character }) => character.projects?.length && character.projects.every(p => completedProjectIds.value.has(p.id))).map(({ character }) => character.id))
@@ -608,7 +608,6 @@ function logout() {
         <template v-else>
         <CharacterLibraryToolbar v-model:project="projectFilter" v-model:keyword="keyword" v-model:favorites="favoritesOnly" :options="projectFilterOptions">
           <button v-if="characterCards.length" class="character-select-toggle" type="button" @click="showDuplicates = true">查重合并</button>
-          <button v-if="characterCards.length" class="character-select-toggle" :class="{ active: selecting }" type="button" @click="setSelecting(!selecting)">{{ selecting ? '完成' : '多选' }}</button>
           <button class="new-project-button" type="button" @click="openCreate"><b aria-hidden="true">＋</b><span>新建角色</span></button>
         </CharacterLibraryToolbar>
         <header class="library-heading character-library-heading">
@@ -619,18 +618,18 @@ function logout() {
         <div v-if="error && !showCreate && !showPresetImport && !editCharacterDraft && !deleteCandidate" class="library-error"><span>!</span>{{ error }}<button type="button" @click="load">重试</button></div>
         <div v-else-if="notice" class="library-notice"><span>✓</span>{{ notice }}<button type="button" aria-label="关闭提示" @click="notice = ''"><StoryCloseIcon /></button></div>
         <StoryLoading v-if="loading" compact message="正在读取角色库" />
-        <div v-if="selecting && characterCards.length" class="library-bulk-bar"><button type="button" @click="toggleSelectAll(characterCards.map(c => c.character.id))">{{ characterCards.every(c => isSelected(c.character.id)) ? '取消全选' : '全选' }}</button><button type="button" :disabled="!completedProjectCharacterIds.length" @click="toggleSelectGroup(completedProjectCharacterIds)">已完成项目 ({{ completedProjectCharacterIds.length }})</button><button type="button" :disabled="!unreferencedCharacterIds.length" @click="toggleSelectGroup(unreferencedCharacterIds)">未引用角色 ({{ unreferencedCharacterIds.length }})</button><span>已选 {{ selectedCount }} / {{ characterCards.length }} 个</span><button class="danger" type="button" :disabled="!selectedCount || jobRunning || Boolean(deletingCharacterId)" @click="openBulkDelete">删除所选 ({{ selectedCount }})</button></div>
+        <div v-if="characterCards.length" class="library-bulk-bar"><button type="button" @click="toggleSelectAll(characterCards.map(c => c.character.id))">{{ characterCards.every(c => isSelected(c.character.id)) ? '取消全选' : '全选' }}</button><button type="button" :disabled="!completedProjectCharacterIds.length" @click="toggleSelectGroup(completedProjectCharacterIds)">已完成项目 ({{ completedProjectCharacterIds.length }})</button><button type="button" :disabled="!unreferencedCharacterIds.length" @click="toggleSelectGroup(unreferencedCharacterIds)">未引用角色 ({{ unreferencedCharacterIds.length }})</button><span>已选 {{ selectedCount }} / {{ characterCards.length }} 个</span><button v-if="selectedCount" type="button" @click="setSelecting(false)">清空</button><button class="danger" type="button" :disabled="!selectedCount || jobRunning || Boolean(deletingCharacterId)" @click="openBulkDelete">删除所选 ({{ selectedCount }})</button></div>
         <section v-if="characterCards.length" class="character-library-grid">
-          <article v-for="({ character, version, preset }, index) in characterCards" :key="character.id" class="character-card asset-favorite-card" :class="{ 'is-selected': selecting && isSelected(character.id) }">
-            <div class="character-card__stage" @click="selecting && toggleSelect(character.id)">
+          <article v-for="({ character, version, preset }, index) in characterCards" :key="character.id" class="character-card asset-favorite-card" :class="{ 'is-selected': isSelected(character.id) }">
+            <div class="character-card__stage">
               <button v-if="version?.face_url" class="character-card__media image-preview-trigger" type="button"
-                :aria-label="selecting ? `选择 ${character.name}` : `查看角色图 ${character.name}`"
-                @click.stop="selecting ? toggleSelect(character.id) : openImagePreview(version.face_url, character.name, preset ? '方舟预置形象' : '角色标准图', version.version_no)">
+                :aria-label="`查看角色图 ${character.name}`"
+                @click="openImagePreview(version.face_url, character.name, preset ? '方舟预置形象' : '角色标准图', version.version_no)">
                 <img :src="characterThumbnailUrl(character, version)" :alt="character.name"
                   :loading="index < 4 ? 'eager' : 'lazy'" :fetchpriority="index < 2 ? 'high' : 'auto'"
                   decoding="async" @error="handleCharacterThumbnailError(character)" />
               </button>
-              <label v-else-if="version && !preset && version.status !== 'LOCKED' && !selecting" class="character-card__media character-card__placeholder character-card__upload">
+              <label v-else-if="version && !preset && version.status !== 'LOCKED'" class="character-card__media character-card__placeholder character-card__upload">
                 <WorkbenchIcon name="image" />
                 <span>上传角色图</span>
                 <input type="file" accept="image/*" :disabled="jobRunning" @change="uploadCharacterView(version, 'face', $event)" />
@@ -639,9 +638,9 @@ function logout() {
                 <WorkbenchIcon name="image" />
                 <span>暂无角色图</span>
               </div>
-              <span v-if="selecting" class="character-card__check" :class="{ checked: isSelected(character.id) }" aria-hidden="true">{{ isSelected(character.id) ? '✓' : '' }}</span>
-              <div v-if="version && !selecting" class="character-card__badges"><span>V{{ version.version_no }}</span><span class="character-card__status" :class="{ locked: version.status === 'LOCKED' }">{{ characterVersionStatusLabel(version.status) }}</span></div>
-              <div v-if="!selecting" class="character-card__corner-tools"><button type="button" :disabled="jobRunning || savingCharacterId === character.id" aria-label="编辑角色" title="编辑角色" @click="openEditCharacter(character)"><WorkbenchIcon name="edit" /></button><button type="button" class="danger" :disabled="jobRunning || deletingCharacterId === character.id" aria-label="删除角色" title="删除角色" @click="openDeleteCharacter(character)"><WorkbenchIcon name="trash" /></button><AssetFavoriteButton kind="character" :asset-id="character.id" :title="character.name" /></div>
+              <button type="button" class="character-card__check" :class="{ checked: isSelected(character.id) }" :aria-pressed="isSelected(character.id)" :aria-label="`选择 ${character.name}`" @click.stop="toggleSelect(character.id)">{{ isSelected(character.id) ? '✓' : '' }}</button>
+              <div v-if="version" class="character-card__badges"><span>V{{ version.version_no }}</span><span class="character-card__status" :class="{ locked: version.status === 'LOCKED' }">{{ characterVersionStatusLabel(version.status) }}</span></div>
+              <div class="character-card__corner-tools"><button type="button" :disabled="jobRunning || savingCharacterId === character.id" aria-label="编辑角色" title="编辑角色" @click="openEditCharacter(character)"><WorkbenchIcon name="edit" /></button><button type="button" class="danger" :disabled="jobRunning || deletingCharacterId === character.id" aria-label="删除角色" title="删除角色" @click="openDeleteCharacter(character)"><WorkbenchIcon name="trash" /></button><AssetFavoriteButton kind="character" :asset-id="character.id" :title="character.name" /></div>
               <div class="character-card__caption"><h3 :title="character.name">{{ character.name }}</h3><span v-if="preset">方舟预置</span><span v-else-if="version?.role_type">{{ roleLabel(version.role_type) }}</span></div>
             </div>
 
