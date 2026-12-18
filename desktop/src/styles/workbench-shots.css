@@ -595,7 +595,8 @@ button.style-preview { width: 100%; padding: 0; border: 0; }
 .role-picker-grid::-webkit-scrollbar-thumb { border: 2px solid var(--color-surface); background: var(--color-text-subtle); }
 .role-picker-grid > button { position: relative; min-width: 0; display: grid; grid-template-rows: 240px auto; padding: 0; overflow: hidden; border: 1px solid var(--line); background: var(--color-surface); color: var(--color-text); text-align: left; cursor: pointer; transition: border-color .16s ease, background .16s ease, transform .16s ease; }
 .role-picker-grid > button:hover:not(:disabled) { border-color: rgb(var(--color-accent-rgb) / .45); background: var(--color-surface-raised); transform: translateY(-2px); }
-.role-picker-grid > button.active { border-color: var(--accent); box-shadow: inset 0 0 0 1px rgb(var(--color-accent-rgb) / .16); }.empty-stage-actions { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; justify-content: center; }
+.role-picker-grid > button.active { border-color: var(--accent); box-shadow: inset 0 0 0 1px rgb(var(--color-accent-rgb) / .16); }
+.empty-stage-actions { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; justify-content: center; }
 .empty-stage-actions button { display: inline-flex; align-items: center; gap: 6px; }
 .shot-header-more .wb-menu-divider { height: 1px; margin: 4px 2px; background: var(--color-border); }
 .shot-header-more .wb-menu-danger { color: var(--color-danger); }

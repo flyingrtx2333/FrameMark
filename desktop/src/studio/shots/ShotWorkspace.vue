@@ -32,10 +32,13 @@ async function submitSceneLayout(payload) {
       <button type="button" :disabled="!segments.length || !wb.ready" @click="storyboardPreviewOpen = true"><WorkbenchIcon name="play" /><span>分镜预演</span></button>
       <button type="button" :disabled="!segments.length || jobRunning || savingSceneLayout" @click="sceneOrganizerOpen = true"><WorkbenchIcon name="library" /><span>编排场次</span></button>
       <button type="button" :disabled="!segments.length" @click="copyEpisodeStoryboard"><WorkbenchIcon name="copy" /><span>复制整集分镜</span></button>
-      <button type="button" :disabled="jobRunning" @click="wb.modal = 'reextract'" aria-label="↶ 重新提取分镜脚本"><WorkbenchIcon name="reset" /><span>重新提取分镜脚本</span></button>
-      <button type="button" @click="wb.openImport" aria-label="⇧ 导入分镜脚本"><WorkbenchIcon name="import" /><span>导入分镜脚本</span></button>
-      <button type="button" @click="wb.openHistory('shots')" aria-label="◷ 历史版本"><WorkbenchIcon name="history" /><span>历史版本</span></button>
-      <div class="wb-menu-wrap" data-wb-menu><button type="button" :aria-expanded="wb.menu === 'batch'" @click="wb.toggleMenu('batch')" aria-label="☷ 批量生成 ﹀"><WorkbenchIcon name="batch" /><span>批量生成</span><WorkbenchIcon name="chevron" /></button><div v-if="wb.menu === 'batch'" class="wb-menu" role="menu"><button v-for="item in [{key:'video',label:'视频'},{key:'frame',label:'分镜图'},{key:'position',label:'站位图'}]" :key="item.key" type="button" role="menuitem" @click="wb.openBatch(item.key)">{{ item.label }}</button></div></div>
+      <div class="wb-menu-wrap" data-wb-menu @keydown.esc.stop="wb.menu = ''; $event.currentTarget.querySelector('button')?.focus()"><button type="button" :aria-expanded="wb.menu === 'batch'" aria-haspopup="menu" @click="wb.toggleMenu('batch')" aria-label="批量生成"><WorkbenchIcon name="batch" /><span>批量生成</span><WorkbenchIcon name="chevron" /></button><div v-if="wb.menu === 'batch'" class="wb-menu" role="menu"><button v-for="item in [{key:'video',label:'视频'},{key:'frame',label:'分镜图'},{key:'position',label:'站位图'}]" :key="item.key" type="button" role="menuitem" @click="wb.openBatch(item.key)">{{ item.label }}</button></div></div>
+      <div class="wb-menu-wrap" data-wb-menu @keydown.esc.stop="wb.menu = ''; $event.currentTarget.querySelector('button')?.focus()"><button type="button" aria-label="更多分镜操作" title="更多分镜操作" aria-haspopup="menu" :aria-expanded="wb.menu === 'shots-more'" @click="wb.toggleMenu('shots-more')"><WorkbenchIcon name="more" /></button><div v-if="wb.menu === 'shots-more'" class="wb-menu shot-header-more" role="menu" aria-label="更多分镜操作">
+        <button type="button" role="menuitem" @click="wb.menu = ''; wb.openImport()">导入分镜脚本</button>
+        <button type="button" role="menuitem" @click="wb.menu = ''; wb.openHistory('shots')">历史版本</button>
+        <div class="wb-menu-divider" role="separator"></div>
+        <button type="button" role="menuitem" class="wb-menu-danger" :disabled="jobRunning" @click="wb.menu = ''; wb.modal = 'reextract'">重新提取分镜脚本</button>
+      </div></div>
     </div>
     <WorkbenchProjectOptions :ratio="project.aspect_ratio" :ratio-options="projectAspectOptions"
       :aspect-saving="savingProjectAspect" :style-name="currentStyle?.style_name" :style-image="currentStyle?.reference_url"
@@ -44,8 +47,11 @@ async function submitSceneLayout(payload) {
 
   <div v-if="!segments.length" class="empty-stage">
     <h2>{{ splittingScript ? '正在拆分剧本' : scriptDraft.trim() ? '剧本已就绪' : '请先填写剧本' }}</h2>
-    <button v-if="!splittingScript && scriptDraft.trim()" class="primary" type="button" :disabled="jobRunning" @click="confirmInitialStoryboard">生成分镜</button>
-    <button v-else-if="!splittingScript" type="button" @click="openWorkbenchStep('script')">返回项目设置</button>
+    <div v-if="!splittingScript" class="empty-stage-actions">
+      <button v-if="scriptDraft.trim()" class="primary" type="button" :disabled="jobRunning" @click="confirmInitialStoryboard">生成分镜</button>
+      <button type="button" @click="wb.openImport"><WorkbenchIcon name="import" /><span>导入分镜脚本</span></button>
+      <button v-if="!scriptDraft.trim()" type="button" @click="openWorkbenchStep('script')">返回项目设置</button>
+    </div>
   </div>
   <div v-else-if="!videoOptions.models?.length" class="shot-model-notice" role="status"><span>尚未配置视频模型</span><button type="button" class="ai-settings-link" @click="openAiSettings">配置 AI 接口</button></div>
   <div v-if="!episode.generation_gate?.ready" class="shot-gate"><strong>生成帧前还需完成</strong><span v-for="reason in episode.generation_gate?.reasons" :key="reason">{{ reason }}</span></div>
