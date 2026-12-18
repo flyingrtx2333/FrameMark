@@ -201,6 +201,8 @@ export interface LibraryApi extends LegacyAssets {
   updateCharacter(characterId: string, payload: Payload): Promise<Item & {name:string}>
   updateArkPresetPreview(characterId: string, payload: Payload): Promise<{versionNo:number}>
   deleteCharacter(characterId: string): Promise<Deleted>
+  characterDuplicates(): Promise<{ groups: Array<{ id: string, reason: string, suggestedKeepId: string, characters: Array<any> }> }>
+  mergeCharacters(payload: { keepId: string, removeIds: string[] }): Promise<{ kept: string, removed: number, reboundCast: number }>
   createCharacterVersion(characterId: string, payload: Payload): Promise<Item>
   updateCharacterVersion(versionId: string, payload: Payload): Promise<Item>
   generateCharacterView(versionId: string, view: string, projectId?: string): Promise<JobRecord>

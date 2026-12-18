@@ -18,6 +18,8 @@ import ProjectWorkspaceNav from '@/components/ProjectWorkspaceNav.vue'
 import StoryAppChrome from '@/components/StoryAppChrome.vue'
 import StorySelect from '@/components/StorySelect.vue'
 import { roleLabel } from '@/utils/labels.js'
+import { useLibrarySelection } from '@/composables/useLibrarySelection.js'
+import CharacterDuplicateModal from '@/components/CharacterDuplicateModal.vue'
 
 const router = useRouter()
 const route = useRoute()
@@ -28,6 +30,7 @@ const importingPreset = ref(false)
 const uploadingPresetPreview = ref(false)
 const showPresetImport = ref(false)
 const showBatchAssetConfirm = ref(false)
+const showDuplicates = ref(false)
 const activeLibrary = ref('owned')
 const assetScope = ref(['mine','project','preset'].includes(route.query.scope) ? route.query.scope : route.query.project ? 'project' : 'mine')
 activeLibrary.value = assetScope.value === 'preset' ? 'preset' : 'owned'
@@ -49,6 +52,10 @@ const editImageNotice = ref('')
 const savingCharacterId = ref('')
 const deleteCandidate = ref(null)
 const deletingCharacterId = ref('')
+const { selecting, selectedIds, selectedCount, isSelected, toggleSelect, toggleSelectAll, toggleSelectGroup, setSelecting, deleteSelected } = useLibrarySelection()
+const completedProjectIds = computed(() => new Set(projects.value.filter(p => (p.production_status || p.status) === 'COMPLETED').map(p => p.id)))
+const unreferencedCharacterIds = computed(() => characterCards.value.filter(({ character }) => !character.projects?.length).map(({ character }) => character.id))
+const completedProjectCharacterIds = computed(() => characterCards.value.filter(({ character }) => character.projects?.length && character.projects.every(p => completedProjectIds.value.has(p.id))).map(({ character }) => character.id))
 const thumbnailFallbackIds = ref([])
 const arkAssetDrafts = ref({})
 const savingArkAssetVersionId = ref('')
@@ -263,10 +270,8 @@ async function createNextCharacterVersion(character) {
   }
 }
 
-function openDeleteCharacter(character) {
-  error.value = ''
-  deleteCandidate.value = character
-}
+function openDeleteCharacter(character) { error.value = ''; deleteCandidate.value = character }
+function openBulkDelete() { if (selectedCount.value) { error.value = ''; deleteCandidate.value = { ids: [...selectedIds.value], name: `已选 ${selectedCount.value} 个角色` } } }
 
 function openEditCharacter(character) {
   error.value = ''
@@ -397,20 +402,20 @@ async function uploadEditedCharacterFile(file) {
 }
 
 async function deleteCharacter() {
-  const character = deleteCandidate.value
-  if (!character || deletingCharacterId.value) return
-  deletingCharacterId.value = character.id
+  const target = deleteCandidate.value
+  if (!target || deletingCharacterId.value) return
+  const ids = target.ids || [target.id]
+  deletingCharacterId.value = ids[0] || 'bulk'
   error.value = ''
   notice.value = ''
   try {
-    const result = await storyApi.deleteCharacter(character.id)
+    const { deleted, unbound } = await deleteSelected(ids, (id) => storyApi.deleteCharacter(id))
     deleteCandidate.value = null
+    if (target.ids) setSelecting(false)
     await reloadCharacters()
-    const projectCount = Number(result.unboundProjectCount || 0)
-    notice.value = projectCount
-      ? `角色已删除，${projectCount} 个项目需要重新选角`
-      : '角色已删除'
+    notice.value = target.ids ? `已删除 ${deleted} 个角色${unbound ? `，${unbound} 个项目需要重新选角` : ''}` : (unbound ? `角色已删除，${unbound} 个项目需要重新选角` : '角色已删除')
   } catch (requestError) {
+    await reloadCharacters().catch(() => {})
     error.value = requestError.message
   } finally {
     deletingCharacterId.value = ''
@@ -602,6 +607,8 @@ function logout() {
         <CharacterModels v-if="route.query.dimension === '3d'" v-model:project="projectFilter" :characters="characters" :projects="projects" />
         <template v-else>
         <CharacterLibraryToolbar v-model:project="projectFilter" v-model:keyword="keyword" v-model:favorites="favoritesOnly" :options="projectFilterOptions">
+          <button v-if="characterCards.length" class="character-select-toggle" type="button" @click="showDuplicates = true">查重合并</button>
+          <button v-if="characterCards.length" class="character-select-toggle" :class="{ active: selecting }" type="button" @click="setSelecting(!selecting)">{{ selecting ? '完成' : '多选' }}</button>
           <button class="new-project-button" type="button" @click="openCreate"><b aria-hidden="true">＋</b><span>新建角色</span></button>
         </CharacterLibraryToolbar>
         <header class="library-heading character-library-heading">
@@ -612,17 +619,18 @@ function logout() {
         <div v-if="error && !showCreate && !showPresetImport && !editCharacterDraft && !deleteCandidate" class="library-error"><span>!</span>{{ error }}<button type="button" @click="load">重试</button></div>
         <div v-else-if="notice" class="library-notice"><span>✓</span>{{ notice }}<button type="button" aria-label="关闭提示" @click="notice = ''"><StoryCloseIcon /></button></div>
         <StoryLoading v-if="loading" compact message="正在读取角色库" />
-        <section v-else-if="characterCards.length" class="character-library-grid">
-          <article v-for="({ character, version, preset }, index) in characterCards" :key="character.id" class="character-card asset-favorite-card">
-            <div class="character-card__stage">
+        <div v-if="selecting && characterCards.length" class="library-bulk-bar"><button type="button" @click="toggleSelectAll(characterCards.map(c => c.character.id))">{{ characterCards.every(c => isSelected(c.character.id)) ? '取消全选' : '全选' }}</button><button type="button" :disabled="!completedProjectCharacterIds.length" @click="toggleSelectGroup(completedProjectCharacterIds)">已完成项目 ({{ completedProjectCharacterIds.length }})</button><button type="button" :disabled="!unreferencedCharacterIds.length" @click="toggleSelectGroup(unreferencedCharacterIds)">未引用角色 ({{ unreferencedCharacterIds.length }})</button><span>已选 {{ selectedCount }} / {{ characterCards.length }} 个</span><button class="danger" type="button" :disabled="!selectedCount || jobRunning || Boolean(deletingCharacterId)" @click="openBulkDelete">删除所选 ({{ selectedCount }})</button></div>
+        <section v-if="characterCards.length" class="character-library-grid">
+          <article v-for="({ character, version, preset }, index) in characterCards" :key="character.id" class="character-card asset-favorite-card" :class="{ 'is-selected': selecting && isSelected(character.id) }">
+            <div class="character-card__stage" @click="selecting && toggleSelect(character.id)">
               <button v-if="version?.face_url" class="character-card__media image-preview-trigger" type="button"
-                :aria-label="`查看角色图 ${character.name}`"
-                @click="openImagePreview(version.face_url, character.name, preset ? '方舟预置形象' : '角色标准图', version.version_no)">
+                :aria-label="selecting ? `选择 ${character.name}` : `查看角色图 ${character.name}`"
+                @click.stop="selecting ? toggleSelect(character.id) : openImagePreview(version.face_url, character.name, preset ? '方舟预置形象' : '角色标准图', version.version_no)">
                 <img :src="characterThumbnailUrl(character, version)" :alt="character.name"
                   :loading="index < 4 ? 'eager' : 'lazy'" :fetchpriority="index < 2 ? 'high' : 'auto'"
                   decoding="async" @error="handleCharacterThumbnailError(character)" />
               </button>
-              <label v-else-if="version && !preset && version.status !== 'LOCKED'" class="character-card__media character-card__placeholder character-card__upload">
+              <label v-else-if="version && !preset && version.status !== 'LOCKED' && !selecting" class="character-card__media character-card__placeholder character-card__upload">
                 <WorkbenchIcon name="image" />
                 <span>上传角色图</span>
                 <input type="file" accept="image/*" :disabled="jobRunning" @change="uploadCharacterView(version, 'face', $event)" />
@@ -631,13 +639,9 @@ function logout() {
                 <WorkbenchIcon name="image" />
                 <span>暂无角色图</span>
               </div>
-
-              <div v-if="version" class="character-card__badges"><span>V{{ version.version_no }}</span><span class="character-card__status" :class="{ locked: version.status === 'LOCKED' }">{{ characterVersionStatusLabel(version.status) }}</span></div>
-              <div class="character-card__corner-tools">
-                <button type="button" :disabled="jobRunning || savingCharacterId === character.id" aria-label="编辑角色" title="编辑角色" @click="openEditCharacter(character)"><WorkbenchIcon name="edit" /></button>
-                <button type="button" class="danger" :disabled="jobRunning || deletingCharacterId === character.id" aria-label="删除角色" title="删除角色" @click="openDeleteCharacter(character)"><WorkbenchIcon name="trash" /></button>
-                <AssetFavoriteButton kind="character" :asset-id="character.id" :title="character.name" />
-              </div>
+              <span v-if="selecting" class="character-card__check" :class="{ checked: isSelected(character.id) }" aria-hidden="true">{{ isSelected(character.id) ? '✓' : '' }}</span>
+              <div v-if="version && !selecting" class="character-card__badges"><span>V{{ version.version_no }}</span><span class="character-card__status" :class="{ locked: version.status === 'LOCKED' }">{{ characterVersionStatusLabel(version.status) }}</span></div>
+              <div v-if="!selecting" class="character-card__corner-tools"><button type="button" :disabled="jobRunning || savingCharacterId === character.id" aria-label="编辑角色" title="编辑角色" @click="openEditCharacter(character)"><WorkbenchIcon name="edit" /></button><button type="button" class="danger" :disabled="jobRunning || deletingCharacterId === character.id" aria-label="删除角色" title="删除角色" @click="openDeleteCharacter(character)"><WorkbenchIcon name="trash" /></button><AssetFavoriteButton kind="character" :asset-id="character.id" :title="character.name" /></div>
               <div class="character-card__caption"><h3 :title="character.name">{{ character.name }}</h3><span v-if="preset">方舟预置</span><span v-else-if="version?.role_type">{{ roleLabel(version.role_type) }}</span></div>
             </div>
 
@@ -739,7 +743,7 @@ function logout() {
     <div v-if="deleteCandidate" class="create-project-layer">
       <div class="create-project-backdrop" aria-hidden="true"></div>
       <section class="create-project-panel character-delete-panel" role="dialog" aria-modal="true" aria-labelledby="delete-character-title">
-        <header><div><h2 id="delete-character-title">删除角色</h2></div><button type="button" aria-label="关闭删除角色弹窗" :disabled="Boolean(deletingCharacterId)" @click="deleteCandidate = null"><StoryCloseIcon /></button></header>
+        <header><div><h2 id="delete-character-title">{{ deleteCandidate.ids ? '删除所选角色' : '删除角色' }}</h2></div><button type="button" aria-label="关闭删除角色弹窗" :disabled="Boolean(deletingCharacterId)" @click="deleteCandidate = null"><StoryCloseIcon /></button></header>
         <div class="character-delete-content"><strong>{{ deleteCandidate.name }}</strong><p>删除后，使用该角色的项目需要重新选角。角色版本和本地素材记录将一并删除。</p></div>
         <footer><button type="button" :disabled="Boolean(deletingCharacterId)" @click="deleteCandidate = null">取消</button><button class="danger" type="button" :disabled="Boolean(deletingCharacterId)" @click="deleteCharacter">{{ deletingCharacterId ? '正在删除…' : '确认删除' }}</button></footer>
       </section>
@@ -764,6 +768,7 @@ function logout() {
       </section>
     </div>
 
+    <CharacterDuplicateModal v-if="showDuplicates" @close="showDuplicates = false" @merged="async (msg) => { notice = msg; await reloadCharacters() }" />
     <StoryTaskStatus v-if="activeJob && ['PENDING','RUNNING'].includes(activeJob.status) && !error && !notice" :job="activeJob" title="角色任务" />
     <ImagePreviewModal v-if="imagePreview" v-bind="imagePreview" @close="imagePreview = null" />
   </main>

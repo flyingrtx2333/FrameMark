@@ -26,6 +26,8 @@ export const assetsApi = {
   updateArkPresetPreview: (characterId, payload) =>
     request(`/api/story/characters/${characterId}/ark-preset-preview`, { method: 'PUT', body: JSON.stringify(payload) }),
   deleteCharacter: (characterId) => request(`/api/story/characters/${characterId}`, { method: 'DELETE' }),
+  characterDuplicates: () => request('/api/story/characters/duplicates'),
+  mergeCharacters: (payload) => request('/api/story/characters/merge', { method: 'POST', body: JSON.stringify(payload) }),
   importArkPresetCharacter: (payload) =>
     request('/api/story/characters/ark-presets', { method: 'POST', body: JSON.stringify(payload) }),
   createCharacterVersion: (characterId, payload) =>

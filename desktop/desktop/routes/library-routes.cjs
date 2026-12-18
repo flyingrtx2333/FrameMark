@@ -49,6 +49,12 @@ function createLibraryRoutes({
         ...style, family: styleFamilies.get(style.preset_key),
       })) : items
     }
+    if (method === 'GET' && p === '/api/story/characters/duplicates') {
+      return require('../character-duplicates.cjs').findCharacterDuplicates(store, directory)
+    }
+    if (method === 'POST' && p === '/api/story/characters/merge') {
+      return require('../character-duplicates.cjs').mergeCharacters(store, data, failure)
+    }
     if (['characters', 'scene-library', 'style-library'].includes(parts[2]) && parts[3]) {
       const kind = parts[2] === 'characters' ? 'character' : parts[2] === 'scene-library' ? 'scene' : 'style'
       const id = parts[3]
