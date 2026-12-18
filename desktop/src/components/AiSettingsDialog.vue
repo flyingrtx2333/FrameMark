@@ -46,17 +46,17 @@ const imageModelFields = [
 ]
 const manualBaseUrl = '__custom_base_url__'
 const textProviders = [
-  { value:'https://api.openai.com/v1', label:'OpenAI', menuLabel:'OpenAI · https://api.openai.com/v1' },
-  { value:'https://api.deepseek.com', label:'DeepSeek', menuLabel:'DeepSeek · https://api.deepseek.com' },
-  { value:'https://dashscope.aliyuncs.com/compatible-mode/v1', label:'通义千问', menuLabel:'通义千问 · https://dashscope.aliyuncs.com/compatible-mode/v1' },
-  { value:'https://open.bigmodel.cn/api/paas/v4', label:'智谱 GLM', menuLabel:'智谱 GLM · https://open.bigmodel.cn/api/paas/v4' },
-  { value:'https://api.moonshot.cn/v1', label:'月之暗面 Kimi', menuLabel:'月之暗面 Kimi · https://api.moonshot.cn/v1' },
-  { value:'https://api.siliconflow.cn/v1', label:'硅基流动', menuLabel:'硅基流动 · https://api.siliconflow.cn/v1' },
-  { value:'https://ark.cn-beijing.volces.com/api/v3', label:'火山方舟', menuLabel:'火山方舟 · https://ark.cn-beijing.volces.com/api/v3' },
-  { value:'https://openrouter.ai/api/v1', label:'OpenRouter', menuLabel:'OpenRouter · https://openrouter.ai/api/v1' },
-  { value:'https://generativelanguage.googleapis.com/v1beta/openai', label:'Gemini', menuLabel:'Gemini · https://generativelanguage.googleapis.com/v1beta/openai' },
+  { value:'https://api.openai.com/v1', label:'OpenAI', logo:'/provider-logos/openai.svg', menuLabel:'OpenAI · https://api.openai.com/v1' },
+  { value:'https://api.deepseek.com', label:'DeepSeek', logo:'/provider-logos/deepseek.svg', menuLabel:'DeepSeek · https://api.deepseek.com' },
+  { value:'https://dashscope.aliyuncs.com/compatible-mode/v1', label:'通义千问', logo:'/provider-logos/qwen.svg', menuLabel:'通义千问 · https://dashscope.aliyuncs.com/compatible-mode/v1' },
+  { value:'https://open.bigmodel.cn/api/paas/v4', label:'智谱 GLM', logo:'/provider-logos/zhipu.svg', menuLabel:'智谱 GLM · https://open.bigmodel.cn/api/paas/v4' },
+  { value:'https://api.moonshot.cn/v1', label:'月之暗面 Kimi', logo:'/provider-logos/kimi.svg', menuLabel:'月之暗面 Kimi · https://api.moonshot.cn/v1' },
+  { value:'https://api.siliconflow.cn/v1', label:'硅基流动', logo:'/provider-logos/siliconcloud.svg', menuLabel:'硅基流动 · https://api.siliconflow.cn/v1' },
+  { value:'https://ark.cn-beijing.volces.com/api/v3', label:'火山方舟', logo:'/provider-logos/ark.png', menuLabel:'火山方舟 · https://ark.cn-beijing.volces.com/api/v3' },
+  { value:'https://openrouter.ai/api/v1', label:'OpenRouter', logo:'/provider-logos/openrouter.svg', menuLabel:'OpenRouter · https://openrouter.ai/api/v1' },
+  { value:'https://generativelanguage.googleapis.com/v1beta/openai', label:'Gemini', logo:'/provider-logos/gemini.svg', menuLabel:'Gemini · https://generativelanguage.googleapis.com/v1beta/openai' },
 ]
-const textVendorOptions = [...textProviders, { value: manualBaseUrl, label:'自定义', menuLabel:'自定义接口地址…' }]
+const textVendorOptions = [...textProviders, { value: manualBaseUrl, label:'自定义', icon:'link', menuLabel:'自定义接口地址…' }]
 const customBaseUrl = ref(false)
 const baseUrlVendor = computed(() => {
   const url = config.value?.baseUrl?.trim() || ''
