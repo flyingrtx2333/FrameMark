@@ -2810,9 +2810,11 @@ button.style-preview { width: 100%; padding: 0; border: 0; }
 .character-duplicate-pick small { color:var(--color-text-muted); font-size:11px; }
 .character-duplicate-pick i { font-style:normal; font-size:11px; padding:3px 7px; border-radius:5px; background:var(--color-surface-soft); color:var(--color-text-muted); white-space:nowrap; }
 .character-duplicate-option.active .character-duplicate-pick i { background:var(--color-accent); color:var(--color-on-accent,#fff); }
-.character-duplicate-delete { flex:none; width:32px; height:32px; min-height:32px; display:grid; place-items:center; padding:0; border:0; border-radius:6px; background:transparent; color:var(--color-text-muted); }
+.character-duplicate-card-actions { display:flex; flex-direction:column; gap:2px; flex:none; }
+.character-duplicate-exclude,.character-duplicate-delete { flex:none; width:28px; height:28px; min-height:28px; display:grid; place-items:center; padding:0; border:0; border-radius:6px; background:transparent; color:var(--color-text-muted); }
+.character-duplicate-exclude:hover:not(:disabled) { background:var(--color-surface-strong); color:var(--color-text); }
 .character-duplicate-delete:hover:not(:disabled) { background:var(--color-surface-strong); color:var(--color-danger); }
-.character-duplicate-delete .wb-icon { width:15px; height:15px; }
+:is(.character-duplicate-exclude,.character-duplicate-delete) .wb-icon { width:14px; height:14px; }
 .character-duplicate-panel > footer { flex:none; display:flex; justify-content:flex-end; align-items:center; gap:10px; min-height:56px; padding:0 20px; border-top:1px solid var(--line); background:var(--color-surface); }
 .character-duplicate-panel > footer button { min-width:88px; height:var(--button-height); padding:var(--button-padding); font-size:var(--button-font-size); }
 .character-duplicate-hint { margin-right:auto; color:var(--color-text-muted); font-size:var(--font-size-xs); }

@@ -9,6 +9,7 @@ const emit = defineEmits(['close', 'merged'])
 const loading = ref(true)
 const merging = ref('')
 const deletingId = ref('')
+const deleteTarget = ref(null)
 const error = ref('')
 const groups = ref([])
 const keepMap = reactive({})
@@ -27,18 +28,26 @@ async function load() {
   }
 }
 
-async function removeSingle(group, char) {
+function excludeFromGroup(group, char) {
   if (merging.value || deletingId.value) return
+  group.characters = group.characters.filter((item) => item.id !== char.id)
+  if (group.characters.length < 2) {
+    groups.value = groups.value.filter((g) => g.id !== group.id)
+  } else if (keepMap[group.id] === char.id) {
+    keepMap[group.id] = group.characters[0].id
+  }
+}
+
+async function confirmRemoveSingle() {
+  const target = deleteTarget.value
+  if (!target || merging.value || deletingId.value) return
+  const { group, char } = target
   deletingId.value = char.id
   error.value = ''
   try {
     const res = await storyApi.deleteCharacter(char.id)
-    group.characters = group.characters.filter((item) => item.id !== char.id)
-    if (group.characters.length < 2) {
-      groups.value = groups.value.filter((g) => g.id !== group.id)
-    } else if (keepMap[group.id] === char.id) {
-      keepMap[group.id] = group.characters[0].id
-    }
+    deleteTarget.value = null
+    excludeFromGroup(group, char)
     const unbound = Number(res?.unboundProjectCount || 0)
     emit('merged', `已删除角色「${char.name}」${unbound ? `，${unbound} 个项目需要重新选角` : ''}`)
   } catch (err) {
@@ -124,20 +133,35 @@ onMounted(load)
                   </div>
                   <i>{{ keepMap[group.id] === char.id ? '保留' : '合并' }}</i>
                 </button>
-                <button class="character-duplicate-delete" type="button" title="删除此角色" :aria-label="`删除 ${char.name}`"
-                  :disabled="Boolean(merging || deletingId)" @click="removeSingle(group, char)">
-                  <WorkbenchIcon name="trash" />
-                </button>
+                <div class="character-duplicate-card-actions">
+                  <button class="character-duplicate-exclude" type="button" title="移出此组（不参与合并）" :aria-label="`移出 ${char.name}`"
+                    :disabled="Boolean(merging || deletingId)" @click="excludeFromGroup(group, char)">
+                    <WorkbenchIcon name="close" />
+                  </button>
+                  <button class="character-duplicate-delete" type="button" title="删除此角色" :aria-label="`删除 ${char.name}`"
+                    :disabled="Boolean(merging || deletingId)" @click="deleteTarget = { group, char }">
+                    <WorkbenchIcon name="trash" />
+                  </button>
+                </div>
               </div>
             </div>
           </section>
         </div>
       </div>
       <footer>
-        <span class="character-duplicate-hint">点击卡片选择保留项；不需要合并的可直接删除</span>
+        <span class="character-duplicate-hint">点击卡片选择保留项；点 × 可移出不参与合并，点垃圾桶可删除</span>
         <button type="button" :disabled="Boolean(merging || deletingId)" @click="emit('close')">关闭</button>
         <button v-if="groups.length > 1" class="primary" type="button" :disabled="Boolean(merging || deletingId)" @click="mergeAll">{{ merging === 'all' ? '正在全部合并…' : `全部合并 (${groups.length} 组)` }}</button>
       </footer>
     </section>
+
+    <div v-if="deleteTarget" class="create-project-layer">
+      <div class="create-project-backdrop" aria-hidden="true"></div>
+      <section class="create-project-panel character-delete-panel" role="dialog" aria-modal="true" aria-labelledby="duplicate-delete-title">
+        <header><div><h2 id="duplicate-delete-title">删除角色</h2></div><button type="button" aria-label="关闭删除确认弹窗" :disabled="Boolean(deletingId)" @click="deleteTarget = null"><StoryCloseIcon /></button></header>
+        <div class="character-delete-content"><strong>{{ deleteTarget.char.name }}</strong><p>{{ deleteTarget.char.projectCount ? `当前被 ${deleteTarget.char.projectCount} 个项目引用，删除后相关项目需要重新选角。` : '删除后该角色版本和本地素材记录将一并移除，且无法恢复。' }}</p></div>
+        <footer><button type="button" :disabled="Boolean(deletingId)" @click="deleteTarget = null">取消</button><button class="danger" type="button" :disabled="Boolean(deletingId)" @click="confirmRemoveSingle">{{ deletingId ? '正在删除…' : '确认删除' }}</button></footer>
+      </section>
+    </div>
   </div>
 </template>
