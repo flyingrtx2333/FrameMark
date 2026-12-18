@@ -188,7 +188,12 @@ function createLocalH3() {
     return Buffer.from(await response.arrayBuffer())
   }
 
-  async function runGraph(machine, graph, promptId, report, submit) {
+  function runGraph(machine, graph, promptId, report, submit) {
+    return require('./voice/resident.cjs').withVideo(machine.host,
+      () => executeGraph(machine, graph, promptId, report, submit))
+  }
+
+  async function executeGraph(machine, graph, promptId, report, submit) {
     const { origin } = await connect(machine)
     const clientId = promptId
     const socket = new WebSocket(origin.replace('http:', 'ws:') + '/ws?clientId=' + clientId)

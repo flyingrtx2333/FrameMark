@@ -35,22 +35,24 @@ async function interpolateRemote({remote, engine, input, directory, ffmpeg, run,
     progress(.02)
     await exec('scp',[...args,'-r','--',upload,host+':'+folder],options)
     progress(.06)
-    const task = exec('ssh',[...ssh,'python','-u',folder+'/worker.py'],options)
-    const { stdin,stdout } = task.child
-    stdin.on('error',()=>{}) // A closed SSH pipe is reported by the child exit status.
-    createInterface({input:stdout}).on('line',line=>{
-      let message
-      try { message = JSON.parse(line) } catch { return }
-      if (message?.error) failure = message.error
-      if (message?.gpu) gpu = message.gpu
-      if (Number.isInteger(message?.sourceCount) && message.sourceCount>0 && cuts == null) {
-        const spans = sceneSpans(String(message.metadata),message.sourceCount,plan.frames)
-        cuts = spans.length-1
-        stdin.end(JSON.stringify(spans)+'\n')
-      }
-      if (Number.isFinite(message?.progress)) progress(.06+.9*message.progress)
+    await require('./voice/resident.cjs').withVideo(host, async () => {
+      const task = exec('ssh',[...ssh,'python','-u',folder+'/worker.py'],options)
+      const { stdin,stdout } = task.child
+      stdin.on('error',()=>{}) // A closed SSH pipe is reported by the child exit status.
+      createInterface({input:stdout}).on('line',line=>{
+        let message
+        try { message = JSON.parse(line) } catch { return }
+        if (message?.error) failure = message.error
+        if (message?.gpu) gpu = message.gpu
+        if (Number.isInteger(message?.sourceCount) && message.sourceCount>0 && cuts == null) {
+          const spans = sceneSpans(String(message.metadata),message.sourceCount,plan.frames)
+          cuts = spans.length-1
+          stdin.end(JSON.stringify(spans)+'\n')
+        }
+        if (Number.isFinite(message?.progress)) progress(.06+.9*message.progress)
+      })
+      await task
     })
-    await task
     if (cuts == null || failure) throw new Error('Incomplete RIFE response')
     await exec('scp',[...args,'--',host+':'+folder+'/output.mp4',video],options)
     progress(1)

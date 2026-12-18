@@ -42,4 +42,10 @@ function cancelMedia({store,domain,failure},episodeId,id) {
   controller.abort()
   return saved
 }
-module.exports = {createJobs,cancelMedia}
+function cancelVoice(store,task) {
+  const stopped = store.put('job',{...task,status:'CANCELLED',message:'已取消'},task.payload_json.workId)
+  active.get(store)?.get(task.id)?.abort()
+  return stopped
+}
+
+module.exports = {createJobs,cancelMedia,cancelVoice}

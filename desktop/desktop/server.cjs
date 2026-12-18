@@ -134,14 +134,7 @@ async function startServer({
   })
 
   require('./style-presets.cjs').syncStylePresets(store)
-  for (const existingJob of store.projectReads.interruptedJobs()) {
-    store.put('job', {
-      ...existingJob, status: 'FAILED',
-      error_message: existingJob.job_type === 'VIDEO_EXPORT' && existingJob.payload_json?.film_revision
-        ? '导出中断，重新导出将复用可用的片段缓存。'
-        : '上次任务随应用退出中断。请先检查服务商任务，避免重复生成。',
-    }, existingJob.episode_id || null)
-  }
+  require('./studio-jobs.cjs').markInterrupted(store)
 
   const frameLibrary = createFrameLibrary(store)
   frameLibrary.backfill(true)
@@ -355,6 +348,7 @@ async function startServer({
     preferredVgenvTier: videoLocal.preferredVgenvTier, videoModels: videoLocal.videoModels, comicOptions,
     h3, cloudH3, cloudKey: videoCloud.cloudKey, ai, storage, scheduler, frameLibrary, checkUpdate, performanceSnapshot, failure,
   })
+  const voiceRoute = require('./routes/voice-routes.cjs').createVoiceRoutes({ store, domain, directory, settings, failure, job, mediaController })
   const handleLibraryRoute = createLibraryRoutes({
     UNHANDLED, store, domain, directory, ffmpeg, filmAudioTypes, styleFamilies, selectedCastImage: assets.selectedCastImage, updateEntity,
     job, projectVisualStyle: direction.projectVisualStyle, generateCharacterSheet: assets.generateCharacterSheet,
@@ -398,6 +392,7 @@ async function startServer({
     if ((parts[2] === 'episodes' && parts[4] === 'stage3d') || (parts[2] === 'projects' && parts[4] === 'assets-3d')) {
       return stage.route(method, parts, data)
     }
+    if (parts[1] === 'story' && parts[2] === 'voice') return voiceRoute(method,parts,data)
     if (parts[2] === 'creative-agent') {
       const [, , , chatId, action, actionId] = parts
       if (chatId === 'prompt-budget' && !action && method === 'GET') return require('./creative-agent/tool-guide.cjs').prefixEstimates()

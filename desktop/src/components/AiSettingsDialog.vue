@@ -1,5 +1,6 @@
 <script setup>
 import { computed, onMounted, ref } from 'vue'
+import { voiceApi } from '@/api/voice.js'
 import AiKeyField from '@/components/AiKeyField.vue'
 import WorkbenchOverlay from '@/components/WorkbenchOverlay.vue'
 import StoryLoading from '@/components/StoryLoading.vue'
@@ -24,6 +25,8 @@ const savedTextOrigin = ref('')
 const customModels = ref({})
 const textFeedback = ref(null)
 const videoFeedback = ref(null)
+const voiceFeedback = ref(null)
+const customVoiceHost = ref(false)
 const videoBackends = [
   { value:'h3-split', label:'本地 ComfyUI · 双机' },
   { value:'h3-single', label:'本地 ComfyUI · 单机' },
@@ -66,6 +69,7 @@ let modelRequest = 0
 
 async function load() {
   const saved = await storyApi.aiSettings()
+  customVoiceHost.value = Boolean(saved.voiceHost && !saved.voiceHosts?.includes(saved.voiceHost))
   savedTextOrigin.value = originOf(saved.baseUrl)
   config.value = { textReasoningEffort: '', imageBackend: 'openai', imageBaseUrl: '', imageHost: '', imagePort: 8194, comfyImageModel: 'juggernautXL_juggXIByRundiffusion.safetensors', minimaxBaseUrl: 'https://api.minimaxi.com', useMinimaxIr: false, ...saved, apiKey: '', imageApiKey: '', videoApiKey: '', compshareApiKey: '', autodlApiKey: '', vgenvApiKey: '', minimaxApiKey: '' }
 }
@@ -93,6 +97,7 @@ async function run(type, request) {
     await request()
   } catch (reason) {
     if (type === 'save') error.value = reason.message
+    else if (type === 'voice-test') voiceFeedback.value = { message:reason.message, error:true }
     else if (type === 'vgenv-test') videoFeedback.value = { message:reason.message, error:true }
     else textFeedback.value = { message:reason.message, error:true }
   } finally {
@@ -157,6 +162,15 @@ function test() {
     textFeedback.value = null
     await storyApi.testTextConnection(textConnection())
     textFeedback.value = { message:'文本接口连接成功', error:false }
+  })
+}
+
+function testVoice() {
+  return run('voice-test', async () => {
+    voiceFeedback.value = null
+    const {voiceHost, voiceModel} = config.value
+    const {gpu} = await voiceApi.probe({voiceHost, voiceModel})
+    voiceFeedback.value = {message:gpu + ' · 小Y 可用'}
   })
 }
 
@@ -270,6 +284,28 @@ onMounted(loadInitialSettings)
           </div>
           <p v-if="textFeedback" class="desktop-ai-text-feedback" :class="{ 'wb-error':textFeedback.error }"
             :role="textFeedback.error ? 'alert' : 'status'">{{ textFeedback.message }}</p>
+          <h2 class="desktop-upscale-heading">音声生成</h2>
+          <label>远程 SSH 主机
+            <select :value="customVoiceHost ? '' : config.voiceHost" @change="config.voiceHost=$event.target.value; customVoiceHost=!config.voiceHost; voiceFeedback=null">
+              <option v-for="host in config.voiceHosts" :key="host" :value="host">{{ host }}</option>
+              <option value="">手动输入…</option>
+            </select>
+          </label>
+          <input v-if="customVoiceHost || !config.voiceHost" v-model.trim="config.voiceHost" aria-label="音声 SSH 主机名"
+            placeholder="SSH 主机名" @input="customVoiceHost=true; voiceFeedback=null" />
+          <div class="desktop-settings-columns">
+            <label>音声模型
+              <select v-model="config.voiceModel" @change="voiceFeedback=null">
+                <option v-for="model in config.voiceModels" :key="model" :value="model">{{ model }}</option>
+              </select>
+            </label>
+            <label>默认声线<select disabled><option>小Y</option></select></label>
+          </div>
+          <div class="desktop-settings-actions desktop-ai-text-actions">
+            <button type="button" :disabled="!config.voiceHost" @click="testVoice">{{ action==='voice-test' ? '正在检测…' : '测试音声连接' }}</button>
+          </div>
+          <p v-if="voiceFeedback" class="desktop-ai-text-feedback" :class="{ 'wb-error':voiceFeedback.error }"
+            :role="voiceFeedback.error ? 'alert' : 'status'">{{ voiceFeedback.message }}</p>
         </section>
         <section aria-labelledby="settings-image-heading">
           <h2 id="settings-image-heading">绘图与图片编辑</h2>

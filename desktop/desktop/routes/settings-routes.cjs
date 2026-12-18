@@ -11,6 +11,7 @@ const { normalizeBaseUrl: normalizeMinimaxBaseUrl, DEFAULT_MINIMAX_BASE_URL } = 
 const { backfillScenes } = require('../agent-scene-archive.cjs')
 const { defaultUpscaleHost, defaultUpscaleModel, upscaleModels, validUpscaleHost } = require('../video-upscale.cjs')
 const comfyImage = require('../comfy-image.cjs')
+const voice = require('../voice/remote.cjs')
 const presets = require('../style-presets.json')
 
 /** @param {T.SettingsRoutesDeps} deps */
@@ -66,6 +67,7 @@ function createSettingsRoutes({
         }
         return {
           ...localConfig(settings()),
+          ...await voice.options(settings()),
           vgenvTier: preferredVgenvTier(),
           vgenvTiers,
           upscaleHost: settings().upscaleHost || defaultUpscaleHost,
@@ -109,6 +111,12 @@ function createSettingsRoutes({
           try { normalizeMinimaxBaseUrl(data.minimaxBaseUrl) } catch (error) { throw failure(error.message, 422) }
         }
         const next = localConfig({ ...settings(), ...Object.fromEntries(allowed.filter((key) => key in data).map((key) => [key, String(data[key] ?? '').trim()])) })
+        if ('voiceHost' in data || 'voiceModel' in data) {
+          const voiceHost = data.voiceHost ?? next.voiceHost
+          const voiceModel = data.voiceModel ?? next.voiceModel
+          if (voiceHost === '' && process.platform !== 'darwin') next.voiceHost = ''
+          else Object.assign(next, voice.connection({voiceHost,voiceModel}))
+        }
         if ('upscaleModel' in data) {
           if (!upscaleModels.includes(data.upscaleModel)) throw failure('请选择有效的超分模型', 422)
           next.upscaleModel = data.upscaleModel
@@ -167,7 +175,7 @@ function createSettingsRoutes({
       if (data.confirm !== true) throw failure('请确认导入备份，已有相同编号内容将被覆盖', 422)
       const backup = data.backup
       if (backup?.format !== 'framemark-desktop' || backup.version !== 1 || !Array.isArray(backup.documents) || !Array.isArray(backup.media) || backup.documents.length > 100000) throw failure('不是有效的帧章备份', 422)
-      const kinds = new Set(['stage', 'stage-prefab', 'stage-asset', 'stage-version', 'retired-segment', 'segment-archived', 'project', 'episode', 'segment', 'cast', 'video', 'job', 'workbench', 'revision', 'character', 'character-version', 'scene', 'scene-version', 'style', 'style-version', 'media', 'film-asset', 'sound-asset', 'profile', 'settings', 'template', 'cover', 'production-rules', 'creative-agent-chat'])
+      const kinds = new Set(['stage', 'stage-prefab', 'stage-asset', 'stage-version', 'retired-segment', 'segment-archived', 'project', 'episode', 'segment', 'cast', 'video', 'job', 'workbench', 'revision', 'character', 'character-version', 'scene', 'scene-version', 'style', 'style-version', 'media', 'film-asset', 'sound-asset', 'voice-work', 'voice-version', 'voice-clip', 'profile', 'settings', 'template', 'cover', 'production-rules', 'creative-agent-chat'])
       for (const row of backup.documents) if (!kinds.has(row.kind) || typeof row.body?.id !== 'string' || row.body.id.length > 100 || row.body.apiKey || row.body.videoApiKey) throw failure('备份数据无效，未导入', 422)
       for (const row of backup.documents) {
         if (row.kind === 'creative-agent-chat' && (!Array.isArray(row.body.messages)

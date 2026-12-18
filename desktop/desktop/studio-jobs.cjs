@@ -53,4 +53,17 @@ function interruptedJobs(db) {
     .map(row=>JSON.parse(String(row.body)))
     .filter(job=>job.job_type !== 'STAGE_RENDER' && !job.payload_json?.production)
 }
-module.exports = {studioJobReader,interruptedJobs}
+/** @param {InstanceType<typeof import('./store.cjs').Store>} store */
+function markInterrupted(store) {
+  for (const existingJob of store.projectReads.interruptedJobs()) {
+    store.put('job', {
+      ...existingJob, status: 'FAILED',
+      error_message: existingJob.job_type === 'VOICE_GENERATE'
+        ? '音声生成已中断，重新生成将复用已完成的片段。'
+        : existingJob.job_type === 'VIDEO_EXPORT' && existingJob.payload_json?.film_revision
+        ? '导出中断，重新导出将复用可用的片段缓存。'
+        : '上次任务随应用退出中断。请先检查服务商任务，避免重复生成。',
+    }, existingJob.episode_id || null)
+  }
+}
+module.exports = {studioJobReader,interruptedJobs,markInterrupted}

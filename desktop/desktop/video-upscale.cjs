@@ -39,9 +39,9 @@ function upscaleVideo({ host, model = defaultUpscaleModel, source, output, targe
       await exec('scp', [...copyOptions, '--', source, `${host}:${input}`], run)
       await exec('scp', [...copyOptions, '--', worker, `${host}:${script}`], run)
       onProgress?.({ progress: 25, message: `正在执行 ${targetHeight}P 超分 · ${model}` })
-      const { stdout } = await shell(
+      const { stdout } = await require('./voice/resident.cjs').withVideo(host, () => shell(
         `& '${root}/.venv/Scripts/python.exe' '${script}' '${input}' '${remote}/output.mp4' ${modelArgs} --target-height ${targetHeight}; exit $LASTEXITCODE`,
-        useSeed ? { ...run, timeout: 0 } : run)
+        useSeed ? { ...run, timeout: 0 } : run))
       const result = JSON.parse(stdout.trim().split(/\r?\n/).at(-1))
       onProgress?.({ progress: 90, message: '正在取回超分视频' })
       await exec('scp', [...copyOptions, '--', `${host}:${remote}/output.mp4`, output], run)

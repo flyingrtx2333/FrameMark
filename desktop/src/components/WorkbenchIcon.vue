@@ -18,6 +18,8 @@ const paths = {
   mic: 'M9 5a3 3 0 0 1 6 0v7a3 3 0 0 1-6 0Zm-3 6v1a6 6 0 0 0 12 0v-1M12 18v4m-4 0h8',
   audio: 'M4 11v2m4-6v10m4-14v18m4-14v10m4-6v2',
   more: 'M5 12h.01M12 12h.01M19 12h.01',
+  pause: 'M9 5v14m6-14v14',
+  arrowDown: 'M12 5v14m-5-5 5 5 5-5',
   play: 'm8 5 11 7-11 7Z',
   monitor: 'M3 4h18v12H3zM12 16v4m-4 0h8',
   cloud: 'M7 18a4 4 0 1 1 .9-7.9A5.5 5.5 0 0 1 18.5 12H19a3 3 0 0 1 0 6Z',

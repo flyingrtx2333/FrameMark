@@ -26,6 +26,7 @@ const signedIn = computed(() => props.authenticated && hasStorySession())
     <nav aria-label="主导航">
       <RouterLink to="/" :class="{active:route.name==='home' && route.query.mode!=='quick'}">开始创作</RouterLink>
       <RouterLink to="/projects" :class="{active:route.name==='projects'||route.name==='project-detail'}">我的项目</RouterLink>
+      <RouterLink to="/voice" :class="{active:route.name==='voice'}">音声</RouterLink>
       <RouterLink to="/characters" :class="{active:['characters','scenes','frames','styles','music','sounds'].includes(route.name)}">资产库</RouterLink>
       <RouterLink to="/history" :class="{active:route.name==='generation-history'}">生成记录</RouterLink>
     </nav>
