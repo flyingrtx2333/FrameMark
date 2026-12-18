@@ -9,7 +9,7 @@
 | 工程 / Scheme | `FrameMark.xcodeproj` / `FrameMark` |
 | 主应用 Bundle ID | `com.flyingrtx.framemark` |
 | 扩展 Bundle ID | `com.flyingrtx.framemark.liveactivity` |
-| 当前工作目录 | `FrameMark`；脚本本身可从任意位置调用 |
+| 当前工作目录 | 仓库根目录；脚本本身可从任意位置调用 |
 | 本次整理时的本地版本 | `0.1.0 (24)`，此次未递增 |
 | 线上最新构建 | 本次未查询，不能由本地构建号推断 |
 

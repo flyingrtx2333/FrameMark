@@ -7,3 +7,4 @@ release/
 *.sqlite*
 local-data/
 .vendor/
+desktop/machine-defaults.mac.cjs
