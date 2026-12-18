@@ -6,6 +6,8 @@
 
 Windows D3D12 / DXR 与 Metal 原生光追内核在各独立 `codex/stage-*` 分支上的逐轮实验记录。当前实测基线与结论汇总在[三维演播厅升级路线](../STAGE3D-ROADMAP.md)。
 
+- [三维演播厅历史进展与实测日志](STAGE3D-ROADMAP-LOG-2026-12.md)（原 `STAGE3D-ROADMAP.md` 逐轮明细与基线表）
+
 - [自适应光线预算与移动镜头](STAGE3D-ADAPTIVE-RAYS.md)（`codex/stage-adaptive-rays`）
 - [多光源直接照明时空复用](STAGE3D-RESTIR-DI.md)（`codex/stage-restir-di`）
 - [多灯间接照明与运动中的阴影变化](STAGE3D-MANY-LIGHTS.md)（`codex/stage-many-lights`）

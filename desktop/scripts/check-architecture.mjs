@@ -10,6 +10,7 @@ const budgets = JSON.parse(readFileSync(join(project, 'scripts', 'architecture-b
 
 const IGNORE_DIRS = new Set(['node_modules', 'dist', 'release', '.vendor', '__pycache__', 'build', '.git'])
 const SOURCE_EXTS = new Set(['.js', '.cjs', '.mjs', '.ts', '.vue', '.py'])
+const BUDGET_EXTS = new Set([...SOURCE_EXTS, '.css'])
 const failures = []
 const ratchetHints = []
 
@@ -100,6 +101,26 @@ for (const [relPath, maxBytes] of Object.entries(budgets.agentsMdMaxBytes)) {
   }
 }
 
+// 1b. Active docs/*.md size budget (exclude docs/archive/)
+if (budgets.docMaxBytes) {
+  const docsDir = resolve(project, '..', 'docs')
+  for (const entry of readdirSync(docsDir, { withFileTypes: true })) {
+    if (!entry.isFile() || extname(entry.name) !== '.md') continue
+    const size = statSync(join(docsDir, entry.name)).size
+    if (size > budgets.docMaxBytes) {
+      failures.push(`../docs/${entry.name}: ${size} bytes exceeds doc budget (${budgets.docMaxBytes} bytes); archive history under docs/archive/`)
+    }
+  }
+}
+
+// 1c. locate.mjs top-level map completeness (prevents silent drift)
+const locateMap = execFileSync(process.execPath, [join(project, 'scripts', 'locate.mjs'), 'map'], { encoding: 'utf8' })
+for (const line of locateMap.split('\n')) {
+  if (line.startsWith('未归类 ') || line.startsWith('已不存在 ')) {
+    failures.push(`scripts/locate.mjs map drift: ${line.trim()}`)
+  }
+}
+
 const files = walk(project)
 const pyFiles = []
 let checkedSources = 0
@@ -108,8 +129,9 @@ let checkedCjs = 0
 const hotspots = []
 for (const full of files) {
   const ext = extname(full)
-  if (!SOURCE_EXTS.has(ext)) continue
-  checkedSources++
+  if (!BUDGET_EXTS.has(ext)) continue
+  const isCode = SOURCE_EXTS.has(ext)
+  if (isCode) checkedSources++
   const rel = relative(project, full).replaceAll('\\', '/')
   const content = readFileSync(full, 'utf8')
   const sourceLines = content.split('\n')
@@ -120,13 +142,24 @@ for (const full of files) {
     hotspots.push({rel,bytes,longest})
   }
 
-  // 2. File-size ratchet
-  const limit = budgets.lineBudgets[rel] ?? budgets.defaultMaxLines
-  if (lines > limit) {
-    failures.push(`${rel}: ${lines} lines exceeds budget (${limit}); split into a vertical slice/module`)
-  } else if (rel in budgets.lineBudgets && lines <= limit - 25) {
-    ratchetHints.push(`${rel} shrank to ${lines} lines (budget ${limit}) — tighten scripts/architecture-budgets.json`)
+  // 2. File-size ratchets (lines for code, bytes for code + CSS)
+  if (isCode) {
+    const limit = budgets.lineBudgets[rel] ?? budgets.defaultMaxLines
+    if (lines > limit) {
+      failures.push(`${rel}: ${lines} lines exceeds budget (${limit}); split into a vertical slice/module`)
+    } else if (rel in budgets.lineBudgets && lines <= limit - 25) {
+      ratchetHints.push(`${rel} shrank to ${lines} lines (budget ${limit}) — tighten scripts/architecture-budgets.json`)
+    }
   }
+  if (budgets.defaultMaxBytes) {
+    const byteLimit = budgets.byteBudgets?.[rel] ?? budgets.defaultMaxBytes
+    if (bytes > byteLimit) {
+      failures.push(`${rel}: ${bytes} bytes exceeds budget (${byteLimit}); split or format into smaller slices`)
+    } else if (budgets.byteBudgets && rel in budgets.byteBudgets && bytes <= byteLimit - 2048) {
+      ratchetHints.push(`${rel} shrank to ${bytes} bytes (budget ${byteLimit}) — tighten scripts/architecture-budgets.json`)
+    }
+  }
+  if (!isCode) continue
 
   // 3. Agent no-new-regex ratchet
   if (rel === 'desktop/creative-agent.cjs'
