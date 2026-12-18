@@ -614,40 +614,34 @@ function logout() {
         <StoryLoading v-if="loading" compact message="正在读取角色库" />
         <section v-else-if="characterCards.length" class="character-library-grid">
           <article v-for="({ character, version, preset }, index) in characterCards" :key="character.id" class="character-card asset-favorite-card">
-            <AssetFavoriteButton kind="character" :asset-id="character.id" :title="character.name" />
-            <button v-if="version?.face_url" class="character-card__media image-preview-trigger" type="button"
-              :aria-label="`查看角色图 ${character.name}`"
-              @click="openImagePreview(version.face_url, character.name, preset ? '方舟预置形象' : '角色标准图', version.version_no)">
-              <img :src="characterThumbnailUrl(character, version)" :alt="character.name"
-                :loading="index < 4 ? 'eager' : 'lazy'" :fetchpriority="index < 2 ? 'high' : 'auto'"
-                decoding="async" @error="handleCharacterThumbnailError(character)" />
-            </button>
-            <label v-else-if="version && !preset && version.status !== 'LOCKED'" class="character-card__media character-card__placeholder character-card__upload">
-              <WorkbenchIcon name="image" />
-              <span>上传角色图</span>
-              <input type="file" accept="image/*" :disabled="jobRunning" @change="uploadCharacterView(version, 'face', $event)" />
-            </label>
-            <div v-else class="character-card__media character-card__placeholder">
-              <WorkbenchIcon name="image" />
-              <span>暂无角色图</span>
+            <div class="character-card__stage">
+              <button v-if="version?.face_url" class="character-card__media image-preview-trigger" type="button"
+                :aria-label="`查看角色图 ${character.name}`"
+                @click="openImagePreview(version.face_url, character.name, preset ? '方舟预置形象' : '角色标准图', version.version_no)">
+                <img :src="characterThumbnailUrl(character, version)" :alt="character.name"
+                  :loading="index < 4 ? 'eager' : 'lazy'" :fetchpriority="index < 2 ? 'high' : 'auto'"
+                  decoding="async" @error="handleCharacterThumbnailError(character)" />
+              </button>
+              <label v-else-if="version && !preset && version.status !== 'LOCKED'" class="character-card__media character-card__placeholder character-card__upload">
+                <WorkbenchIcon name="image" />
+                <span>上传角色图</span>
+                <input type="file" accept="image/*" :disabled="jobRunning" @change="uploadCharacterView(version, 'face', $event)" />
+              </label>
+              <div v-else class="character-card__media character-card__placeholder">
+                <WorkbenchIcon name="image" />
+                <span>暂无角色图</span>
+              </div>
+
+              <div v-if="version" class="character-card__badges"><span>V{{ version.version_no }}</span><span class="character-card__status" :class="{ locked: version.status === 'LOCKED' }">{{ characterVersionStatusLabel(version.status) }}</span></div>
+              <div class="character-card__corner-tools">
+                <button type="button" :disabled="jobRunning || savingCharacterId === character.id" aria-label="编辑角色" title="编辑角色" @click="openEditCharacter(character)"><WorkbenchIcon name="edit" /></button>
+                <button type="button" class="danger" :disabled="jobRunning || deletingCharacterId === character.id" aria-label="删除角色" title="删除角色" @click="openDeleteCharacter(character)"><WorkbenchIcon name="trash" /></button>
+                <AssetFavoriteButton kind="character" :asset-id="character.id" :title="character.name" />
+              </div>
+              <div class="character-card__caption"><h3 :title="character.name">{{ character.name }}</h3><span v-if="preset">方舟预置</span><span v-else-if="version?.role_type">{{ roleLabel(version.role_type) }}</span></div>
             </div>
 
-            <div class="character-card__content">
-              <header class="character-card__identity">
-                <h3 :title="character.name">{{ character.name }}</h3>
-                <div class="character-card__tools">
-                  <button type="button" :disabled="jobRunning || savingCharacterId === character.id" aria-label="编辑角色" title="编辑角色"
-                    @click="openEditCharacter(character)"><WorkbenchIcon name="edit" /></button>
-                  <button type="button" class="danger" :disabled="jobRunning || deletingCharacterId === character.id" aria-label="删除角色" title="删除角色"
-                    @click="openDeleteCharacter(character)"><WorkbenchIcon name="trash" /></button>
-                </div>
-              </header>
-              <div v-if="version" class="character-card__metadata">
-                <span>第 {{ version.version_no }} 版</span>
-                <span v-if="preset">方舟预置</span>
-                <span v-else-if="version.role_type">{{ roleLabel(version.role_type) }}</span>
-                <span class="character-card__status" :class="{ locked: version.status === 'LOCKED' }">{{ characterVersionStatusLabel(version.status) }}</span>
-              </div>
+            <div v-if="(preset && version?.ark_asset?.provider_asset_id) || character.projects?.length || (version && !preset && version.status !== 'LOCKED')" class="character-card__content">
               <code v-if="preset && version?.ark_asset?.provider_asset_id" class="character-card__asset-id" :title="version.ark_asset.provider_asset_id">{{ version.ark_asset.provider_asset_id }}</code>
               <div v-if="character.projects?.length" class="character-card__projects">
                 <span v-for="project in character.projects.slice(0, 2)" :key="project.id" :title="project.title">{{ project.title }}</span>
