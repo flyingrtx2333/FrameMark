@@ -330,10 +330,6 @@
   .episode-cover-latest img { max-width: 96px; height: 54px; }
   .episode-cover-latest > b { display: none; }
 }
-
-.character-create .story-select { height: 36px; }
-.style-copy { padding: 7px 0; }
-.style-copy h3 { margin: 7px 0; font-size: 18px; }
 .video-model-resolution-row .video-resolution-setting { width: 78px; }
 
 @media (min-width: 901px) {
@@ -364,12 +360,6 @@
 .character-library-topbar-filter { min-width: 0; }
 .character-library-topbar-filter .story-select { width: 100%; height: 36px; }
 .character-library-topbar-filter .story-select > button { width: 100%; height: 36px; border-color: var(--line); border-radius: 0; background: var(--color-surface-input); color: var(--color-text-secondary); }
-.character-bulk-asset-button { height: var(--button-height); display: inline-flex; align-items: center; gap: 7px; padding: var(--button-padding); border-color: rgb(var(--color-accent-rgb) / .3); background: var(--button-selected-bg); color: var(--color-accent-strong); font-size: var(--button-font-size); }
-.character-bulk-asset-button:hover:not(:disabled) { border-color: rgb(var(--color-accent-rgb) / .62); background: rgb(var(--color-accent-rgb) / .1); transform: translateY(-1px); }
-.character-bulk-asset-button:disabled { opacity: .45; cursor: not-allowed; }
-.character-bulk-asset-button span { font-size: 13px; }
-.character-bulk-asset-button strong { font-weight: 600; white-space: nowrap; }
-.character-bulk-asset-button b { min-width: 18px; padding: 2px 5px; border-radius: 9px; background: var(--accent); color: var(--color-on-accent); font: var(--font-size-xs) var(--mono); text-align: center; }
 .character-source-tabs { display: flex; align-items: center; align-self: stretch; gap: 2px; border-bottom: 1px solid var(--line); }
 .character-source-tabs button { position: relative; height: var(--button-height); display: inline-flex; align-items: center; gap: 8px; padding: var(--button-padding); border: 0; background: transparent; color: var(--color-text-muted); font-size: var(--button-font-size); }
 .character-source-tabs button::after { content: ''; position: absolute; right: 10px; bottom: -1px; left: 10px; height: 1px; background: transparent; }

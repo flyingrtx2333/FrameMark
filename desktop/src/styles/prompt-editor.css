@@ -35,7 +35,6 @@
 .wb-full-prompt.story-prompt-editor { padding:24px; }
 .wb-full-prompt .story-prompt-editor__input { font:16px/2 var(--font-sans); }
 
-
 .story-video-player { position:relative; display:flex; flex-direction:column; width:100%; min-width:0; min-height:0; overflow:hidden; background:var(--color-canvas-deep); color:var(--color-text); }
 .story-video-player > video { display:block; width:100%; height:100%; min-height:0; flex:1; object-fit:contain; }
 .story-video-player > .story-video-player__standby { position:absolute; inset:0; visibility:hidden; pointer-events:none; }
@@ -302,10 +301,6 @@
 .production-workbench .episode-production-timeline { margin-top:8px; padding:0; border:0; border-radius:10px; background:var(--color-surface); }
 .production-workbench .episode-production-track > button > span > b { height:100%; width:100%; display:grid; place-items:center; background:var(--color-surface-strong); color:var(--color-text-subtle); font:11px var(--font-sans); white-space:nowrap; }
 .production-workbench .episode-production-track > button > span .wb-icon { width:26px; height:26px; fill:none; stroke:currentColor; }
-
-.asset-source-tabs { display:flex; align-items:center; gap:4px; padding:3px; border-radius:8px; background:var(--color-surface-soft); }
-.asset-source-tabs > button { min-height:34px; padding:0 16px; border:0; background:transparent; color:var(--color-text-muted); font-size:13px; }
-.asset-source-tabs > button.active { background:var(--color-surface-strong); color:var(--color-text); font-weight:600; }
 .story-project-menu .wb-icon { flex:none; width:16px; height:16px; }
 
 .comic-creation-form { min-width:0; display:grid; gap:12px; padding:16px; }
@@ -352,9 +347,7 @@
 .production-workbench .film-workbench-actions .film-more-menu > :is(button,a) { justify-content:flex-start; height:32px; min-height:32px; padding:0 10px; border:0; border-radius:6px; background:transparent; color:var(--color-text-secondary); font-size:12px; text-align:left; text-decoration:none; }
 .production-workbench .film-workbench-actions .film-more-menu > :is(button,a):hover:not(:disabled) { background:var(--color-nav-hover); color:var(--color-text); }
 .production-workbench .film-workbench-actions .film-more-menu > .wb-menu-divider { height:1px; margin:4px 2px; background:var(--color-border); }
-.film-workbench-actions .episode-export-downloads > a { border:1px solid var(--color-border); border-radius:var(--control-radius); background:var(--button-secondary-bg); color:var(--color-text-secondary); }
-.film-workbench-actions .episode-export-downloads > a:hover { background:var(--button-secondary-hover); color:var(--color-text); }
-.production-workbench .episode-export-downloads > .film-add-subtitles, .production-preview-modal .film-add-subtitles { border-color: var(--color-accent); color: var(--color-accent-strong); }
+.production-preview-modal .film-add-subtitles { border-color: var(--color-accent); color: var(--color-accent-strong); }
 
 .wb-dropzone > .wb-icon { width:26px; height:26px; }
 .wb-import-rules { display:grid; gap:6px; margin:0; padding-left:14px; font-size:12px; line-height:1.5; color:var(--color-text-muted); }
@@ -378,7 +371,6 @@
 
 .wb-overlay-panel:has(.wb-voice-tabs) > .wb-voice-extract { flex:1; min-height:0; max-height:none; align-content:start; }
 .wb-voice-extract > .wb-empty { grid-column:1 / -1; align-self:center; }
-
 
 .wb-voice-tabs > button { flex:1; height:34px; min-height:34px; padding:0 8px; }
 .wb-overlay-panel:has(.wb-voice-tabs) > .wb-overlay-footer { flex:none; border-top:0; padding-top:0; margin-top:20px; }

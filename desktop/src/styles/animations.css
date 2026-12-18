@@ -64,9 +64,6 @@
 .wb-film-source-tabs,.wb-film-media-types { display:flex; gap:4px; margin-bottom:12px; flex-wrap:wrap; }
 .wb-film-source-tabs > button,.wb-film-media-types > button { min-width:0; padding:4px 8px; font-size:11px; height:auto; min-height:28px; }
 .wb-film-source-tabs > .active,.wb-film-media-types > .active { background:var(--button-selected-bg); color:var(--color-accent); }
-.wb-film-audio-source { display:grid; gap:10px; padding:12px 0; border-bottom:1px solid var(--color-border-subtle); }
-.wb-film-audio-source audio { width:100%; height:32px; }
-.wb-film-audio-source > button { justify-self:start; min-height:30px; padding:0 10px; }
 .wb-film-audio-icon { display:flex; align-items:center; justify-content:center; min-height:76px; font-size:30px; }
 .wb-film-text-presets { display:grid; grid-template-columns:1fr 1fr; gap:10px; margin-bottom:20px; }
 .wb-film-text-presets > button { display:flex; flex-direction:column; align-items:stretch; height:auto; min-width:0; padding:0; overflow:hidden; }
@@ -91,8 +88,8 @@
 .wb-film-clips .wb-film-resize-handle.is-left { left:0; }
 .wb-film-clips .wb-film-resize-handle.is-right { right:0; }
 .wb-film-text-track { min-width:max-content; padding:4px 0; }
-.wb-film-text-track > button,.wb-film-audio-track > button { background:var(--button-selected-bg); overflow:hidden; white-space:nowrap; text-overflow:ellipsis; min-width:0; height:32px; border-radius:3px; }
-.wb-film-text-track > .active,.wb-film-audio-track > .active { outline:1px solid var(--color-accent); }
+.wb-film-text-track > button { background:var(--button-selected-bg); overflow:hidden; white-space:nowrap; text-overflow:ellipsis; min-width:0; height:32px; border-radius:3px; }
+.wb-film-text-track > .active { outline:1px solid var(--color-accent); }
 .wb-film-draft-version { display:block; width:100%; height:auto; margin:6px 0; padding:6px 8px; text-align:left; font-size:11px; }
 @media(max-width:700px) {
   .wb-film-editor-tabs { grid-column:1; grid-row:1; }
@@ -114,7 +111,3 @@
 .wb-filter-curves { width:180px; height:180px; align-self:center; border:1px solid var(--color-border-subtle); color:var(--color-accent); touch-action:none; cursor:crosshair; }
 .wb-image-inspector select { width:100%; min-width:0; height:28px; padding:0 8px; }
 .wb-image-inspector textarea { width:100%; min-width:0; }
-
-.wb-media-progress { display:grid; gap:14px; padding:12px 24px 20px; }
-.wb-media-progress label { display:grid; gap:10px; font-size:13px; }
-.wb-media-progress progress { width:100%; }
