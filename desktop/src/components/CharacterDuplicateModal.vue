@@ -3,10 +3,12 @@ import { onMounted, reactive, ref } from 'vue'
 import { storyApi } from '@/api/story.js'
 import StoryCloseIcon from '@/components/StoryCloseIcon.vue'
 import StoryLoading from '@/components/StoryLoading.vue'
+import WorkbenchIcon from '@/components/WorkbenchIcon.vue'
 
 const emit = defineEmits(['close', 'merged'])
 const loading = ref(true)
 const merging = ref('')
+const deletingId = ref('')
 const error = ref('')
 const groups = ref([])
 const keepMap = reactive({})
@@ -25,8 +27,29 @@ async function load() {
   }
 }
 
+async function removeSingle(group, char) {
+  if (merging.value || deletingId.value) return
+  deletingId.value = char.id
+  error.value = ''
+  try {
+    const res = await storyApi.deleteCharacter(char.id)
+    group.characters = group.characters.filter((item) => item.id !== char.id)
+    if (group.characters.length < 2) {
+      groups.value = groups.value.filter((g) => g.id !== group.id)
+    } else if (keepMap[group.id] === char.id) {
+      keepMap[group.id] = group.characters[0].id
+    }
+    const unbound = Number(res?.unboundProjectCount || 0)
+    emit('merged', `已删除角色「${char.name}」${unbound ? `，${unbound} 个项目需要重新选角` : ''}`)
+  } catch (err) {
+    error.value = err.message || '删除角色失败'
+  } finally {
+    deletingId.value = ''
+  }
+}
+
 async function mergeGroup(group) {
-  if (merging.value) return
+  if (merging.value || deletingId.value) return
   const keepId = keepMap[group.id] || group.suggestedKeepId
   const removeIds = group.characters.map((c) => c.id).filter((id) => id !== keepId)
   if (!removeIds.length) return
@@ -44,7 +67,7 @@ async function mergeGroup(group) {
 }
 
 async function mergeAll() {
-  if (merging.value || !groups.value.length) return
+  if (merging.value || deletingId.value || !groups.value.length) return
   merging.value = 'all'
   error.value = ''
   let removed = 0
@@ -78,37 +101,42 @@ onMounted(load)
     <section class="create-project-panel character-duplicate-panel" role="dialog" aria-modal="true" aria-labelledby="duplicate-character-title">
       <header>
         <div><h2 id="duplicate-character-title">角色查重与合并</h2></div>
-        <button type="button" aria-label="关闭查重弹窗" :disabled="Boolean(merging)" @click="emit('close')"><StoryCloseIcon /></button>
+        <button type="button" aria-label="关闭查重弹窗" :disabled="Boolean(merging || deletingId)" @click="emit('close')"><StoryCloseIcon /></button>
       </header>
       <div class="character-duplicate-body">
         <StoryLoading v-if="loading" compact message="正在比对角色图片与名称" />
-        <p v-else-if="error" class="create-project-error">{{ error }}</p>
-        <p v-else-if="!groups.length" class="character-duplicate-empty">未发现图片相同或同名的重复角色。</p>
+        <p v-else-if="!groups.length && !error" class="character-duplicate-empty">未发现图片相同或同名的重复角色。</p>
         <div v-else class="character-duplicate-groups">
+          <p v-if="error" class="create-project-error">{{ error }}</p>
           <section v-for="group in groups" :key="group.id" class="character-duplicate-group">
             <header>
               <strong>{{ group.reason }} · {{ group.characters.length }} 个角色</strong>
-              <button type="button" :disabled="Boolean(merging)" @click="mergeGroup(group)">{{ merging === group.id ? '合并中…' : '合并此组' }}</button>
+              <button type="button" :disabled="Boolean(merging || deletingId)" @click="mergeGroup(group)">{{ merging === group.id ? '合并中…' : '合并此组' }}</button>
             </header>
             <div class="character-duplicate-options">
-              <button v-for="char in group.characters" :key="char.id" type="button"
-                :class="{ active: keepMap[group.id] === char.id }" :disabled="Boolean(merging)"
-                @click="keepMap[group.id] = char.id">
-                <img v-if="char.face_url" :src="char.face_url" :alt="char.name" />
-                <span v-else class="character-duplicate-thumb-empty">无图</span>
-                <div>
-                  <strong>{{ char.name }}</strong>
-                  <small>V{{ char.version_no }} · {{ char.locked ? '已锁定' : '草稿' }} · {{ char.projectCount ? `引用 ${char.projectCount} 个项目` : '未引用' }}</small>
-                </div>
-                <i>{{ keepMap[group.id] === char.id ? '保留' : '合并' }}</i>
-              </button>
+              <div v-for="char in group.characters" :key="char.id" class="character-duplicate-option" :class="{ active: keepMap[group.id] === char.id }">
+                <button class="character-duplicate-pick" type="button" :disabled="Boolean(merging || deletingId)" @click="keepMap[group.id] = char.id">
+                  <img v-if="char.face_url" :src="char.face_url" :alt="char.name" />
+                  <span v-else class="character-duplicate-thumb-empty">无图</span>
+                  <div>
+                    <strong>{{ char.name }}</strong>
+                    <small>V{{ char.version_no }} · {{ char.locked ? '已锁定' : '草稿' }} · {{ char.projectCount ? `引用 ${char.projectCount} 个项目` : '未引用' }}</small>
+                  </div>
+                  <i>{{ keepMap[group.id] === char.id ? '保留' : '合并' }}</i>
+                </button>
+                <button class="character-duplicate-delete" type="button" title="删除此角色" :aria-label="`删除 ${char.name}`"
+                  :disabled="Boolean(merging || deletingId)" @click="removeSingle(group, char)">
+                  <WorkbenchIcon name="trash" />
+                </button>
+              </div>
             </div>
           </section>
         </div>
       </div>
       <footer>
-        <button type="button" :disabled="Boolean(merging)" @click="emit('close')">关闭</button>
-        <button v-if="groups.length > 1" class="primary" type="button" :disabled="Boolean(merging)" @click="mergeAll">{{ merging === 'all' ? '正在全部合并…' : `全部合并 (${groups.length} 组)` }}</button>
+        <span class="character-duplicate-hint">点击卡片选择保留项；不需要合并的可直接删除</span>
+        <button type="button" :disabled="Boolean(merging || deletingId)" @click="emit('close')">关闭</button>
+        <button v-if="groups.length > 1" class="primary" type="button" :disabled="Boolean(merging || deletingId)" @click="mergeAll">{{ merging === 'all' ? '正在全部合并…' : `全部合并 (${groups.length} 组)` }}</button>
       </footer>
     </section>
   </div>
