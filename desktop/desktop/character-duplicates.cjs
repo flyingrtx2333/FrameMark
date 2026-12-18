@@ -126,9 +126,16 @@ async function findCharacterDuplicates(store, directory) {
   for (const members of buckets.values()) {
     if (members.length < 2) continue
     const sorted = members.map((m) => m.entry).sort(compareKeepPriority)
+    const allSameImage = sorted.every((c) => c.signature && c.signature === sorted[0].signature)
+    const allSameName = sorted.every((c) => c.nameKey && c.nameKey === sorted[0].nameKey)
     const hasImageMatch = members.some((m) => imageMatchSet.has(m.index))
-    const hasNameMatch = members.some((m) => nameMatchSet.has(m.index))
-    const reason = hasImageMatch && hasNameMatch ? '同名且同图' : hasImageMatch ? '图片完全相同' : '角色同名'
+    const reason = allSameImage && allSameName
+      ? '同名且同图'
+      : allSameImage
+        ? '图片完全相同'
+        : allSameName
+          ? '角色同名'
+          : (hasImageMatch ? '同图或同名关联' : '角色同名')
     groups.push({
       id: sorted[0].id,
       reason,
