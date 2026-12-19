@@ -2,6 +2,8 @@
 
 本目录保存已被后续实现替代或不再作为当前开发依据的历史记录。内容按当时的分支、提交和实测数据原样保留，仅用于追溯；当前架构与开发规范请从[模块索引](../ARCHITECTURE-MAP.md)、[桌面端地图](../ARCH-DESKTOP.md)、[演播厅地图](../ARCH-STAGE.md)和[三维开发指引](../STAGE3D-GUIDELINES.md)进入。
 
+> 仅用于追溯，勿默认读取。以下实验记录互相引用成链，除明确需要核对历史数据外不要整篇加载。
+
 ## 原生光追实验记录（2026-12-13）
 
 Windows D3D12 / DXR 与 Metal 原生光追内核在各独立 `codex/stage-*` 分支上的逐轮实验记录。当前实测基线与结论汇总在[三维演播厅升级路线](../STAGE3D-ROADMAP.md)。
@@ -25,10 +27,3 @@ Windows D3D12 / DXR 与 Metal 原生光追内核在各独立 `codex/stage-*` 分
 - [离线神经重建与跨帧光照](STAGE3D-NEURAL-RECONSTRUCTION.md)（`codex/stage-offline-reconstruction`）
 - [反射的双向重建与高亮噪点](STAGE3D-REFLECTION-STABILITY.md)（`codex/stage-reflection-stability`）
 - [影视分层与交付](STAGE3D-CINEMA.md)
-
-## 维护快照（2026-09-06）
-
-iOS 端草稿保护、任务恢复与性能整理的阶段性记录，已被后续实现替代。本轮基线与验证结果见[草稿防丢失、任务恢复与性能基线](../RECOVERY-BASELINE-2026-09-06.md)。
-
-- [代码整理与验证记录](MAINTENANCE-2026-09-06.md)
-- [第二、三批：性能与仓库整理](PERFORMANCE-HYGIENE-2026-09-06.md)

@@ -1,6 +1,6 @@
 # 鎏金水晶首页实现契约
 
-选定概念：`home-vip-gilded-crystal.png`
+选定概念：`home-vip-gilded-crystal.webp`
 
 ## 结构
 
@@ -36,10 +36,10 @@
 
 - Debug iOS Simulator 构建：通过。
 - 目标模拟器：iPhone 17 Pro Max，iOS 26.3.1。
-- 最终截图：`vip-gilded-render-final.png`。
+- 最终截图：`vip-gilded-render-final.webp`。
 - 像素报告：`vip-gilded-report-final.json`。
-- 放大差异：`vip-gilded-diff-final.png`。
-- 叠加检查：`vip-gilded-overlay-final.png`。
+- 放大差异：`vip-gilded-diff-final.webp`。
+- 叠加检查：`vip-gilded-overlay-final.webp`。
 - 最终整体 MAE：`0.056962`；像素相似度：`0.943038`；容差内比例：`0.816325`。
 - 参数控件区域 MAE：`0.023195`，通过默认 MAE 与容差比例门槛。
 

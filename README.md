@@ -251,7 +251,7 @@ python3 -B scripts/verify.py --configuration Release
 
 iOS 端是原生视频创作客户端，使用 SwiftUI、URLSession、AVFoundation 与系统框架，不引入第三方 App 依赖，Bundle ID 为 `com.flyingrtx.framemark`。
 
-- **人生章节 / 故事礼物**：通过「写给谁 → 说故事 → 选照片 → 预览送出」把 3–12 张照片、开场/回忆/结尾原话与可选录音排成 45/60/90 秒的本地故事短片，H.264 720×1280 MP4 本地导出；编排为确定性规则，不上传素材。详见 [docs/LIFE-CHAPTER-MVP.md](docs/LIFE-CHAPTER-MVP.md)。
+- **人生章节 / 故事礼物**：通过「写给谁 → 说故事 → 选照片 → 预览送出」把 3–12 张照片、开场/回忆/结尾原话与可选录音排成 45/60/90 秒的本地故事短片，H.264 720×1280 MP4 本地导出；编排为确定性规则，不上传素材。
 - **视频实验室**：通过 Flyingrtx 网关提交 MiniMax H3 工作流，支持参考图、提示词优化、时长/画幅/分辨率、任务恢复与项目归档。Apple 登录与生成额度由官方线上服务提供，需要联网。**该线上网关与账号服务不在本仓库中**，自行构建 iOS 端时需配置自己的服务端，或仅使用本地功能。
 
 本地数据、缓存、草稿保护与任务恢复的细节见 [docs/IOS-NOTES.md](docs/IOS-NOTES.md)；发布流程见 [TESTFLIGHT.md](TESTFLIGHT.md)，Xcode Cloud 接入见 [docs/XCODE-CLOUD.md](docs/XCODE-CLOUD.md)。

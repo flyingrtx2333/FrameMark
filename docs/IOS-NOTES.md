@@ -52,7 +52,6 @@ Apple 登录与生成额度由服务端提供，登录凭据保存在 Keychain�
 
 内存缩略图命中在进入工作队列前直接返回，已有三个慢解码任务时也不会排队。`PerformanceTrace` 为缩略图请求及历史冷加载记录不包含私密内容的 signpost 区间，可在 Instruments 的 Points of Interest 中测量。实际视图和真机尚未在本次工作中测量。
 
-完整变更、异常用例与基线数字见 [RECOVERY-BASELINE-2026-09-06.md](RECOVERY-BASELINE-2026-09-06.md)。
 
 ## 清理与发布
 

@@ -1,12 +1,12 @@
 # FrameMark 首页视觉概念
 
-> 以下保留早期视觉探索，不等同于当前 App 的实现规范。当前落地以 `FrameMark/Design/FrameMarkTheme.swift` 和 `evidence/vip-gilded-implementation-spec.md` 为准。9 个 VIP v1/v2 中间文件已移至 `../archive/2026-09-06-home-vip-iterations.zip`；最终证据仍在 `evidence/`，归档清单与恢复说明见 `../archive/README.md`。
+> 以下保留早期视觉探索，不等同于当前 App 的实现规范。当前落地以 `FrameMark/Design/FrameMarkTheme.swift` 和 `evidence/vip-gilded-implementation-spec.md` 为准。9 个 VIP v1/v2 中间文件已移至 `../archive/2026-09-06-home-vip-iterations.zip`；最终证据仍在 `evidence/`，归档清单与恢复说明见 `../archive/README.md`；早期白金 VIP 概念 Prompt 集已移至 `../archive/home-vip-white-gold-prompts.md`。
 
-本轮概念以 `current-home-reference.png` 作为信息架构参考，保留现有的项目切换、视频记录横向浏览、左右边界箭头、参考图、描述输入和生成操作，只探索更唯美、清新的视觉语言。
+本轮概念以 `current-home-reference.webp` 作为信息架构参考，保留现有的项目切换、视频记录横向浏览、左右边界箭头、参考图、描述输入和生成操作，只探索更唯美、清新的视觉语言。
 
 ## 方向一：晨雾青瓷
 
-- 文件：`home-morning-celadon.png`
+- 文件：`home-morning-celadon.webp`
 - 气质：清晨薄雾、青瓷、纸张与柔光，三套中最轻盈清新。
 - 色彩：暖白 `#F7F7F1`、雾青 `#DCEBE6`、青绿 `#3D8B7D`、淡金 `#D8B978`。
 - 材质：乳白半透明卡片、极轻阴影、低对比描边；减少大面积深色。
@@ -15,7 +15,7 @@
 
 ## 方向二：月光薄荷
 
-- 文件：`home-moonlight-mint.png`
+- 文件：`home-moonlight-mint.webp`
 - 气质：月夜、薄荷冷光、安静的电影感，最贴近 FrameMark 当前深色品牌。
 - 色彩：深海军蓝 `#101C2D`、月光蓝 `#B9D7E8`、薄荷 `#74D7C4`、柔紫 `#ACA8E8`。
 - 材质：深色磨砂玻璃、柔和内发光、低饱和渐变，避免生硬的纯黑面板。
@@ -24,7 +24,7 @@
 
 ## 方向三：桃霞胶片
 
-- 文件：`home-peach-dawn.png`
+- 文件：`home-peach-dawn.webp`
 - 气质：晨霞、胶片、微暖奶油色，三套中最浪漫柔美。
 - 色彩：象牙白 `#FFF8EF`、桃粉 `#F2B5A7`、薰衣草 `#C9B9DD`、暖灰 `#756F75`。
 - 材质：奶油纸面、桃紫柔光、细腻颗粒；用暖色强调生成动作。

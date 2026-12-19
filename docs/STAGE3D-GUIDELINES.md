@@ -2,7 +2,6 @@
 
 涉及三维架构、资产、渲染、Cycles 后端或 UE5 对标时遵循本指引，并按需查阅：
 - [角色制作开发清单](STAGE3D-CHECKLIST.md)
-- [真人写实 DeepSeek 七幕试片](STAGE3D-DEEPSEEK-PILOT.md)
 - [技术路线与实测基线](STAGE3D-ROADMAP.md)
 - [版本化场景交换契约](../desktop/shared/schemas/shot.v2.schema.json)
 
