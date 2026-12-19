@@ -48,6 +48,12 @@ function resetProjectTitle(event) {
 const planAnchor = ref(null)
 usePlanPopover(showPlan, planAnchor)
 watch(scriptOverview, (value) => { if (value) showPlan.value = false })
+
+const scriptMeta = computed(() => {
+  const scenes = sceneGroups.value.length ? `${sceneGroups.value.length} 个场次 · ` : ''
+  const count = [...scriptDraft.value].length.toLocaleString()
+  return `${scenes}${count} 字 · ${scriptDraft.value === episode.value?.script ? '草稿已保存' : '尚未保存'}`
+})
 </script>
 
 <template>
@@ -128,6 +134,7 @@ watch(scriptOverview, (value) => { if (value) showPlan.value = false })
               @click="showPlan = !showPlan">
               <WorkbenchIcon name="settings" />
               <span>{{ targetDuration }} 秒 · 预计 {{ plannedSegmentCount || '—' }} 个分镜</span>
+              <WorkbenchIcon class="workbench-plan-caret" name="chevron" />
             </button>
             <aside v-if="showPlan" id="script-duration-panel" class="duration-panel" aria-label="时长与拆分设置">
               <header class="duration-panel-head">
@@ -184,7 +191,7 @@ watch(scriptOverview, (value) => { if (value) showPlan.value = false })
               <div class="panel-heading"><span>剧本内容</span><small>{{ [...scriptDraft].length.toLocaleString() }} 字</small></div>
               <textarea v-model="scriptDraft" aria-label="剧本正文" placeholder="粘贴完整剧本，AI 将识别角色、场景和对白，并按所选时长拆分分镜。"></textarea>
               <div class="editor-actions">
-                <span class="workbench-script-meta">{{ sceneGroups.length }} 个场次 · {{ [...scriptDraft].length.toLocaleString() }} 字 · {{ scriptDraft === episode.script ? '草稿已保存' : '尚未保存' }}</span>
+                <span class="workbench-script-meta">{{ scriptMeta }}</span>
                 <button type="button" :disabled="!scriptDraft.trim() || scriptDraft === episode.script || jobRunning" @click="saveScript">保存草稿</button>
                 <button class="primary" :disabled="!scriptDraft.trim() || !durationPlanValid || jobRunning" type="button"
                   @click="confirmScriptAnalysis">{{ segments.length ? '重新确认剧本' : '确认并拆分剧本' }}</button>

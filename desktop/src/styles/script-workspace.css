@@ -1,6 +1,6 @@
 /* Project settings (script workspace): cover panel, episode directory, script editor, AI creation. */
 
-.mode-switch { display: inline-flex; align-items: center; gap: 3px; padding: 3px; border-radius: 10px; background: var(--color-surface-soft); flex: none; }
+.mode-switch { display: inline-flex; align-items: center; gap: 2px; padding: 2px; border-radius: 9px; background: var(--color-surface-soft); flex: none; }
 .mode-switch button { min-width: 0; height: 28px; padding: 0 11px; border: 0; border-radius: 7px; background: transparent; color: var(--color-text-muted); font-size: var(--font-size-sm); white-space: nowrap; }
 .mode-switch button.active { background: var(--color-surface-strong); color: var(--color-text); font-weight: 600; }
 .mode-switch button:disabled { opacity: .55; cursor: not-allowed; }
@@ -48,10 +48,11 @@
 
 .production-workbench .workbench-script-heading { width:100%; max-width:none; display:flex; flex-wrap:wrap; justify-content:space-between; align-items:center; gap:10px 16px; margin:0 0 16px; padding:0; flex:none; }
 .production-workbench .workbench-script-heading h1 { margin:0; font-size:var(--font-size-heading); font-weight:600; letter-spacing:-.01em; }
-.workbench-script-layout { display:grid; grid-template-columns:clamp(280px,37%,460px) minmax(0,1fr); gap:24px; }
+.workbench-script-layout { display:grid; grid-template-columns:clamp(260px,30%,360px) minmax(0,1fr); gap:20px; }
 .workbench-script-sidebar { display:flex; flex-direction:column; gap:12px; min-width:0; min-height:0; }
-.workbench-cover-panel { --cover-preview-height:clamp(150px,30svh,300px); --cover-ratio-w:16; --cover-ratio-h:9; display:grid; gap:10px; padding:0; border-radius:0; background:transparent; flex:none; min-width:0; }
+.workbench-cover-panel { --cover-preview-height:clamp(140px,24svh,220px); --cover-ratio-w:16; --cover-ratio-h:9; display:grid; gap:10px; padding:0; border-radius:0; background:transparent; flex:none; min-width:0; }
 .workbench-cover-panel__media { width:min(100%,calc(var(--cover-preview-height) * var(--cover-ratio-w) / var(--cover-ratio-h))); aspect-ratio:var(--cover-ratio-w) / var(--cover-ratio-h); margin-inline:auto; display:grid; place-items:center; overflow:hidden; border:1px solid var(--color-border-subtle); border-radius:var(--radius-md); background:var(--color-surface-soft); color:var(--color-text-subtle); }
+.workbench-cover-panel__media:has(.workbench-cover-panel__empty) { border-style:dashed; border-color:var(--color-border); background:transparent; }
 .workbench-cover-panel__media > button { width:100%; height:100%; padding:0; border:0; border-radius:inherit; background:transparent; }
 .workbench-cover-panel__media :is(img,video) { display:block; width:100%; height:100%; border-radius:inherit; object-fit:contain; }
 .workbench-cover-panel__empty { display:grid; justify-items:center; gap:8px; }
@@ -61,13 +62,15 @@
 .workbench-cover-panel__details h2 { margin:0 auto 0 0; font-size:var(--font-size-control); font-weight:650; }
 .workbench-cover-panel__details p { margin:0; color:var(--color-text-muted); font-size:var(--font-size-xs); }
 .workbench-script-controls { position:relative; display:flex; align-items:center; justify-content:space-between; flex-wrap:wrap; gap:10px 12px; margin:0 0 12px; flex:none; }
-.workbench-script-title { display:flex; align-items:center; flex-wrap:wrap; gap:12px; min-width:0; }
-.workbench-script-controls h2 { min-width:0; margin:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; font-size:16px; }
+.workbench-script-title { display:flex; align-items:center; flex-wrap:wrap; gap:14px; min-width:0; }
+.workbench-script-controls h2 { min-width:0; margin:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; font-size:16px; font-weight:600; letter-spacing:-.01em; }
 .workbench-script-actions { display:flex; align-items:center; gap:8px; flex:none; }
-.workbench-plan-anchor { display:flex; }
-.workbench-script-actions > button,.workbench-plan-trigger,.workbench-cover-panel__details > button,.workbench-directory > header > button,.cast-picker .panel-heading > button { height:30px; min-height:30px; display:inline-flex; align-items:center; justify-content:center; gap:6px; padding:0 10px; font-size:var(--font-size-xs); white-space:nowrap; flex:none; }
+.workbench-plan-anchor { position:relative; display:flex; }
+.workbench-script-actions > button,.workbench-plan-trigger,.workbench-cover-panel__details > button,.workbench-directory > header > button,.cast-picker .panel-heading > button { height:32px; min-height:32px; display:inline-flex; align-items:center; justify-content:center; gap:6px; padding:0 10px; font-size:var(--font-size-xs); white-space:nowrap; flex:none; }
 .workbench-script-actions > button > svg,.workbench-plan-trigger > svg { width:14px; height:14px; }
+.workbench-plan-trigger .workbench-plan-caret { width:12px; height:12px; margin-left:-1px; opacity:.6; transition:transform .18s ease; }
 .workbench-plan-trigger[aria-expanded="true"] { border-color:var(--color-accent); background:var(--button-selected-bg); color:var(--color-accent-strong); }
+.workbench-plan-trigger[aria-expanded="true"] .workbench-plan-caret { transform:rotate(180deg); }
 .workbench-directory { flex:1; min-height:0; overflow:auto; padding:14px 12px; border:1px solid var(--color-border-subtle); border-radius:var(--radius-md); background:var(--color-surface-soft); }
 .workbench-directory > header { display:flex; align-items:center; justify-content:space-between; gap:6px; margin:0 4px 12px; font-size:13px; }
 .workbench-directory > button { display: flex; align-items:center; gap:8px; width: 100%; min-height: 42px; height: auto; padding: 10px 12px; margin-bottom: 5px; border: 0; background: transparent; text-align: left; color: var(--color-text-secondary); font-size: 14px; }
@@ -107,7 +110,7 @@
   .workbench-script-title { gap: 8px; }
   .workbench-script-actions { width: 100%; }
   .workbench-script-actions > button { flex: 1; height: var(--button-height-touch); min-height: var(--button-height-touch); }
-  .workbench-plan-anchor { flex: 1; }
+  .workbench-plan-anchor { position: static; flex: 1; }
   .mode-switch button { height: var(--button-height-touch); }
   .workbench-plan-trigger { width: 100%; height: var(--button-height-touch); min-height: var(--button-height-touch); }
   .duration-panel { left: 0; right: 0; width: auto; }
