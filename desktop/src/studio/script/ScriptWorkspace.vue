@@ -82,7 +82,7 @@ function resetProjectTitle(event) {
   </header>
   <div class="workbench-script-layout">
     <div class="workbench-script-sidebar">
-      <WorkbenchCoverPanel :poster="latestCoverPoster" :project-cover="project.cover_url" :output="completedExport"
+      <WorkbenchCoverPanel :ratio="project.aspect_ratio" :poster="latestCoverPoster" :project-cover="project.cover_url" :output="completedExport"
         :fallback-frame="segments[0]?.frame_url" @preview="imagePreview = $event" @design="openCoverDesigner" />
       <aside class="workbench-directory">
         <header>
@@ -104,7 +104,7 @@ function resetProjectTitle(event) {
             </button>
           </template>
         </template>
-        <button v-if="!scriptOverview" type="button" :aria-expanded="showPlan" @click="showPlan = !showPlan">时长与拆分设置 {{ showPlan ? '−' : '+' }}</button>
+        <button v-if="!scriptOverview" class="workbench-directory-divider" type="button" :aria-expanded="showPlan" @click="showPlan = !showPlan">时长与拆分设置 {{ showPlan ? '−' : '+' }}</button>
         <button v-if="!scriptOverview && segments.length" type="button" :disabled="jobRunning" :aria-pressed="scriptMode === 'AI_CREATE'"
           @click="scriptMode = scriptMode === 'AI_CREATE' ? 'IMPORT' : 'AI_CREATE'">{{ scriptMode === 'AI_CREATE' ? '返回剧本' : 'AI 创作' }}</button>
       </aside>

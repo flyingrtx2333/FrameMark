@@ -7,9 +7,15 @@ const props = defineProps({
   projectCover: String,
   output: Object,
   fallbackFrame: String,
+  ratio: { type: String, default: '16:9' },
 })
 const emit = defineEmits(['preview', 'design'])
 const unavailable = ref(new Set())
+const ratioStyle = computed(() => {
+  const parts = String(props.ratio || '16:9').split(':').map(Number)
+  if (parts.length !== 2 || parts.some(value => !Number.isFinite(value) || value <= 0)) return {}
+  return { '--cover-ratio-w': parts[0], '--cover-ratio-h': parts[1] }
+})
 const savedCover = computed(() => [props.poster?.url, props.projectCover]
   .find(url => url && !unavailable.value.has(url)))
 const exportCover = computed(() => [props.output?.cover_url, props.output?.output_url]
@@ -38,7 +44,7 @@ function showVideoFrame(event) {
 </script>
 
 <template>
-  <section class="workbench-cover-panel" aria-label="剧集封面">
+  <section class="workbench-cover-panel" :style="ratioStyle" aria-label="剧集封面">
     <div class="workbench-cover-panel__media">
       <button v-if="savedCover" type="button" aria-label="查看封面"
         @click="emit('preview', { src: savedCover, title: poster?.url === savedCover ? poster.title || title : title })">
@@ -47,7 +53,10 @@ function showVideoFrame(event) {
       <img v-else-if="image" :src="image" alt="封面参考画面" @error="markUnavailable" />
       <video v-else-if="video" :src="video" aria-label="成片预览帧" muted playsinline preload="metadata"
         @loadedmetadata="showVideoFrame" @error="markUnavailable"></video>
-      <WorkbenchIcon v-else name="image" />
+      <span v-else class="workbench-cover-panel__empty">
+        <WorkbenchIcon name="image" />
+        <small>暂无封面</small>
+      </span>
     </div>
     <div class="workbench-cover-panel__details">
       <h2>{{ title }}</h2>
