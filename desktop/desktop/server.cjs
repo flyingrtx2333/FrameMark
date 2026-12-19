@@ -42,6 +42,10 @@ const filmAudioTypes = {
   '.flac': 'audio/flac', '.ogg': 'audio/ogg', '.opus': 'audio/ogg',
 }
 
+const { resizeImageForVision } = require('./server-vision.cjs')
+const { agentNotifier } = require('./server-notify.cjs')
+const { createUploads } = require('./server-upload.cjs')
+const { createRouter } = require('./server-route.cjs')
 const failure = (message, status = 400) => Object.assign(new Error(message), { status })
 const { createStaticFileServer } = require('./routes/static-files.cjs')
 const { serveFile, types } = createStaticFileServer(filmAudioTypes, failure)
@@ -99,24 +103,6 @@ async function startServer({
     await fsp.writeFile(path.join(directory, 'media', name), bytes, { mode: 0o600 })
     return store.put('media', { url: '/media/' + name, name, mime_type: type, size: bytes.length, ...metadata })
   }
-  function resizeImageForVision(bytes, mimeType, { maxDimension, jpegQuality = 80 } = {}) {
-    if (!maxDimension) return { bytes, mimeType }
-    try {
-      const { nativeImage } = require('electron')
-      if (!nativeImage?.createFromBuffer) return { bytes, mimeType }
-      let image = nativeImage.createFromBuffer(bytes)
-      if (image.isEmpty()) return { bytes, mimeType }
-      const { width, height } = image.getSize()
-      const longest = Math.max(width, height)
-      if (longest > maxDimension) {
-        const scale = maxDimension / longest
-        image = image.resize({ width: Math.max(1, Math.round(width * scale)), height: Math.max(1, Math.round(height * scale)), quality: 'good' })
-      }
-      const compressed = image.toJPEG(jpegQuality)
-      if (compressed.length && compressed.length < bytes.length) return { bytes: compressed, mimeType: 'image/jpeg' }
-    } catch {}
-    return { bytes, mimeType }
-  }
 
   const ai = aiClient(settings, () => vault.load(), saveMedia, async (url, imageOptions = {}) => {
     const media = store.mediaForUrl(url)
@@ -143,56 +129,11 @@ async function startServer({
     daily_spending: [],
   })
 
-  function notifyAgentCompleted(payload) {
-    if (!onAgentCompleted || closing) return
-    try { onAgentCompleted(payload) } catch (error) { console.warn('Agent 通知发送失败', error.message) }
-  }
-
-  function notifyAgentJob(jobId, status, errorMessage) {
-    for (const chat of require('./project-research-reads.cjs').researchReads(store).jobs(jobId)) {
-      for (const message of chat.messages || []) {
-        const matched = (message.actions || []).find((item) => item.task?.kind === 'job' && item.task?.id === jobId)
-        if (matched) {
-          const summary = status === 'FAILED'
-            ? `${matched.label || '任务'}失败${errorMessage ? `：${errorMessage}` : ''}`
-            : `${matched.label || '任务'}已完成${matched.scope ? `（${matched.scope}）` : ''}`
-          notifyAgentCompleted({ chatId: chat.id, title: chat.title, summary, status })
-          return
-        }
-      }
-    }
-  }
+  const { notifyAgentCompleted, notifyAgentJob } = agentNotifier({ store, onAgentCompleted, isClosing })
 
   const job = require('./local-jobs.cjs').createJobs(store,isClosing,notifyAgentJob)
 
-  async function body(req, sheet) {
-    const chunks = []
-    let size = 0
-    for await (const chunk of req) {
-      size += chunk.length
-      if (size > (sheet ? 9 : 512) * 1024 * 1024) throw failure(sheet ? '分镜表不能超过 8MB' : '文件不能超过 512MB', 413)
-      chunks.push(chunk)
-    }
-    const bytes = Buffer.concat(chunks)
-    if (req.headers['content-type']?.startsWith('multipart/form-data')) {
-      const request = new Request('http://localhost/upload', { method: 'POST', headers: { 'content-type': req.headers['content-type'] }, body: bytes })
-      const form = await request.formData()
-      const file = form.get('file')
-      if (!file || typeof file.arrayBuffer !== 'function') throw failure('请选择文件', 422)
-      const extension = path.extname(file.name).toLowerCase()
-      if (sheet && !['.xls','.xlsx'].includes(extension)) throw failure('请选择 Excel 分镜表',422)
-      if (!sheet && !['.png', '.jpg', '.jpeg', '.webp', '.gif', '.mp4', '.webm', '.json', '.txt', '.md'].includes(extension) && !Object.hasOwn(filmAudioTypes, extension)) throw failure('不支持此文件格式', 422)
-      return { file, bytes: Buffer.from(await file.arrayBuffer()), extension }
-    }
-    if (!bytes.length) return {}
-    try { return JSON.parse(bytes.toString('utf8')) } catch { throw failure('请求内容不是有效 JSON', 422) }
-  }
-
-  async function upload(data) {
-    if (!data.file) throw failure('请选择素材', 422)
-    const media = await saveMedia(data.bytes, data.extension, types[data.extension] || 'application/octet-stream')
-    return { ...media, name: data.file.name, filename: data.file.name, asset_id: media.id }
-  }
+  const { body, upload } = createUploads({ filmAudioTypes, types, failure, saveMedia })
 
   const updateEntity = (kind, id, data, parent = null) => store.put(kind, { ...domain.require(id, kind), ...snake(data) }, parent)
   const comicOptions = () => {
@@ -380,53 +321,11 @@ async function startServer({
     projectVisualStyle: direction.projectVisualStyle, generateVideo: videoOrch.generateVideo, videoPending: videoLocal.videoPending, failure,
   })
 
-  async function route(method, url, data, { deferFrameBinding = false, searchPublic = true, importMedia, response } = {}) {
-    const p = url.pathname
-    const parts = p.split('/').filter(Boolean)
-    if ((parts[2] === 'episodes' && parts[4] === 'stage3d') || (parts[2] === 'projects' && parts[4] === 'assets-3d')) {
-      return stage.route(method, parts, data)
-    }
-    if (parts[1] === 'story' && parts[2] === 'voice') return voiceRoute(method,parts,data,response)
-    if (parts[2] === 'creative-agent') {
-      const [, , , chatId, action, actionId] = parts
-      if (chatId === 'prompt-budget' && !action && method === 'GET') return require('./creative-agent/tool-guide.cjs').prefixEstimates()
-      if (chatId === 'submissions' && !action && method === 'POST') return agent.submit(data)
-      if (!chatId) {
-        if (method === 'GET') return agent.list()
-        if (method === 'POST') return agent.create(data)
-      }
-      if (chatId && !action && method === 'GET') {
-        if (!url.searchParams.has('since')) return agent.get(chatId)
-        return store.poll(chatId, url.searchParams.get('since'), () => agent.get(chatId))
-      }
-      if (chatId && action === 'messages' && method === 'POST') {
-        const result = await agent.turn(chatId, data)
-        const reply = [...(result?.messages || [])].reverse().find((message) => message.role === 'assistant')
-        if (reply && !reply.actions?.some((item) => item.status === 'RUNNING')) {
-          notifyAgentCompleted({ chatId, title: result.title, summary: reply.text?.slice(0, 120) })
-        }
-        return result
-      }
-      if (chatId && action === 'compact' && method === 'POST') return agent.compact(chatId)
-      if (chatId && action === 'actions' && actionId && method === 'POST') return agent.decide(chatId, actionId, data.decision, data.retryToken, data.referenceKey, data.portraitIds)
-      throw failure('对话操作不存在', 404)
-    }
-    const studio = handleStudioRoute(method, parts, data, { store, domain, failure })
-    if (studio !== undefined) return studio
-    const settingsResult = await handleSettingsRoute(method, p, data, { importMedia })
-    if (settingsResult !== UNHANDLED) return settingsResult
-    const projectResult = await handleProjectsRoute(method, url, p, parts, data)
-    if (projectResult !== UNHANDLED) return projectResult
-    const libraryResult = await handleLibraryRoute(method, url, p, parts, data, { response })
-    if (libraryResult !== UNHANDLED) return libraryResult
-    const episodeResult = await handleEpisodesRoute(method, url, parts, data, { deferFrameBinding, searchPublic })
-    if (episodeResult !== UNHANDLED) return episodeResult
-    const segmentResult = await handleSegmentsRoute(method, url, parts, data, { deferFrameBinding })
-    if (segmentResult !== UNHANDLED) return segmentResult
-    const miscResult = await handleQuickAndMiscRoute(method, url, p, parts, data)
-    if (miscResult !== UNHANDLED) return miscResult
-    throw failure(method === 'GET' ? '本地版没有此数据接口' : '此功能暂未接入本地引擎，当前数据未修改', method === 'GET' ? 404 : 501)
-  }
+  const route = createRouter({
+    store, domain, failure, UNHANDLED, stage, voiceRoute, agent, notifyAgentCompleted, handleStudioRoute,
+    handleSettingsRoute, handleProjectsRoute, handleLibraryRoute, handleEpisodesRoute,
+    handleSegmentsRoute, handleQuickAndMiscRoute,
+  })
 
   let originHost = ''
   const server = http.createServer(async (req, res) => {

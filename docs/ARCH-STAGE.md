@@ -1,7 +1,7 @@
 # 演播厅 · 路径相对 desktop/
 
 - 导演台 src/stage/ · StageEditor.vue 组合状态，useStageSelection.js 选择、变换与关键帧，useStageTimeline.js 播放与切镜，useStageDelivery.js 出片设置，useStageReview.js 审片，StageInspector.vue 检查器，StageTimeline.vue 关键帧，viewport.js 预览。
-- 服务 desktop/stage/ · service.cjs 保存工程与任务，assistant.cjs 创作助手。以下文件均在本目录。
+- 服务 desktop/stage/ · service.cjs 组合与素材上传，validate.cjs 工程校验，jobs.cjs 渲染队列与续渲，routes.cjs HTTP 分发，assistant.cjs 创作助手。以下文件均在本目录。
 - 表演 · timeline.mjs 采样，direction.mjs 调度 acting.mjs、pose.mjs 与 lighting.mjs。预览和 bake.mjs 共用求解。模型 direction.eyes、head、torso 依次跟随注视目标。stance.mjs 在 plant 开启时按 support 和 cues 计算双脚定点及左脚承重，腿部 IK 优先。启用 direction.gesture 后，articulation 控制肩部随动和单节手指弯曲。articulation.mjs 仅在演员副本上拆分指骨及蒙皮，烘焙同步写出逆绑定矩阵。gesture.mjs 按肩部局部坐标采样前臂，direction.gesture 控制肩肘腕联动，leftCurl、rightCurl 和 cues 按掌面轴收指。手调骨骼和 IK 优先。
 - 角色物理 · 检查器 CharacterPhysics.vue → rig-inspect.cjs / rig-report.mjs 检查 GLB。secondary.mjs 在原动作后按 30 Hz 解算发束、衣摆和饰带，motion-cache.mjs 复用逐帧骨链状态。旧 springs 与 secondary 互斥。cloth_physics.py 负责离线布料、分层碰撞、风场与补算预热。不同衣层用独立网格。
 - 骨链版本 · secondary.version 1 经典、2 惯性、3 跟随原动作。新建议绑定默认用 2，当前内置动作已驱动动态骨链时用 3。follow-motion.mjs 按原骨段方向解算附加弯曲。版本 3 离线烘焙时手臂避让使用前后帧，发束按上次表面接触修正。切换版本清除 entry。离线细发由 portrait.py 生成，fibre_motion.py 根据表面加速度和局部风场驱动。

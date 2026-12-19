@@ -4,6 +4,7 @@
 
 ## 启动与恢复
 - 链路：`desktop/main.cjs` → `server.cjs` → `services/video-recovery.cjs`。
+- `server.cjs` 是组合根：`server-route.cjs` 顶层 `/api` 分发，`server-upload.cjs` 请求体与上传，`server-vision.cjs` 视觉参考图缩放，`server-notify.cjs` 助手任务通知。
 - `store.cjs` 按索引读待恢复视频；统计缓存在写入时失效。
 
 ## 本机 HTTP
@@ -65,7 +66,7 @@
 
 ## 剪辑
 - `src/studio/film/FilmWorkspace.vue`、`useFilmSession.js` → `src/composables/studio/` 的 useFilmTimelineControls、useFilmClipMutations、useEpisodeExportAndCover。
-- → `desktop/film.cjs`、`services/film-post-jobs.cjs`。
+- → `desktop/film.cjs`（公共入口，仅转出）与 `services/film-post-jobs.cjs`。实现按职责拆在 film-media（探测与进程）、film-plan（导出计划）、film-export（编码合成）、film-subtitle（字幕）、film-preview（分镜预演）、film-tools（抽帧与音频等工具）、film-takes（补帧与后期）。
 
 ## 图片与剪辑编辑器
 - `src/components/WorkbenchImageEditor.vue` → `src/composables/image/` 的选区、图层、绘制、合成与文件。
@@ -76,6 +77,7 @@
 - turn-planner 编排，tool-guide 按工作区提供说明，跨区用 lookup.tools。
 - context-budget 缩减规划输入；agent-project-research 经 project-research-reads 按项目回查。
 - source-resolver 解析引用，action-builder / action-enricher 组装，decision-handler 确认，executor 执行，presentation 展示。
+- `CreativeAgent.vue` 面板：`CreativeAgentContextMeter.vue` 上下文占用与压缩，`useAgentAttachments.js` 参考图上传/拖放/资料库选择。
 
 ## 校验
 - `shared/types/` 管数据和接口；`desktop/services/types.d.ts` 管服务依赖，`src/studio/ports.d.ts` 管工作台依赖。

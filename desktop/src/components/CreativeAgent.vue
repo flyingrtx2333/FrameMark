@@ -1,23 +1,22 @@
 <script setup>
-import { agentWorkspace, scriptExcerptLength } from '../../shared/contracts/agent-context.mjs'
-import { estimateTokens } from '../../desktop/estimate-tokens.mjs'
-import { computed, nextTick, onBeforeUnmount, onMounted, ref, shallowRef, watch } from 'vue'
+import { computed, nextTick, ref, shallowRef, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { useVisiblePoll } from '@/composables/previewVisibility.js'
 import { storyApi } from '@/api/story.js'
 import { openAiSettings } from '@/composables/aiSettings.js'
 import {
-  addCreativeAgentAttachment, creativeAgentAttachments, creativeAgentContext, creativeAgentOpen, openCreativeAgent,
+  creativeAgentAttachments, creativeAgentContext, creativeAgentOpen, openCreativeAgent,
   creativeAgentTaskChat, creativeAgentHandoff, quickPromptDraft, creativeAgentTrigger,
   creativeAgentUnreadCount as unreadCount,
-  draggedFilmstripPreview, filmstripReferenceMime,
 } from '@/composables/creativeAgent.js'
+import { useAgentAttachments } from '@/composables/useAgentAttachments.js'
 import ImagePreviewModal from '@/components/ImagePreviewModal.vue'
 import FrameLibraryGrid from '@/components/FrameLibraryGrid.vue'
 import StorySelect from '@/components/StorySelect.vue'
 import WorkbenchIcon from '@/components/WorkbenchIcon.vue'
 import WorkbenchOverlay from '@/components/WorkbenchOverlay.vue'
 import CreativeAgentTaskCard from './CreativeAgentTaskCard.vue'
+import CreativeAgentContextMeter from './CreativeAgentContextMeter.vue'
 
 const AgentReply = shallowRef(null)
 const route = useRoute()
@@ -62,70 +61,14 @@ const transcript = ref(null)
 const composer = ref(null)
 const fileInput = ref(null)
 const contextMeter = ref(null)
-const contextPinned = ref(false)
-const ringRadius = 7.5
-const ringCircumference = Number((2 * Math.PI * ringRadius).toFixed(3))
-
-const contextMaxTokens = computed(() => chat.value?.contextUsage?.maxTokens || 128000)
-const budget = shallowRef()
-const contextUsedTokens = computed(() => {
-  const usage = chat.value?.contextUsage, value = context.value
-  if (usage?.usedTokens > 0) return usage.inputTokens ?? usage.usedTokens
-  const scope = agentWorkspace(!!value?.episodeId,value?.hasShots,value?.step)
-  return (budget.value?.[scope] || 0) + estimateTokens(entry.value)
-    + estimateTokens(value?.scriptDraft?.slice(0,scriptExcerptLength(!!value.segmentId)))
-    + estimateTokens(value?.sourcePrompt?.slice(0,4000))
+const { removeAttachment, upload, allowReferenceDrop, dropReference, openLocalUpload, openLibraryPicker, selectLibraryReference, chooseFile, paste } = useAgentAttachments({
+  attachments: creativeAgentAttachments, projectDrafts, selectionScope, activeProjectId, uploading, error,
+  addMenuOpen, libraryPickerOpen, fileInput, composer,
 })
-const contextUsageLabel = computed(() => chat.value?.contextUsage?.inputTokens != null
-  ? '上轮输入' : chat.value?.contextUsage?.source === 'api' ? '上轮用量' : '估算')
-const contextRawPercent = computed(() => {
-  const max = contextMaxTokens.value
-  if (!max) return 0
-  return Math.min(100, Math.max(0, (contextUsedTokens.value / max) * 100))
-})
-const contextPercentLabel = computed(() => {
-  const value = contextRawPercent.value
-  if (value <= 0) return '0%'
-  if (value < 1) return `${value.toFixed(1)}%`
-  return `${Math.round(value)}%`
-})
-const ringDashOffset = computed(() => {
-  const ratio = contextRawPercent.value <= 0 ? 0 : Math.max(contextRawPercent.value / 100, 0.03)
-  return Number((ringCircumference * (1 - ratio)).toFixed(3))
-})
-const contextToneClass = computed(() => {
-  if (contextRawPercent.value >= 90) return 'is-danger'
-  if (contextRawPercent.value >= 75) return 'is-warning'
-  return ''
-})
-
-function formatTokenCount(tokens) {
-  if (tokens >= 1000) return `${(tokens / 1000).toFixed(tokens >= 10000 ? 0 : 1)}k`
-  return String(tokens)
-}
-
-function toggleContextPopover() {
-  contextPinned.value = !contextPinned.value
-  if (!contextPinned.value && contextMeter.value?.contains(document.activeElement)) {
-    document.activeElement.blur()
-  }
-}
-
-function closeContextOnOutside(event) {
-  if (contextPinned.value && !contextMeter.value?.contains(event.target)) contextPinned.value = false
-}
-
 function handlePanelEscape() {
-  if (contextPinned.value) {
-    contextPinned.value = false
-    if (contextMeter.value?.contains(document.activeElement)) document.activeElement.blur()
-    return
-  }
+  if (contextMeter.value?.closePopover()) return
   close()
 }
-
-onMounted(() => document.addEventListener('pointerdown', closeContextOnOutside))
-onBeforeUnmount(() => document.removeEventListener('pointerdown', closeContextOnOutside))
 const actions = computed(() => chat.value?.messages.flatMap(item => item.actions || []) || [])
 const hasPending = computed(() => actions.value.some(item => item.status === 'RUNNING' || item.autoStarting || item.continuityReview?.status === 'pending' || item.inspection?.verdict === 'pending'))
 const busy = computed(() => scopePending.value || creativeAgentHandoff.value?.status === 'submitting' || loading.value || sending.value || compacting.value || Boolean(confirming.value))
@@ -213,7 +156,6 @@ async function start() {
   loading.value = true
   error.value = ''
   try {
-    if (!budget.value) void storyApi.agentBudget().then(value=>{budget.value=value}).catch(()=>{})
     const [available, reply] = await Promise.all([storyApi.agentChats(), import('./AgentReply.vue').catch(() => null)])
     if (reply) AgentReply.value = reply.default
     if (request !== selectionRequest || scope !== activeProjectId.value) return false
@@ -259,10 +201,6 @@ function sameIds(a, b) {
 function messageAttachments(message) {
   if (Array.isArray(message?.attachments) && message.attachments.length) return message.attachments
   return message?.attachment ? [message.attachment] : []
-}
-
-function removeAttachment(id) {
-  creativeAgentAttachments.value = creativeAgentAttachments.value.filter(item => item.id !== id)
 }
 
 function send() {
@@ -444,7 +382,7 @@ watch([activeProjectId, creativeAgentOpen], ([scope, open]) => {
     unreadCount.value = 0
     panelReady = start()
   }
-  else contextPinned.value = false
+  else contextMeter.value?.closePopover()
 }, { immediate: true, flush: 'sync' })
 watch(() => context.value?.shotLayout, async (layout, before) => {
   if (!layout || !before || !creativeAgentOpen.value || !chat.value || busy.value) return
@@ -475,112 +413,6 @@ watch([hasPending, () => chat.value?.id], ([pending, id]) => {
   stopChat()
   if (pending && id) scheduleChat(1400)
 })
-
-async function upload(filesOrPreviews) {
-  const list = Array.isArray(filesOrPreviews) ? filesOrPreviews.filter(Boolean) : (filesOrPreviews ? [filesOrPreviews] : [])
-  if (!list.length || uploading.value) return
-  if (creativeAgentAttachments.value.length >= 4) {
-    error.value = '单轮最多添加 4 张参考图'
-    return
-  }
-  uploading.value = true
-  const scope = selectionScope.value
-  error.value = ''
-  try {
-    for (const fileOrPreview of list) {
-      if (creativeAgentAttachments.value.length >= 4) {
-        error.value = '单轮最多添加 4 张参考图'
-        break
-      }
-      const file = typeof fileOrPreview === 'function' ? await fileOrPreview() : fileOrPreview
-      if (!['image/jpeg', 'image/png', 'image/webp'].includes(file.type) || !file.size || file.size > 10 * 1024 * 1024) {
-        throw new Error('请选择 10 MB 以内的 PNG、JPG 或 WebP 图片')
-      }
-      const media = await storyApi.uploadMedia(file, 'creative_agent_reference', scope || undefined)
-      const attachment = { id: media.id, url: media.url, label: file.name }
-      if (scope === activeProjectId.value) addCreativeAgentAttachment(attachment)
-      else {
-        const draft = projectDrafts.get(scope) || { text: '', attachments: [] }
-        projectDrafts.set(scope, { ...draft, attachments: [...draft.attachments, attachment].slice(0, 4) })
-      }
-    }
-  } catch (reason) { if (scope === activeProjectId.value) error.value = reason.message }
-  finally { uploading.value = false }
-}
-
-function allowReferenceDrop(event) {
-  const transfer = event.dataTransfer
-  if (!transfer?.types.some(type => type === 'Files' || type === filmstripReferenceMime)) return
-  event.preventDefault()
-  transfer.dropEffect = uploading.value ? 'none' : 'copy'
-}
-
-async function encodePreviewFrame(canvas) {
-  if (!canvas?.width || !canvas.height) return null
-  const { data } = canvas.getContext('2d').getImageData(0, 0, canvas.width, canvas.height)
-  for (let offset = 0; offset < data.length; offset += 4) {
-    if (data[offset + 3] > 0 && Math.max(data[offset], data[offset + 1], data[offset + 2]) > 8) {
-      return new Promise(resolve => canvas.toBlob(resolve, 'image/jpeg', 0.92))
-    }
-  }
-  return null
-}
-
-function dropReference(event) {
-  const transfer = event.dataTransfer
-  const preview = draggedFilmstripPreview.value
-  if (!preview || transfer?.getData(filmstripReferenceMime) !== preview.id) {
-    void upload([...(transfer?.files || [])])
-    return
-  }
-  void upload(async () => {
-    // A video frame event can leave the canvas black even when the stored thumbnail is usable.
-    let image = await encodePreviewFrame(preview.canvas)
-    if (!image) {
-      if (!preview.url) throw new Error('无法读取镜头预览图')
-      const response = await fetch(preview.url)
-      if (!response.ok) throw new Error('无法读取镜头预览图')
-      image = await response.blob()
-    }
-    const extension = image.type === 'image/jpeg' ? 'jpg' : image.type.split('/')[1]
-    return new File([image], `${preview.label}.${extension}`, { type: image.type })
-  })
-}
-
-function openLocalUpload() {
-  addMenuOpen.value = false
-  fileInput.value?.click()
-}
-
-function openLibraryPicker() {
-  addMenuOpen.value = false
-  libraryPickerOpen.value = true
-}
-
-function selectLibraryReference(item) {
-  const mediaId = item?.media_id || item?.id
-  if (!mediaId || !item?.url) {
-    error.value = '该图片没有可用的本地文件'
-    return
-  }
-  if (!addCreativeAgentAttachment({ id: mediaId, url: item.url, label: item.title || '资料库图片' })) {
-    error.value = '单轮最多添加 4 张参考图'
-    return
-  }
-  libraryPickerOpen.value = false
-  void nextTick(() => composer.value?.focus())
-}
-
-function chooseFile(event) {
-  void upload([...(event.target.files || [])])
-  event.target.value = ''
-}
-
-function paste(event) {
-  const text = event.clipboardData?.getData('text/plain')
-  const file = event.clipboardData?.files[0]
-  if (file && !text) { event.preventDefault(); void upload(file) }
-}
 
 function submitOnEnter(event) {
   if (!event.shiftKey && !event.isComposing) {
@@ -753,36 +585,8 @@ function openResult(action) {
           </div>
           <StorySelect v-model="confirmationMode" class="creative-agent-confirmation-mode" aria-label="确认方式"
             :options="confirmationModes" :disabled="busy" :menu-min-width="106" @keydown.esc.stop />
-          <div ref="contextMeter" class="creative-agent-context-meter" :class="{ 'is-open': contextPinned }">
-            <div class="creative-agent-context-popover" role="region" aria-label="上下文占用详情">
-              <div class="creative-agent-context-card">
-                <div class="creative-agent-context-head">
-                  <span>上下文</span>
-                  <strong>{{ contextPercentLabel }}</strong>
-                </div>
-                <div class="creative-agent-context-bar" aria-hidden="true">
-                  <span :class="contextToneClass" :style="{ width: `${contextRawPercent}%` }"></span>
-                </div>
-                <p class="creative-agent-context-tokens">{{ contextUsageLabel }} {{ contextUsedTokens.toLocaleString('zh-CN') }} / {{ formatTokenCount(contextMaxTokens) }} tokens</p>
-                <p v-if="chat?.contextUsage?.planner?.totalRequests > 1" class="creative-agent-context-tokens">整轮已报输入 {{ chat.contextUsage.planner.inputTokens.toLocaleString() }} · {{ chat.contextUsage.planner.requests }}/{{ chat.contextUsage.planner.totalRequests }} 次</p>
-                <p v-if="chat?.contextUsage?.cache" class="creative-agent-context-tokens">规划缓存命中 {{ chat.contextUsage.cache.cachedTokens.toLocaleString() }} / {{ chat.contextUsage.cache.inputTokens.toLocaleString() }} · 已统计 {{ chat.contextUsage.cache.requests }}/{{ chat.contextUsage.cache.totalRequests }} 次</p>
-                <p v-if="chat?.contextUsage?.historyCount != null" class="creative-agent-context-tokens">历史消息 {{ chat.contextUsage.historyCount }} 条 · 图片 {{ chat.contextUsage.imageCount }} 张</p>
-                <p v-if="context?.label" class="creative-agent-context-workspace" :title="context.label">{{ context.label }}</p>
-                <div v-if="chat?.messages?.length || chat?.contextSummary" class="creative-agent-context-memory" :aria-busy="compacting">
-                  <span aria-live="polite">{{ chat?.contextSummary ? `已压缩 ${chat.contextSummary.messageCount} 条消息` : '保留最近 10 条' }}</span>
-                  <button type="button" :disabled="busy || uploading || !chat?.compactableMessages" @click="compactChat">{{ compacting ? '压缩中…' : '压缩对话' }}</button>
-                </div>
-              </div>
-            </div>
-            <button type="button" class="creative-agent-context-trigger" :class="contextToneClass"
-              :aria-label="`上下文 ${contextPercentLabel}`" :aria-expanded="contextPinned" @click="toggleContextPopover">
-              <svg viewBox="0 0 20 20" width="18" height="18" aria-hidden="true">
-                <circle class="creative-agent-context-track" cx="10" cy="10" :r="ringRadius" />
-                <circle class="creative-agent-context-progress" cx="10" cy="10" :r="ringRadius"
-                  :stroke-dasharray="ringCircumference" :stroke-dashoffset="ringDashOffset" />
-              </svg>
-            </button>
-          </div>
+          <CreativeAgentContextMeter ref="contextMeter" :chat="chat" :context="context" :entry="entry"
+            :busy="busy" :uploading="uploading" :compacting="compacting" @compact="compactChat" />
           <button class="primary creative-agent-send" type="submit" :disabled="busy || uploading || !entry.trim()" aria-label="发送" title="发送"><WorkbenchIcon name="arrowUp" /></button>
         </footer>
       </form>
