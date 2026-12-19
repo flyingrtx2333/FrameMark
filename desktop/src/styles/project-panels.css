@@ -157,8 +157,6 @@
   .shot-workspace-header { display: flex; align-items: flex-start; flex-direction: column; gap: 12px; margin-bottom: 16px; }
   .workspace-header.row > button { min-height: var(--button-height-touch); width: 100%; }
   .studio-alert { right: 10px; bottom: max(14px,env(safe-area-inset-bottom)); left: 10px; width: auto; }
-  .mode-switch { width: 100%; overflow-x: auto; }
-  .mode-switch button { min-width: 50%; height: var(--button-height-touch); padding: 0 8px; font-size: var(--button-font-size); }
   .script-stage { grid-template-columns: minmax(0,1fr); gap: 12px; }
   .ai-script-stage { grid-template-columns: minmax(0,1fr); gap: 12px; }
   .script-editor-panel > textarea { height: 330px; padding: 14px; font-size: 12px; line-height: 1.75; }
@@ -166,11 +164,9 @@
   .editor-actions { flex-wrap: wrap; min-height: 58px; gap: 7px; padding: 8px; }
   .editor-actions > span { width: 100%; }
   .editor-actions button { min-height: var(--button-height-touch) !important; }
-  .inline-segment-count { flex: 1 1 auto; }
-  .inline-segment-count input { min-height: 40px; }
   .duration-panel { padding: 14px; }
-  .duration-panel > div button { min-height: var(--button-height-touch); }
-  .duration-panel input { min-height: 42px; }
+  .duration-options button { height: var(--button-height-touch); }
+  .duration-field input { height: 42px; }
   .cast-picker > button { min-height: 60px; }
   .shot-workspace-header > div { width: 100%; flex-wrap: wrap; }
   .shot-workspace-header span { width: 100%; }

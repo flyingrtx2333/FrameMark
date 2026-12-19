@@ -5,6 +5,7 @@ import { computed, inject, ref, watch } from 'vue'
 import WorkbenchCoverPanel from '@/components/WorkbenchCoverPanel.vue'
 import { roleLabel } from '@/utils/labels.js'
 import { sessionKey, scriptKey, catalogKey, assetsKey, filmKey, deliveryKey, libraryKey } from '@/studio/keys.js'
+import { usePlanPopover } from './usePlanPopover.js'
 
 const { project, projectAspectOptions, segments, imagePreview, wb, router, route, episode, jobRunning,
   projectCast } = inject(sessionKey)
@@ -43,6 +44,10 @@ function resetProjectTitle(event) {
   projectTitleDraft.value = project.value?.title || ''
   event?.currentTarget?.blur?.()
 }
+
+const planAnchor = ref(null)
+usePlanPopover(showPlan, planAnchor)
+watch(scriptOverview, (value) => { if (value) showPlan.value = false })
 </script>
 
 <template>
@@ -104,35 +109,113 @@ function resetProjectTitle(event) {
             </button>
           </template>
         </template>
-        <button v-if="!scriptOverview" class="workbench-directory-divider" type="button" :aria-expanded="showPlan" @click="showPlan = !showPlan">时长与拆分设置 {{ showPlan ? '−' : '+' }}</button>
-        <button v-if="!scriptOverview && segments.length" type="button" :disabled="jobRunning" :aria-pressed="scriptMode === 'AI_CREATE'"
-          @click="scriptMode = scriptMode === 'AI_CREATE' ? 'IMPORT' : 'AI_CREATE'">{{ scriptMode === 'AI_CREATE' ? '返回剧本' : 'AI 创作' }}</button>
       </aside>
     </div>
     <section class="workbench-script-content">
       <header class="workbench-script-controls">
-        <h2>{{ scriptOverview ? '剧本总览' : episode.title || `第 ${episode.episode_no} 集` }}</h2>
-        <button v-if="!scriptOverview" type="button" @click="wb.openHistory('script')"><WorkbenchIcon name="history" />历史版本</button>
+        <div class="workbench-script-title">
+          <h2>{{ scriptOverview ? '剧本总览' : episode.title || `第 ${episode.episode_no} 集` }}</h2>
+          <div v-if="!scriptOverview" class="mode-switch" role="tablist" aria-label="剧本创作方式">
+            <button :class="{ active: scriptMode === 'IMPORT' }" type="button" role="tab" :aria-selected="scriptMode === 'IMPORT'"
+              :disabled="jobRunning" @click="scriptMode = 'IMPORT'">导入现有剧本</button>
+            <button :class="{ active: scriptMode === 'AI_CREATE' }" type="button" role="tab" :aria-selected="scriptMode === 'AI_CREATE'"
+              :disabled="jobRunning" @click="scriptMode = 'AI_CREATE'">从角色库 AI 创作</button>
+          </div>
+        </div>
+        <div v-if="!scriptOverview" class="workbench-script-actions">
+          <div ref="planAnchor" class="workbench-plan-anchor">
+            <button class="workbench-plan-trigger" type="button" :aria-expanded="showPlan" aria-controls="script-duration-panel"
+              @click="showPlan = !showPlan">
+              <WorkbenchIcon name="settings" />
+              <span>{{ targetDuration }} 秒 · 预计 {{ plannedSegmentCount || '—' }} 个分镜</span>
+            </button>
+            <aside v-if="showPlan" id="script-duration-panel" class="duration-panel" aria-label="时长与拆分设置">
+              <header class="duration-panel-head">
+                <div>
+                  <strong>时长与拆分</strong>
+                  <small>{{ targetDuration }} 秒 · 预计 {{ plannedSegmentCount || '—' }} 个分镜</small>
+                </div>
+                <button class="duration-panel-close" type="button" aria-label="关闭时长设置" @click="showPlan = false">
+                  <WorkbenchIcon name="close" />
+                </button>
+              </header>
+              <section class="duration-section">
+                <span class="duration-section-label">总时长</span>
+                <div class="duration-options target-duration-options">
+                  <button v-for="item in [30, 60, 90]" :key="item" :class="{ active: targetDuration === item }" type="button"
+                    @click="targetDuration = item">{{ item }} 秒</button>
+                </div>
+                <label class="duration-field">自定义总时长（秒）
+                  <input v-model.number="targetDuration" type="number" min="4" max="600" step="1" />
+                </label>
+                <small v-if="!durationPlanValid">总时长需在 4–600 秒之间</small>
+              </section>
+              <section class="duration-section">
+                <span class="duration-section-label">建议平均时长</span>
+                <div class="duration-options segment-options">
+                  <button v-for="item in [5, 8, 10, 12, 15]" :key="item" :class="{ active: segmentDuration === item }" type="button"
+                    @click="segmentDuration = item">{{ item }} 秒</button>
+                </div>
+                <p class="duration-panel-hint">AI 会按剧情在 4–15 秒间自由搭配，每段时间可继续修改</p>
+              </section>
+              <section class="duration-section">
+                <label class="duration-field">指定分镜数（可选）
+                  <input v-model.number="customSegmentCount" type="number" :min="minCustomSegmentCount"
+                    :max="maxCustomSegmentCount" step="1" placeholder="AI 自动决定" />
+                </label>
+              </section>
+            </aside>
+          </div>
+          <button type="button" @click="wb.openHistory('script')"><WorkbenchIcon name="history" />历史版本</button>
+        </div>
       </header>
-      <article v-if="scriptOverview" class="wb-script-overview" aria-label="剧本总览"><p v-if="originalIdea && episode.script" class="wb-script-overview-text">{{ episode.script }}</p><template v-else><p>【剧本】<br />{{ project.title }}</p><p>【剧情概述】<br />{{ project.summary || '暂无剧情概述' }}</p><p>【人物介绍】<br /><template v-for="item in projectCast" :key="item.id">{{ item.extracted_name }}：{{ item.description || roleLabel(item.role_type) }}<br /></template></p></template></article>
+      <article v-if="scriptOverview" class="wb-script-overview" aria-label="剧本总览">
+        <p v-if="originalIdea && episode.script" class="wb-script-overview-text">{{ episode.script }}</p>
+        <template v-else>
+          <p>【剧本】<br />{{ project.title }}</p>
+          <p>【剧情概述】<br />{{ project.summary || '暂无剧情概述' }}</p>
+          <p>【人物介绍】<br /><template v-for="item in projectCast" :key="item.id">{{ item.extracted_name }}：{{ item.description || roleLabel(item.role_type) }}<br /></template></p>
+        </template>
+      </article>
       <template v-else>
-        <div v-if="!segments.length" class="mode-switch"><button :class="{ active: scriptMode === 'IMPORT' }" type="button" @click="scriptMode = 'IMPORT'">导入现有剧本</button><button :class="{ active: scriptMode === 'AI_CREATE' }" type="button" @click="scriptMode = 'AI_CREATE'">从角色库 AI 创作</button></div>
-
-        <div class="workbench-script-body" :class="{ 'has-plan': showPlan }">
+        <div class="workbench-script-body">
           <div v-if="scriptMode === 'IMPORT'" class="script-stage">
             <div class="script-editor-panel">
               <div class="panel-heading"><span>剧本内容</span><small>{{ [...scriptDraft].length.toLocaleString() }} 字</small></div>
               <textarea v-model="scriptDraft" aria-label="剧本正文" placeholder="粘贴完整剧本，AI 将识别角色、场景和对白，并按所选时长拆分分镜。"></textarea>
-              <div class="editor-actions"><span class="workbench-script-meta">{{ sceneGroups.length }} 个场次 · {{ [...scriptDraft].length.toLocaleString() }} 字 · {{ scriptDraft === episode.script ? '草稿已保存' : '尚未保存' }}</span><button type="button" :disabled="!scriptDraft.trim() || scriptDraft === episode.script || jobRunning" @click="saveScript">保存草稿</button><button class="primary" :disabled="!scriptDraft.trim() || !durationPlanValid || jobRunning" type="button" @click="confirmScriptAnalysis">{{ segments.length ? '重新确认剧本' : '确认并拆分剧本' }}</button></div>
+              <div class="editor-actions">
+                <span class="workbench-script-meta">{{ sceneGroups.length }} 个场次 · {{ [...scriptDraft].length.toLocaleString() }} 字 · {{ scriptDraft === episode.script ? '草稿已保存' : '尚未保存' }}</span>
+                <button type="button" :disabled="!scriptDraft.trim() || scriptDraft === episode.script || jobRunning" @click="saveScript">保存草稿</button>
+                <button class="primary" :disabled="!scriptDraft.trim() || !durationPlanValid || jobRunning" type="button"
+                  @click="confirmScriptAnalysis">{{ segments.length ? '重新确认剧本' : '确认并拆分剧本' }}</button>
+              </div>
             </div>
           </div>
 
           <div v-else class="ai-script-stage">
-            <div class="story-brief-panel"><div class="panel-heading"><span>故事要求</span></div><textarea v-model="storyBrief" placeholder="填写故事类型、主要冲突、转折、结局和情绪节奏。"></textarea><div class="editor-actions"><span>角色 {{ selectedVersionIds.length ? `已选 ${selectedVersionIds.length} 个` : '未选择' }}</span><label class="inline-segment-count"><span>分镜数</span><input v-model.number="customSegmentCount" type="number" :min="minCustomSegmentCount" :max="maxCustomSegmentCount" step="1" placeholder="AI 自动" /><small>每段自动 4–15 秒</small></label><button class="primary" :disabled="!storyBrief.trim() || !durationPlanValid || jobRunning" type="button" @click="confirmScriptCreation">生成分镜</button></div></div>
-            <aside class="cast-picker"><div class="panel-heading"><span>角色库（可选）</span><button type="button" @click="router.push({ name: 'characters', query: { project: project.id } })">管理角色库</button></div><button v-for="version in lockedVersions" :key="version.id" :class="{ active: selectedVersionIds.includes(version.id) }" type="button" @click="toggleVersion(version.id)"><img v-if="version.face_url" :src="version.face_url" alt="" /><span v-else>{{ version.characterName.slice(0,1) }}</span><div><strong>{{ version.characterName }}</strong><small>第 {{ version.version_no }} 版 · {{ roleLabel(version.role_type) }}</small></div><i>✓</i></button><p v-if="!lockedVersions.length">暂无可用角色版本。</p></aside>
+            <div class="story-brief-panel">
+              <div class="panel-heading"><span>故事要求</span></div>
+              <textarea v-model="storyBrief" placeholder="填写故事类型、主要冲突、转折、结局和情绪节奏。"></textarea>
+              <div class="editor-actions">
+                <button class="primary" :disabled="!storyBrief.trim() || !durationPlanValid || jobRunning" type="button"
+                  @click="confirmScriptCreation">生成分镜</button>
+              </div>
+            </div>
+            <aside class="cast-picker">
+              <div class="panel-heading">
+                <span>角色库（可选{{ selectedVersionIds.length ? ` · 已选 ${selectedVersionIds.length}` : '' }}）</span>
+                <button type="button" @click="router.push({ name: 'characters', query: { project: project.id } })">管理角色库</button>
+              </div>
+              <button v-for="version in lockedVersions" :key="version.id" :class="{ active: selectedVersionIds.includes(version.id) }"
+                type="button" @click="toggleVersion(version.id)">
+                <img v-if="version.face_url" :src="version.face_url" alt="" />
+                <span v-else>{{ version.characterName.slice(0, 1) }}</span>
+                <div><strong>{{ version.characterName }}</strong><small>第 {{ version.version_no }} 版 · {{ roleLabel(version.role_type) }}</small></div>
+                <i>✓</i>
+              </button>
+              <p v-if="!lockedVersions.length">暂无可用角色版本。</p>
+            </aside>
           </div>
-
-          <aside v-if="showPlan" class="duration-panel"><h3>{{ targetDuration }} 秒 · 预计 {{ plannedSegmentCount || '—' }} 个分镜</h3><div class="target-duration-options"><button v-for="item in [30,60,90]" :key="item" :class="{ active: targetDuration === item }" type="button" @click="targetDuration = item">{{ item }} 秒</button></div><section class="segment-duration-control"><span>建议平均时长</span><div><button v-for="item in [5,8,10,12,15]" :key="item" :class="{ active: segmentDuration === item }" type="button" @click="segmentDuration = item">{{ item }} 秒</button></div></section><label>指定分镜数（可选）<input v-model.number="customSegmentCount" type="number" :min="minCustomSegmentCount" :max="maxCustomSegmentCount" step="1" placeholder="AI 自动决定" /></label><p class="duration-panel-hint">AI 会按剧情在 4–15 秒间自由搭配，每段时间可继续修改</p><label>自定义总时长<input v-model.number="targetDuration" type="number" min="4" max="600" step="1" /></label><small v-if="!durationPlanValid">总时长需在 4–600 秒之间</small></aside>
         </div>
       </template>
     </section>

@@ -27,15 +27,11 @@
 .production-workbench.workbench-script .studio-shell { flex:1; min-height:0; }
 .production-workbench .workbench-script-layout { flex:1; min-height:0; }
 .production-workbench .workbench-script-content { display:flex; flex-direction:column; min-height:0; }
-.production-workbench .workbench-script-content > .mode-switch { flex:none; }
 .workbench-script-body { flex:1; min-height:0; display:grid; grid-template-columns:minmax(0,1fr); gap:12px; }
-.workbench-script-body.has-plan { grid-template-columns:minmax(0,1fr) 270px; }
 .workbench-script-body > :is(.script-stage,.ai-script-stage) { min-height:0; margin:0; }
-.workbench-script-body > .duration-panel { align-self:start; max-height:100%; overflow:auto; }
 @media (max-width:600px), (max-height:570px) {
   .production-workbench.workbench-script { height:auto; min-height:100svh; }
   .production-workbench.workbench-script .studio-workspace { height:auto; }
-  .workbench-script-body.has-plan { grid-template-columns:minmax(0,1fr); }
   .workbench-script-body > :is(.script-stage,.ai-script-stage) { min-height:310px; }
   .production-workbench .script-editor-panel > textarea { min-height:220px; }
   .workbench-script-sidebar { max-height:460px; }
