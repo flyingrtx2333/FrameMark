@@ -367,13 +367,13 @@ class Domain {
       return {content:script,segment_count:shots.length,method}
     })
   }
-  /** @param {string} episodeId @param {string} afterSegmentId @param {T.ShotDraft[]} drafts @param {string[] | string} expectedLayout */ insertShots(episodeId, afterSegmentId, drafts, expectedLayout) {
+  /** @param {string} episodeId @param {string} anchorId @param {T.ShotDraft[]} drafts @param {string[] | string} expectedLayout */ insertShots(episodeId, anchorId, drafts, expectedLayout, before = false) {
     return this.store.transaction(() => {
       const previous = this.episode(episodeId)
-      const anchorIndex = previous.segments.findIndex(shot=>shot.id===afterSegmentId)
-      const expectedIds = Array.isArray(expectedLayout) ? expectedLayout : /** @type {[string, string][]} */ (JSON.parse(expectedLayout)).map(([id]) => id)
-      if (anchorIndex < 0 || expectedIds.length !== previous.segments.length
-          || previous.segments.some((shot, i) => shot.id !== expectedIds[i])) {
+      const at = previous.segments.findIndex(shot=>shot.id===anchorId)
+      const order = Array.isArray(expectedLayout) ? expectedLayout : /** @type {[string, string][]} */ (JSON.parse(expectedLayout)).map(([id]) => id)
+      if (at < 0 || order.length !== previous.segments.length
+          || previous.segments.some((shot, i) => shot.id !== order[i])) {
         throw Object.assign(new Error('分镜已变化，请重新确认插入位置'),{status:409})
       }
       if (!Array.isArray(drafts) || !drafts.length || previous.segments.length+drafts.length>200
@@ -381,7 +381,7 @@ class Domain {
         throw Object.assign(new Error('新增分镜数量或时长无效'),{status:422})
       }
       this.snapshotShots(previous, '插入分镜前')
-      const ids = this.insertShotRows(previous, anchorIndex, drafts)
+      const ids = this.insertShotRows(previous, at, drafts, before)
       this.insertFilmClips(episodeId, ids)
       return ids
     })
@@ -389,15 +389,14 @@ class Domain {
   /** @param {T.EpisodeView} previous @param {string} label */ snapshotShots(previous, label) {
     saveRevision(this.store, previous, {scope:'shots',label,include_shots:true})
   }
-  // Caller owns the transaction, revision and timeline policy.
-  /** @param {T.EpisodeView} previous @param {number} anchorIndex @param {T.ShotDraft[]} drafts */ insertShotRows(previous, anchorIndex, drafts) {
-    const episodeId = previous.id
-    const anchor = previous.segments[anchorIndex]
+  /** @param {T.EpisodeView} previous @param {number} at @param {T.ShotDraft[]} drafts */ insertShotRows(previous, at, drafts, before = false) {
+    const anchor = previous.segments[at]
+    if (!before) at++
     const cast = this.store.list('cast',previous.project_id)
     const ids = drafts.map(({text,duration,speakers},index)=>{
       text = requireText(this.cleanShotPrompt(text),'分镜提示词',4000)
       /** @type {Omit<T.SegmentRecord, 'id'>} */ const shot = {
-        episode_id:episodeId,project_id:previous.project_id,segment_index:anchorIndex+index+2,
+        episode_id:previous.id,project_id:previous.project_id,segment_index:at+index+1,
         scene_key:anchor.scene_key,scene_order:anchor.scene_order,location:anchor.location,
         time_of_day:anchor.time_of_day,scene_version_id:anchor.scene_version_id,status:'DRAFT',
         duration_seconds:duration,video_prompt:text,description:text,
@@ -406,11 +405,11 @@ class Domain {
       shot.character_ids = shotPromptCharacterIds(text,shot,cast,[])
       shot.character_look_ids = Object.fromEntries(Object.entries(anchor.character_look_ids || {})
         .filter(([id])=>shot.character_ids.includes(id)))
-      return this.store.put('segment',shot,episodeId).id
+      return this.store.put('segment',shot,previous.id).id
     })
     for (const [index,shot] of previous.segments.entries()) {
-      if (index <= anchorIndex) continue
-      this.store.put('segment',{...this.require(shot.id,'segment'),segment_index:index+1+ids.length},episodeId)
+      if (index < at) continue
+      this.store.put('segment',{...this.require(shot.id,'segment'),segment_index:index+1+ids.length},previous.id)
     }
     return ids
   }

@@ -258,7 +258,7 @@ function createTurnPlanner({
       const goal = parsed?.scenePlan
       const pendingScene = parsed?.replyType === 'confirm' && context.episode && goal && [goal.scene, goal.shotCount, goal.targetSeconds].every(value => Number.isInteger(value) && value > 0)
         ? { episodeId: context.episode.id, scene: goal.scene, shotCount: goal.shotCount, targetSeconds: goal.targetSeconds, syncScript: goal.syncScript === true } : undefined
-      return { plans, rejectedRebuild, actions, images, reply, choices, pendingScene }
+      return { rejectedRebuild, actions, images, reply, choices, pendingScene }
     }
 
     const notes = []
@@ -280,8 +280,8 @@ function createTurnPlanner({
     while (!prepared) {
       const request = [prompt, ...notes].join('\n')
       const raw = await (visualImages.length
-        ? ai.visionWithUsage(request, visualImages, true, { maxDimension: 960 })
-        : ai.textWithUsage(request, true)).catch(error => { throw failure(error.message, 502) })
+        ? ai.visionWithUsage(request, visualImages, true, { maxDimension: 960 }, { stage: '创作助手对话规划' })
+        : ai.textWithUsage(request, true, { stage: '创作助手对话规划' })).catch(error => { throw failure(error.message, 502) })
       answer = typeof raw === 'string' ? raw : raw.content
       apiUsage = raw?.usage
       usage.push(apiUsage)
@@ -385,7 +385,7 @@ function createTurnPlanner({
         }
         const images = error.imageReference ? [...new Map(candidates.map(item => [item.id, item])).values()].slice(0, 4) : []
         prepared = {
-          plans: [], actions: [], images, choices: error.titleChoices, reply: images.length ? '这次要沿用哪张参考图？'
+          actions: [], images, choices: error.titleChoices, reply: images.length ? '这次要沿用哪张参考图？'
             : error.storyboardDraft ? `预览未生成，分镜未修改。${error.message}。` : error.message,
         }
       }
@@ -394,11 +394,9 @@ function createTurnPlanner({
       }
     }
 
-    const { plans, rejectedRebuild, images } = prepared
+    const { rejectedRebuild, images } = prepared
     let { reply, actions } = prepared
-    if (!actions.length && (rejectedRebuild || plans.some(plan => plan.tool === 'insert_shots'))) {
-      reply = '请说明要在第几镜后插入、增加几个镜头，以及每镜想拍什么。'
-    }
+    if (!actions.length && rejectedRebuild) reply = '本集已有分镜。要在哪一镜前或后新增？'
     if (actions.length === 1 && actions[0].tool === 'add_shot_image') {
       reply = `将原图添加到镜头 ${actions[0].shotNumber}。${autoConfirm ? '' : '请确认添加。'}`
     }

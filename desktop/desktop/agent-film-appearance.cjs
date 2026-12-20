@@ -22,7 +22,7 @@ async function selectScenePlate({filename,ffmpeg,writeDirection,shot,video,signa
     '返回 JSON {"sample":1,"crop":[0,0,1,1],"description":"可见的地标、相对位置、材质、地面、光线天气，用两三句具体描述"}。crop 为归一化左、上、宽、高，完整画面用 [0,0,1,1]。',
     JSON.stringify({location:shot.location,source:video.source_prompt || shot.video_prompt})].join('\n')
   let seen = []
-  const result = readStoryboardJson(await writeDirection(prompt,images,{signal,onImageInput:labels=>{seen=labels}}))
+  const result = readStoryboardJson(await writeDirection(prompt,images,{signal,stage:'场景参考定帧',onImageInput:labels=>{seen=labels}}))
   const index = result?.sample-1
   if (!Number.isInteger(index) || !images[index] || !seen.includes(images[index].label) || !result.description?.trim()) throw new Error('未取得可核对的场景定帧')
   const crop = result.crop
@@ -36,13 +36,13 @@ async function selectScenePlate({filename,ffmpeg,writeDirection,shot,video,signa
 
 const cameraReview = [
   '另返回 picture 对象，字段为 status、observed、lighting、physics、focus、performance、fix。逐项用一句短中文写取样秒数、画面位置和具体变化。先独立观察本次成片，再对照原稿和旧版。只把图上确实可见的内容作为依据，静帧不能证明连续移焦、流畅度或声音。',
-  'lighting：比较背景光源和人物的受光面、影子与反射，环境变化有没有落到人物身上。physics：沿同一人追踪发丝、衣褶、接触点与受力结果，检查姿态或悬挂物是否违背现场环境。依据作品画风判断。',
+  'lighting 按项目风格对照环境与人物受光，检查主光来向、亮暗比、遮挡落影、接触阴影及反射。切近景用同场物体比曝光。实景中面部持续无来源地亮成棚拍、阴影反向、角色明显浮贴或画法突变，判 mismatch，写出秒数和具体改法。轻微色差和剧情光效另记。physics 核对头发、衣褶及接触受力。',
   '收到切点连拍时，逐格跟踪同一主体。变身、换装前后如有两种实体同时在场，或受力时手和接触物断开、换边，写明可见的帧号和位置并判 mismatch。区分有意叠化和两个独立实体。用场内参照物核对运动方向，取样间隙不推断为连续。',
   'focus：在起幅、关键动作和落幅分别指出最亮、最锐利、占画幅最大的部分，核对注意力是否及时转移。区分裁出画面与清晰度变化。performance：对照视线落点与目标位置、动作前后眉眼嘴角的变化，检查是否照搬定装表情。',
-  'observed 写最影响观感的可见证据，有旧版时指出变化。fix 写具体拍法或可用后期。status 取 match、mismatch、unreadable。实拍有明确穿帮、关键情绪或动作不可读、与创作者指定拍法或画风冲突才判 mismatch。可以调色或局部虚化改善的层次问题写入 fix，保留可用镜头。证据不足以判断关键内容用 unreadable。助手自行设计的机位朝向有差异但叙事成立时，记作观察。',
+  'observed 写最影响观感的可见证据，有旧版时指出变化。fix 写具体拍法或可用后期。status 取 match、mismatch、unreadable。实拍有明确穿帮、关键情绪或动作不可读、与创作者指定拍法或画风冲突才判 mismatch。轻微层次差异写入 fix。证据不足以判断关键内容用 unreadable。助手自行设计的机位朝向有差异但叙事成立时，记作观察。',
 ].join('\n')
 
-async function reviewFilmAppearance({shot,video,setView,portraits,directory,ffmpeg,writeDirection,signal,checkPicture=false,baseline,userRequest}) {
+async function reviewFilmAppearance({shot,video,setView,portraits,directory,ffmpeg,writeDirection,signal,checkPicture=false,baseline,userRequest,style}) {
   const scene = shot.scene?.reference_url
   const clean = {verdict:'accept',characters:[],location:null}
   if (!portraits.length && !scene && !checkPicture) return clean
@@ -109,9 +109,9 @@ async function reviewFilmAppearance({shot,video,setView,portraits,directory,ffmp
       first===0 && checkPicture ? cameraReview : '',
       video.edit?.mode==='POST' && first===0 ? '这是原片的后期候选。对比同秒大图，说明注意力、层次和肤色实际改变了什么，有没有压黑、偏色、失去动作细节。把原有的动作和物理问题与新增的后期问题分开。只依据收到的画面，不把后期要求当作已实现的效果。' : '',
       JSON.stringify({角色:group.map(({name,look,imageStyle,description})=>({name,look,imageStyle,description})),场景:shot.location,场景实图说明:shot.scene?.description,
-        本镜原稿:shot.video_prompt || shot.description,本次拍法:source,创作者要求:userRequest,实际秒数:duration}),
+        本镜原稿:shot.video_prompt || shot.description,本次拍法:source,项目风格:style,创作者要求:userRequest,实际秒数:duration}),
     ].join('\n')
-    const result = readStoryboardJson(await writeDirection(prompt,inputs,{signal,detail:'high',maxDimension:1600,onImageInput:labels=>{seen=labels}}))
+    const result = readStoryboardJson(await writeDirection(prompt,inputs,{signal,stage:'画面与角色审片',task:checkPicture ? 'film' : undefined,detail:'high',maxDimension:1600,onImageInput:labels=>{seen=labels}}))
     if (!inputs.every(i=>seen.includes(i.label))) return {verdict:'uncertain',note:'人物定装或场景实图未完整送达审片模型'}
     const record = (item,name) => {
       if (!item || !['match','mismatch','unreadable'].includes(item.status) || !item.observed?.trim()) throw new Error('人物或场景审片缺少逐项比对结果')

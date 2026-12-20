@@ -1,5 +1,7 @@
 <script setup>
 import StoryCloseIcon from './StoryCloseIcon.vue'
+import { creatorSections } from './creatorSections.js'
+import WorkbenchIcon from './WorkbenchIcon.vue'
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { openAiSettings } from '@/composables/aiSettings.js'
@@ -17,6 +19,8 @@ const accountRoot = ref(null)
 const menuOpen = ref(false)
 const identityButton = ref(null)
 const profile = ref(storyCreatorProfile())
+const creatorId = computed(() => profile.value.creator_id || profile.value.id)
+const currentSection = computed(() => route.name === 'profile' ? route.query.section || 'overview' : null)
 const workspaceName = computed(() => {
   const nickname = String(profile.value.nickname || '').trim()
   if (nickname) return nickname.endsWith('的创作空间') ? nickname : `${nickname}的创作空间`
@@ -40,21 +44,15 @@ async function toggleMenu() {
   if (menuOpen.value) { await nextTick(); accountRoot.value?.querySelector('[role="menuitem"]')?.focus() }
 }
 
-async function openProfile(query = {}) {
+function openSection(section) {
   closeMenu()
+  if (section === 'ai') {
+    identityButton.value?.focus()
+    openAiSettings()
+    return
+  }
   emit('navigate')
-  await router.push({ name: 'profile', query })
-}
-
-function openAccountAiSettings() {
-  closeMenu()
-  identityButton.value?.focus()
-  openAiSettings()
-}
-
-function logout() {
-  closeMenu()
-  emit('logout')
+  router.push({ name: 'profile', query: section === 'overview' ? {} : { section } })
 }
 
 function handlePointerDown(event) {
@@ -122,14 +120,21 @@ watch(() => route.fullPath, closeMenu)
       <div v-if="menuOpen" id="creator-account-menu" class="library-account-menu" role="menu" aria-label="账户菜单">
         <header class="library-account-menu__header">
           <img v-if="profile.avatar_url" :src="profile.avatar_url" alt="" /><b v-else>{{ (profile.nickname || '创').slice(0, 1) }}</b>
-          <div><strong>{{ profile.nickname || workspaceName }}</strong><span v-if="profile.creator_id || profile.id">ID: {{ profile.creator_id || profile.id }}</span><span v-if="profile.user_name">{{ profile.user_name }}</span></div>
+          <div class="library-account-menu__person">
+            <strong :title="profile.nickname || workspaceName">{{ profile.nickname || workspaceName }}</strong>
+            <span v-if="profile.user_name || creatorId" :title="creatorId ? 'ID ' + creatorId : undefined">
+              {{ profile.user_name || 'ID ' + creatorId }}
+            </span>
+          </div>
           <button type="button" aria-label="关闭账户菜单" @click="closeMenu(); identityButton?.focus()"><StoryCloseIcon /></button>
         </header>
         <nav class="library-account-menu__links" aria-label="本机功能">
-          <button type="button" role="menuitem" @click="openProfile()">本机总览</button>
-          <button type="button" role="menuitem" @click="openAccountAiSettings">AI 接口</button>
-          <button type="button" role="menuitem" @click="openProfile({ section: 'storage' })">存储管理中心</button>
-          <button type="button" role="menuitem" @click="openProfile({ section: 'settings' })">个人设置</button>
+          <button v-for="item in creatorSections" :key="item.id" type="button" role="menuitem"
+            :aria-current="item.id === currentSection ? 'page' : undefined" @click="openSection(item.id)">
+            <WorkbenchIcon :name="item.icon" />
+            {{ item.label }}
+            <WorkbenchIcon name="chevron" class="library-account-menu__arrow" />
+          </button>
         </nav>
       </div>
     </Transition>

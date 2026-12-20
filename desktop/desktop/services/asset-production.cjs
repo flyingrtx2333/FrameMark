@@ -87,7 +87,7 @@ function createAssetProduction({
         : baseLines).join('\n')
       try {
         return await ai.image(prompt, {
-          size: '1536x1024',
+          stage: '角色三视图生成', size: '1536x1024',
           reference,
           persist: /** @param {Uint8Array} bytes */ async (bytes) => {
             try {

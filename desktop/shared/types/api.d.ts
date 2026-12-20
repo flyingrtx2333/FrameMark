@@ -38,6 +38,7 @@ type Login = { access_token:string, tenant_id?:string | number, user?:Creator }
 type AiSettings = Payload & {
   imageBackend:string, imageBaseUrl:string, imagePort:number, imageHost:string, minimaxBaseUrl:string, useMinimaxIr:boolean,
   vgenvTier:string, upscaleHost:string, rifeHost:string, rifeDevice:string, maskedKeys:Record<string,string>,
+  textKeyMasks:Record<string,string>, imageKeyMasks:Record<string,string>,
   hasApiKey:boolean, hasImageApiKey:boolean, hasVideoApiKey:boolean, hasCompshareApiKey:boolean, hasVgenvApiKey:boolean
 }
 type MasterManifest = Payload & {
@@ -64,9 +65,9 @@ export interface AuthApi extends LegacyAuth {
 
 export interface SettingsApi {
   aiSettings(): Promise<AiSettings>
-  saveAiSettings(payload: Payload): Promise<{ saved:boolean }>
+  saveAiSettings(payload: Payload): Promise<{ saved:boolean } & Pick<AiSettings, 'maskedKeys' | 'textKeyMasks' | 'imageKeyMasks'>>
   listAiModels(connection: Payload): Promise<{ models:string[] }>
-  readAiKey(kind: string): Promise<{ key:string }>
+  readAiKey(kind: string, baseUrl?: string): Promise<{ key:string }>
   testTextConnection(connection?: Payload): Promise<{ ok:boolean }>
   testVgenvConnection(vgenvApiKey: string): Promise<{ ok:boolean }>
   productionRules(): Promise<ProductionRules>
@@ -311,6 +312,72 @@ export interface GenerationHistoryOverview {
   }>
 }
 
+export interface AiUsageOverview {
+  range: 'today' | '7d' | '30d' | 'all'
+  granularity: 'hour' | 'day' | 'month'
+  summary: {
+    total_calls: number
+    success_calls: number
+    failed_calls: number
+    input_tokens: number
+    output_tokens: number
+    cached_tokens: number
+    total_tokens: number
+    estimated_calls: number
+    estimated_tokens: number
+    today_calls: number
+    today_tokens: number
+    avg_tokens_per_call: number
+  }
+  trend: Array<{
+    key: string
+    label: string
+    calls: number
+    tokens: number
+    input_tokens: number
+    output_tokens: number
+  }>
+  models: Array<{
+    model: string
+    calls: number
+    input_tokens: number
+    output_tokens: number
+    cached_tokens: number
+    total_tokens: number
+    failed_calls: number
+    estimated_calls: number
+    share: number
+    token_share: number
+  }>
+  stages: Array<{
+    stage: string
+    calls: number
+    input_tokens: number
+    output_tokens: number
+    cached_tokens: number
+    total_tokens: number
+    failed_calls: number
+    estimated_calls: number
+    share: number
+    token_share: number
+  }>
+  recent: Array<{
+    id: number
+    time: string
+    stage: string
+    kind: string
+    model: string
+    input_tokens: number
+    output_tokens: number
+    cached_tokens: number
+    total_tokens: number
+    source: string
+    duration_ms: number
+    ok: boolean
+    error: string
+  }>
+}
+
 export interface GenerationApi extends LegacyGeneration {
   generateStoryboards(episodeId: string): Promise<JobRecord>
   regenerateSegment(segmentId: string, chain?: boolean, payload?: Payload): Promise<JobRecord>
@@ -322,6 +389,7 @@ export interface GenerationApi extends LegacyGeneration {
   quickVideoHistory(params?: Record<string, string>): Promise<VideoPage>
   generationHistory(params?: Record<string, string>): Promise<VideoPage>
   generationHistoryOverview(params?: Record<string, string>): Promise<GenerationHistoryOverview>
+  aiUsageOverview(params?: Record<string, string>): Promise<AiUsageOverview>
   quickVideo(videoId: string): Promise<VideoTakeRecord>
   deleteQuickVideo(videoId: string): Promise<Deleted>
   generateQuickVideo(payload: Payload): Promise<VideoTakeRecord>

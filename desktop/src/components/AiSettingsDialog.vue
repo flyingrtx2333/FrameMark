@@ -7,21 +7,23 @@ import StoryLoading from '@/components/StoryLoading.vue'
 import StorySelect from '@/components/StorySelect.vue'
 import H3MachineStatus from '@/components/H3MachineStatus.vue'
 import { storyApi } from '@/api/story.js'
-import { aiSettingsRevision } from '@/composables/aiSettings.js'
+import { useAiSettingsSave } from '@/composables/useAiSettingsSave.js'
 import { videoProviderLogo } from '@/utils/labels.js'
 
-defineEmits(['close'])
+const emit = defineEmits(['close'])
 
 const config = ref(null)
 const form = ref(null)
 const loading = ref(true)
 const action = ref('')
 const error = ref('')
-const notice = ref('')
 const confirmTest = ref(false)
-const machineStatusRevision = ref(0)
 const providerModels = ref(null)
-const savedTextOrigin = ref('')
+const textDrafts = ref({})
+const imageDrafts = ref({})
+const { notice, machineStatusRevision, onInput, schedule, flush } = useAiSettingsSave({
+  config, form, error, textDrafts, imageDrafts,
+})
 const customModels = ref({})
 const textFeedback = ref(null)
 const videoFeedback = ref(null)
@@ -98,7 +100,9 @@ function modelSelectOptions(field) {
 }
 const originOf = url => URL.canParse(url) ? new URL(url).origin : ''
 const textOrigin = computed(() => originOf(config.value?.baseUrl))
-const hasSavedTextKey = computed(() => config.value?.hasApiKey && textOrigin.value === savedTextOrigin.value)
+const imageOrigin = computed(() => originOf(config.value?.imageBaseUrl || config.value?.baseUrl))
+const textMask = computed(() => config.value?.textKeyMasks?.[textOrigin.value] || '')
+const imageMask = computed(() => config.value?.imageKeyMasks?.[imageOrigin.value] || '')
 const localVideo = computed(() => ['h3-single','h3-split'].includes(config.value?.videoBackend))
 const imageModel = /^(gpt-image-|chatgpt-image-)/i
 const chatModel = /^(gpt-[456]|chatgpt-|o[134]|ft:)/i
@@ -122,9 +126,8 @@ let modelRequest = 0
 async function load() {
   const saved = await storyApi.aiSettings()
   customVoiceHost.value = Boolean(saved.voiceHost && !saved.voiceHosts?.includes(saved.voiceHost))
-  savedTextOrigin.value = originOf(saved.baseUrl)
   customBaseUrl.value = Boolean(saved.baseUrl && !textProviders.some(item => item.value === saved.baseUrl))
-  config.value = { textReasoningEffort: '', imageBackend: 'openai', imageBaseUrl: '', imageHost: '', imagePort: 8194, comfyImageModel: 'juggernautXL_juggXIByRundiffusion.safetensors', minimaxBaseUrl: 'https://api.minimaxi.com', useMinimaxIr: false, ...saved, apiKey: '', imageApiKey: '', videoApiKey: '', compshareApiKey: '', autodlApiKey: '', vgenvApiKey: '', minimaxApiKey: '' }
+  config.value = { textReasoningEffort: '', imageBackend: 'openai', imageBaseUrl: '', imageHost: '', imagePort: 8194, comfyImageModel: 'juggernautXL_juggXIByRundiffusion.safetensors', minimaxBaseUrl: 'https://api.minimaxi.com', useMinimaxIr: false, ...saved, videoApiKey: '', compshareApiKey: '', autodlApiKey: '', vgenvApiKey: '', minimaxApiKey: '' }
 }
 
 async function loadInitialSettings() {
@@ -132,7 +135,7 @@ async function loadInitialSettings() {
   error.value = ''
   try {
     await load()
-    if (hasSavedTextKey.value) refreshModels().catch(() => {})
+    if (textMask.value) refreshModels().catch(() => {})
   } catch (reason) {
     error.value = reason.message
   } finally {
@@ -144,13 +147,10 @@ async function run(type, request) {
   if (action.value) return
   form.value?.focus({ preventScroll: true })
   action.value = type
-  error.value = ''
-  notice.value = ''
   try {
     await request()
   } catch (reason) {
-    if (type === 'save') error.value = reason.message
-    else if (type === 'voice-test') voiceFeedback.value = { message:reason.message, error:true }
+    if (type === 'voice-test') voiceFeedback.value = { message:reason.message, error:true }
     else if (type === 'vgenv-test') videoFeedback.value = { message:reason.message, error:true }
     else textFeedback.value = { message:reason.message, error:true }
   } finally {
@@ -159,8 +159,8 @@ async function run(type, request) {
 }
 
 function textConnection() {
-  const {baseUrl, apiKey, textModel, textReasoningEffort} = config.value
-  return {baseUrl, apiKey, textModel, textReasoningEffort}
+  const {baseUrl, textModel, textReasoningEffort} = config.value
+  return {baseUrl, apiKey: textDrafts.value[textOrigin.value] || '', textModel, textReasoningEffort}
 }
 
 function resetModelList() {
@@ -216,21 +216,15 @@ function loadModels() {
   })
 }
 
-function save() {
-  return run('save', async () => {
-    await storyApi.saveAiSettings(config.value)
-    config.value.apiKey = ''
-    config.value.imageApiKey = ''
-    config.value.videoApiKey = ''
-    config.value.compshareApiKey = ''
-    config.value.autodlApiKey = ''
-    config.value.vgenvApiKey = ''
-    config.value.minimaxApiKey = ''
-    aiSettingsRevision.value++
-    machineStatusRevision.value++
-    await load()
-    notice.value = '接口设置已保存'
-  })
+async function finish() {
+  if (action.value) return
+  const saving = flush(true)
+  action.value = 'save'
+  try {
+    if (await saving) emit('close')
+  } finally {
+    action.value = ''
+  }
 }
 
 function test() {
@@ -263,9 +257,10 @@ onMounted(loadInitialSettings)
 </script>
 
 <template>
-  <WorkbenchOverlay title="AI 接口" kind="ai-settings" width="1040px" :busy="Boolean(action)" @close="$emit('close')">
+  <WorkbenchOverlay title="AI 接口" kind="ai-settings" width="1040px" :busy="Boolean(action)" @close="finish">
     <StoryLoading v-if="loading" compact message="正在读取接口设置" />
-    <form v-else-if="config" ref="form" class="desktop-provider-form desktop-ai-form" tabindex="-1" @submit.prevent="save">
+    <form v-else-if="config" ref="form" class="desktop-provider-form desktop-ai-form" tabindex="-1" novalidate
+      @input="onInput" @change="schedule" @submit.prevent="finish">
       <fieldset class="desktop-ai-columns" :disabled="Boolean(action)">
         <section aria-labelledby="settings-video-heading">
           <h2 id="settings-video-heading">视频生成</h2>
@@ -329,7 +324,8 @@ onMounted(loadInitialSettings)
               aria-label="接口地址服务商" placeholder="选择服务商" menu-auto-width menu-target=".wb-overlay--ai-settings" @change="applyTextVendor" />
           </div>
           <label v-if="baseUrlVendor === manualBaseUrl">自定义接口地址<input v-model.trim="config.baseUrl" type="url" placeholder="https://你的接口地址/v1" @input="onTextBaseUrlInput" /></label>
-          <AiKeyField v-model="config.apiKey" kind="text" :saved="hasSavedTextKey" :masked="hasSavedTextKey ? config.maskedKeys?.text : ''" @update:model-value="resetModelList" />
+          <AiKeyField :key="'text-' + textOrigin" v-model="textDrafts[textOrigin]" kind="text" :base-url="textOrigin"
+            :saved="Boolean(textMask)" :masked="textMask" @update:model-value="resetModelList" />
           <div class="desktop-settings-columns desktop-ai-models">
             <div v-for="field in textModelFields" :key="field.key">
               <label>{{ field.label }}
@@ -396,7 +392,8 @@ onMounted(loadInitialSettings)
           </template>
           <template v-else>
             <label>图像接口地址<input v-model.trim="config.imageBaseUrl" type="url" placeholder="留空则沿用文本接口地址" /></label>
-            <AiKeyField v-model="config.imageApiKey" kind="image" label="图像 API Key（可选）" :saved="config.hasImageApiKey" :masked="config.maskedKeys?.image" />
+            <AiKeyField :key="'image-' + imageOrigin" v-model="imageDrafts[imageOrigin]" kind="image" :base-url="imageOrigin"
+              label="图像 API Key（可选）" :saved="Boolean(imageMask)" :masked="imageMask" />
             <div class="desktop-settings-columns desktop-ai-models">
               <div v-for="field in imageModelFields" :key="field.key">
                 <label>{{ field.label }}
@@ -428,11 +425,12 @@ onMounted(loadInitialSettings)
         </section>
       </fieldset>
       <p v-if="error" class="wb-error" role="alert">{{ error }}</p>
-      <p v-else-if="notice" class="studio-local-notice" role="status">{{ notice }}</p>
       <footer class="desktop-ai-footer">
         <H3MachineStatus v-if="localVideo" :key="machineStatusRevision" />
         <div class="desktop-settings-actions">
-          <button class="primary" :disabled="Boolean(action)" type="submit">{{ action === 'save' ? '正在保存…' : '保存接口设置' }}</button>
+          <span v-if="notice" class="studio-local-notice" role="status">{{ notice }}</span>
+          <button v-if="error" type="button" :disabled="Boolean(action)" @click="emit('close')">放弃更改</button>
+          <button class="primary" :disabled="Boolean(action)" type="submit">{{ error ? '重试' : '完成' }}</button>
         </div>
       </footer>
     </form>

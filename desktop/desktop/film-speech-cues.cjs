@@ -162,7 +162,7 @@ async function proofread(groups, ai, signal) {
     ].join('\n')
     try {
       const timeout = AbortSignal.any([signal, AbortSignal.timeout(45000)])
-      const { runs } = JSON.parse(await ai.text(prompt, true, { signal:timeout }))
+      const { runs } = JSON.parse(await ai.text(prompt, true, { signal:timeout, stage:'字幕断句' }))
       if (!Array.isArray(runs) || runs.length !== batch.length) continue
       for (const [index, group] of batch.entries()) {
         const lines = alignedLines(group, runs[index])

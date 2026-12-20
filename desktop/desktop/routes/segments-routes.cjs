@@ -17,10 +17,9 @@ function createSegmentsRoutes({
   ffmpeg,
   types,
   ai,
-  h3Asset,
+  videoLocal: { h3Asset, nextVideoVersion, reviewCompletedCut },
   saveMedia,
   saveVideoTail,
-  nextVideoVersion,
   bindSceneReference,
   sceneVersionForImage,
   shotImageReferences,
@@ -64,7 +63,7 @@ function createSegmentsRoutes({
       const size = ratio === '9:16' ? '1024x1536' : ratio === '1:1' ? '1024x1024' : '1536x1024'
       const washPrompt = '对参考图进行高清洗图重绘：严格保持原图的构图、机位、人物站位、外貌神态、服装道具与光影关系不变；彻底去除视频压缩伪影、运动模糊、涂抹感与噪点，恢复原生高清静图的皮肤质感、衣物纹理与清晰边缘。'
       const saved = await ai.image(washPrompt, {
-        size,
+        stage: '分镜洗图', size,
         references: [{ bytes, filename: path.basename(media.file), mimeType: types[media.extension] }],
         persist: /** @param {Uint8Array} outBytes @param {string} extension @param {string} type */ (outBytes, extension, type) => saveMedia(outBytes, extension, type, { is_washed: true }),
       })
@@ -108,6 +107,17 @@ function createSegmentsRoutes({
       return domain.episode(segment.episode_id)
     }
     if (suffix === 'videos') {
+      // Reinspect an existing repair with denser sampling. Never queue a generation.
+      if (parts[6] === 'review' && method === 'POST') {
+        const video = domain.require(parts[5], 'video')
+        if (video.segment_id !== id || video.status !== 'SUCCEEDED' || !video.agent_review?.repairOf || !data.retryToken
+          || require('../agent-video-review.cjs').heldRepairToken(store, video) !== data.retryToken) throw failure('待审版本已改变', 409)
+        const { reason, preflightFeedback, ...gate } = video.agent_review
+        const pending = store.put('video', { ...video, agent_review: { ...gate, state: 'pending' },
+          continuity_review: { status: 'pending', previous: video.continuity_review } }, id)
+        void reviewCompletedCut(pending)
+        return { status: 'pending' }
+      }
       if (parts[6] === 'note' && method === 'PUT') {
         const video = domain.require(parts[5], 'video')
         if (video.segment_id !== id) throw failure('视频不属于该镜头', 422)
@@ -296,7 +306,7 @@ function createSegmentsRoutes({
         const references = await Promise.all(characterReferences.map(characterSourceImage))
         const inputs = await Promise.all(inputImages.map(shotImageInput))
         const media = await ai.image(prompt, {
-          size,
+          stage: '分镜图生成', size,
           references: edit ? [...inputs, ...references] : [...references, ...inputs],
           persist: deferFrameBinding ? /** @type {typeof saveMedia} */ ((bytes, extension, type) => saveMedia(bytes, extension, type, { shot_image_preview: true })) : undefined,
         })

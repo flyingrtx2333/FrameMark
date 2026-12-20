@@ -1,3 +1,4 @@
+const path=require('node:path')
 const {filmResolutions,filmFrameRates,rifeRates,filmDimensions,filmTargetEdge,defaultFilmFps}=require('./film-target.mjs')
 const {bypassedFilmShotIds,isFilmClipIncluded}=require('./film-shot-participation.mjs')
 const {transitionWindows}=require('./film-transitions.cjs')

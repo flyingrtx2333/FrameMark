@@ -13,6 +13,7 @@ const { defaultUpscaleHost, defaultUpscaleModel, upscaleModels, validUpscaleHost
 const comfyImage = require('../comfy-image.cjs')
 const voice = require('../voice/remote.cjs')
 const presets = require('../style-presets.json')
+const { slot, activeKeys, indexKeys, keyState } = require('../provider-keys.cjs')
 
 /** @param {T.SettingsRoutesDeps} deps */
 function createSettingsRoutes({
@@ -25,7 +26,6 @@ function createSettingsRoutes({
   getProfile,
   textConnection,
   validateTextReasoningEffort,
-  sameProvider,
   providerKeys,
   localVideoConfig,
   preferredVgenvTier,
@@ -59,12 +59,7 @@ function createSettingsRoutes({
     }
     if (p === '/api/local/settings') {
       if (method === 'GET') {
-        const keys = await vault.load()
-        const maskKey = /** @param {unknown} value */ (value) => {
-          const text = String(value || '').trim()
-          if (!text) return ''
-          return text.length <= 8 ? `${text.slice(0, 2)}****${text.slice(-2)}` : `${text.slice(0, 4)}****${text.slice(-4)}`
-        }
+        const keys = activeKeys(await vault.load(), settings())
         return {
           ...localConfig(settings()),
           ...await voice.options(settings()),
@@ -82,22 +77,7 @@ function createSettingsRoutes({
           comfyImageModel: settings().comfyImageModel || comfyImage.DEFAULT_COMFY_MODEL,
           minimaxBaseUrl: settings().minimaxBaseUrl || DEFAULT_MINIMAX_BASE_URL,
           useMinimaxIr: typeof settings().useMinimaxIr === 'boolean' ? settings().useMinimaxIr : Boolean(keys.minimaxApiKey),
-          hasApiKey: Boolean(keys.apiKey),
-          hasImageApiKey: Boolean(keys.imageApiKey),
-          hasVideoApiKey: Boolean(keys.videoApiKey),
-          hasCompshareApiKey: Boolean(keys.compshareApiKey),
-          hasAutodlApiKey: Boolean(keys.autodlApiKey),
-          hasVgenvApiKey: Boolean(keys.vgenvApiKey),
-          hasMinimaxApiKey: Boolean(keys.minimaxApiKey),
-          maskedKeys: {
-            text: maskKey(keys.apiKey),
-            image: maskKey(keys.imageApiKey),
-            video: maskKey(keys.videoApiKey),
-            compshare: maskKey(keys.compshareApiKey),
-            autodl: maskKey(keys.autodlApiKey),
-            vgenv: maskKey(keys.vgenvApiKey),
-            minimax: maskKey(keys.minimaxApiKey),
-          },
+          ...keyState(keys),
         }
       }
       if (method === 'PUT') {
@@ -141,19 +121,38 @@ function createSettingsRoutes({
         if (next.upscaleHost && !validUpscaleHost(next.upscaleHost)) throw failure('请输入有效的超分 SSH 主机名', 422)
 
         next.h3LocalBackend = isLocal(next) ? next.videoBackend : localVideoConfig().videoBackend
-        const keys = await vault.load()
-        for (const field of Object.values(providerKeys)) if (typeof data[field] === 'string' && data[field].trim()) keys[field] = data[field].trim()
-        const clearTextKey = keys.apiKey && !data.apiKey && !sameProvider(next.baseUrl, settings().baseUrl)
-        if (clearTextKey) delete keys.apiKey
-        if (Object.values(providerKeys).some((field) => typeof data[field] === 'string' && data[field].trim()) || clearTextKey) await vault.save(keys)
+        const raw = await vault.load()
+        const keys = indexKeys(raw, settings())
+        let changed = Boolean(raw.apiKey || raw.imageApiKey)
+        for (const field of Object.values(providerKeys)) {
+          if (typeof data[field] !== 'string' || !data[field].trim()) continue
+          const name = field === 'apiKey' ? slot(field, next.baseUrl)
+            : field === 'imageApiKey' ? slot(field, next.imageBaseUrl || next.baseUrl) : field
+          if (!name) throw failure('保存密钥前请填写接口地址', 422)
+          keys[name] = data[field].trim()
+          changed = true
+        }
+        // A quick switch may leave drafts for several providers in one save.
+        for (const [field, drafts] of [['apiKey', data.textKeys], ['imageApiKey', data.imageKeys]]) {
+          if (!drafts || typeof drafts !== 'object') continue
+          for (const [origin, value] of Object.entries(drafts)) {
+            if (typeof value !== 'string' || !value.trim()) continue
+            try { require('../ai.cjs').endpoint(origin, '') } catch (error) { throw failure(error.message, 422) }
+            keys[slot(field, origin)] = value.trim()
+            changed = true
+          }
+        }
+        if (changed) await vault.save(keys)
         store.put('settings', { id: 'desktop-settings', ...next })
-        return { saved: true }
+        return { saved: true, ...keyState(activeKeys(keys, next)) }
       }
     }
     if (p === '/api/local/settings/key' && method === 'POST') {
       if (!Object.hasOwn(providerKeys, data.kind)) throw failure('无效的密钥类型', 422)
-      const keys = await vault.load()
-      const key = keys[providerKeys[data.kind]]
+      const keys = activeKeys(await vault.load(), settings())
+      const field = providerKeys[data.kind]
+      const scoped = data.kind === 'text' || data.kind === 'image'
+      const key = keys[scoped && typeof data.baseUrl === 'string' ? slot(field, data.baseUrl) : field]
       if (!key) throw failure('还没有保存 API Key', 404)
       return { key }
     }

@@ -18,7 +18,7 @@ const { createMinimaxContextIr } = require('./minimax-context-ir.cjs')
 const { backfillScenes } = require('./agent-scene-archive.cjs')
 const { creativeAgent, shotVideoInputs } = require('./creative-agent.cjs')
 const { createFilmProduction } = require('./agent-film-production.cjs')
-const { reviewFilmTake } = require('./agent-film-review.cjs')
+const { createTakeReviewer } = require('./agent-film-review.cjs')
 const { createFrameLibrary } = require('./frame-library.cjs')
 const { defaultUpscaleHost } = require('./video-upscale.cjs')
 const comfyImage = require('./comfy-image.cjs')
@@ -46,16 +46,12 @@ const { resizeImageForVision } = require('./server-vision.cjs')
 const { agentNotifier } = require('./server-notify.cjs')
 const { createUploads } = require('./server-upload.cjs')
 const { createRouter } = require('./server-route.cjs')
-const failure = (message, status = 400) => Object.assign(new Error(message), { status })
-const { createStaticFileServer } = require('./routes/static-files.cjs')
-const { serveFile, types } = createStaticFileServer(filmAudioTypes, failure)
-const sameProvider = (left, right) => URL.canParse(left) && URL.canParse(right) && new URL(left).origin === new URL(right).origin
-const textReasoningEfforts = new Set(['', 'low', 'medium', 'high', 'xhigh', 'max'])
+const failure=(message,status=400)=>Object.assign(new Error(message),{status})
+const {serveFile,types}=require('./routes/static-files.cjs').createStaticFileServer(filmAudioTypes,failure)
+const sameProvider=(left,right)=>URL.canParse(left)&&URL.canParse(right)&&new URL(left).origin===new URL(right).origin
+const textReasoningEfforts=new Set(['','low','medium','high','xhigh','max'])
 
-function validateTextReasoningEffort(value) {
-  if (!textReasoningEfforts.has(value)) throw failure('请选择有效的思考程度', 422)
-  return value
-}
+function validateTextReasoningEffort(value){if(!textReasoningEfforts.has(value))throw failure('请选择有效的思考程度',422);return value}
 
 async function startServer({
   directory, staticDirectory, vault, port = 0, ffmpeg, checkUpdate, performanceSnapshot,
@@ -75,10 +71,10 @@ async function startServer({
     const baseUrl = String(data.baseUrl ?? saved.baseUrl ?? '').trim()
     if (!baseUrl) throw failure('请填写接口地址', 422)
     const textModel = String(data.textModel ?? saved.textModel ?? '').trim()
-    const sameTextModel = baseUrl === saved.baseUrl && textModel === saved.textModel
+    const sameModel = baseUrl === saved.baseUrl && textModel === saved.textModel
     const apiKey = String(data.apiKey || '').trim()
-      || (sameProvider(baseUrl, saved.baseUrl) ? (await vault.load()).apiKey : '')
-    const textReasoningEffort = validateTextReasoningEffort(data.textReasoningEffort ?? (sameTextModel ? saved.textReasoningEffort : '') ?? '')
+      || indexKeys(await vault.load(), saved)[slot('apiKey', baseUrl)] || ''
+    const textReasoningEffort = validateTextReasoningEffort(data.textReasoningEffort ?? (sameModel ? saved.textReasoningEffort : '') ?? '')
     return { baseUrl, apiKey, textModel, textReasoningEffort }
   }
 
@@ -92,7 +88,7 @@ async function startServer({
     readCloudReference(videoLocal.h3Asset(url, kind), kind, maxBytes, { ffmpeg, directory, window }, label)
   const cloudH3 = createCloudH3(fetchCloudVideo, readCloudAsset, fetchVgenvAlternate)
   const minimaxContextIr = createMinimaxContextIr(readCloudAsset)
-  const providerKeys = { text: 'apiKey', image: 'imageApiKey', video: 'videoApiKey', compshare: 'compshareApiKey', autodl: 'autodlApiKey', vgenv: 'vgenvApiKey', minimax: 'minimaxApiKey' }
+  const { providerKeys, slot, indexKeys, activeKeys } = require('./provider-keys.cjs')
   const scheduler = require('./media-scheduler.cjs').mediaScheduler()
   const scheduledExport = (options) => scheduler.schedule('export', () => cacheAccess(directory, () => require('./film.cjs').exportFilm(options)))
   const proxies = require('./film-proxy.cjs').previewProxies(directory, ffmpeg, isClosing, scheduler, () => storage.proxyWritten())
@@ -104,14 +100,14 @@ async function startServer({
     return store.put('media', { url: '/media/' + name, name, mime_type: type, size: bytes.length, ...metadata })
   }
 
-  const ai = aiClient(settings, () => vault.load(), saveMedia, async (url, imageOptions = {}) => {
+  const ai = aiClient(settings, async (config = settings()) => activeKeys(await vault.load(), config), saveMedia, async (url, imageOptions = {}) => {
     const media = store.mediaForUrl(url)
     if (!media || !['image/png', 'image/jpeg', 'image/webp'].includes(media.mime_type)) throw failure('参考图不存在或格式不支持')
     if (media.size > 10 * 1024 * 1024) throw failure('单张参考图片不能超过 10MB')
     const raw = await fsp.readFile(path.join(directory, 'media', path.basename(url)))
     const { bytes, mimeType } = resizeImageForVision(raw, media.mime_type, imageOptions)
     return 'data:' + mimeType + ';base64,' + bytes.toString('base64')
-  })
+  }, require('./ai-usage.cjs').recorder(store))
 
   require('./style-presets.cjs').syncStylePresets(store)
   require('./studio-jobs.cjs').markInterrupted(store)
@@ -163,7 +159,7 @@ async function startServer({
     shotReferenceImage: direction.shotReferenceImage, videoIdentityUrl: direction.videoIdentityUrl,
     identityMetadata: direction.identityMetadata, appendProjectStyle: direction.appendProjectStyle,
     inspectShotAppearance: direction.inspectShotAppearance, writeDirection: direction.writeDirection,
-    getExportComicWhenReady: () => comic.exportComicWhenReady, failure,
+    getExportComicWhenReady: () => comic.exportComicWhenReady, getAgent: () => agent, failure,
   })
   const videoCloud = createVideoCloudService({
     store, domain, directory, ffmpeg, vault, settings, isClosing, cloudH3, cloudPollMs, ai, saveMedia,
@@ -199,8 +195,8 @@ async function startServer({
 
   const filmProduction = createFilmProduction({
     store, domain, notify: notifyAgentJob, lockScene: direction.lockFilmScene, locateArrival: direction.locateFilmArrival, joinPickup: direction.joinFilmPickup,
-    planTake: (episode, shot, spec, previous, signal) => direction.directShotPrompt({
-      episode, shot: previous?.videoId ? { ...shot, video: store.get(previous.videoId) } : shot, signal,
+    planTake: (episode, shot, spec, previous, signal, reviewFrame) => direction.directShotPrompt({
+      episode, shot: previous?.videoId ? { ...shot, video: store.get(previous.videoId) } : shot, signal, reviewFrame, sceneLook: spec.sceneLook,
       source: shot.video_prompt || shot.description, preserveDialogue: true, allowReferenceChoice: true, chooseLooks: true,
       ...(shot.pickup ? { script: shot.video_prompt, continuityShotId: false } : {}),
       supplied: shot.arrival ? [{ url: shot.arrival.url, label: '本镜场景参考 · 来源视频的实际画面' }] : [],
@@ -208,11 +204,11 @@ async function startServer({
       instruction: [
         shot.pickup ? '本次只实拍补拍稿指定的尾段。前段动作已由原片保留，剪辑时会接入；按镜稿延续地点、人物、道具与动作状态。' : spec.instruction,
         '当前只拍这一镜。按工作台本镜剧情确定焦点、发声人和剪出动作，集体行动写出实际在场角色的项目名，沿用绑定造型。把审片意见写成观众能看见的表演、机位和能听见的声音。项目角色可选：' + episode.cast.map((c) => c.extracted_name).join('、'),
-        shot.arrival && '场景参考的实际可见内容如下。结合镜稿选择机位，保留动作所需物件和空间关系；只有镜稿要求跨越地点时才安排越界动作：' + shot.arrival.description,
+        shot.arrival && '场景参考实况。依镜稿选机位，保留物件与空间关系，仅按剧情跨越地点：' + shot.arrival.description,
         previous && '本镜最近未通过版本的实际拍法与审片记录（只用于复盘失败，不覆盖本轮剧情）：' + JSON.stringify(store.list('video', shot.id)
           .filter((video) => video.production_review?.verdict === 'retake').sort((a, b) => a.version_no - b.version_no).slice(-3)
           .map((video) => ({ version: video.version_no, prompt: (video.source_prompt || video.prompt || '').slice(0, 2200), review: video.production_review.note }))),
-        previous && '比较这些版本。若同一错误重复出现，改变造成它的镜头组织或调度，不仅在原拍法上增加否定句。短镜里跨切导致状态提前或复位时，考虑用一个连续镜头保持因果顺序；多项动作挤占时间时，让静态前提从起幅就成立，把时间留给关键动作。保留已拍对的身份、场地和情节落点。',
+        previous && '重复出错时改机位或调度。跨切导致状态复位时改用连续镜头，起幅直接交代前提，保留已拍对的身份、场地与情节落点。',
         previous?.review && '对照上版实拍与音轨作具体修正：' + previous.review.note + '。' + previous.review.revision,
       ].filter(Boolean).join('\n'),
     }),
@@ -237,14 +233,11 @@ async function startServer({
         modelName: spec.modelName, resolution: spec.resolution, aspectRatio: spec.ratio,
         durationSeconds: shot.duration_seconds, prompt: plan.videoPrompt, sourcePrompt: plan.videoPrompt, directed: true, useOriginalPrompt: true,
         generateAudio: model.supports_audio, useCharacterReferences: Boolean(plan.lookChoices?.length) || cast.some((c) => characterReferenceUrl(c)),
-        destinationReferenceId: shot.arrival?.mediaId, lookChoices: plan.lookChoices,
+        destinationReferenceId: shot.arrival?.mediaId, lookChoices: plan.lookChoices, instruction: [plan.sceneLook, attempt.inputRevision].filter(Boolean).join('\n'),
         useSceneReference: Boolean(shot.scene?.reference_url), useCurrentFrame: Boolean(shot.frame_url), ...inputs,
       }, false, plan.continuity, attempt.key, { jobId, beforeSubmit, signal })
     },
-    reviewTake: (shot, video, previous, spec, signal, nextPrompt, cutNote) => reviewFilmTake({
-      shot, video, previous, nextPrompt, cutNote, instruction: spec.instruction, userRequest: spec.userRequest,
-      cast: shot.characters, directory, ffmpeg, writeDirection: direction.writeDirection, signal, inspectAppearance: direction.inspectShotAppearance,
-    }),
+    reviewTake: createTakeReviewer({directory, ffmpeg, writeDirection: direction.writeDirection, inspectAppearance: direction.inspectShotAppearance}),
     exportFilm: (episode, clips, onProgress) => scheduledExport({ episode, film: { clips, ratio: episode.project.aspect_ratio }, store, directory, ffmpeg, onProgress }),
   })
 
@@ -279,7 +272,7 @@ async function startServer({
 
   const handleSettingsRoute = createSettingsRoutes({
     UNHANDLED, store, domain, directory, vault, settings, getProfile, textConnection,
-    validateTextReasoningEffort, sameProvider, providerKeys, localVideoConfig: videoLocal.localVideoConfig,
+    validateTextReasoningEffort, providerKeys, localVideoConfig: videoLocal.localVideoConfig,
     preferredVgenvTier: videoLocal.preferredVgenvTier, videoModels: videoLocal.videoModels, comicOptions,
     h3, cloudH3, cloudKey: videoCloud.cloudKey, ai, storage, scheduler, frameLibrary, checkUpdate, performanceSnapshot, failure,
   })
@@ -291,8 +284,8 @@ async function startServer({
     ai, upload, h3Asset: videoLocal.h3Asset, proxies, frameLibrary, storage, isClosing, failure,
   })
   const handleSegmentsRoute = createSegmentsRoutes({
-    UNHANDLED, store, domain, directory, ffmpeg, types, ai, h3Asset: videoLocal.h3Asset, saveMedia, saveVideoTail: direction.saveVideoTail,
-    nextVideoVersion: videoLocal.nextVideoVersion, bindSceneReference: assets.bindSceneReference,
+    UNHANDLED, store, domain, directory, ffmpeg, types, ai, videoLocal, saveMedia,
+    saveVideoTail: direction.saveVideoTail, bindSceneReference: assets.bindSceneReference,
     sceneVersionForImage: assets.sceneVersionForImage, shotImageReferences: assets.shotImageReferences,
     submitShotPost: filmPost.submitShotPost, submitShotRife: filmPost.submitShotRife, videoUpscaleInput: filmPost.videoUpscaleInput,
     renderVideoUpscale: filmPost.renderVideoUpscale, generateVideo: videoOrch.generateVideo,

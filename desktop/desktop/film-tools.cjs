@@ -36,7 +36,7 @@ async function videoThumbnail({ filename, output, ffmpeg }) {
     '-vf', 'scale=720:720:force_original_aspect_ratio=decrease:force_divisible_by=2,setsar=1,thumbnail=12',
     '-frames:v', '1', '-threads', '1', '-q:v', '2', '-update', '1', output])
 }
-async function shotReviewFrames({ filename, ffmpeg, detailed = false, centerSeconds = undefined, cut = undefined }) {
+async function shotReviewFrames({ filename, ffmpeg, detailed = false, centerSeconds = undefined, cut = undefined, sampleTimes = undefined, cutCandidates = undefined }) {
   const { duration } = await probeMedia(ffmpeg, filename)
   if (!duration) return null
   const windowed = Number.isFinite(centerSeconds)
@@ -46,10 +46,22 @@ async function shotReviewFrames({ filename, ffmpeg, detailed = false, centerSeco
   const start = windowed ? Math.min(duration-span,Math.max(0,centerSeconds-span/2)) : cut?.start || 0
   const slots = windowed ? 6 : detailed ? 8 : 4
   const interval = (span - Math.min(cut ? 0.15 : 0.4,span / 8)) / (slots-1)
-  const filter = `select='isnan(prev_selected_t)+gte(t-prev_selected_t,${interval})',scale=512:384:force_original_aspect_ratio=decrease:force_divisible_by=2,setsar=1,tile=${slots/2}x2:padding=4`
-  const { stdout } = await exec(ffmpeg, ['-nostdin','-loglevel','error','-protocol_whitelist','file',...(start ? ['-ss',String(start)] : []),'-i',filename,
+  // Measure the incoming frames before sampling. Flashes and fast moves need visual confirmation.
+  const detect = cutCandidates ? 'scdet=threshold=6,' : ''
+  const filter = detect + `select='isnan(prev_selected_t)+gte(t-prev_selected_t,${interval})',${sampleTimes ? 'showinfo,' : ''}scale=512:384:force_original_aspect_ratio=decrease:force_divisible_by=2,setsar=1,tile=${slots/2}x2:padding=4`
+  const { stdout, stderr } = await exec(ffmpeg, ['-nostdin','-hide_banner','-nostats','-loglevel',sampleTimes || detect ? 'info' : 'error','-protocol_whitelist','file',...(start ? ['-ss',String(start)] : []),'-i',filename,
     '-map','0:v:0','-an','-vf',cut ? 'trim=duration='+span+','+filter : filter,'-frames:v','1','-c:v','mjpeg','-q:v','3','-f','image2pipe','pipe:1'],
   { encoding:'buffer', maxBuffer:4 * 1024 * 1024, timeout:20000, windowsHide:true })
+  // Use the decoded timestamps, not the nominal interval (especially for VFR footage).
+  if (sampleTimes || cutCandidates) for (const line of stderr.toString().split('\n')) {
+    if (cutCandidates && line.includes('lavfi.scd.time:')) {
+      const time = Number.parseFloat(line.split('lavfi.scd.time:')[1])
+      if (Number.isFinite(time) && cutCandidates.length < 16) cutCandidates.push(Number((start+time).toFixed(3)))
+    }
+    if (!sampleTimes || !line.includes('Parsed_showinfo') || !line.includes('pts_time:')) continue
+    const t = Number.parseFloat(line.split('pts_time:')[1])
+    sampleTimes.push(Number.isFinite(t) ? Math.floor((start+t)*1000)/1000 : null)
+  }
   return stdout.length ? 'data:image/jpeg;base64,' + stdout.toString('base64') : null
 }
 // Inspect contiguous frames at a cut. A whole-shot contact sheet skips short
@@ -110,4 +122,29 @@ async function muteVideo({ bytes, directory, ffmpeg }) {
 async function videoTailFrame({filename,output,ffmpeg}) {
   await run(ffmpeg,['-y','-nostdin','-sseof','-0.2','-i',filename,'-map','0:v:0','-an','-update','1','-q:v','2',output])
 }
-module.exports={extractAudio,referenceVideo,videoThumbnail,shotReviewFrames,shotCutFrames,shotStill,muteVideo,videoTailFrame}
+async function continuityStills({filename, ffmpeg, tail, cut, pick}) {
+  const samples = []
+  if (ffmpeg && (!pick || pick.sample)) {
+    const info = await probeMedia(ffmpeg, filename).catch(/** @returns {null} */ () => null)
+    if (info?.duration > 0) {
+      const finish = Math.min(cut?.end ?? info.duration, info.duration)
+      const start = cut?.start < finish ? cut.start : 0
+      if (finish < info.duration) tail = ''
+      const end = Math.max(start, finish - 0.05)
+      const times = pick ? [pick.seconds] : [Math.min(start + (finish - start) * 0.08, end), Math.min((start + finish) / 2, end)]
+      if (!pick && !tail) times.push(end)
+      for (const time of times) {
+        const seconds = Math.round(time * 1000) / 1000
+        const bytes = await shotStill({ filename, seconds, ffmpeg }).catch(/** @returns {null} */ () => null)
+        if (bytes) samples.push({ seconds, dataUrl: 'data:image/jpeg;base64,' + bytes.toString('base64') })
+      }
+    }
+  }
+  if (tail && !pick?.sample) samples.push({ url: tail })
+  return samples.map((sample, i) => ({
+    ...sample,
+    label: `前镜已选成片 · ${cut ? '剪辑区间 · ' : ''}取样 ${i + 1} · ${sample.url ? '末帧' : sample.seconds.toFixed(2) + ' 秒'}`,
+  }))
+}
+
+module.exports={continuityStills,extractAudio,referenceVideo,videoThumbnail,shotReviewFrames,shotCutFrames,shotStill,muteVideo,videoTailFrame}

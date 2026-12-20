@@ -32,7 +32,7 @@ function createRouter({
         return result
       }
       if (chatId && action === 'compact' && method === 'POST') return agent.compact(chatId)
-      if (chatId && action === 'actions' && actionId && method === 'POST') return agent.decide(chatId, actionId, data.decision, data.retryToken, data.referenceKey, data.portraitIds)
+      if (chatId && action === 'actions' && actionId && method === 'POST') return agent.decide(chatId, actionId, data.decision, data.retryToken, data.referenceKey, data.portraitIds, data.timing)
       throw failure('对话操作不存在', 404)
     }
     const studio = handleStudioRoute(method, parts, data, { store, domain, failure })

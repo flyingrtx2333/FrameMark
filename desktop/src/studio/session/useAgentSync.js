@@ -2,6 +2,7 @@
 /** @import * as T from '@/studio/ports' */
 import { creativeAgentContext } from '@/composables/creativeAgent.js'
 import { onBeforeUnmount, onMounted, watchEffect } from 'vue'
+import { mergeShotFrameReference } from '../shots/restoreShotDrafts.js'
 
 /** @param {Pick<T.Modules, 'session' | 'drafts' | 'jobs' | 'script' | 'pickers' | 'shots' | 'film'>} deps */
 export function useAgentSync({ session, drafts, jobs, script, pickers, shots, film }) {
@@ -94,6 +95,7 @@ export function useAgentSync({ session, drafts, jobs, script, pickers, shots, fi
         const saved = segment.video_settings_json || {}
         if (settings) {
           if (typeof saved.use_current_frame === 'boolean') settings.useCurrentFrame = saved.use_current_frame
+          mergeShotFrameReference(segment, settings)
           settings.shotImageReferenceIds = saved.shot_image_reference_ids ?? saved.shotImageReferenceIds ?? []
         }
       }

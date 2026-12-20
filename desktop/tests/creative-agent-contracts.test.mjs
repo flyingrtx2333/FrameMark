@@ -131,6 +131,41 @@ test('createActionBuilder + createExecutor plan, execute, and rollback set_proje
   }
 })
 
+test('Video follows the same reply’s applied prompt and still rejects an intervening edit', async () => {
+  const { createDecisionHandler } = require('../desktop/creative-agent/decision-handler.cjs')
+  const { dir, store, domain, episode } = createTestEnv()
+  try {
+    const shot = episode.segments[0]
+    const base = { episodeId: episode.id, segmentId: shot.id, shotNumber: '1-1', status: 'PROPOSED',
+      promptBefore: shot.video_prompt || '', framingBefore: shot.framing || '' }
+    const prompt = { ...base, id: 'edit', tool: 'apply_shot_prompt', text: '废墟中亮起手电。', framing: '近景',
+      durationBefore: shot.duration_seconds, duration: 7 }
+    const video = { ...base, id: 'video', tool: 'video', text: '手电照亮碎砖。', attachmentId: 'ref', duration: 7 }
+    const kind = 'creative-agent-chat'
+    const chat = store.put(kind, { messages: [{ role: 'assistant', actions: [prompt, video, { ...video, id: 'later' }] }] })
+    const submitted = []
+    const { execute } = createExecutor({
+      store, domain, failure, imageAsset: id => ({ id }),
+      videoModels: () => ({ default_model: 'test', models: [{ model_name: 'test', duration_seconds: [7] }] }),
+      generateVideo: async (_, data) => { submitted.push(data); return { id: 'take' } },
+    })
+    const { decide } = createDecisionHandler({ kind, store, domain, failure, execute, executing: new Set(),
+      visibleAction: action => action, visibleChat: value => value })
+    await decide(chat.id, 'edit', 'confirm')
+    const done = await decide(chat.id, 'video', 'confirm')
+    assert.equal(done.messages[0].actions[1].task?.id, 'take')
+    assert.equal(submitted[0].customReferenceAssetId, 'ref')
+    assert.equal(submitted[0].prompt, video.text)
+    domain.saveSegment(shot.id, { videoPrompt: '手动换回洞穴。' })
+    const blocked = await decide(chat.id, 'later', 'confirm')
+    assert.match(blocked.messages[0].actions[2].error, /工作区内容已更新/)
+    assert.equal(submitted.length, 1)
+  } finally {
+    store.close()
+    rmSync(dir, { recursive: true, force: true })
+  }
+})
+
 test('Planner keeps the selected shot and can retrieve omitted draft text, subtitles and distant shots', () => {
   const { projectResearch } = require('../desktop/agent-project-research.cjs')
   const { workspaceForPrompt } = require('../desktop/creative-agent/context-budget.cjs')
@@ -200,4 +235,73 @@ test('project research scopes old message/action references and indexes without 
     store.delete(history.id)
     assert.equal(build().search({kinds:['memory']}).total,0)
   } finally { store.close(); rmSync(dir,{recursive:true,force:true}) }
+})
+
+test('单镜区分剧本要求、导演调度与实拍穿帮', () => {
+  const { continuityVerdict } = require('../desktop/shot-continuity-review.cjs')
+  const evidence = {script:'右侧角色攥住左侧角色的手。', request:'做视频', frames:['A1','B1','B2']}
+  const finding = {status:'mismatch', note:'需核对', at:'B2'}
+  const review = fields => continuityVerdict({...finding, ...fields}, evidence).status
+  assert.equal(review({basis:'story', quote:'伸出右手'}), 'uncertain')
+  assert.equal(review({basis:'story', quote:'攥住左侧角色的手'}), 'mismatch')
+  assert.equal(review({basis:'break', before:'B2'}), 'uncertain')
+  assert.equal(review({basis:'break', before:'A1'}), 'mismatch')
+  assert.equal(review({basis:'defect', note:'两只手腕都接蓝袖'}), 'mismatch')
+})
+
+test('助手单镜仅本地明确穿帮自动返修一次，通过后才采用且不覆盖中途换版', async () => {
+  const {modelName} = require('../desktop/local-h3.cjs')
+  const { finishReview } = require('../desktop/agent-video-review.cjs')
+  const { createDecisionHandler } = require('../desktop/creative-agent/decision-handler.cjs')
+  for (const final of ['consistent', 'mismatch', 'uncertain', 'changed', 'cloud', 'edit']) {
+    const paid = final === 'cloud' || final === 'edit'
+    const model = paid ? 'vgenv-base' : modelName
+    const { dir, store, domain, episode } = createTestEnv()
+    try {
+      const segmentId = episode.segments[0].id
+      const current = () => store.get(segmentId).current_video_id
+      const kind = 'creative-agent-chat'
+      const take = (id, context) => store.put('video', {
+        id, segment_id:segmentId, episode_id:episode.id, status:'SUCCEEDED', output_url:'/media/' + id + '.mp4',
+        model_name:model, billing_mode:paid ? (final === 'edit' ? 'LOCAL' : 'BYOK') : 'LOCAL_H3',
+        agent_review:{ ...context, baseId:current() || null, changedAt:store.get(segmentId).updated_at },
+        continuity_review:{ status:'pending' },
+      }, segmentId)
+      store.put('video', { id:'base', segment_id:segmentId, status:'SUCCEEDED', output_url:'/media/base.mp4' }, segmentId)
+      domain.saveSegment(segmentId, { currentVideoId:'base' })
+      const draft = take('draft', { chatId:'chat', actionId:'a' })
+      const action = { id:'a', tool:'video', modelName:model, status:'RUNNING', episodeId:episode.id, segmentId, task:{ kind:'video', id:draft.id } }
+      store.put(kind, { id:'chat', messages:[{ actions:[action] }] })
+      let count = 0
+      const { decide } = createDecisionHandler({
+        kind, store, domain, failure, executing:new Set(), visibleAction:a => a, visibleChat:c => c,
+        execute:async input => {
+          count++
+          assert.equal(input.reviewContext.repairOf, 'draft')
+          assert.ok(input.inputRevision.includes('错袖'))
+          return { task:{ kind:'video', id:take('repair', input.reviewContext).id } }
+        },
+      })
+      const review = (video, status) => finishReview({
+        store, domain, video, result:{ status, note:'错袖', basis:'defect', at:'B2', revision:'按定装修正袖子' }, isClosing:() => false,
+        repairVideo:(chat, id, token) => decide(chat, id, 'repair', token),
+      })
+      await review(draft, 'mismatch')
+      if (paid) {
+        assert.equal(count, 0)
+        assert.equal(current(), 'base')
+        assert.equal(store.get('draft').agent_review.state, 'held')
+        await assert.rejects(decide('chat','a','repair','draft'), /待返修版本已改变/)
+        assert.equal(count, 0)
+        continue
+      }
+      assert.equal(store.get('draft').agent_review.state, 'replaced')
+      assert.equal(current(), 'base')
+      if (final === 'changed') domain.saveSegment(segmentId, { currentVideoId:'draft' })
+      await review(store.get('repair'), final === 'changed' ? 'consistent' : final)
+      assert.equal(count, 1)
+      assert.equal(current(), final === 'consistent' ? 'repair' : final === 'changed' ? 'draft' : 'base')
+      assert.equal(store.get('repair').agent_review.state, final === 'consistent' ? 'accepted' : 'held')
+    } finally { store.close(); rmSync(dir,{recursive:true,force:true}) }
+  }
 })

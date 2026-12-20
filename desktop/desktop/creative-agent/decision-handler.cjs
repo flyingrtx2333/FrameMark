@@ -4,6 +4,8 @@ const { randomUUID } = require('node:crypto')
 const { archiveScene } = require('../agent-scene-archive.cjs')
 const { saveProp } = require('../shot-props.cjs')
 const { drawsImage } = require('../agent-photo-research.cjs')
+const { precedingShotPrompt, workspaceChanged } = require('./tools.cjs')
+const { normalizeShotImageMention } = require('../shot-image-mention.mjs')
 
 /** @param {T.DecisionHandlerDeps} deps */
 function createDecisionHandler({
@@ -20,8 +22,12 @@ function createDecisionHandler({
   execute,
   revertAction,
 }) {
-  /** @param {string} chatId @param {string} actionId @param {string} decision @param {string} [retryToken] @param {string} [referenceKey] @param {string[]} [portraitIds] */
-  async function decide(chatId, actionId, decision, retryToken, referenceKey, portraitIds) {
+  /** @param {string} chatId @param {string} actionId @param {string} decision @param {string} [retryToken] @param {string} [referenceKey] @param {string[]} [portraitIds] @param {T.Input} [timing] */
+  async function decide(chatId, actionId, decision, retryToken, referenceKey, portraitIds, timing) {
+    if (decision === 'retime') {
+      if (!timing || referenceKey) throw failure('请指定调时范围', 422)
+      decision = 'repair'
+    } else if (timing !== undefined) throw failure('调时操作无效', 422)
     /** @type {T.Chat} */
     const chat = domain.require(chatId, kind)
     const messageIndex = chat.messages.findIndex(message => message.actions?.some(item => item.id === actionId))
@@ -50,7 +56,7 @@ function createDecisionHandler({
         return store.put(kind, chat)
       }))
     }
-    if (!['confirm', 'cancel', 'retry', 'accept', 'reject', 'use_cover', 'remove_reference'].includes(decision)) throw failure('请选择有效操作', 422)
+    if (!['confirm', 'cancel', 'retry', 'repair', 'accept', 'reject', 'use_cover', 'remove_reference'].includes(decision)) throw failure('请选择有效操作', 422)
     if (decision === 'remove_reference') {
       if (action.status !== 'PROPOSED' || executing.has(actionId)) throw failure('仅可修改待确认的参考', 409)
       if (referenceKey === 'public' && drawsImage(action)) {
@@ -147,8 +153,11 @@ function createDecisionHandler({
         executing.delete(actionId)
       }
     }
-    if (decision === 'retry') {
-      if (!current.retryToken || current.retryToken !== retryToken) return visibleChat(chat)
+    const repair = decision === 'repair' && require('../agent-video-review.cjs').repairInput(store, action, retryToken, referenceKey)
+    if (decision === 'repair') {
+      if (!repair || (timing && current.autoReview !== 'held')) throw failure('待返修版本已改变', 409)
+    } else if (decision === 'retry') {
+      if (current.repairable || !current.retryToken || current.retryToken !== retryToken) return visibleChat(chat)
     } else if (action.status !== 'PROPOSED') return visibleChat(chat)
     if (decision !== 'cancel' && action.tool === 'shot_image' && !action.shotNumber) {
       throw failure('这条确认卡缺少镜头绑定，请重新发送生成要求', 409)
@@ -168,7 +177,27 @@ function createDecisionHandler({
             store.put(kind, chat)
           }
           const retryPortrait = current.status === 'FAILED' && action.tool === 'create_character' && action.generateSheet
-          const result = await execute(decision === 'retry' && !retryPortrait ? { ...action, result: null } : action, created => {
+          const plan = repair?.plan || (decision === 'retry' && action.videoRepair)
+          const edit = precedingShotPrompt(chat.messages[messageIndex].actions, action)
+          let input = decision === 'retry' && !retryPortrait ? { ...action, result: null } : action
+          if (edit) {
+            if (edit.status !== 'DONE' || edit.reviewStatus === 'REJECTED' || !edit.text) {
+              throw failure('请先应用同组的镜头提示词，再重试视频', 409)
+            }
+            if (edit.promptBefore !== action.promptBefore) throw failure(workspaceChanged, 409)
+            // Advance only to the approved sibling's output. The executor still
+            // compares it with the live shot, including on retries of older cards.
+            input = {
+              ...input, promptBefore: normalizeShotImageMention(edit.text, edit.shotNumber),
+              ...(edit.durationBefore != null ? { durationBefore: edit.duration } : {}),
+              ...(edit.framing ? { framingBefore: edit.framing } : {}),
+            }
+          }
+          if (action.tool === 'video' && action.segmentId && !action.candidateOnly) {
+            const reviewContext = { chatId, actionId, ...(timing ? { timing } : {}), ...(plan ? { repairOf: plan.repairOf, issue: plan.issue } : {}) }
+            input = { ...input, ...plan, ...repair?.savedPrompt, reviewContext }
+          }
+          const result = await execute(input, created => {
             /** @type {T.Chat} */
             const latest = domain.require(chatId, kind)
             const saved = latest.messages[messageIndex].actions.find(item => item.id === actionId)
@@ -176,11 +205,17 @@ function createDecisionHandler({
             store.put(kind, latest)
           })
           outcome = {
-            attemptId, task: null, result: null, error: null, reviewStatus: null, rollback: null, ...result,
+            attemptId, task: null, result: null, error: null, reviewStatus: null, rollback: null,
+            ...(repair ? { videoRepair: repair.plan, ...repair.savedPrompt, ...repair.scene } : {}), ...result,
             status: result.task ? 'RUNNING' : result.error ? 'FAILED' : 'DONE',
           }
         } catch (error) {
-          outcome = { attemptId, task: null, status: 'FAILED', error: error.message }
+          if (repair) {
+            if (current.autoReview === 'held' && error.shotRevision) throw failure('未能提交视频，请重试', 422)
+            throw error
+          }
+          outcome = { attemptId, task: null, status: 'FAILED', error: error.message,
+            ...(action.tool === 'video' && error.shotRevision ? { inputRevision: error.shotRevision } : {}) }
         }
       }
       /** @type {T.Chat} */

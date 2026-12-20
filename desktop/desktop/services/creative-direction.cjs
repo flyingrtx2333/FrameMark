@@ -13,7 +13,7 @@ const { shotVideoInputs } = require('../creative-agent/tools.cjs')
 const { selectScenePlate, reviewFilmAppearance } = require('../agent-film-appearance.cjs')
 const { selectShotLooks, withShotLooks, takePortrait } = require('../agent-shot-looks.cjs')
 const { prepareCharacterSheet } = require('../character-sheet.cjs')
-const { conciseShotGuidance, quotedShotText, shotPromptDialogue, shotPromptMentionedCharacterIds, readStoredShotDialogue } = require('../shot-prompt.cjs')
+const { applyShotAliases, conciseShotGuidance, quotedShotText, shotPromptDialogue, shotPromptMentionedCharacterIds, readStoredShotDialogue } = require('../shot-prompt.cjs')
 const { hasShotImageMention, shotImageMentionNameFor } = require('../shot-image-mention.mjs')
 const { shotNumbers } = require('../shot-numbers.mjs')
 
@@ -127,7 +127,7 @@ function createCreativeDirection({
     if (Number.isFinite(start) && Number.isFinite(end) && start >= 0 && end > start) return { start, end }
   }
 
-  /** @param {T.Video} video @param {boolean} matchTail @param {{start: number, end: number}} cut */ async function continuitySamples(video, matchTail, cut) {
+  /** @param {T.Video} video @param {boolean} matchTail @param {{start: number, end: number}} cut @param {T.ShotDirection['reviewFrame']} [pick] */ async function continuitySamples(video, matchTail, cut, pick) {
     if (!video?.output_url || !['SUCCEEDED', 'STALE'].includes(video.status)) return []
     const available = /** @param {string} url */ (url) => url && fs.existsSync(path.join(directory, 'media', path.basename(url)))
     let tail = available(video.last_frame_url) ? video.last_frame_url : ''
@@ -139,48 +139,28 @@ function createCreativeDirection({
         if (tail === recovered) store.put('video', { ...latest, last_frame_url: tail }, video.segment_id)
       }
     }
-    const samples = []
-    if (ffmpeg) {
-      const film = require('../film.cjs')
-      const filename = path.join(directory, 'media', path.basename(video.output_url))
-      const info = await film.probeMedia(ffmpeg, filename).catch(/** @returns {null} */ () => null)
-      if (info?.duration > 0) {
-        const finish = Math.min(cut?.end ?? info.duration, info.duration)
-        const start = cut?.start < finish ? cut.start : 0
-        if (finish < info.duration) tail = ''
-        const end = Math.max(start, finish - 0.05)
-        const times = [Math.min(start + (finish - start) * 0.08, end), Math.min((start + finish) / 2, end)]
-        if (!tail) times.push(end)
-        for (const time of times) {
-          const seconds = Math.round(time * 1000) / 1000
-          const bytes = await film.shotStill({ filename, seconds, ffmpeg }).catch(/** @returns {null} */ () => null)
-          if (bytes) samples.push({ seconds, dataUrl: 'data:image/jpeg;base64,' + bytes.toString('base64') })
-        }
-      }
-    }
-    if (tail) samples.push({ url: tail })
-    return samples.map((sample, i) => ({
-      ...sample,
-      label: `前镜已选成片 · ${cut ? '剪辑区间 · ' : ''}取样 ${i + 1} · ${sample.url ? '末帧' : sample.seconds.toFixed(2) + ' 秒'}`,
-    }))
+    const filename = path.join(directory, 'media', path.basename(video.output_url))
+    return require('../film-tools.cjs').continuityStills({filename, ffmpeg, tail, cut, pick})
   }
 
-  /** @param {Pick<T.Video, 'output_url'>} video */ async function takeFrames(video, detailed = false) {
+  /** @param {Pick<T.Video, 'output_url'>} video @param {number[]} [cutCandidates] */ async function takeFrames(video, detailed = false, cutCandidates) {
     if (!ffmpeg || !video?.output_url) return null
-    return require('../film.cjs').shotReviewFrames({ filename: path.join(directory, 'media', path.basename(video.output_url)), ffmpeg, detailed }).catch(/** @returns {null} */ () => null)
+    return require('../film.cjs').shotReviewFrames({ filename: path.join(directory, 'media', path.basename(video.output_url)), ffmpeg, detailed, cutCandidates }).catch(/** @returns {null} */ () => null)
   }
 
   /** @param {T.InsertDirection} input */
-  async function directInsertedShots({ episode, afterSegmentId, drafts, instruction, supplied }) {
-    const index = episode.segments.findIndex((shot) => shot.id === afterSegmentId)
-    const neighbors = [episode.segments[index], episode.segments[index + 1]]
+  async function directInsertedShots({ episode, anchorId, before, drafts, instruction, supplied }) {
+    const index = episode.segments.findIndex(shot => shot.id === anchorId)
+    if (index < 0) throw failure('目标镜头已移除', 409)
+    const at = before ? index : index + 1
+    const neighbors = [episode.segments[at - 1], episode.segments[at]]
     const boundaryImages = await Promise.all(neighbors.map(async (shot, i) => {
       const frames = await takeFrames(shot?.video)
       return frames && { dataUrl: frames, label: i ? '插入段之后的原有成片，左上是起幅' : '插入段之前的原有成片，右下是收尾' }
     }))
     const prompt = withProjectWritingInstruction([
       '你是这一段戏的分镜导演。一次审完整组新增镜头。根据创作者原话、插入点两侧镜头与可用的实际取样，为每镜写可单独拍摄的中文提示词。',
-      '先找前镜最后吸引目光的动作，再决定新段的第一幅。按每镜带来的新信息选择视点、景别、前后景和切点；相继发生的几次相似遭遇可以变换观众先看见谁。留足原话的发声时间，给下一镜留下接得住的动作或视线，不抢拍下一镜的事件。换场时用新地点建立空间。',
+      '片头从创作者指定的情境起拍，有前镜则承接其收尾动作。按每镜带来的新信息选择视点、景别、前后景和切点；相继发生的几次相似遭遇可以变换观众先看见谁。留足原话的发声时间，给下一镜留下接得住的动作或视线，不抢拍下一镜的事件。换场时用新地点建立空间。',
       conciseShotGuidance,
       '沿用每镜的时长、剧情、@素材、说话人和全部原话，尊重用户指定的镜头。每句对白另起一行。只输出 JSON 对象 {"prompts":["第一镜完整正文","第二镜完整正文"]}，与输入等长同序。',
       JSON.stringify({
@@ -192,7 +172,7 @@ function createCreativeDirection({
       }),
     ].join('\n'), episode.project)
     const images = [...boundaryImages.filter(Boolean), ...supplied]
-    const request = /** @param {string} extra */ async (extra) => readStoryboardJson(await writeDirection(prompt + extra, images))?.prompts
+    const request = /** @param {string} extra */ async (extra) => readStoryboardJson(await writeDirection(prompt + extra, images, { stage: '新增分镜导演' }))?.prompts
     const invalid = /** @param {string[]} prompts @param {number} i */ (prompts, i) => {
       const candidate = prompts?.[i]
       if (typeof candidate !== 'string' || !candidate.trim() || candidate.length > 4000) return true
@@ -210,7 +190,7 @@ function createCreativeDirection({
   }
 
   /** @param {T.ShotDirection} input */
-  async function directShotPrompt({ episode, shot, source, script, instruction, proposal, supplied = [], format, preserveDialogue = false, target, continuityShotId, requireTake = false, matchTail = false, allowReferenceChoice = false, chooseLooks = false, signal }) {
+  async function directShotPrompt({ episode, shot, source, script, instruction, proposal, supplied = [], format, preserveDialogue = false, target, continuityShotId, requireTake = false, matchTail = false, allowReferenceChoice = false, chooseLooks = false, signal, reviewFrame, sceneLook }) {
     source = domain.cleanShotPrompt(source)
     proposal = domain.cleanShotPrompt(proposal)
     const index = episode.segments.findIndex((item) => item.id === shot.id)
@@ -218,7 +198,7 @@ function createCreativeDirection({
       ? episode.segments.slice(0, index).find((item) => item.id === continuityShotId) : episode.segments[index - 1]
     const previousVideo = previous?.video
     const previousCut = matchTail || allowReferenceChoice ? undefined : selectedCut(previous)
-    const samples = await continuitySamples(previousVideo, matchTail, previousCut)
+    const samples = await continuitySamples(previousVideo, matchTail, previousCut, reviewFrame)
     const numbers = shotNumbers(episode.segments)
     if (requireTake && !samples.length) throw failure('所选前镜没有可供接戏的成片画面', 422)
     if (matchTail && !samples.some((s) => s.url)) throw failure('所选前镜没有可用的成片末帧', 422)
@@ -245,7 +225,8 @@ function createCreativeDirection({
     if (shot.scene?.reference_url) images.push({ url: shot.scene.reference_url, label: '本镜绑定场景' })
     if (shot.frame_url) images.push({ url: shot.frame_url, label: '本镜已有构图 @分镜图' })
     const review = shot.video
-    const frames = await takeFrames(review, true)
+    /** @type {number[]} */ const cutCandidates = []
+    const frames = await takeFrames(review, true, cutCandidates)
     const takeImage = frames ? { dataUrl: frames, label: '本镜上一版成片，八帧从左到右、从上到下按时间排列，仅供审看' }
       : review?.last_frame_url ? { url: review.last_frame_url, label: '上一版成片的末帧，仅供审看' } : null
     if (takeImage) images.unshift(takeImage)
@@ -256,7 +237,7 @@ function createCreativeDirection({
       previousShot: previous && {
         number: numbers.get(previous.id), location: previous.location, timeOfDay: previous.time_of_day,
         scene: previous.scene_key || previous.scene_order, selectedCut: previousCut, prompt: (previous.video_prompt || previous.description || '').slice(0, 4000),
-        samples: samples.map((s) => s.label), matchTail,
+        samples: samples.map((s) => s.label), matchTail, reviewFrame,
       },
       nextShot: shot.pickup ? undefined : episode.segments[index + 1]?.video_prompt?.slice(0, 600),
       scene: shot.scene_key || shot.scene_order,
@@ -264,10 +245,12 @@ function createCreativeDirection({
       location: shot.location, timeOfDay: shot.time_of_day, seconds: Number(target?.durationSeconds) || shot.duration_seconds,
       aspectRatio: episode.project.aspect_ratio,
       resolution: target?.resolution || shot.video_settings_json?.resolution || shot.video_settings?.resolution || review?.resolution || getVideoHelpers().videoModels().default_resolution,
-      style: projectVisualStyle(shot.project_id), cameraAngle: shot.camera_angle !== shot.framing ? shot.camera_angle : undefined,
+      style: projectVisualStyle(shot.project_id), framing: shot.framing, cameraAngle: shot.camera_angle !== shot.framing ? shot.camera_angle : undefined,
       cast: cast.map((person) => ({ name: person.extracted_name, ...castDirection(person) })),
       currentPrompt: source, creativeBrief: proposal, instruction,
+      sceneLook: allowReferenceChoice ? sceneLook || '' : undefined,
       currentShotLastTake: takeImage ? {
+        cutCandidates: frames ? cutCandidates : undefined,
         prompt: review.source_prompt || review.provider_prompt || review.prompt, selectedCut: selectedCut(shot),
         review: review.production_review?.note || review.appearance_review?.note || review.continuity_review?.note,
         cinematography: review.production_review?.appearance?.picture || review.appearance_review?.picture,
@@ -276,18 +259,20 @@ function createCreativeDirection({
     }, format)
     const prompt = withProjectWritingInstruction(appendProductionRules(request, rulesFor('storyboard', source, shot)), episode.project)
     /** @type {string[]} */ let seen = []
+    const excluded = domain.excludedShotCharacters(shot)
+    const plain = new Map(episode.cast.filter(c => excluded.includes(c.id)).map(c => [c.extracted_name, c.extracted_name]))
     const draft = /** @param {string} reqPrompt */ async (reqPrompt) => {
       seen = []
-      const result = readStoryboardJson(await writeDirection(reqPrompt, images, { signal, ...(frames ? { maxDimension: 1600, detail: 'high' } : {}), onImageInput: /** @param {string[]} labels */ (labels) => { seen = labels } }))
-      if (result?.videoPrompt) result.videoPrompt = domain.cleanShotPrompt(result.videoPrompt)
+      const result = readStoryboardJson(await writeDirection(reqPrompt, images, { signal, stage: '分镜提示词导演', task: allowReferenceChoice ? 'film' : undefined, ...(frames ? { maxDimension: 1600, detail: 'high' } : {}), onImageInput: /** @param {string[]} labels */ (labels) => { seen = labels } }))
+      if (result?.videoPrompt) result.videoPrompt = applyShotAliases(domain.cleanShotPrompt(result.videoPrompt), plain, true)
       return result
     }
     let plan = await draft(prompt)
     const speakers = readStoredShotDialogue(shot.dialogue).map((item) => item.speaker)
-    const dialogue = preserveDialogue ? shotPromptDialogue(source || '', cast, speakers) : []
+    const dialogue = preserveDialogue ? shotPromptDialogue(source || '', episode.cast, speakers) : []
     if (dialogue.length) {
       const matchesDialogue = /** @param {{videoPrompt?: string}} candidate */ (candidate) => {
-        const spoken = shotPromptDialogue(typeof candidate?.videoPrompt === 'string' ? candidate.videoPrompt : '', cast, speakers)
+        const spoken = shotPromptDialogue(typeof candidate?.videoPrompt === 'string' ? candidate.videoPrompt : '', episode.cast, speakers)
         return spoken.length === dialogue.length && spoken.every((item, i) => item.speaker === dialogue[i].speaker && item.line === dialogue[i].line)
       }
       if (!matchesDialogue(plan)) {
@@ -305,10 +290,11 @@ function createCreativeDirection({
     }
     const reviewedPrevious = samples.some((s) => seen.includes(s.label))
     if (requireTake && !reviewedPrevious) throw failure('未能审看前镜成片，请重试接戏', 422)
-    const chosen = matchTail ? samples.find((s) => s.url) : Number.isInteger(plan?.referenceSample) && samples[plan.referenceSample - 1]
+    const chosen = reviewFrame ? (reviewFrame.sample ? samples[0] : null) : matchTail ? samples.find((s) => s.url) : Number.isInteger(plan?.referenceSample) && samples[plan.referenceSample - 1]
     const targetCast = plan?.videoPrompt ? domain.segment(shot, plan.videoPrompt).characters : cast
     const castChanges = previous?.characters?.length && targetCast.length && !previous.characters.some((a) => targetCast.some((b) => a.id === b.id))
-    const sampleFits = plan?.referenceContent !== 'outgoing' && (!castChanges || plan?.referenceContent === 'environment')
+    const content = reviewFrame?.content || plan?.referenceContent
+    const sampleFits = content !== 'outgoing' && (!castChanges || content === 'environment')
     const sample = chosen && seen.includes(chosen.label) && (matchTail || sampleFits) ? chosen : null
     if (matchTail && !sample) throw failure('未能核对用于续拍的末帧，请重试', 422)
     const continuity = reviewedPrevious ? {
@@ -316,9 +302,11 @@ function createCreativeDirection({
       ...(previousCut ? { selectedCut: previousCut } : {}),
       number: numbers.get(previous.id), version: previousVideo.version_no, adjacent: !continuityShotId,
       mode: sample ? (matchTail ? 'first' : 'reference') : 'cut',
+      ...(sample && reviewFrame ? { reviewSample: reviewFrame.sample } : {}),
       ...(sample?.url ? { url: sample.url } : sample ? { seconds: sample.seconds } : {}),
     } : null
     return {
+      sceneLook: sceneLook || (typeof plan?.sceneLook === 'string' ? plan.sceneLook.trim().slice(0, 240) : ''),
       videoPrompt: requireText(plan?.videoPrompt, '分镜提示词', format ? 30000 : 4000), continuity, referenceInput,
       ...(choices.length && continuity?.mode !== 'first' ? { lookChoices: choices.filter((c) => targetCast.some((p) => p.id === c.castId)) } : {}),
       framing: typeof plan?.framing === 'string' ? plan.framing.trim().slice(0, 300) : '',
@@ -406,7 +394,7 @@ function createCreativeDirection({
     const baseline = video.comparison_video_id && store.get(video.comparison_video_id)
     return reviewFilmAppearance({
       shot: { ...shot, arrival }, video, setView, portraits: await filmPortraits(cast, video), directory, ffmpeg, writeDirection, signal,
-      checkPicture, userRequest, baseline: baseline?.segment_id === shot.id ? baseline : undefined,
+      checkPicture, userRequest, style: checkPicture ? projectVisualStyle(shot.project_id) : undefined, baseline: baseline?.segment_id === shot.id ? baseline : undefined,
     })
   }
 

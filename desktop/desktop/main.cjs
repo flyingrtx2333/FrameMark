@@ -141,6 +141,25 @@ function recordUnreadNotification() {
   if (process.platform === 'darwin') app.dock?.bounce('informational')
   return true
 }
+// Only retry an interrupted native close, never a reload or a failed save.
+function resumeSettingsClose(current) {
+  let closing = false, quitting = false
+  const markQuit = () => { quitting = true }
+  app.on('before-quit', markQuit)
+  current.once('closed', () => app.off('before-quit', markQuit))
+  current.on('close', () => { closing = true })
+  current.webContents.on('will-prevent-unload', async () => {
+    if (!closing && !quitting) return
+    const quit = quitting
+    closing = quitting = false
+    const saved = await current.webContents.executeJavaScript('window.frameMarkSettingsSave').catch(() => false)
+    if (saved === true && !current.isDestroyed()) {
+      if (quit) app.quit()
+      else current.close()
+    }
+  })
+}
+
 async function openWindow(destination) {
   if (window) {
     if (window.isMinimized()) window.restore()
@@ -158,6 +177,7 @@ async function openWindow(destination) {
   } : {}
   const current = new BrowserWindow({ width: 1120, height: 760, minWidth: 900, minHeight: 640, center: true, title: '帧章', backgroundColor, icon:path.join(__dirname,'..','build','icon.png'), show: false, autoHideMenuBar: true, ...titleBar, webPreferences: { zoomFactor: 0.9, contextIsolation: true, sandbox: true, nodeIntegration: false, webSecurity: true } })
   window = current
+  resumeSettingsClose(current)
   current.webContents.setWindowOpenHandler(({ url }) => { const target=new URL(url);if(target.origin===server.origin&&target.pathname.startsWith('/media/'))current.webContents.downloadURL(url);else if (/^https?:\/\//.test(url)) shell.openExternal(url); return { action: 'deny' } })
   current.webContents.on('will-navigate', (event, url) => { if (new URL(url).origin !== server.origin) { event.preventDefault(); if (/^https?:\/\//.test(url)) shell.openExternal(url) } })
   function publishPower() {
@@ -264,5 +284,6 @@ else {
     }
   }).catch(error => { dialog.showErrorBox('帧章启动失败', error.message); app.quit() })
   app.on('window-all-closed', () => { if (process.platform !== 'darwin') app.quit() })
-  app.on('before-quit', () => server?.close())
+  // Keep the local API available while a window flushes edits or cancels closing.
+  app.on('will-quit', () => server?.close())
 }

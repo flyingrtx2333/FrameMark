@@ -135,7 +135,9 @@ export type VideoLocalServiceDeps = Pick<Server & Direction & Assets,
   'store' | 'domain' | 'directory' | 'ffmpeg' | 'settings' | 'isClosing' | 'scheduler' | 'pendingThumbnails' |
   'h3' | 'saveMedia' | 'onVideoCompleted' | 'shotImageReferences' | 'shotImageLabels' | 'shotReferenceImage' |
   'videoIdentityUrl' | 'identityMetadata' | 'appendProjectStyle' | 'inspectShotAppearance' | 'writeDirection' |
-  'getExportComicWhenReady' | 'failure'>
+  'getExportComicWhenReady' | 'failure'> & {
+    getAgent(): { decide(chatId: string, actionId: string, decision: string, token: string): Promise<unknown> }
+  }
 
 export type VideoOrchestratorDeps = Pick<Server & Direction & Assets & VideoLocal & VideoCloud,
   'store' | 'domain' | 'directory' | 'ffmpeg' | 'vault' | 'settings' | 'sameProvider' | 'ai' |
@@ -168,9 +170,9 @@ export type ProjectsAndQuickRoutesDeps = Pick<Services,
   'updateEntity' | 'selectedCastImage' | 'saveCastImage' | 'projectVisualStyle' | 'generateVideo' |
   'videoPending' | 'failure'>
 
-export type SegmentsRoutesDeps = Pick<Services,
-  'UNHANDLED' | 'store' | 'domain' | 'directory' | 'ffmpeg' | 'types' | 'ai' | 'h3Asset' | 'saveMedia' | 'saveVideoTail' |
-  'nextVideoVersion' | 'bindSceneReference' | 'sceneVersionForImage' | 'shotImageReferences' | 'submitShotPost'
+export type SegmentsRoutesDeps = { videoLocal: Pick<VideoLocal, 'h3Asset' | 'nextVideoVersion' | 'reviewCompletedCut'> } & Pick<Services,
+  'UNHANDLED' | 'store' | 'domain' | 'directory' | 'ffmpeg' | 'types' | 'ai' | 'saveMedia' | 'saveVideoTail' |
+  'bindSceneReference' | 'sceneVersionForImage' | 'shotImageReferences' | 'submitShotPost'
   | 'submitShotRife' | 'videoUpscaleInput' | 'renderVideoUpscale' | 'generateVideo' | 'prepareVideoPrompt' |
   'shotSourcePrompt' | 'shotReferenceImage' | 'shotImageInput' | 'shotCreativeContext' | 'characterSourceImage'
   | 'appendProjectStyle' | 'bindGeneratedFrame' | 'rulesFor' | 'job' | 'failure'>
@@ -178,7 +180,7 @@ export type SegmentsRoutesDeps = Pick<Services,
 export type VoiceRoutesDeps = Pick<Server, 'store'|'domain'|'directory'|'settings'|'failure'|'job'|'mediaController'|'saveMedia'|'ffmpeg'>
 export type SettingsRoutesDeps = Pick<Services,
   'UNHANDLED' | 'store' | 'domain' | 'directory' | 'vault' | 'settings' | 'getProfile' | 'textConnection' |
-  'validateTextReasoningEffort' | 'sameProvider' | 'providerKeys' | 'localVideoConfig' | 'preferredVgenvTier' |
+  'validateTextReasoningEffort' | 'providerKeys' | 'localVideoConfig' | 'preferredVgenvTier' |
   'videoModels' | 'comicOptions' | 'h3' | 'cloudH3' | 'cloudKey' | 'ai' | 'storage' | 'scheduler' |
   'frameLibrary' | 'checkUpdate' | 'performanceSnapshot' | 'failure'>
 
@@ -235,13 +237,14 @@ export type EnrichmentInput = Turn & {
   data: { context?: { episodeId?: string, reviewShot?: boolean, shotSettings?: Record<string, string>, scriptDraft?: string } }
 }
 export type InsertDirection = {
-  episode: EpisodeView, afterSegmentId: string, drafts: Array<{text: string, duration: number, speakers?: string[]}>,
+  episode: EpisodeView, anchorId: string, before: boolean, drafts: Array<{text: string, duration: number, speakers?: string[]}>,
   instruction: string, supplied: ImageRef[]
 }
 export type ShotDirection = {
   episode: EpisodeView, shot: SegmentRecord, source: string, script?: string, instruction: string,
   proposal?: string, supplied?: ImageRef[], format?: string, preserveDialogue?: boolean,
   target?: Fields & { shotImageReferenceIds?: string[] }, continuityShotId?: string | false, requireTake?: boolean, matchTail?: boolean,
+  sceneLook?: string, reviewFrame?: { sample: number, seconds?: number, content?: string },
   allowReferenceChoice?: boolean, chooseLooks?: boolean, signal?: AbortSignal
 }
 export type SceneImage = {

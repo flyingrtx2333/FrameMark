@@ -32,7 +32,7 @@ function createFilmMedia(settings,credentials,endpoint,request) {
     const body=responses?{model,store:false,input:messages,text:{format},reasoning:{effort:'low'}}:
       {model,messages,response_format:format,...(dashscope?{modalities:['text'],enable_thinking:false}:{}),
         ...(dashscope&&parts.every(p=>p.kind==='speech')?{temperature:0}:{})}
-    const secret=await credentials()
+    const secret=await credentials(config)
     const timeout=AbortSignal.timeout(240000)
     onStart?.({model,path})
     const result=await request(endpoint(config.baseUrl,path),secret.apiKey,{

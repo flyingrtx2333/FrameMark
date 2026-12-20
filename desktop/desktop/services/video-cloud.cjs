@@ -98,7 +98,7 @@ function createVideoCloudService({
           ? videoPlan(providerKey, {
             ...video.request_json,
             prompt: requireText(removeRetentionAnalysis(await ai.text(
-              '把以下内容整理为视频提示词，保留人物、对白和素材顺序，只输出提示词：\n' + video.prompt,
+              '把以下内容整理为视频提示词，保留人物、对白和素材顺序，只输出提示词：\n' + video.prompt, false, { stage: '云端提示词优化' },
             )), '视频提示词'),
           })
           : video.request_json

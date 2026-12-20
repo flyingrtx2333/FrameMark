@@ -55,7 +55,7 @@ async function planEpisodeCover({ ai, context, action, request, history, supplie
     const selection = json(await ai.textWithUsage([
       '为本集封面挑选最多八张值得看原图的候选。选有剧情代表性的已拍分镜、主角及对手的当前造型、用户所指参考。注意同名角色的不同造型。按相关度返回 JSON 对象 {"views":[图片序号]}。',
       brief, JSON.stringify(labels),
-    ].join('\n'), true))
+    ].join('\n'), true, { stage: '封面方案筛选' }))
     const chosen = Array.isArray(selection.views) ? selection.views.filter(Number.isInteger).map(n => catalogue[n - 1]).filter(Boolean) : []
     if (!chosen.length) throw new Error('未能从本集素材中选出封面参考，请重试')
     const userImages = catalogue.filter(image => supplied.some(item => item.id === image.id))
@@ -70,8 +70,8 @@ async function planEpisodeCover({ ai, context, action, request, history, supplie
     brief,
   ].join('\n')
   const result = json(viewed.length
-    ? await ai.visionWithUsage(instructions, viewed, true, { maxDimension: 960 })
-    : await ai.textWithUsage(instructions, true))
+    ? await ai.visionWithUsage(instructions, viewed, true, { maxDimension: 960 }, { stage: '封面方案设计' })
+    : await ai.textWithUsage(instructions, true, { stage: '封面方案设计' }))
   const refs = new Map()
   for (const ref of Array.isArray(result.references) ? result.references : []) {
     const image = viewed.find(image => image.id === ref?.id)

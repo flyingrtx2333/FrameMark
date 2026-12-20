@@ -20,7 +20,7 @@ async function inspectBatch(ai, shots, known, previous) {
 前情：${JSON.stringify(previous)}
 已知角色：${JSON.stringify(known)}
 严格输出 JSON，例如 {"summary":"本批剧情概括","characters":[{"id":"C1","name":"短发女孩","description":"黑色短发、红色围巾"}],"panels":[{"index":1,"scene":"公寓门口","action":"女孩打开门，抬眼看向来客","cast":["C1"],"dialogue":[{"speaker":"C1","text":"你来了。"}],"bubbles":[[74,55,428,210]],"references":[{"id":"C1","face":[180,330,416,630],"body":[100,290,660,980]}]}]}。panels 必须逐格返回，共 ${shots.length} 格。characters 只返回新识别角色。`
-  const raw = await ai.comicVision(prompt, shots.map(shot => shot.comic_original_frame_url))
+  const raw = await ai.comicVision(prompt, shots.map(shot => shot.comic_original_frame_url), { stage: '漫画解析' })
   let result
   try { result = JSON.parse(raw.replace(/^\s*```(?:json)?\s*|\s*```\s*$/gi, '')) }
   catch { throw new Error('漫画解析没有返回可读取的 JSON') }

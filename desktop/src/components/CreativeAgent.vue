@@ -72,10 +72,6 @@ function handlePanelEscape() {
 const actions = computed(() => chat.value?.messages.flatMap(item => item.actions || []) || [])
 const hasPending = computed(() => actions.value.some(item => item.status === 'RUNNING' || item.autoStarting || item.continuityReview?.status === 'pending' || item.inspection?.verdict === 'pending'))
 const busy = computed(() => scopePending.value || creativeAgentHandoff.value?.status === 'submitting' || loading.value || sending.value || compacting.value || Boolean(confirming.value))
-const statusLabels = { RUNNING: '处理中', DONE: '已完成', CANCELLED: '已取消', FAILED: '失败' }
-const actionStatusLabel = action => action.status === 'DONE'
-    ? (action.upscale?.failures.length ? '部分完成' : action.coverId ? '已设为封面' : action.reviewStatus === 'REJECTED' ? '已拒绝' : action.tool === 'apply_shot_prompt' ? '已应用' : action.reviewStatus === 'ACCEPTED' ? '已接受' : action.canReview ? '待确认结果' : '已完成')
-    : statusLabels[action.status] || ''
 const proposals = message => message.actions?.filter(action => action.status === 'PROPOSED' && !action.autoStarting) || []
 const pendingReviews = message => message.actions?.filter(action => action.status === 'DONE' && action.canReview && !action.reviewStatus) || []
 async function scrollToLatest() {
@@ -484,7 +480,7 @@ function openResult(action) {
             </button>
           </div>
           <CreativeAgentTaskCard v-for="action in message.actions" :key="action.id" class="creative-agent-action"
-            :action="action" :status-label="actionStatusLabel(action)" :busy="busy" :submitting="confirming === action.id"
+            :action="action" :busy="busy" :submitting="confirming === action.id"
             @preview="image => preview = image" @remove-reference="key => decide([action], 'remove_reference', null, key)"
             @confirm="decide([action], 'confirm')" @cancel="decide([action], 'cancel')"
             @select-portraits="ids => decide([action], 'select_portraits', null, undefined, ids)" @open-shot="id => openResult({ ...action, segmentId: id, step: 'shots' })" @use-prompt="useQuickPrompt">
@@ -508,22 +504,18 @@ function openResult(action) {
               <img :src="action.asset.url" alt="" loading="lazy" />
             </button>
             <video v-if="action.asset?.mediaType === 'video'" :src="action.asset.url" controls playsinline preload="metadata"></video>
-            <details v-if="action.continuityReview?.note" class="agent-continuity-review" :open="action.continuityReview.status === 'mismatch'">
-              <summary>{{ { consistent:'画面衔接', mismatch:'接戏偏差', uncertain:'接戏待核对' }[action.continuityReview.status] }}</summary>
-              <p>{{ action.continuityReview.note }}</p>
-            </details>
-            <small v-else-if="action.continuityReview?.status === 'pending'" role="status">正在审看接戏</small>
             <footer v-if="action.status === 'RUNNING' && action.episodeId">
               <button type="button" @click="openResult(action)">打开工作台</button>
             </footer>
             <footer v-else-if="action.status === 'DONE' && action.canReview && !action.reviewStatus" class="creative-agent-review-actions">
               <button type="button" class="creative-agent-reject" :disabled="busy" @click="decide([action], 'reject')">拒绝</button>
-              <button class="primary" type="button" :disabled="busy" @click="decide([action], 'accept')">{{ action.tool === 'post_shot' ? '采用后期版' : action.candidateOnly ? '采用试拍版' : action.destination === 'episode_cover' ? '接受为封面' : '接受' }}</button>
+              <button v-if="action.repairable" class="primary" type="button" :disabled="busy" @click="decide([action], 'repair')">{{ action.repairLabel }}</button>
+              <button v-else class="primary" type="button" :disabled="busy" @click="decide([action], 'accept')">{{ action.tool === 'post_shot' ? '采用后期版' : action.candidateOnly ? '采用试拍版' : action.destination === 'episode_cover' ? '接受为封面' : '接受' }}</button>
             </footer>
-            <footer v-else-if="action.retryToken">
+            <footer v-else-if="action.retryToken || action.autoReview === 'held'">
               <button v-if="action.episodeId" type="button" @click="openResult(action)">打开工作台</button>
               <button v-if="action.characterId && action.reviewStatus !== 'REJECTED'" type="button" @click="openResult(action)">打开角色设定</button>
-              <button class="primary" type="button" :disabled="busy" @click="decide([action], 'retry')">{{ confirming === action.id ? '正在重试…' : '重试' }}</button>
+              <button v-if="action.retryToken" class="primary" type="button" :disabled="busy" @click="decide([action], action.repairable ? 'repair' : 'retry')">{{ confirming === action.id ? '提交中…' : action.repairLabel || '重试' }}</button>
             </footer>
             <footer v-else-if="action.status === 'DONE' && action.reviewStatus !== 'REJECTED' && (action.episodeId || action.asset?.id)">
               <button v-if="action.tool === 'image' && action.episodeId && action.asset?.id && !action.coverId" type="button"

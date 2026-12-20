@@ -400,17 +400,14 @@
 .workbench-steps > button.active { color: var(--color-text); background: var(--color-surface-strong); font-weight: 500; }
 .workbench-steps svg { width:18px; height:18px; fill: none; stroke: currentColor; stroke-width: 1.6; stroke-linecap: round; stroke-linejoin: round; }
 .workbench-account { justify-self: end; display: flex; gap: 10px; align-items: center; min-width: 0; }
-.workbench-account .library-account { min-height:0; margin:0; padding:0; border:0; display:block; }
 .production-workbench :is(.workbench-project,.workbench-steps) > button,.production-workbench .workbench-account > button,.production-workbench .workspace-header-actions button { display:inline-flex; align-items:center; justify-content:center; line-height:1.2; gap:8px; }
 .workbench-account .story-theme-toggle { width:32px; height:32px; min-height:32px; flex:none; padding:0; }
-.workbench-account .library-account-menu { top:calc(100% + 10px); bottom:auto; left:auto; right:0; width:min(424px,calc(100vw - 32px)); }
 .production-workbench .workspace-header-actions > button,.production-workbench .shot-workspace-header .workspace-header-actions button { min-height:34px; height:34px; padding:0 12px; font-size:13px; white-space:nowrap; flex-shrink:0; }
 .production-workbench .workbench-toolbar .story-select > button { height:34px; min-height:34px; font-size:14px; }
 .production-workbench .shot-workspace-header .story-select > button { height:34px; min-height:34px; padding:0 12px; border-color:var(--color-border); border-radius:var(--button-radius); background:var(--button-secondary-bg); color:var(--color-text-secondary); font-size:13px; box-shadow:none; }
 .production-workbench .shot-workspace-header .story-select > button:hover:not(:disabled),.production-workbench .shot-workspace-header .story-select.open > button { border-color:var(--color-border-strong); background:var(--button-secondary-hover); color:var(--color-text); }
 .production-workbench .shot-workspace-header .story-select > button:focus-visible { border-color:rgb(var(--color-accent-rgb) / .65); box-shadow:var(--shadow-accent); }
 .production-workbench.workbench-assets .studio-workspace { padding-top:29px; }
-.workbench-account .library-account__identity { max-width: 200px; }
 .production-workbench .studio-shell { display: block; padding: 0; min-height: calc(100svh - 68px); }
 .production-workbench .studio-workspace { width:100%; max-width:1840px; margin:0 auto; padding:16px 2.08% 12px; min-width:0; }
 .production-workbench button { font-size: 13px; font-weight:400; line-height:1.2; }
@@ -444,8 +441,6 @@
 .workbench-project-style > svg { flex:none; width:13px; height:13px; }
 .wb-character-counter { align-self:flex-end; font-size:11px; color:var(--color-text-muted); }
 .production-workbench .workbench-recharge { border:0; border-radius:24px; padding: 0 13px; height: 30px; background:var(--color-text); color:var(--color-canvas);  min-height: 30px; font-size: 13px; font-weight:600;}
-.workbench-account .library-account.is-compact .library-account__identity { width: 32px; height: 32px; justify-content:center; padding: 0;  display: grid; grid-template-columns: 1fr; gap: 0; min-height: 32px; max-width: 32px; border: 0; border-radius: 50%; background: transparent; overflow: hidden;}
-.workbench-account .library-account.is-compact .library-account__identity > span,.workbench-account .library-account.is-compact .library-account__chevron { display:none; }
 .workbench-asset-tabs { display: flex; align-items: center; gap: 3px; padding: 3px; border-radius: 10px; background: var(--color-surface-soft); flex-shrink: 0; }
 .workbench-asset-tabs button { height:28px; min-height:28px; display:inline-flex; align-items:center; justify-content:center; gap:5px; border:0; border-radius:7px; background:transparent; padding:0 11px; font-size:13px; white-space:nowrap; flex-shrink:0; color:var(--color-text-secondary); }
 .workbench-asset-tabs button small { font-size:11px; font-weight:500; color:var(--color-text-muted); font-variant-numeric:tabular-nums; }

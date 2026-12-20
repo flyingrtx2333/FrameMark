@@ -9,7 +9,7 @@ function resumeVideos(store, videoLocal, videoCloud) {
   const videos = store.videosForRecovery()
   for (const video of videos) {
     if (video.status !== 'SUCCEEDED') continue
-    if (video.continuity_source && video.continuity_review?.status === 'pending') void videoLocal.reviewCompletedCut(video)
+    if ((video.agent_review || video.continuity_source) && video.continuity_review?.status === 'pending') void videoLocal.reviewCompletedCut(video)
     if (video.candidate_only && video.appearance_review?.verdict === 'pending') void videoLocal.reviewCandidate(video)
   }
   for (const video of videos.filter((item) => item.local_h3_config && videoLocal.videoPending(item)).reverse()) videoLocal.runLocalVideo(video)

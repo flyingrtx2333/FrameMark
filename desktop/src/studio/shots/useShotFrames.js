@@ -4,6 +4,7 @@ import { hasShotImageMention, normalizeShotImageMention, removeShotImageMention,
 import { clearPromptFrameRoleForKey } from '@/composables/studio/useContinuityFrameModal.js'
 import { computed, ref } from 'vue'
 import { storyApi } from '@/api/story.js'
+import { mergeShotFrameReference } from './restoreShotDrafts.js'
 
 /** @param {Pick<T.Modules, 'session' | 'drafts' | 'catalog' | 'assets' | 'pickers' | 'inputs' | 'shots'>} deps */
 export function useShotFrames({ session, drafts, catalog, assets, pickers, inputs, shots }) {
@@ -147,9 +148,16 @@ export function useShotFrames({ session, drafts, catalog, assets, pickers, input
       return
     }
     const next = {...settings, useCurrentFrame:enabled}
+    mergeShotFrameReference(segment, next)
     if (enabled) onCurrentFrameChange(segment.id, next)
     else clearPromptFrameRoleForKey(next, 'current')
     const changes = Object.fromEntries(Object.entries(next).filter(([key,value])=>settings[key] !== value))
+    // An explicit empty override prevents the same image returning from video history on reload.
+    if (!enabled && !settings.useCustomReference) {
+      const customUrl = segment.video_settings_json?.custom_reference_url
+        ?? segment.video?.reference_assets_json?.find(item => item.purpose === 'custom_reference')?.url
+      if (customUrl === segment.frame_url) Object.assign(changes, { customReferenceAssetId: '', customReferenceUrl: '' })
+    }
     if (enabled && !settings.useCurrentFrame && videoReferenceCount(segment, next) > 9) {
       error.value = '参考图已满 9 张'
       return
@@ -267,6 +275,7 @@ export function useShotFrames({ session, drafts, catalog, assets, pickers, input
     const saved = updated.video_settings_json || {}
     settings.useCurrentFrame = Boolean(saved.use_current_frame ?? saved.useCurrentFrame
       ?? (updated.frame_url && settings.useCurrentFrame))
+    mergeShotFrameReference(segment, settings)
     settings.shotImageReferenceIds = saved.shot_image_reference_ids ?? saved.shotImageReferenceIds ?? []
     if (removedImage) clearPromptFrameRoleForKey(settings, shotImageKey(removedImage))
     if (!updated.frame_url) clearPromptFrameRoleForKey(settings, 'current')

@@ -15,6 +15,7 @@ import { useRoute, useRouter } from 'vue-router'
 import { authApi, clearStorySession, storyApi, storySession } from '@/api/story.js'
 import StoryAppChrome from '@/components/StoryAppChrome.vue'
 
+const props = defineProps({ embedded: Boolean })
 const router = useRouter()
 const route = useRoute()
 const user = ref(storySession())
@@ -52,10 +53,10 @@ async function load() {
   error.value = ''
   try {
     const [profile, videoOptions] = await Promise.all([
-      authApi.me(),
+      props.embedded ? null : authApi.me(),
       storyApi.videoOptions(),
     ])
-    user.value = profile
+    if (profile) user.value = profile
     options.value = videoOptions
     await loadHistory(true)
   } catch (requestError) {
@@ -216,8 +217,6 @@ async function deleteRecord() {
       page.value -= 1
       await loadHistory()
     }
-    if (state.value !== 'ALL' || keyword.value.trim()) {
-    }
   } catch (requestError) {
     error.value = requestError.message
   } finally {
@@ -327,12 +326,16 @@ function logout() {
 </script>
 
 <template>
-  <main class="library-page generation-history-page app-chrome-page">
-    <StoryAppChrome :tenant-name="user.tenant_name" @logout="logout" />
+  <component :is="embedded ? 'section' : 'main'"
+    :class="embedded ? 'profile-section-content profile-history' : 'library-page generation-history-page app-chrome-page'">
+    <StoryAppChrome v-if="!embedded" :tenant-name="user.tenant_name" @logout="logout" />
+    <header v-else class="profile-section-heading">
+      <h1>生成记录</h1><span v-if="!loading">共 {{ total }} 条</span>
+    </header>
 
-    <section class="library-main">
-      <header class="library-topbar generation-history-topbar">
-        <div><span>生成历史</span><i>/</i><strong>{{ user.tenant_name || '帧章创作空间' }}</strong></div>
+    <section :class="{ 'library-main': !embedded }">
+      <header class="generation-history-topbar" :class="{ 'library-topbar': !embedded }">
+        <div v-if="!embedded"><span>生成历史</span><i>/</i><strong>{{ user.tenant_name || '帧章创作空间' }}</strong></div>
         <nav class="generation-state-tabs" aria-label="生成状态">
           <button v-for="item in filters" :key="item.value" :class="{ active: state === item.value }" type="button" @click="selectState(item.value)">{{ item.label }}</button>
         </nav>
@@ -340,8 +343,8 @@ function logout() {
         <button type="button" :disabled="refreshing" @click="loadHistory()">{{ refreshing ? '正在刷新…' : '刷新' }}</button>
       </header>
 
-      <div class="library-content generation-history-content">
-        <header class="generation-history-heading"><h1>生成记录</h1><span>共 {{ total }} 条</span></header>
+      <div class="generation-history-content" :class="{ 'library-content': !embedded }">
+        <header v-if="!embedded" class="generation-history-heading"><h1>生成记录</h1><span>共 {{ total }} 条</span></header>
         <H3MachineStatus />
         <GenerationHistoryOverview
           v-if="!loading || overview"
@@ -427,5 +430,5 @@ function logout() {
         <div class="cost-modal__actions"><button class="cost-modal__cancel" type="button" @click="deleteCandidate = null">取消</button><button class="cost-modal__confirm danger-confirm" type="button" :disabled="deleting" @click="deleteRecord">{{ deleting ? '正在删除…' : '确认删除' }}</button></div>
       </section>
     </div>
-  </main>
+  </component>
 </template>

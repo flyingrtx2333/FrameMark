@@ -6,6 +6,7 @@ const { readLightCut } = require('../film-light-cut.cjs')
 const { requireText, shotLayout, projectAspectRatios, characterReferenceUrl } = require('../domain.cjs')
 const { propLibrary } = require('../shot-props.cjs')
 const { normalizeVideoModelName } = require('../vgenv-model.mjs')
+const { planInsertion } = require('./insert-shots.cjs')
 const { planSceneRevision } = require('../agent-scene-revision.cjs')
 const { planSceneLayout } = require('../scene-layout.cjs')
 const { productionRange } = require('../agent-film-production.cjs')
@@ -173,11 +174,11 @@ function createActionBuilder({
         if (JSON.stringify(read(row.source)) !== JSON.stringify(read(row.revisedPrompt))) throw failure('镜头 ' + row.number + ' 的改稿需要保留原对白与说话人', 422)
       }
       const options = videoModels()
-      const selectedVideo = rows.length === 1 && episode.segments.find(s => s.id === rows[0].id)?.video
-      const modelName = normalizeVideoModelName(raw.modelName || selectedVideo?.model_name || episode.project.default_video_model_name || options.default_model)
+      const take = rows.length === 1 && episode.segments.find(s => s.id === rows[0].id)?.video
+      const modelName = normalizeVideoModelName(raw.modelName || take?.model_name || episode.project.default_video_model_name || options.default_model)
       const model = options.models.find(m => m.model_name === modelName)
       if (!model) throw failure('请选择已配置的视频模型', 422)
-      const resolution = String(raw.resolution || selectedVideo?.resolution || episode.project.default_video_resolution || options.default_resolution).toLowerCase()
+      const resolution = String(raw.resolution || take?.resolution || episode.project.default_video_resolution || options.default_resolution).toLowerCase()
       if (model.aspect_ratios?.length && !model.aspect_ratios.includes(episode.project.aspect_ratio)) throw failure('所选视频模型不支持当前画幅', 422)
       if (!model.resolutions.includes(resolution) || rows.some(r => !r.keep && !model.duration_seconds.includes(r.targetSeconds || r.seconds))) {
         throw failure('所选视频模型不支持当前分镜时长或清晰度', 422)
@@ -208,15 +209,15 @@ function createActionBuilder({
           }
         }
       }
-      const maxRetakes = raw.maxRetakes ?? 1
-      if (!Number.isInteger(maxRetakes) || maxRetakes < 0 || maxRetakes > 2) throw failure('每镜追加重拍次数须为 0 至 2', 422)
+      const maxRetakes = raw.maxRetakes ?? (model.provider_key === 'local-h3' ? 1 : 0)
+      if (![0, 1, 2].includes(maxRetakes)) throw failure('重拍次数须为 0 至 2', 422)
       /** @type {T.Fields} */
       const production = { scope: raw.scope, scene: raw.scene, modelName, resolution, maxRetakes, captureDurations: [...model.duration_seconds].sort((a, b) => a - b), instruction: limit(raw.text || message, 12000), userRequest: limit(message, 12000), ratio: episode.project.aspect_ratio }
       if (anchor) production.sceneSource = { shotId: anchor.id, videoId: anchor.video.id }
       return {
         id: randomUUID(), tool: raw.tool, label: tool.label, status: 'PROPOSED', episodeId: episode.id,
         scope: [episode.project.title, rows[0].number + ' 至 ' + rows.at(-1).number].join(' · '),
-        text: [rows.length + ' 镜', model.display_name, resolution.toUpperCase(), '每镜最多追加重拍 ' + maxRetakes + ' 次'].join(' · '),
+        text: [rows.length + ' 镜', model.display_name, resolution.toUpperCase(), maxRetakes ? '每镜最多重拍 ' + maxRetakes + ' 次' : '不自动重拍'].join(' · '),
         production, productionShots: rows,
       }
     }
@@ -345,23 +346,7 @@ function createActionBuilder({
         scope: [episode.project.title, episode.title].filter(Boolean).join(' · '), layout,
       }
     }
-    if (raw.tool === 'insert_shots') {
-      const anchor = raw.afterShot ? resolveShot(raw.afterShot, context) : shot || episode?.segments.at(-1)
-      if (!anchor || !Array.isArray(raw.shots) || !raw.shots.length || episode.segments.length + raw.shots.length > 200) return null
-      const drafts = raw.shots.map(item => ({
-        text: domain.cleanShotPrompt(limit(item?.text, 4000)), duration: Number(item?.duration),
-        speakers: Array.isArray(item?.speakers) ? item.speakers.map(/** @param {unknown} name */ name => limit(name, 100)).filter(Boolean) : [],
-      }))
-      if (drafts.some(item => !item.text || !durations.includes(item.duration))) return null
-      const number = context.labels.get(anchor.id)
-      return {
-        id: randomUUID(), tool: raw.tool, label: `插入 ${drafts.length} 个分镜`,
-        scope: `${episode.project.title} · 镜头 ${number} 后`,
-        verbatim: raw.verbatim === true,
-        status: 'PROPOSED', episodeId: episode.id, afterSegmentId: anchor.id, drafts,
-        layoutBefore: episode.segments.map(item => item.id),
-      }
-    }
+    if (raw.tool === 'insert_shots') return planInsertion(raw, context, durations, { domain, resolveShot, failure })
     const isCover = raw.tool === 'image' && raw.destination === 'episode_cover'
     if (isCover && !episode) throw failure('请先打开要设置封面的剧集', 422)
     const isShotImage = raw.tool === 'shot_image'

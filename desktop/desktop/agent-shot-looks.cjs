@@ -20,7 +20,7 @@ async function selectShotLooks({shot,cast,source,instruction,previous,next,write
           备选:group.map(({name,description},i)=>({图号:i+1,name,description:description?.slice(0,500)}))}),
       ].join('\n')
       let seen = []
-      const result = readStoryboardJson(await writeDirection(prompt,images,{signal,detail:'high',onImageInput:labels=>{seen=labels}}))
+      const result = readStoryboardJson(await writeDirection(prompt,images,{signal,stage:'镜头造型选择',detail:'high',onImageInput:labels=>{seen=labels}}))
       if (!images.every(image=>seen.includes(image.label)) || !Number.isInteger(result?.choice)
         || result.choice<0 || result.choice>group.length) throw new Error(person.extracted_name+' 的造型未核对完整')
       best = group[result.choice-1]

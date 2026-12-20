@@ -313,4 +313,7 @@ module.exports = {
   buildVideoHistoryOverview,
   normalizeHistoryRange,
   rangeCutoffIso,
+  startOfLocalDay,
+  localDayKey,
+  localMonthKey,
 }

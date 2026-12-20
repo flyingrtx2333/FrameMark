@@ -70,7 +70,7 @@ export const storyApi = {
   aiSettings: () => request('/api/local/settings'),
   saveAiSettings: (payload) => request('/api/local/settings', { method: 'PUT', body: JSON.stringify(payload) }),
   listAiModels: (connection) => request('/api/local/models', { method: 'POST', body: JSON.stringify(connection) }),
-  readAiKey: (kind) => request('/api/local/settings/key', { method: 'POST', body: JSON.stringify({kind}) }),
+  readAiKey: (kind, baseUrl) => request('/api/local/settings/key', { method: 'POST', body: JSON.stringify({kind, baseUrl}) }),
   testTextConnection: (connection = {}) => request('/api/local/test', { method: 'POST', body: JSON.stringify(connection) }),
   testVgenvConnection: (vgenvApiKey) => request('/api/local/vgenv/test', { method: 'POST', body: JSON.stringify({ vgenvApiKey }) }),
   productionRules: () => request('/api/local/production-rules'),

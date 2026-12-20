@@ -42,12 +42,12 @@ async function planShotImage({ ai, context, action, request, history, supplied, 
     '为本镜的静态分镜图选择最多四个需要看实图的环境或画面参考，返回 JSON {"views":[候选编号]}。角色定装会另行提供，无需选择。',
     '先核对当前剧情发生地点和此前已采用的场景。优先查看建立该地点的成片或定稿场景，而非仅取最近一张生成图。沿用地点不等于沿用机位。用户指出坏图时需查看坏图并与来源对照，不能把坏图当成正确风格。全新地点且没有相关素材时可返回空数组。',
     brief, JSON.stringify(catalogue.map(({ id, label, detail }) => ({ id, label, detail }))),
-  ].join('\n'), true)) : { views: [] }
+  ].join('\n'), true, { stage: '分镜图方案筛选' })) : { views: [] }
   const selectionValid = value => Array.isArray(value?.views) && value.views.every(id => candidates.has(id))
   if (!selectionValid(selection)) selection = readPlan(await ai.textWithUsage([
     '上次的 views 格式或编号无效。保持原本选择意图，仅修正编号，返回 JSON {"views":[最多四个候选 id]}。逐字复制候选 id，不用历史素材编号或镜头号代替。',
     brief, JSON.stringify({ previous: selection, candidates: catalogue.map(({ id, label, detail }) => ({ id, label, detail })) }),
-  ].join('\n'), true))
+  ].join('\n'), true, { stage: '分镜图方案筛选' }))
   if (!selectionValid(selection)) throw new Error('未能选出有效的分镜环境参考，请重试')
   const selectedIds = selection.views.slice(0, 4)
   const chosen = [...new Set([...supplied.map(image => image.id), ...selectedIds])].map(id => candidates.get(id))
@@ -67,7 +67,7 @@ async function planShotImage({ ai, context, action, request, history, supplied, 
   ].join('\n')
   const visual = [...portraits, ...viewed]
   const plan = readPlan(await (visual.length
-    ? ai.visionWithUsage(instruction, visual, true, { maxDimension: 960 }) : ai.textWithUsage(instruction, true)))
+    ? ai.visionWithUsage(instruction, visual, true, { maxDimension: 960 }, { stage: '分镜图方案设计' }) : ai.textWithUsage(instruction, true, { stage: '分镜图方案设计' })))
   const source = plan.sourceId ? viewed.find(image => image.id === plan.sourceId) : null
   const scene = plan.sceneId ? viewed.find(image => image.id === plan.sceneId) : null
   if ((plan.sourceId && !source) || (plan.sceneId && !scene)

@@ -9,6 +9,17 @@ export function savedCharacterReferences(segment) {
     ?? segment.video_settings?.use_character_references ?? segment.video_settings?.useCharacterReferences
 }
 
+// An assistant attachment can also be the shot's own frame. Keep one editable reference.
+/** @param {T.Shot} segment @param {T.Settings} settings */
+export function mergeShotFrameReference(segment, settings) {
+  if (!segment.frame_url || !settings.useCurrentFrame || settings.customReferenceUrl !== segment.frame_url) return
+  if (settings.firstFrameKey === 'custom' && settings.firstFrameUrl === segment.frame_url) settings.firstFrameKey = 'current'
+  if (settings.lastFrameKey === 'custom' && settings.lastFrameUrl === segment.frame_url) settings.lastFrameKey = 'current'
+  settings.useCustomReference = false
+  settings.customReferenceAssetId = ''
+  settings.customReferenceUrl = ''
+}
+
 // Local edits win over saved settings. Preserve explicit empty references when changing versions.
 /**
  * @param {T.EpisodeView} payload
@@ -140,7 +151,7 @@ export function restoreShotDrafts(payload, options, frameOptions, drafts, status
     const hasCustomReferenceOverride = Object.hasOwn(draftVideoSettings, 'custom_reference_asset_id')
     // 首帧是视频输入素材而非自动默认项：由创作者在分镜卡片上明确决定是否引用。
     const draftUsesCurrentFrame = draftVideoSettings.use_current_frame ?? draftVideoSettings.useCurrentFrame
-    return [segment.id, {
+    const settings = {
       modelName,
       resolution,
       durationSeconds,
@@ -191,6 +202,8 @@ export function restoreShotDrafts(payload, options, frameOptions, drafts, status
       useCurrentFrame: Boolean(segment.frame_url && (draftUsesCurrentFrame
         ?? (segment.video ? videoUsesCurrentFrame(segment.video) : savedSettings.useCurrentFrame))),
       shotImageReferenceIds: draftVideoSettings.shot_image_reference_ids ?? draftVideoSettings.shotImageReferenceIds ?? [],
-    }]
+    }
+    mergeShotFrameReference(segment, settings)
+    return [segment.id, settings]
   }))
 }

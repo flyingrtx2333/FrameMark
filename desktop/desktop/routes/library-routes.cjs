@@ -108,7 +108,7 @@ function createLibraryRoutes({
             const { reference_url, output_url, image_style, scene_method, scene_source, provider_prompt } = result
             return store.put('scene-version', { ...latest, reference_url, output_url, image_style, scene_method, scene_source, provider_prompt }, parent)
           }
-          const media = await ai.image(prompt)
+          const media = await ai.image(prompt, { stage: '风格图生成' })
           return store.put(kind + '-version', { ...version, reference_url: media.url }, parent)
         })
       }

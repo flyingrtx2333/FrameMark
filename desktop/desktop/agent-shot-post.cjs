@@ -26,7 +26,7 @@ async function planShotPost({filename,ffmpeg,video,shot,instruction,writeDirecti
       既有审片:video.appearance_review?.picture || video.production_review?.appearance?.picture,本次要求:instruction})
   ].join('\n')
   let seen=[]
-  const plan=readStoryboardJson(await writeDirection(prompt,images,{signal:AbortSignal.timeout(160000),
+  const plan=readStoryboardJson(await writeDirection(prompt,images,{signal:AbortSignal.timeout(160000),stage:'镜头后期参数',
     detail:'high',onImageInput:labels=>{seen=labels}}))
   if (!images.every(image=>seen.includes(image.label))) throw new Error('后期取样未完整送达')
   const post=readPost(plan?.post)

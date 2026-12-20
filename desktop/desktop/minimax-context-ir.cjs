@@ -78,6 +78,7 @@ function createMinimaxContextIr(readAsset, { fetchImpl = fetch, pollIntervalMs =
     ratio = '16:9',
     duration = 5,
     style = null,
+    onUsage = null,
   }) {
     if (!apiKey || !String(apiKey).trim()) {
       throw Object.assign(new Error('请先在「AI 接口」保存 MiniMax API Key'), { status: 422 })
@@ -85,7 +86,8 @@ function createMinimaxContextIr(readAsset, { fetchImpl = fetch, pollIntervalMs =
     const root = normalizeBaseUrl(baseUrl)
     const textParts = [String(prompt || '').trim()]
     if (style?.name) textParts.push(`画风：${style.name}${style.description ? `（${style.description}）` : ''}`)
-    const content = [{ type: 'text', text: textParts.filter(Boolean).join('\n') }]
+    const inputText = textParts.filter(Boolean).join('\n')
+    const content = [{ type: 'text', text: inputText }]
     const item = (kind, url, role) => ({ type: `${kind}_url`, [`${kind}_url`]: { url }, role })
 
     if (firstFrame) {
@@ -123,6 +125,7 @@ function createMinimaxContextIr(readAsset, { fetchImpl = fetch, pollIntervalMs =
       if (status === 'succeeded' || status === 'success') {
         const resultPrompt = typeof task?.content?.prompt === 'string' ? task.content.prompt.trim() : ''
         if (!resultPrompt) throw new Error('MiniMax H3-Context-IR 任务完成但未返回提示词')
+        onUsage?.({ model: payload.model, prompt: inputText, output: resultPrompt, usage: task?.usage || queried?.usage || created?.usage || null })
         return resultPrompt
       }
       if (status === 'failed' || status === 'cancelled' || status === 'fail') {

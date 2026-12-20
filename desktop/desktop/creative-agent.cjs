@@ -103,7 +103,7 @@ function creativeAgent({ scheduledExport, store, domain, directory, ffmpeg, ai, 
   }
 
   /** @param {T.Input} data */
-  function submit(data) {
+  async function submit(data) {
     const chatId = data.requestId
     if (typeof chatId !== 'string' || chatId.length !== 36) throw failure('创作请求编号无效', 422)
     const existing = store.get(chatId)
@@ -115,9 +115,15 @@ function creativeAgent({ scheduledExport, store, domain, directory, ffmpeg, ai, 
     const options = data.options && typeof data.options === 'object' ? data.options : {}
     if (options.referenceAssetIds != null && !Array.isArray(options.referenceAssetIds)) throw failure('参考素材格式无效', 422)
     const label = submissionLabels[tool]
-    const action = { id: randomUUID(), label, text, tool, status: 'PROPOSED', submission: options, submittedAt: Date.now() }
+    const episodeId = tool === 'produce_film' ? requireText(options.episodeId, '剧集编号') : null
+    const action = episodeId
+      ? await actionFor({ ...options, tool, text }, projectContext({ episodeId }), [], '', [], [], text)
+      : { id: randomUUID(), label, text, tool, status: 'PROPOSED', submission: options, submittedAt: Date.now() }
+    if (!action) throw failure('创作操作无效', 422)
+    if (store.get(chatId)) return visibleChat(domain.require(chatId, kind))
     /** @type {T.Chat} */
     const chat = store.put(kind, {
+      ...(episodeId ? { episode_id: episodeId, project_id: domain.require(episodeId, 'episode').project_id } : {}),
       id: chatId, title: tool === 'create_story' ? text.slice(0, 24) : label,
       messages: [
         { id: chatId, role: /** @type {const} */ ('user'), text, attachments: (options.referenceAssetIds || []).slice(0, 12)
@@ -159,6 +165,7 @@ function creativeAgent({ scheduledExport, store, domain, directory, ffmpeg, ai, 
     /** @type {any} */
     const summary = episode ? {
       project: episode.project.title,
+      targetSeconds: episode.project.target_duration_seconds,
       props: library.props.slice(0, 60).map(prop => ({
         id: prop.id, name: prop.name, hasReference: Boolean(prop.url),
         shots: episode.segments.filter(s => library.shotAssets[s.id]?.props?.includes(prop.id)).map(s => labels.get(s.id)),
@@ -332,7 +339,7 @@ function creativeAgent({ scheduledExport, store, domain, directory, ffmpeg, ai, 
     ].join('\n')
     runningTurns.add(chatId)
     try {
-      const text = limit(await ai.text(prompt).catch(error => { throw failure(error.message, 502) }), maxSummaryLength)
+      const text = limit(await ai.text(prompt, false, { stage: '创作助手对话摘要' }).catch(error => { throw failure(error.message, 502) }), maxSummaryLength)
       if (!text) throw failure('AI 未返回对话摘要，请重试', 502)
       const latest = domain.require(chatId, kind)
       if (latest.messages[end - 1]?.id !== throughMessageId || latest.contextSummary?.throughMessageId !== previous.throughMessageId) {

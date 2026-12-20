@@ -32,7 +32,7 @@ function createVideoLocalService({
   appendProjectStyle,
   inspectShotAppearance,
   writeDirection,
-  getExportComicWhenReady,
+  getExportComicWhenReady, getAgent,
   failure,
 }) {
   function localVideoConfig(config = localConfig(settings())) {
@@ -140,14 +140,30 @@ function createVideoLocalService({
     if (reviewingCuts.has(video.id)) return
     reviewingCuts.add(video.id)
     try {
-      const previous = store.get(video.continuity_source.videoId)
+      const previous = store.get(video.continuity_source?.videoId)
       const shot = store.get(video.segment_id)
-      const result = await require('../shot-continuity-review.cjs').reviewShotContinuity({
-        video, previous, cast: shot ? domain.segment(shot, video.source_prompt).characters : [], directory, ffmpeg, writeDirection,
+      const { reviewShotContinuity, reviewRequest } = require('../shot-continuity-review.cjs')
+      const result = video.continuity_review?.finding || await reviewShotContinuity({
+        request: reviewRequest(store, video.agent_review),
+        video, previous, script: shot?.description, cast: shot ? domain.segment(shot, video.source_prompt).characters : [], directory, ffmpeg, writeDirection,
       }).catch(() => ({ status: 'uncertain', note: '未取得画面对比结果，需连看两镜确认。' }))
       const latest = !isClosing() && store.get(video.id)
-      if (latest?.output_url === video.output_url) store.put('video', { ...latest, continuity_review: result }, video.segment_id)
+      if (latest?.output_url !== video.output_url) return
+      if (!video.agent_review) {
+        store.put('video', { ...latest, continuity_review: result }, video.segment_id)
+        return
+      }
+      await require('../agent-video-review.cjs').finishReview({
+        store, domain, video, result, isClosing,
+        repairVideo: (/** @type {string} */ chatId, /** @type {string} */ actionId, /** @type {string} */ id) => getAgent().decide(chatId, actionId, 'repair', id),
+      })
+      if (store.get(video.id)?.agent_review?.state === 'accepted') notifyCompleted(video)
     } catch (error) {
+      const latest = !isClosing() && store.get(video.id)
+      if (latest?.continuity_review?.status === 'pending') store.put('video', {
+        ...latest, ...(latest.agent_review ? { agent_review: { ...latest.agent_review, state: 'held' } } : {}),
+        continuity_review: { status:'uncertain', note:'审片中断，保留原版' },
+      }, video.segment_id)
       if (!isClosing()) console.warn('接戏审看未能保存', error.message)
     } finally { reviewingCuts.delete(video.id) }
   }
@@ -167,14 +183,22 @@ function createVideoLocalService({
       const saved = store.put('video', {
         ...video, ...fields, status: 'SUCCEEDED',
         ...(video.candidate_only ? { appearance_review: { verdict: 'pending' } } : {}),
-        ...(video.continuity_source && !video.production_job_id ? { continuity_review: { status: 'pending' } } : {}),
+        ...((video.continuity_source || video.agent_review) && !video.production_job_id ? { continuity_review: { status: 'pending' } } : {}),
       }, video.segment_id || 'quick')
-      if (shot && !video.production_job_id && !video.candidate_only) domain.saveSegment(shot.id, { currentVideoId: id, status: 'READY' })
+      if (shot && !video.production_job_id && !video.candidate_only && !video.agent_review) domain.saveSegment(shot.id, { currentVideoId: id, status: 'READY' })
       return saved
     })
     if (completed.continuity_review?.status === 'pending') void reviewCompletedCut(completed)
     if (completed.appearance_review?.verdict === 'pending') void reviewCandidate(completed)
+    if (!video.agent_review) notifyCompleted(completed)
+    return completed
+  }
+
+  /** @param {T.Video} video */
+  function notifyCompleted(video) {
     if (onVideoCompleted) {
+      const id = video.id
+      const shot = store.get(video.segment_id)
       try {
         const projectTitle = store.get(video.project_id)?.title
         const shots = shot ? store.list('segment', shot.episode_id).sort((a, b) => a.segment_index - b.segment_index) : []
@@ -183,7 +207,6 @@ function createVideoLocalService({
         console.warn('视频完成通知发送失败', error.message)
       }
     }
-    return completed
   }
 
   /** @param {T.Video} video */

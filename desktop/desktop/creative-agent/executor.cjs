@@ -75,7 +75,7 @@ function createExecutor({
         const images = (data.referenceAssetIds || []).slice(0, 9).map(id => store.get(id))
           .filter(item => item?.url && item.mime_type?.startsWith('image/'))
           .map(item => ({ url: item.url, label: '参考图' }))
-        const prompt = images.length ? await ai.multimodalText(instruction, images) : await ai.text(instruction)
+        const prompt = images.length ? await ai.multimodalText(instruction, images, false, { stage: '创作助手提示词润色' }) : await ai.text(instruction, false, { stage: '创作助手提示词润色' })
         return { result: { rewrittenPrompt: requireText(prompt, '优化提示词', 5000) } }
       }
       if (tool === 'quick_video') {
@@ -261,7 +261,7 @@ function createExecutor({
       }
       case 'insert_shots': {
         const rollback = { segments: store.list('segment', episodeId) }
-        const insertedIds = domain.insertShots(episodeId, action.afterSegmentId, /** @type {T.ShotDraft[]} */ (action.drafts), action.layoutBefore)
+        const insertedIds = domain.insertShots(episodeId, action.beforeSegmentId ?? action.afterSegmentId, /** @type {T.ShotDraft[]} */ (action.drafts), action.layoutBefore, Boolean(action.beforeSegmentId))
         return { result: { episodeId, segmentId: insertedIds[0], insertedIds, step: 'shots' }, rollback }
       }
       case 'revise_scene': {
@@ -385,7 +385,7 @@ function createExecutor({
           text, ...(refs || []).map((ref, i) => `参考图 ${i + 1}（${ref.label}）：${ref.usage}`),
           style && `画面风格：${style}`, photoNotes, `画幅：${ratio}`,
         ].filter(Boolean).join('\n'), {
-          size,
+          stage: '创作助手生图', size,
           references: await Promise.all((refs ? refs.map(ref => imageAsset(ref.id)) : [reference].filter(Boolean)).map(imageInput)),
           ...(isCover ? { persist: /** @param {Uint8Array} bytes */ bytes => saveCover(bytes, ratio) } : {}),
         }), isCover ? { destination: action.destination, aspectRatio: ratio, references: refs || [] } : undefined)
@@ -404,6 +404,8 @@ function createExecutor({
         const payload = {
           modelName: model.model_name, resolution: action.resolution || options.default_resolution,
           aspectRatio: ratio, durationSeconds, prompt: text, sourcePrompt: text,
+          instruction: action.inputRevision, reviewContext: action.reviewContext,
+          ...(action.repairTier ? { vgenvTier: action.repairTier } : {}),
           directed: Boolean(segment && action.modelName), candidateOnly: action.candidateOnly,
           useCharacterReferences: Boolean(action.videoInputs?.lookChoices?.length || segment?.characters.some(c => c.role_type !== 'EXTRA' && characterReferenceUrl(c))),
           useSceneReference: Boolean(segment?.scene?.reference_url),
@@ -412,7 +414,8 @@ function createExecutor({
           customReferenceAssetId: segment ? source?.id || action.videoInputs?.customReferenceAssetId : null,
           referenceAssetIds: !segment && source ? [source.id] : [],
         }
-        const video = await generateVideo(segmentId, payload, !segment, action.continuity, action.id)
+        const key = action.repairOf ? action.id + '/repair/' + action.repairOf : action.id
+        const video = await generateVideo(segmentId, payload, !segment, action.continuity, key)
         return { task: { kind: 'video', id: video.id }, rollback }
       }
       default:

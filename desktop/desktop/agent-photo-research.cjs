@@ -37,7 +37,7 @@ async function researchPhoto(action, ai, fetchPublic = fetch, saveReference) {
     }))).filter(Boolean)
     if (!photos.length) return { status: candidates.size ? 'unavailable' : 'empty' }
     const answer = await ai.visionWithUsage(selectionGuide + '\n' + JSON.stringify(brief),
-      photos.map(({ photo, dataUrl }, index) => ({ id: index + 1, label: photo.title + ' ' + photo.description, dataUrl })), true)
+      photos.map(({ photo, dataUrl }, index) => ({ id: index + 1, label: photo.title + ' ' + photo.description, dataUrl })), true, undefined, { stage: '图库参考筛选' })
     const result = JSON.parse(typeof answer === 'string' ? answer : answer.content)
     const match = Number.isInteger(result?.index) && photos[result.index - 1]
     const notes = typeof result?.notes === 'string' ? result.notes.trim().slice(0, 300) : ''

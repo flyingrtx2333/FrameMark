@@ -130,7 +130,7 @@ function createEpisodesRoutes({
           if (analyzing) script = requireText(data.content || script, '剧本')
           const shots = revisingCast ? before.map((shot) => ({ number: shot.segment_index, description: shot.description })) : []
           const request = castExtractionRequest({ idea, script: requireText(script, '剧本'), adjustment, cast, shots })
-          characters = parseCreativeScript(await ai.text(withProjectWritingInstruction(request, project), true)).characters
+          characters = parseCreativeScript(await ai.text(withProjectWritingInstruction(request, project), true, { stage: '角色分析' })).characters
         } else if (storyboardOnly) {
           requireText(script, '剧本')
         } else {
@@ -139,7 +139,7 @@ function createEpisodesRoutes({
             currentScript: adjustment ? script : '', adjustment, targetSeconds, cast, nameProject: initialScriptOnly || data.autoTitle === true, referenceVersions,
           })
           const scriptRequest = withProjectWritingInstruction(request, project)
-          const output = references.length ? await ai.multimodalText(scriptRequest, references, true) : await ai.text(scriptRequest, true)
+          const output = references.length ? await ai.multimodalText(scriptRequest, references, true, { stage: '剧本生成' }) : await ai.text(scriptRequest, true, { stage: '剧本生成' })
           const generated = parseCreativeScript(output, true, { nameProject: initialScriptOnly || data.autoTitle === true, referenceVersions })
           script = generated.script
           characters = generated.characters
@@ -192,7 +192,9 @@ function createEpisodesRoutes({
         let shots
         let methodUsed = 'AI_STORYBOARD'
         const boardImages = [...references, ...castDirectionImages(boundPeople), ...sceneImages.values()]
-        const generateBoard = /** @param {string} prompt */ (prompt) => writeDirection(prompt, boardImages, { signal: AbortSignal.timeout(6 * 60_000) })
+        const generateBoard = /** @param {string} prompt */ (prompt) => writeDirection(prompt, boardImages, {
+          stage: '分镜生成', task: 'storyboard', signal: AbortSignal.timeout(6 * 60_000),
+        })
         try {
           shots = parseStoryboard(await generateBoard(request), plan)
         } catch {
@@ -300,7 +302,7 @@ function createEpisodesRoutes({
             style && '材质和画面风格遵循' + style,
           ].filter(Boolean).join('\n')
           const size = data.aspectRatio === '9:16' ? '1024x1536' : data.aspectRatio === '1:1' ? '1024x1024' : '1536x1024'
-          return ai.image(prompt, { size, reference })
+          return ai.image(prompt, { size, reference, stage: '道具图生成' })
         })
       }
       if (parts[5] === 'media' && method === 'POST' && data.operation === 'image' && data.targetKind === 'character') {

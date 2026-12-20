@@ -1,0 +1,101 @@
+/* Keep the open menu above the floating assistant, including at minimum window height. */
+.workbench-topbar:has(.library-account-menu) { z-index: 90; }
+.library-account { position: relative; min-width: 0; }
+.library-account button { border: 0; background: transparent; }
+.library-account__identity {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  width: 100%;
+  padding: 5px;
+  text-align: left;
+}
+.library-account__identity > :is(b, img),
+.library-account-menu__header > :is(b, img) {
+  display: grid;
+  place-items: center;
+  flex: none;
+  width: var(--avatar-size, 32px);
+  height: var(--avatar-size, 32px);
+  border-radius: 50%;
+  object-fit: cover;
+  background: var(--button-selected-bg);
+  color: var(--color-accent-strong);
+  font-size: var(--avatar-font, 14px);
+  font-weight: 600;
+}
+.library-account__identity > span { min-width: 0; flex: 1; }
+.library-account :is(strong, .library-account-menu__person > span) {
+  display: block;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+.library-account__chevron { width: 16px; height: 16px; stroke: currentColor; stroke-width: 1.7; fill: none; }
+.library-account.is-compact { display: block; flex: none; }
+.is-compact .library-account__identity { width: 32px; height: 32px; min-height: 32px; padding: 0; border-radius: 50%; }
+.is-compact .library-account__identity > :is(span, svg) { display: none; }
+.is-compact .library-account__identity:is(:hover, [aria-expanded='true']) { box-shadow: 0 0 0 3px var(--button-selected-bg); }
+.is-compact .library-account__identity[aria-expanded='true'] { outline: 1px solid var(--accent); outline-offset: 2px; }
+
+.library-account-menu {
+  position: absolute;
+  z-index: 85;
+  right: 0;
+  top: calc(100% + 12px);
+  width: min(252px, 100vw - 48px);
+  max-height: calc(100svh - 90px);
+  overflow: auto;
+  padding: 7px;
+  border: 1px solid var(--color-border);
+  border-radius: 15px;
+  background: var(--color-surface-raised);
+  box-shadow: var(--shadow-md), var(--shadow-sm);
+  transform-origin: top right;
+}
+.library-account-menu__header {
+  --avatar-size: 40px;
+  --avatar-font: 17px;
+  display: flex;
+  align-items: center;
+  gap: 11px;
+  margin: 0 7px 6px;
+  padding: 9px 0 14px 2px;
+  border-bottom: 1px solid var(--color-border-subtle);
+}
+.library-account-menu__person { flex: 1; min-width: 0; text-align: left; line-height: 1.45; }
+.library-account-menu__person > strong { color: var(--color-text); font-size: 15px; font-weight: 600; }
+.library-account-menu__person > span { margin-top: 2px; font-size: 12px; color: var(--color-text-muted); }
+.library-account-menu__header > button {
+  display: grid;
+  place-items: center;
+  flex: none;
+  width: 26px;
+  height: 26px;
+  min-height: 26px;
+  padding: 0;
+  border-radius: var(--radius-sm);
+  color: var(--color-text-muted);
+}
+.library-account-menu__links { display: grid; gap: 2px; }
+.library-account-menu__links > button[role='menuitem'] {
+  display: grid;
+  grid-template-columns: 18px 1fr 14px;
+  gap: 12px;
+  align-items: center;
+  min-height: 39px;
+  padding: 0 11px;
+  border-radius: var(--radius-sm);
+  color: var(--color-text);
+  font-size: 14px;
+  font-weight: 400;
+  text-align: left;
+}
+.library-account-menu__links .wb-icon:first-child { width: 18px; height: 18px; color: var(--color-text-secondary); }
+.library-account-menu__arrow { width: 14px; height: 14px; color: var(--color-text-subtle); transform: rotate(-90deg); }
+.library-account-menu button:is(:hover, :focus-visible):not(:disabled) { background: var(--color-nav-hover); color: var(--color-text); }
+.library-account-menu button:focus-visible { outline-offset: -2px; }
+.library-account-menu__links > button[aria-current] { background: var(--button-selected-bg); }
+.library-account-menu__links > button:is(:hover, :focus-visible, [aria-current]) .wb-icon:first-child { color: var(--color-accent-strong); }
+.account-menu-enter-active, .account-menu-leave-active { transition: opacity .12s ease, transform .15s var(--ease-standard); }
+.account-menu-enter-from, .account-menu-leave-to { opacity: 0; transform: translateY(-4px) scale(.98); }

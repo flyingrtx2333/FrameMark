@@ -3,10 +3,10 @@ import { computed, ref, watch } from 'vue'
 import { roleLabel, formatSeconds } from '@/utils/labels.js'
 import { postControls } from '../../desktop/film-post.mjs'
 import WorkbenchIcon from './WorkbenchIcon.vue'
+import QuickVideoProgress from './QuickVideoProgress.vue'
 
 const props = defineProps({
   action: { type: Object, required: true },
-  statusLabel: { type: String, default: '' },
   busy: Boolean,
   submitting: Boolean,
 })
@@ -79,25 +79,41 @@ function durationLabel(seconds, before) {
   const previous = before ? formatSeconds(before) : ''
   return before && previous !== current ? `${previous} → ${current} 秒` : `${current} 秒`
 }
-const meta = computed(() => [
-  props.action.titleRanges && props.action.status === 'DONE'
-    ? (props.action.subtitleCount ? props.action.titleRanges.map(r => `${r.start.toFixed(2)}–${r.end.toFixed(2)} 秒`).join('、') : '已存在相同题字') : '',
-  tool.value === 'transcribe_subtitles' && props.action.status === 'DONE'
-    ? (props.action.subtitleCount ? `已添加 ${props.action.subtitleCount} 条字幕` : '未添加新字幕') : '',
-  tool.value === 'align_subtitles' && props.action.status === 'DONE'
-    ? (props.action.subtitleCount ? `已调整 ${props.action.subtitleCount} 条` : '未改动时间') : '',
-  props.action.soundtrack,
-  props.action.unmatchedCount ? `${props.action.unmatchedCount} 条未匹配` : '',
-  props.action.modelName,
-  ...(props.action.selectedLooks || []).map(({name,look})=>name+' · '+look),
-  props.action.sourceVersion ? 'V' + props.action.sourceVersion + (props.action.postVersion ? ' → V' + props.action.postVersion : '') : '',
-  props.action.lightCut && `蓝光转场 · ${props.action.lightCut.startFrame}–${props.action.lightCut.endFrame - 1} 帧`,
-  props.action.aspectRatio,
-  props.action.resolution?.toUpperCase(),
-  props.action.targetDuration ? durationLabel(props.action.targetDuration, props.action.durationBefore) : '',
-  props.action.continuity && `衔接 ${props.action.continuity.number}${props.action.continuity.version ? ' · V' + props.action.continuity.version : ''} · ${props.action.continuity.mode === 'first' ? '沿用末帧' : props.action.continuity.mode === 'reference' ? '画面参考' : '切镜'}`,
-  props.action.inputCount ? `${props.action.inputCount} ${tool.value === 'comic' ? '页漫画' : '个参考素材'}` : '',
-].filter(Boolean))
+const continuityLabel = computed(() => {
+  const source = props.action.continuity
+  if (!source) return ''
+  const shot = source.version ? `${source.number} · V${source.version}` : source.number
+  const reference = Number.isFinite(source.seconds) ? `取帧 ${formatSeconds(source.seconds)} 秒处` : '画面参考'
+  const usage = source.mode === 'first' ? '沿用末帧' : source.mode === 'reference' ? reference : '切镜'
+  return `衔接 ${shot} · ${usage}`
+})
+const meta = computed(() => {
+  if (props.action.autoReview === 'held') return []
+  if (props.action.autoReview === 'accepted') {
+    return [props.action.takeVersion && 'V' + props.action.takeVersion,
+      props.action.targetDuration && durationLabel(props.action.targetDuration)].filter(Boolean)
+  }
+  return [
+    props.action.titleRanges && props.action.status === 'DONE'
+      ? (props.action.subtitleCount ? props.action.titleRanges.map(r => `${r.start.toFixed(2)}–${r.end.toFixed(2)} 秒`).join('、') : '已存在相同题字') : '',
+    tool.value === 'transcribe_subtitles' && props.action.status === 'DONE'
+      ? (props.action.subtitleCount ? `已添加 ${props.action.subtitleCount} 条字幕` : '未添加新字幕') : '',
+    tool.value === 'align_subtitles' && props.action.status === 'DONE'
+      ? (props.action.subtitleCount ? `已调整 ${props.action.subtitleCount} 条` : '未改动时间') : '',
+    props.action.soundtrack,
+    props.action.unmatchedCount ? `${props.action.unmatchedCount} 条未匹配` : '',
+    tool.value === 'video' && proposed.value && props.action.segmentId && !props.action.candidateOnly && (props.action.localVideo ? '审片后采用 · 最多返修 1 次' : '审片后采用 · 不自动重拍'),
+    props.action.modelName,
+    ...(props.action.selectedLooks || []).map(({name,look})=>name+' · '+look),
+    props.action.sourceVersion ? 'V' + props.action.sourceVersion + (props.action.postVersion ? ' → V' + props.action.postVersion : '') : '',
+    props.action.lightCut && `蓝光转场 · ${props.action.lightCut.startFrame}–${props.action.lightCut.endFrame - 1} 帧`,
+    props.action.aspectRatio,
+    props.action.resolution?.toUpperCase(),
+    props.action.targetDuration ? durationLabel(props.action.targetDuration, props.action.durationBefore) : '',
+    continuityLabel.value,
+    props.action.inputCount ? `${props.action.inputCount} ${tool.value === 'comic' ? '页漫画' : '个参考素材'}` : '',
+  ].filter(Boolean)
+})
 const portraitCandidates = computed(() => props.action.portraitCandidates || [])
 const portraitIds = computed(() => portraitCandidates.value.map(person => person.id))
 const chosenPortraits = ref([])
@@ -106,8 +122,13 @@ watch(() => portraitIds.value.join('|'), () => {
 }, { immediate: true })
 const allPortraitsSelected = computed(() => chosenPortraits.value.length === portraitIds.value.length)
 const partialPortraitSelection = computed(() => chosenPortraits.value.length > 0 && !allPortraitsSelected.value)
+const statusLabels = { RUNNING: '处理中', DONE: '已完成', CANCELLED: '已取消', FAILED: '失败' }
+const actionStatusLabel = action => action.autoReview === 'held' ? '未采用'
+  : action.autoReview === 'accepted' ? '已采用' : action.status === 'DONE'
+    ? (action.upscale?.failures.length ? '部分完成' : action.coverId ? '已设为封面' : action.reviewStatus === 'REJECTED' ? '已拒绝' : action.tool === 'apply_shot_prompt' ? '已应用' : action.reviewStatus === 'ACCEPTED' ? '已接受' : action.canReview ? '待确认结果' : '已完成')
+    : statusLabels[action.status] || ''
 const badge = computed(() => portraitIds.value.length ? '待确认生图' : active.value ? '处理中'
-  : props.statusLabel || (props.action.status === 'PROPOSED' ? '待确认' : ''))
+  : actionStatusLabel(props.action) || (props.action.status === 'PROPOSED' ? '待确认' : ''))
 function referenceStatus({ name, libraryName, url }) {
   const status = url ? '已沿用' : '未匹配'
   return libraryName && libraryName.toLowerCase() !== name.toLowerCase() ? `${status} · ${libraryName}` : status
@@ -129,7 +150,7 @@ async function copyPrompt() {
         <small v-if="action.scope" :title="action.scope">{{ action.scope }}</small>
       </div>
       <span v-if="badge" class="creative-agent-status" :data-status="active ? 'RUNNING' : action.status"
-        :data-review="portraitIds.length ? 'PENDING' : action.reviewStatus">{{ badge }}</span>
+        :data-review="action.autoReview === 'held' ? 'HELD' : portraitIds.length ? 'PENDING' : action.reviewStatus">{{ badge }}</span>
     </div>
 
     <ul v-if="meta.length" class="agent-task-meta" aria-label="任务规格"><li v-for="item in meta" :key="item">{{ item }}</li></ul>
@@ -141,7 +162,11 @@ async function copyPrompt() {
     </ol>
     <div v-if="active" class="agent-task-running" role="status">
       <span class="agent-task-spinner" aria-hidden="true"></span>
-      <span>{{ action.phase && action.phase !== '正在处理' ? action.phase : '正在处理任务' }}</span>
+      <template v-if="action.videoProgress">
+        <span v-if="action.phase">{{ action.phase }}</span>
+        <QuickVideoProgress :video="action.videoProgress" />
+      </template>
+      <span v-else>{{ action.phase && action.phase !== '正在处理' ? action.phase : '正在处理任务' }}</span>
       <button v-if="tool === 'produce_film' && action.status === 'RUNNING'" type="button" :disabled="busy" @click="emit('cancel')">停止制作</button>
     </div>
     <div v-if="action.upscale && active" class="agent-task-progress">
@@ -231,7 +256,7 @@ async function copyPrompt() {
       <p v-if="action.scriptStart">替换自「{{ action.scriptStart }}」{{ action.scriptUntil ? '至「' + action.scriptUntil + '」前' : '至剧本末尾' }}</p>
       <p tabindex="0">{{ script }}</p>
     </details>
-    <details v-else-if="action.text && !proposed && action.retryToken && !shots.length" class="agent-task-script">
+    <details v-else-if="action.text && !proposed && action.retryToken && !shots.length && action.autoReview !== 'held'" class="agent-task-script">
       <summary>查看要求</summary><p tabindex="0">{{ action.text }}</p>
     </details>
     <ol v-if="action.sceneChanges?.length" class="agent-scene-changes" aria-label="镜号变更">

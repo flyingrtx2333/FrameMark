@@ -1,3 +1,8 @@
+/* These three monochrome SVGs use white paths. */
+html[data-theme='light'] .model-option-logo:is(
+  [src$='/openai.svg'], [src$='/kimi.svg'], [src$='/openrouter.svg']
+) { filter: brightness(0.14); }
+
 /* The macOS controls sit inside the same bar as the page navigation. */
 html[data-window-controls] :is(.story-platform-header, .workbench-topbar) {
   --titlebar-inset: max(104px, calc(env(titlebar-area-x, 0px) + 16px));
@@ -114,6 +119,7 @@ html[data-window-controls] .workbench-account {
 .agent-task-stages :is(.is-done,.is-active) > span { border-color:currentColor; }
 .agent-task-stages .is-active > span::after { content:''; width:5px; height:5px; border-radius:50%; background:currentColor; }
 .agent-task-running { display:flex; align-items:center; gap:8px; color:var(--color-text-secondary); font-size:12px; }
+.agent-task-running .quick-video-progress { flex-wrap:wrap; gap:4px 8px; }
 .agent-task-progress { display:flex; align-items:center; gap:8px; font-size:12px; font-variant-numeric:tabular-nums; color:var(--color-text-secondary); }
 .agent-task-progress progress { flex:1; width:0; height:8px; accent-color:var(--color-accent); }
 .agent-upscale-summary { display:grid; gap:4px; color:var(--color-text-muted); font-size:12px; }

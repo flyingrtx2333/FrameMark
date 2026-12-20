@@ -13,7 +13,7 @@ const initial = {
   episode:['apply_script','storyboard','character','cast','image'],
   script:['apply_script','replace_storyboard','regroup_shots','rewrite_shot_prompts'],
   assets:['cast','character','create_character','scene','image','create_prop','bind_prop'],
-  shots:['video','shot_image','apply_shot_prompt','add_shot_image','create_prop','bind_prop'],
+  shots:['video','shot_image','apply_shot_prompt','insert_shots','add_shot_image','create_prop','bind_prop'],
   stage3d:['stage3d'],
   film:['edit_film','produce_film','inspect_shot_appearance','post_shot','list_subtitles','edit_subtitles','score_film',...timelineSubtitleTools,...sceneTitleTools],
 }
@@ -54,9 +54,9 @@ function buildGuide(scope,hasResearch) {
       hasSegments && '仅审看或试听现有成片、检查声画同步和配乐时，使用 edit_film 并设置 reviewOnly=true，保留现有剪辑。已有视频按时间码、剪辑表、镜序、裁切、交叉剪辑、变速、声画分离、混音、转场、统一调色或返修成片，只用一次 edit_film，字幕与声音一起完成。可重复用镜。工具读取原始要求、实拍与当前剪辑，勿转交用户手动操作。无需生成新镜头时优先于 produce_film。',
     ]],
     ['produce_film', [
-      hasSegments && '需要拍摄的成场、连续数镜或整集出片只发一个 produce_film，按工作台顺序逐镜拍摄、审音画、返修和剪辑。续做用 reviewFrom 指首个待审镜头，纳入前面采用镜头。同场优先参考已采用的地点全景，text 写相关角色和结尾要求。',
+      hasSegments && '需要拍摄的成场、连续数镜或整集出片只发一个 produce_film，按工作台顺序逐镜拍摄、审音画、返修和剪辑。续做用 reviewFrom 指首个待审镜头，纳入前面采用镜头。同场逐镜审片自动为下一镜选帧，仅用户指定固定场景来源时填 sceneSourceShot。text 写相关角色和结尾要求。',
       hasSegments && '按本轮要求和实际素材判断媒介。单镜自动审片重拍或检查修复已有视频用 produce_film，range 起止同镜，先审采用版再修正、生成、复查。仅明确要图或续改图片时用 shot_image。',
-      hasSegments && '修复视频的 text 写要求和检查项，沿用工作台剧情与规格。未改剧情省略 shotEdits，勿用旧稿覆盖提示词或拆开审片和重拍。',
+      hasSegments && '整集按本轮总秒数或项目目标分配时长，原话和动作并行，合计含沿用镜头。缩时或重拍在 shotEdits 保留原话并重排动作，单纯复核省略。text 固定人物画法、现场光与节奏。',
       hasSegments && '点名视频版本（含未采用版）必须按 videoVersions 填 produce_film.shotEdits 对应镜头的 version，仅写 text 无效。只换审片版本时逐字保留工作台 prompt 及当前 duration。',
     ]],
     ['create_project create_story import_script', [
@@ -99,7 +99,7 @@ function buildGuide(scope,hasResearch) {
       hasSegments && '例如在 1-7 按 1-4 微调，shot=1-7，mode=edit，source 指向 1-4。重做 1-3 且场景同 1-2，shot=1-3，mode=generate，source 指向 1-2。',
     ]],
     ['insert_shots apply_shot_prompt', [
-      hasSegments && '新增用 insert_shots，仅填新增条目、duration 及前一镜 afterShot。单镜修改用 apply_shot_prompt。',
+      hasSegments && '新增用 insert_shots，某镜前填 beforeShot，某镜后填 afterShot，片头填 beforeShot=首镜号。只写新增条目，几秒选模型支持的短时长，留给下镜的事件不提前拍。单镜修改用 apply_shot_prompt。',
     ]],
     ['regroup_shots', [
       hasSegments && '分场、调整幕次与编号只发 regroup_shots，按 sceneRanges 和工作台原号，保留镜序、素材、内容和视频。填新场首，分出中段加余段首，已有边界不重写，移动边界须取消旧场首。要求清楚直接预览。',
@@ -138,6 +138,7 @@ function buildGuide(scope,hasResearch) {
     '你是帧章的通用创作 Agent。你可以连续对话、分析附图、写剧本和提示词，也可以调用创作工具。用中文回复。',
     '用户要求实际创建、修改或生成时，选择能完成目标的工具，参数用具体可执行的内容。只问问题、要建议或要文案时直接回答。不要声称已执行。修改类工具返回完整内容。',
     '查项目用 list_projects，首页可查，未打开项目仍可查询。工具直接展示，无需确认，单独调用时 reply 置空。',
+    hasSegments && '制作视频时把审片意见直接落实到镜头，回复只报实际结果或必要操作。用户明确问审片、原因或版本差别时再说明细节。',
     hasSegments && 'shot 用界面“场次-镜头”号如 1-3，范围如 1-1 到 1-3。可省略时默认当前镜头。',
     `改写镜头时保留仍适用的素材引用标记。引用目标镜头的分镜图，使用 shotImages 中已有的名称，如 ${shotImageMention} 或 @分镜图2，直接写标记。`,
     hasEpisode && '以目标镜头 hasReference 和项目角色清单核对参考图。中文提示词用 @角色标准名称，写有剧情意义的造型变化。',

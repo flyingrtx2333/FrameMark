@@ -1,5 +1,6 @@
 // @ts-check
 /** @import * as T from '../services/types' */
+const { modelName: localModel } = require('../local-h3.cjs')
 const { prefixEstimates } = require('./tool-guide.cjs')
 const { shotNumbers } = require('../shot-numbers.mjs')
 const { sceneScript } = require('../agent-scene-revision.cjs')
@@ -17,6 +18,22 @@ const {
   limit,
   estimateTokens,
 } = require('./tools.cjs')
+
+const videoPhases = new Map([
+  ['PENDING', '准备素材'], ['SUBMITTING', '正在提交'], ['SUBMITTED', '已提交'],
+  ['QUEUED', '排队中'], ['RUNNING', '正在生成视频'],
+])
+
+/** @param {T.Video} video */
+function activeVideoProgress(video) {
+  const { status, phase, billing_mode, machine, queue_position, progress_steps } = video
+  const created = Date.parse(video.created_at || '')
+  const elapsed = Number.isFinite(created) ? Math.max(0, Math.floor((Date.now() - created) / 1000)) : null
+  return {
+    phase: video.error_message ? '正在重连' : billing_mode === 'LOCAL_H3' ? undefined : videoPhases.get(status),
+    videoProgress: { status, phase, billing_mode, machine, queue_position, progress_steps, elapsed_seconds: elapsed },
+  }
+}
 
 /** @param {T.PresentationDeps} deps */
 function createPresentation({ store, domain, executing, chatSummary }) {
@@ -162,7 +179,7 @@ function createPresentation({ store, domain, executing, chatSummary }) {
         url: child?.result_json?.face_url,
       }
     })
-    const anchor = tool === 'insert_shots' && layout?.labels.get(action.afterSegmentId)?.split('-')
+    const anchor = tool === 'insert_shots' && layout?.labels.get(action.beforeSegmentId ?? action.afterSegmentId)?.split('-')
     const snapshots = finished && (action.splitStoryboard || ['storyboard', 'insert_shots', 'create_story', 'import_script', 'comic'].includes(tool))
       ? layout?.segments.filter((shot) => tool !== 'insert_shots' || action.result?.insertedIds?.includes(shot.id)) : null
     return {
@@ -172,6 +189,7 @@ function createPresentation({ store, domain, executing, chatSummary }) {
       ...(action.continuity ? { continuity: action.continuity } : {}),
       ...(tool === 'video' ? {
         modelName: action.modelName, resolution: action.resolution, candidateOnly: action.candidateOnly,
+        localVideo: action.modelName === localModel,
         selectedLooks: action.videoInputs?.lookChoices?.map(({ name, look }) => ({ name, look })),
       } : {}),
       ...(action.sourceVersion ? { sourceVersion: action.sourceVersion } : {}),
@@ -189,7 +207,7 @@ function createPresentation({ store, domain, executing, chatSummary }) {
         id: shot.id, number: layout.labels.get(shot.id), seconds: shot.duration_seconds,
         text: shot.description || shot.video_prompt, image: shot.frame_url,
       })) || (tool === 'insert_shots' && !finished ? action.drafts?.map((shot, i) => ({
-        number: anchor ? anchor[0] + '-' + (Number(anchor[1]) + i + 1) : undefined,
+        number: anchor ? anchor[0] + '-' + (Number(anchor[1]) + i + (action.beforeSegmentId ? 0 : 1)) : undefined,
         text: shot.text, seconds: shot.duration,
       })) : undefined),
     }
@@ -242,7 +260,7 @@ function createPresentation({ store, domain, executing, chatSummary }) {
     const sceneReferenceAsset = sceneMedia?.url && !sourceAlsoScene && !editAlsoScene
       ? { id: sceneMedia.id, url: sceneMedia.url, label: '场景参考', referenceKey: 'scene', removable } : null
     const deleted = segmentId && layout && !layout.labels.has(segmentId)
-    const anchorRemoved = tool === 'insert_shots' && layout && !layout.labels.has(action.afterSegmentId)
+    const anchorRemoved = tool === 'insert_shots' && layout && !layout.labels.has(action.beforeSegmentId ?? action.afterSegmentId)
     const retryToken = deleted || anchorRemoved || tool === 'regroup_shots' ? undefined : action.task?.id || action.attemptId || id
     const reviewStatus = action.reviewStatus || null
     const canReview = !action.submission && !action.splitStoryboard && !['bind_prop', 'stage3d', 'list_projects', 'create_project', 'add_shot_image', ...sceneTitleTools, ...timelineSubtitleTools, 'score_film', 'edit_film', 'edit_subtitles', 'set_project_aspect_ratio', 'regroup_shots', 'replace_storyboard', 'apply_shot_prompt', 'rewrite_shot_prompts', 'revise_scene', 'produce_film', 'inspect_shot_appearance'].includes(tool)
@@ -266,7 +284,7 @@ function createPresentation({ store, domain, executing, chatSummary }) {
     if (status === 'FAILED') {
       // Older cards stored the instruction to send a new message as their error.
       if (tool === 'shot_image' && action.append === true && retryToken && error === workspaceChanged) return failed('镜头提示词已更新，可直接重试')
-      return failed(error)
+      return failed(tool === 'video' && action.inputRevision ? '未能提交视频，请重试' : error)
     }
     if (!action.task && status === 'RUNNING' && action.submission && !executing.has(id)) {
       return { ...details, status: 'FAILED', error: '提交已中断', ...(tool !== 'quick_video' ? { retryToken } : {}) }
@@ -283,7 +301,28 @@ function createPresentation({ store, domain, executing, chatSummary }) {
       details.reviewOnly = action.reviewOnly === true
       details.mediaInputs = task.media_inputs || task.result_json?.edit_report?.inputs
     }
-    if (activeStates.has(task.status)) return { ...details, status: 'RUNNING', progress: task.progress, phase: task.message }
+    if (task.agent_review) {
+      details.autoReview = task.agent_review.state || 'pending'
+      details.canReview = false
+      if (details.autoReview === 'held' || details.autoReview === 'replaced') {
+        const token = require('../agent-video-review.cjs').heldRepairToken(store, task)
+        return { ...details, status: 'FAILED', error: null, repairable: Boolean(token), retryToken: token,
+          repairLabel: token && (details.localVideo ? '重新制作' : '付费重拍') }
+      }
+      if (details.autoReview === 'accepted') details.takeVersion = task.version_no
+      if (task.status === 'SUCCEEDED' && task.continuity_review?.status === 'pending') {
+        return { ...details, status: 'RUNNING', phase: details.autoReview === 'repairing' ? '正在优化画面' : '正在审片' }
+      }
+    } else if (tool === 'video' && !action.candidateOnly && !reviewStatus
+      && task.continuity_review?.status === 'mismatch' && store.get(segmentId)?.current_video_id === task.id) {
+      details.repairable = true
+      details.repairLabel = details.localVideo ? '按现稿返修' : '付费重拍'
+      details.retryToken = require('../agent-video-review.cjs').manualRepairToken(store.get(segmentId))
+    }
+    if (activeStates.has(task.status)) return {
+      ...details, status: 'RUNNING', progress: task.progress,
+      ...(action.task.kind === 'video' ? activeVideoProgress(task) : { phase: task.message }),
+    }
     if (task.status === 'FAILED') return { ...failed(task.error_message), ...(task.retryable === false && !(tool === 'produce_film' && hasCutCandidate(task)) ? { retryToken: undefined } : {}) }
     if (task.status === 'CANCELLED') return { ...details, status: 'CANCELLED' }
     const result = action.task.kind === 'video' ? task : task.result_json
@@ -302,7 +341,7 @@ function createPresentation({ store, domain, executing, chatSummary }) {
       ...(result?.inspection ? { inspection: result.inspection } : {}),
       ...(tool === 'post_shot' && take ? { postVersion: take.version_no, post: take.edit?.post } : {}),
       ...(take?.candidate_only && take.appearance_review ? { inspection: take.appearance_review } : {}),
-      ...(task.continuity_review ? { continuityReview: task.continuity_review } : {}),
+      ...(task.continuity_review?.status === 'pending' ? { continuityReview: { status: 'pending' } } : {}),
       ...(task.payload_json?.deferred_frame_binding ? { deferredFrameBinding: true } : {}),
       ...(reviewStatus === 'REJECTED' && retryToken ? { retryToken } : {}),
     }

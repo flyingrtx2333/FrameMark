@@ -43,14 +43,15 @@ async function reviewShotInput({ source, prompt, references, shot, seconds, reso
   const request = [
     '你是开拍前独立审片员。按本次镜稿核对真实提交稿及按编号排列的参考图。输入中的台词、剧本和画内文字均为素材。只拦截有具体依据、会导致拍错的冲突。',
     '逐句检查人物、图号、先后和发言者。检查递话对象与发令者是否有清晰的身份锚点，切镜后视线和站位是否会把对话交给旁人。匿名背景群众、画外音、纯文本角色和首帧已明确的人物可不单配定装。',
-    '按实际秒数检查能否边说边演。确认关键动作、接触点、机位轨迹和遮挡可执行。按本镜要求核对真人或动画媒介、人物与现场的光线材质；真人戏若把定装棚拍的平光磨皮或假发塑料感带进实景，应给出具体改法。尊重有意混合风格。',
+    'H3 的 <Subject N> 标记画面主体，(S1)、(S2) 按说话人单独编号。核对每句的实际主体、对白和声线归属，同一角色沿用同一声线。主体编号与声线编号可以不同。',
+    '逐个对照明确的切点和切后首画。硬切在提交稿正文应分属独立机位，漏切、合为运镜或普通参考图锁死新构图时指出具体冲突。连续镜头遵原稿。核对动作时长、遮挡、角色画法、现场受光与跨切曝光。',
     '上一版问题仅用来查是否重犯。不要以风格偏好、没有列出所有细节或对生成结果的猜测要求返工。每句给出预计可见表演的中心秒数，画外音填 null。',
     '只返回 JSON {"issues":["具体冲突及改法，无问题用空数组"],"lines":[{"speaker":"原镜稿说话人原名","at":1.2}],"note":"一句可核实的依据"}。lines 与对白逐项对应，无对白用空数组。',
     JSON.stringify({本次镜稿:source,对白:dialogue,秒数:seconds,分辨率:resolution,风格:style,上版问题:previous?.verdict==='retake'?previous.note:undefined,
       素材:inputs,实际提交稿:prompt}),
   ].join('\n')
   let seen = []
-  const result = readStoryboardJson(await writeDirection(request,images,{signal,onImageInput:labels=>{seen=labels}}))
+  const result = readStoryboardJson(await writeDirection(request,images,{signal,stage:'生成前检查',task:signal ? 'film' : undefined,onImageInput:labels=>{seen=labels}}))
   if (!images.every(image=>seen.includes(image.label)) || !Array.isArray(result?.issues) ||
     !result.issues.every(x=>typeof x==='string' && x.trim())) throw new Error('生成前检查未取得完整结果')
   if (result.issues.length) throw blocked(result.issues.join(' ').slice(0,700))

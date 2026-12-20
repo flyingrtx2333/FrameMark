@@ -35,7 +35,7 @@ function createProjectsAndQuickRoutes({
         if (settings().textModel && settings().baseUrl) {
           try {
             const prompt = ['为导入的短剧剧本确定片名，只输出 JSON 对象，包含 title。', projectTitleGuidance, JSON.stringify({ script })].join('\n')
-            title = parseProjectTitle(JSON.parse(await ai.text(prompt, true))?.title)
+            title = parseProjectTitle(JSON.parse(await ai.text(prompt, true, { stage: '导入剧本起标题' }))?.title)
           } catch {
             // An imported script can still be opened using the filename as its project title.
           }
@@ -142,6 +142,10 @@ function createProjectsAndQuickRoutes({
       const range = url.searchParams.get('range') || 'all'
       const keyword = (url.searchParams.get('keyword') || '').trim().toLowerCase()
       return buildVideoHistoryOverview(store, { range, keyword })
+    }
+    if (p === '/api/story/ai-usage/overview') {
+      const { buildAiUsageOverview } = require('../ai-usage.cjs')
+      return buildAiUsageOverview(store, { range: url.searchParams.get('range') || 'all' })
     }
     if (p === '/api/story/quick-videos/history' || p === '/api/story/generation-history') {
       const state = url.searchParams.get('state') || 'ALL'

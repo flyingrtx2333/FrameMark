@@ -2,11 +2,24 @@ const { setTimeout: delay } = require('node:timers/promises')
 const { shotNumbers } = require('./shot-numbers.mjs')
 const { bypassedFilmShotIds, filmBypassKey } = require('./film-shot-participation.mjs')
 const { readStoredShotDialogue, shotPromptDialogue } = require('./shot-prompt.cjs')
+const { shotVideoInputs } = require('./creative-agent/tools.cjs')
 
 const active = new Set(['PENDING','RUNNING'])
 const videoPending = new Set(['PENDING','SUBMITTING','SUBMITTED','QUEUED','RUNNING'])
 const sourceOf = shot => shot.video_prompt || shot.description || ''
 const usable = video => Boolean(video?.output_url && ['SUCCEEDED','STALE'].includes(video.status))
+function sameScene(from, to) {
+  if (!from || !to || to.independent_opening) return false
+  const scene = from.scene_key || from.scene_order || from.location
+  return Boolean(scene && scene === (to.scene_key || to.scene_order || to.location))
+}
+function canCarryFrame(from, to, row) {
+  if (!sameScene(from,to) || !row || row.keep || row.pickup || row.arrivalSource) return false
+  const inputs = shotVideoInputs(to)
+  return !(inputs.firstFrameUrl || inputs.previousFrameAssetIds?.length || inputs.videoReferenceAssetId
+    || inputs.customReferenceAssetId || inputs.shotImageReferenceIds?.length || to.scene?.reference_url
+    || (to.frame_url && inputs.useCurrentFrame !== false))
+}
 function cutCandidate(attempt) {
   const review = attempt.review
   if (review?.verdict !== 'retake' || attempt.cutReview || ['speech','both'].includes(review.issue)) return false
@@ -58,6 +71,17 @@ function productionRange(raw, episode, labels) {
   }
   return shots.map((s,i) => ({ id:s.id, number:labels.get(s.id), seconds:s.duration_seconds,
     source:sourceOf(s), initial:s.current_video_id || null,keep:!edits.has(s.id) && i<reviewFrom && usable(s.video),...edits.get(s.id) }))
+}
+
+// Keep small provider overruns inside the planned cut, including the final word.
+// H3 can return up to half a second extra even for a four-second shot.
+function productionClip(row) {
+  if (row.keep && row.appliedSpeed) return {segmentId:row.id,full:true,speed:row.appliedSpeed}
+  const take = row.attempts.find(a => a.videoId === row.accepted)
+  const seconds = row.targetSeconds || row.seconds
+  const overrun = take?.review?.duration - seconds
+  const fit = !take?.existing && !row.pickup && seconds > 0 && overrun > 0 && overrun <= Math.min(.5,seconds/8)
+  return {segmentId:row.id,full:true,...(fit ? {speed:take.review.duration / seconds} : {})}
 }
 
 function createFilmProduction({ store, domain, planTake, submitTake, reviewTake, exportFilm, notify, lockScene, locateArrival, joinPickup }) {
@@ -129,6 +153,13 @@ function createFilmProduction({ store, domain, planTake, submitTake, reviewTake,
         description:row.revisedPrompt,duration_seconds:row.targetSeconds,video:null} : original
       if (row.keep && usable(shot.video)) {
         row.accepted = shot.video.id
+        // A resumed episode keeps the cut and look of the actual selected take.
+        const job = shot.video.production_job_id && store.get(shot.video.production_job_id)
+        const prior = job?.production_shots?.find(s => s.id === row.id && s.accepted === row.accepted)
+        if (prior) {
+          row.sceneLook = prior.attempts.find(a => a.videoId === row.accepted)?.plan?.sceneLook
+          if (row.seconds === (prior.targetSeconds || prior.seconds)) row.appliedSpeed = productionClip(prior).speed
+        }
         update('沿用镜头 ' + row.number + ' 的已选版本')
         continue
       }
@@ -142,7 +173,9 @@ function createFilmProduction({ store, domain, planTake, submitTake, reviewTake,
       const previous = shot.independent_opening ? null : snapshot.segments[shotIndex-1]?.video
       const next = snapshot.segments[shotIndex+1]
       const nextPrompt = next && planned.has(next.id) ? sourceOf(next) : ''
-      const inspect = (video,cutNote) => readEvidence(() => reviewTake(shot,video,previous,spec,signal,nextPrompt,cutNote))
+      const nextId = nextPrompt && canCarryFrame(shot,next,planned.get(next.id)) ? next.id : undefined
+      const inspect = (video,cutNote) => readEvidence(() => reviewTake(shot,video,previous,spec,signal,nextPrompt,cutNote,nextId,
+        stage => update('镜头 ' + row.number + ' · ' + stage)))
       while (!row.accepted) {
         current(row)
         const last = row.attempts.at(-1)
@@ -216,7 +249,15 @@ function createFilmProduction({ store, domain, planTake, submitTake, reviewTake,
               const revision = attempt.inputRevision
               update((revision ? '正在修正生成前检查问题 ' : previous ? '根据实拍问题重新调优 ' : '正在调优镜头 ') + row.number)
               const brief = revision ? {...spec,instruction:[spec.instruction,'上一稿生成前检查未通过，保留剧情及原对白，修正以下具体问题：'+revision].join('\n')} : spec
-              attempt.plan = await readEvidence(() => planTake(snapshot,capture,brief,previous,signal))
+              const prior = snapshot.segments[shotIndex-1]
+              const accepted = prior && planned.get(prior.id)
+              const take = accepted?.attempts.find(a=>a.videoId === accepted.accepted)
+              const frame = take?.review?.nextFrame || prior?.video?.production_review?.nextFrame
+              const sceneLook = sameScene(prior,capture) && accepted?.accepted === prior.video?.id && !row.arrivalSource
+                ? take?.plan?.sceneLook || accepted?.sceneLook : undefined
+              const reviewFrame = !canCarryFrame(prior,shot,row) ? {sample:0}
+                : frame?.targetId === row.id && frame.videoId === prior.video?.id ? frame : undefined
+              attempt.plan = await readEvidence(() => planTake(snapshot,capture,{...brief,sceneLook},previous,signal,reviewFrame))
               current(row)
             }
             update('正在核对镜头 ' + row.number + ' 的素材、调度与对白')
@@ -287,7 +328,7 @@ function createFilmProduction({ store, domain, planTake, submitTake, reviewTake,
     const included = rows.filter(row => !excluded.has(row.id))
     if (!included.length) throw new Error('没有参与剪辑的片段')
     checkpoint({message:'正在拼接成片',progress:91})
-    const result = await exportFilm(snapshot,included.map(r => ({segmentId:r.id,full:true})),patch => {
+    const result = await exportFilm(snapshot,included.map(productionClip),patch => {
       if (!signal.aborted) checkpoint({message:patch.message,progress:91+Math.floor((patch.progress || 0)*0.08)})
     })
     const timeline = result.timeline || []
@@ -353,4 +394,4 @@ function createFilmProduction({ store, domain, planTake, submitTake, reviewTake,
   return { start, resume, cancel, close }
 }
 
-module.exports = { createFilmProduction, productionRange, hasCutCandidate }
+module.exports = { createFilmProduction, productionRange, productionClip, hasCutCandidate }

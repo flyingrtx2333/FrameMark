@@ -1,6 +1,7 @@
 // @ts-check
 /** @import * as T from './types' */
 const fs = require('node:fs')
+const { activeKeys } = require('../provider-keys.cjs')
 const path = require('node:path')
 const { createHash } = require('node:crypto')
 const { snake, requireText, characterReferenceUrl } = require('../domain.cjs')
@@ -16,6 +17,7 @@ const { propImages, shotProps } = require('../shot-props.cjs')
 const { withShotLooks } = require('../agent-shot-looks.cjs')
 const { shotPromptDialogue, readStoredShotDialogue, applyShotAliases, characterNameIndex } = require('../shot-prompt.cjs')
 const { formatShotImageMention } = require('../shot-image-mention.mjs')
+const { recordAiUsage } = require('../ai-usage.cjs')
 
 /** @param {T.VideoOrchestratorDeps} deps */
 function createVideoOrchestrator({
@@ -74,7 +76,7 @@ function createVideoOrchestrator({
     if (optimize && !useMinimaxIr) {
       if (!config.baseUrl || !config.textModel) throw failure('请在「AI 接口」配置 MiniMax API Key 或文本模型', 422)
       const needsKey = ['https://api.openai.com', 'https://api.deepseek.com'].some((url) => sameProvider(config.baseUrl, url))
-      if (needsKey && !keys.apiKey) throw failure('请在「AI 接口」保存 API Key', 422)
+      if (needsKey && !activeKeys(keys, config).apiKey) throw failure('请在「AI 接口」保存 API Key', 422)
     }
     const project = domain.project(segment.project_id)
     const storedDialogue = readStoredShotDialogue(segment.dialogue)
@@ -122,7 +124,16 @@ function createVideoOrchestrator({
     }
     const context = {
       source: aliasSource,
-      cast: shot.characters.map((item) => ({ subject: aliases.get(item.extracted_name), ...castDirection(item) })),
+      cast: shot.characters.map(item => {
+        const appearance = castDirection(item)
+        // Global cast notes can contain later plot beats. The approved shot
+        // supplies this take's actions, and the bound portrait supplies identity.
+        if (data.directed && rewriteReferences.some(r => r.role === 'identity' && r.name === item.extracted_name)) {
+          delete appearance.imageStyle
+          delete appearance.description
+        }
+        return { subject: aliases.get(item.extracted_name), ...appearance }
+      }),
       dialogue: dialogue.map((item) => ({
         ...item, speaker: sourceAliases.get(item.speaker) || item.speaker,
         language: /[\p{Script=Hiragana}\p{Script=Katakana}]/u.test(item.line) ? 'Japanese'
@@ -156,12 +167,13 @@ function createVideoOrchestrator({
         ...(hasSaved && !optimized ? { outdated: true } : {}),
       }
     }
+    const started = Date.now()
     const compiled = useMinimaxIr
       ? validateH3Prompt(
         await minimaxContextIr.compile({
           baseUrl: config.minimaxBaseUrl || DEFAULT_MINIMAX_BASE_URL,
           apiKey: keys.minimaxApiKey,
-          prompt: [withProjectWritingInstruction([resolvedSource, rewriteReferences.some((r) => r.role === 'identity')
+          prompt: [withProjectWritingInstruction([resolvedSource, data.instruction, rewriteReferences.some((r) => r.role === 'identity')
             && '定装图锁定人物身份与比例。本镜指定的各人画风、表情、受光和穿戴状态优先。按角色设定和定装风格确定表演媒介，保留混合画风。同一人的局部特写沿用其唯一主体和动作来向，保留接触瞬间、受力结果和现场光影变化。',
             shot.characters.length && '角色档案仅供确认各人的身份和表演媒介：' + JSON.stringify(shot.characters.map((person) => ({ name: person.extracted_name, ...castDirection(person) }))),
           ].filter(Boolean).join('\n'), project), stylePriority].filter(Boolean).join('\n'),
@@ -171,12 +183,23 @@ function createVideoOrchestrator({
           ratio: aspectRatio,
           duration: durationSeconds,
           style: context.style,
+          onUsage: (/** @type {{ model?: string, prompt?: string, output?: string, usage?: any }} */ entry) => recordAiUsage(store, {
+            stage: 'H3 提示词编译', kind: 'text', model: entry.model, prompt: entry.prompt, output: entry.output,
+            usage: entry.usage, durationMs: Date.now() - started,
+          }),
+        }).catch(error => {
+          recordAiUsage(store, {
+            stage: 'H3 提示词编译', kind: 'text', model: 'MiniMax-H3', ok: false,
+            error: error?.message || 'H3 提示词编译失败', durationMs: Date.now() - started,
+          })
+          throw error
         }),
         rewriteReferences.filter((item) => item.kind === 'image').length,
         rewriteReferences.filter((item) => item.kind === 'video').length,
         rewriteReferences.filter((item) => item.kind === 'audio').length,
       )
-      : h3RewriteResult(await ai.multimodalText(`${rewriteRequest}\n${h3ActionGuidance}`, visualInputs, true), context)
+      : h3RewriteResult(await ai.multimodalText(`${rewriteRequest}\n${h3ActionGuidance}`, visualInputs, true,
+        { stage: '视频提示词优化', task: data.directed ? 'film' : undefined }), context)
     const prompt = domain.cleanShotPrompt(compiled)
     const latest = domain.require(segment.id, 'segment')
     if (latest.updated_at !== segment.updated_at) throw failure('优化时分镜已修改，请用当前设置重试', 409)
@@ -254,6 +277,9 @@ function createVideoOrchestrator({
     const existing = actionId && store.list('video', segmentId).find((v) => v.agent_action_id === actionId && (production || videoPending(v) || v.status === 'SUCCEEDED'))
     if (existing) return existing
     const segment = shotForTake(segmentId, data.lookChoices, data.sourcePrompt)
+    if (data.reviewContext?.timing) return require('../agent-shot-timing.cjs').retimeShot({
+      store, directory, ffmpeg, h3Asset, saveMedia, nextVideoVersion, completeGeneratedVideo, failure,
+    }, segment, data.reviewContext, actionId)
     if (continuity) {
       const video = checkedContinuityTake(segment, continuity)
       if (continuity.mode === 'first') {
@@ -284,19 +310,34 @@ function createVideoOrchestrator({
         const cards = await filmPortraits(domain.segment(segment, data.sourcePrompt || data.prompt).characters.filter((c) => !c.video_identity_url))
         data.identityReferenceIds = Object.fromEntries(cards.filter((c) => c.cardId).map((c) => [c.id, c.cardId]))
       }
-      const compiled = await prepareVideoPrompt(segment, data, true, false)
-      preflight = await reviewShotInput({
-        source: data.prompt, prompt: compiled.prompt, references: compiled.references,
-        shot, seconds: Number(data.durationSeconds || shot.duration_seconds), resolution: data.resolution,
-        style: projectVisualStyle(shot.project_id), writeDirection, signal: production?.signal,
-      })
-      if (domain.require(segmentId, 'segment').updated_at !== segment.updated_at) throw failure('检查期间分镜已修改，请重新生成', 409)
-      data = { ...data, sourcePrompt: data.prompt, prompt: compiled.prompt, referenceSignature: compiled.signature, useOriginalPrompt: true }
+      // Only recompile a blocked assistant prompt. Video submission stays outside this loop.
+      for (let pass = 0; ; pass++) {
+        const compiled = await prepareVideoPrompt(segment, data, true, false)
+        try {
+          preflight = await reviewShotInput({
+            source: data.prompt, prompt: compiled.prompt, references: compiled.references,
+            shot, seconds: Number(data.durationSeconds || shot.duration_seconds), resolution: data.resolution,
+            style: projectVisualStyle(shot.project_id), writeDirection, signal: production?.signal,
+          })
+        } catch (error) {
+          if (pass || production || !data.reviewContext || !error.shotRevision) throw error
+          if (domain.require(segmentId, 'segment').updated_at !== segment.updated_at) throw failure('分镜已修改，请重新生成', 409)
+          if (continuity) checkedContinuityTake(segment, continuity)
+          data = { ...data, instruction: [data.instruction, '以本次开拍检查为准，修正所有相关段落：' + error.shotRevision].filter(Boolean).join('\n') }
+          continue
+        }
+        if (domain.require(segmentId, 'segment').updated_at !== segment.updated_at) throw failure('检查期间分镜已修改，请重新生成', 409)
+        data = { ...data, sourcePrompt: data.prompt, prompt: compiled.prompt, referenceSignature: compiled.signature, useOriginalPrompt: true }
+        break
+      }
     }
     if (continuity) checkedContinuityTake(segment, continuity)
     production?.beforeSubmit()
     return generateVideo(segmentId, data, false, {
       agent_action_id: actionId, source_prompt: domain.cleanShotPrompt(data.sourcePrompt),
+      ...(data.reviewContext && !production && !data.candidateOnly ? { agent_review: {
+        ...data.reviewContext, baseId: segment.current_video_id || null, changedAt: segment.updated_at,
+      } } : {}),
       ...(preflight ? { shot_preflight: preflight } : {}),
       ...(data.candidateOnly && !production ? { candidate_only: true, comparison_video_id: segment.current_video_id || null } : {}),
       ...(production ? { production_job_id: production.jobId } : {}),
@@ -368,7 +409,8 @@ function createVideoOrchestrator({
     if (references.length > 9) throw failure('最多使用 9 张参考图片', 422)
     const frameIndex = data.useCurrentFrame && segment?.frame_url
       ? references.findIndex((reference) => (reference.url || reference) === segment.frame_url) : -1
-    const providerPrompt = appendProjectStyle(formatShotImageMention(prompt, frameIndex >= 0 ? `图片 ${frameIndex + 1}` : ''), segment?.project_id, data.styleVersionId)
+    const directedPrompt = provenance?.agent_review?.repairOf && data.instruction ? [prompt, data.instruction].join('\n') : prompt
+    const providerPrompt = appendProjectStyle(formatShotImageMention(directedPrompt, frameIndex >= 0 ? `图片 ${frameIndex + 1}` : ''), segment?.project_id, data.styleVersionId)
     data = { ...data, durationSeconds: Number(data.durationSeconds) || segment?.duration_seconds || 5, referenceImageUrls: references, aspectRatio: data.aspectRatio || (segment ? domain.project(segment.project_id).aspect_ratio : '16:9') }
     const productionRules = rulesFor('video', prompt, segment)
     const video = store.put('video', {
@@ -379,10 +421,10 @@ function createVideoOrchestrator({
     }, quick ? 'quick' : segmentId)
     const task = job(segment?.episode_id, 'VIDEO_GENERATE', async () => {
       try {
-        const optimized = quick && data.autoOptimizePrompt ? removeRetentionAnalysis(await ai.text('把以下内容整理为视频提示词，保留人物与对白，只输出提示词：\n' + providerPrompt)) : providerPrompt
+        const optimized = quick && data.autoOptimizePrompt ? removeRetentionAnalysis(await ai.text('把以下内容整理为视频提示词，保留人物与对白，只输出提示词：\n' + providerPrompt, false, { stage: '快速提示词整理' })) : providerPrompt
         const actualPrompt = appendProductionRules(optimized, productionRules)
         store.put('video', { ...store.get(video.id), provider_prompt: actualPrompt }, quick ? 'quick' : segmentId)
-        const media = await ai.video(actualPrompt, data, /** @param {string} providerId */ (providerId) => store.put('video', { ...store.get(video.id), provider_task_id: providerId, status: 'RUNNING' }, quick ? 'quick' : segmentId))
+        const media = await ai.video(actualPrompt, data, /** @param {string} providerId */ (providerId) => store.put('video', { ...store.get(video.id), provider_task_id: providerId, status: 'RUNNING' }, quick ? 'quick' : segmentId), { stage: '视频生成' })
         return completeGeneratedVideo(video.id, { output_url: media.url, phase: 'done' })
       } catch (error) {
         store.put('video', { ...store.get(video.id), status: 'FAILED', error_message: error.message }, quick ? 'quick' : segmentId)

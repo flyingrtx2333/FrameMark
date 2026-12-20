@@ -1,0 +1,38 @@
+/* Desktop settings (local workspace): docked section sidebar and settings cards. */
+.desktop-settings-page { --profile-sidebar-width:216px; --profile-sidebar-top:72px; }
+html[data-window-controls] .desktop-settings-page { --profile-sidebar-top:64px; }
+.desktop-settings-page.app-chrome-page:has(> .story-platform-header) .library-main { margin:0 0 0 var(--profile-sidebar-width); max-width:none; padding-top:84px; }
+.desktop-settings-page.app-chrome-page:has(> .story-platform-header) :is(.profile-topbar,.profile-content) { max-width:1080px; margin:0 auto; padding-inline:24px; }
+.desktop-settings-page.app-chrome-page:has(> .story-platform-header) .profile-topbar { min-height:24px; }
+.desktop-settings-page.app-chrome-page:has(> .story-platform-header) .profile-content { padding-block:8px 24px; }
+.desktop-settings-page .profile-sidebar { padding:16px 12px; }
+.desktop-settings-page .profile-sidebar-person { padding:0 4px 14px; }
+.desktop-settings-page .profile-sidebar-person > div { gap:2px; }
+.desktop-settings-page .profile-sidebar-person strong { font-size:var(--font-size-control); }
+.desktop-settings-page .profile-sidebar-person small { color:var(--color-text-muted); font-size:var(--font-size-xs); }
+.desktop-settings-page .profile-sidebar nav { gap:2px; margin-top:10px; }
+.desktop-settings-page .profile-sidebar nav :is(a,button) { min-height:36px; padding-inline:10px; font-size:var(--font-size-control); }
+.desktop-settings-page .profile-section-heading { min-height:var(--control-height); margin-bottom:8px; }
+.desktop-settings-page .profile-section-heading h1 { font-size:var(--font-size-heading); }
+.desktop-profile-avatar { display:grid; place-items:center; flex:none; width:36px; height:36px; border-radius:50%; background:var(--button-selected-bg); color:var(--color-accent-strong); font-size:16px; font-weight:600; }
+.desktop-settings-card { margin-top:8px; padding:16px; background:var(--color-surface-raised); border:1px solid var(--color-border); border-radius:var(--radius-sm); }
+.desktop-settings-card h2 { margin:0 0 12px; font-size:14px; font-weight:600; }
+.desktop-settings-card dl { display:grid; grid-template-columns:100px minmax(0,1fr); gap:20px; font-size:13px; }
+.desktop-settings-card dt { color:var(--color-text-muted); }
+.desktop-settings-card dd { margin:0; overflow-wrap:anywhere; }
+.desktop-settings-card p { color:var(--color-text-muted); font-size:12px; line-height:1.7; }
+.desktop-settings-actions { display:flex; flex-wrap:wrap; justify-content:flex-end; align-items:center; gap:8px; margin-top:12px; }
+.desktop-settings-actions > :is(button,a) { display:inline-flex; justify-content:center; align-items:center; gap:8px; min-height:var(--control-height); padding:0 12px; border:1px solid var(--color-border); border-radius:var(--radius-sm); background:var(--color-surface); color:var(--color-text); font-size:var(--font-size-control); }
+.desktop-settings-actions > .primary { background:var(--color-accent); color:white; border-color:var(--color-accent); }
+@media(max-width:900px) {
+  .desktop-settings-page { --profile-sidebar-top:104px; }
+  .desktop-settings-page.app-chrome-page:has(> .story-platform-header) .library-main { padding-top:116px; }
+  .desktop-settings-page.app-chrome-page:has(> .story-platform-header) :is(.profile-topbar,.profile-content) { padding-inline:16px; }
+}
+@media(max-width:760px) {
+  .desktop-settings-page { --profile-sidebar-width:0px; }
+  .desktop-settings-page .profile-sidebar { padding:116px 16px 0; }
+  .desktop-settings-page .profile-sidebar nav { margin-top:0; }
+  .desktop-settings-page .profile-sidebar nav :is(a,button) { min-height:var(--control-height-touch); }
+  .desktop-settings-page.app-chrome-page:has(> .story-platform-header) .library-main { padding-top:12px; }
+}

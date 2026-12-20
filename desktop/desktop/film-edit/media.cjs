@@ -30,7 +30,7 @@ async function requestMedia(ctx,stage,parts,prompt) {
     const {content,...usage}=await ctx.ai.filmMedia(prompt,parts,ctx.signal,meta=>{
       Object.assign(receipt,meta)
       publish()
-    })
+    },{stage})
     Object.assign(receipt,usage,{status:'accepted'})
     publish()
     return content
