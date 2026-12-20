@@ -8,6 +8,12 @@ const PROVIDERS = [
   {
     id: 'openai', name: 'OpenAI', currency: 'USD',
     models: [
+      { id: 'gpt-6.3-astra', name: 'GPT-6.3 Astra', input: 8, cached: 0.4, output: 40, aliases: ['gpt-6-3-astra'] },
+      { id: 'gpt-6.2-astra', name: 'GPT-6.2 Astra', input: 8, cached: 0.4, output: 40, aliases: ['gpt-6-2-astra'] },
+      { id: 'gpt-6.1-terra', name: 'GPT-6.1 Terra', input: 1, cached: 0.05, output: 5 },
+      { id: 'gpt-5.6-sol', name: 'GPT-5.6 Sol', input: 5, cached: 0.5, output: 30 },
+      { id: 'gpt-5.6-terra', name: 'GPT-5.6 Terra', input: 2.5, cached: 0.25, output: 15 },
+      { id: 'gpt-5.6-luna', name: 'GPT-5.6 Luna', input: 1, cached: 0.1, output: 6 },
       { id: 'gpt-5.4', name: 'GPT-5.4', input: 2.5, cached: 0.25, output: 15 },
       { id: 'gpt-5.4-mini', name: 'GPT-5.4 mini', input: 0.75, cached: 0.075, output: 4.5 },
       { id: 'gpt-5.4-nano', name: 'GPT-5.4 nano', input: 0.2, cached: 0.02, output: 1.25 },
@@ -23,6 +29,7 @@ const PROVIDERS = [
   {
     id: 'anthropic', name: 'Anthropic', currency: 'USD',
     models: [
+      { id: 'claude-fable-5.2', name: 'Claude Fable 5.2', input: 8, cached: 0.2, output: 40, aliases: ['claude-fable-5-2'], note: '缓存写入按官方分档另计' },
       { id: 'claude-opus-5', name: 'Claude Opus 5', input: 5, cached: 0.5, output: 25 },
       { id: 'claude-sonnet-5', name: 'Claude Sonnet 5', input: 3, cached: 0.3, output: 15, aliases: ['claude-sonnet-5.5'] },
       { id: 'claude-opus-4.6', name: 'Claude Opus 4.6', input: 5, cached: 0.5, output: 25, aliases: ['claude-opus-4-6', 'claude-opus-4.5', 'claude-opus-4-5'] },
