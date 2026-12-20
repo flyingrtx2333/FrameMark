@@ -208,7 +208,7 @@ function aiClient(settings, credentials, saveMedia, localImage, usageRecorder) {
           references: [{ bytes: image, filename: 'panel.png', mimeType: 'image/png' }],
           mask,
         })
-        logUsage('image', stage, model, started, { prompt: comfyPrompt, output: '' })
+        logUsage('image', stage, model, started, { prompt: comfyPrompt, output: '', units: 1, unit: 'image' })
         return result
       } catch (error) {
         logUsage('image', stage, model, started, { ok: false, error: error?.message || '漫画修图请求失败' })
@@ -238,7 +238,7 @@ function aiClient(settings, credentials, saveMedia, localImage, usageRecorder) {
         if (fetched.type.startsWith('image/')) output = fetched.bytes
       }
       if (!output) throw new Error('漫画修图接口未返回图片')
-      logUsage('image', stage, model, started, { prompt: editPrompt, output: '', usage: result.usage || null })
+      logUsage('image', stage, model, started, { prompt: editPrompt, output: '', usage: result.usage || null, units: 1, unit: 'image' })
       return output
     } catch (error) {
       logUsage('image', stage, model, started, { ok: false, error: error?.message || '漫画修图请求失败' })
@@ -261,7 +261,7 @@ function aiClient(settings, credentials, saveMedia, localImage, usageRecorder) {
           references,
         })
         const saved = await persist(bytes, '.png', 'image/png')
-        logUsage('image', stage, model, started, { prompt: comfyPrompt, output: '' })
+        logUsage('image', stage, model, started, { prompt: comfyPrompt, output: '', units: 1, unit: 'image' })
         return saved
       } catch (error) {
         logUsage('image', stage, model, started, { ok: false, error: error?.message || '图像生成请求失败' })
@@ -290,7 +290,7 @@ function aiClient(settings, credentials, saveMedia, localImage, usageRecorder) {
       if (item?.b64_json) saved = await persist(Buffer.from(item.b64_json,'base64'), '.png', 'image/png')
       else if (item?.url) saved = await download(item.url, persist)
       else throw new Error('图像接口未返回图片')
-      logUsage('image', stage, config.imageModel, started, { prompt, output: '', usage: result.usage || null })
+      logUsage('image', stage, config.imageModel, started, { prompt, output: '', usage: result.usage || null, units: 1, unit: 'image' })
       return saved
     } catch (error) {
       logUsage('image', stage, config.imageModel, started, { ok: false, error: error?.message || '图像生成请求失败' })
@@ -336,7 +336,7 @@ function aiClient(settings, credentials, saveMedia, localImage, usageRecorder) {
         if (state.status === 'failed' || state.status === 'cancelled') throw new Error('视频生成失败，请查看服务商任务 '+task.id)
         if (state.status === 'succeeded') {
           const media = await download(state.content?.video_url)
-          logUsage('video', stage, state.model || config.videoModel, started, { prompt, output: '', usage: state.usage || task.usage || null })
+          logUsage('video', stage, state.model || config.videoModel, started, { prompt, output: '', usage: state.usage || task.usage || null, units: Number(payload.durationSeconds) || 5, unit: 'second' })
           return { ...media, provider_task_id:task.id }
         }
       }

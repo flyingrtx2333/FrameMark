@@ -328,6 +328,9 @@ export interface AiUsageOverview {
     today_calls: number
     today_tokens: number
     avg_tokens_per_call: number
+    cost_cny: number
+    today_cost_cny: number
+    unpriced_calls: number
   }
   trend: Array<{
     key: string
@@ -336,6 +339,7 @@ export interface AiUsageOverview {
     tokens: number
     input_tokens: number
     output_tokens: number
+    cost_cny: number
   }>
   models: Array<{
     model: string
@@ -346,6 +350,8 @@ export interface AiUsageOverview {
     total_tokens: number
     failed_calls: number
     estimated_calls: number
+    cost_cny: number
+    unpriced_calls: number
     share: number
     token_share: number
   }>
@@ -358,6 +364,8 @@ export interface AiUsageOverview {
     total_tokens: number
     failed_calls: number
     estimated_calls: number
+    cost_cny: number
+    unpriced_calls: number
     share: number
     token_share: number
   }>
@@ -375,6 +383,33 @@ export interface AiUsageOverview {
     duration_ms: number
     ok: boolean
     error: string
+    units: number
+    unit: string
+    cost_cny: number
+    priced: boolean
+  }>
+  catalog: AiPricingCatalog
+}
+
+export interface AiPricingModel {
+  id: string
+  name: string
+  input_cny: number | null
+  cached_cny: number | null
+  output_cny: number | null
+  image_cny: number | null
+  second_cny: number | null
+  note: string
+}
+
+export interface AiPricingCatalog {
+  updated_at: string
+  usd_to_cny: number
+  providers: Array<{
+    id: string
+    name: string
+    currency: string
+    models: AiPricingModel[]
   }>
 }
 

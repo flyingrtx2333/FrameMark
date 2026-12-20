@@ -1,4 +1,5 @@
 const { estimateTokens } = require('./estimate-tokens.mjs')
+const { estimateUsageCost, pricingCatalog } = require('./model-pricing.cjs')
 const {
   normalizeHistoryRange,
   rangeCutoffIso,
@@ -9,6 +10,10 @@ const {
 
 const RECENT_LIMIT = 40
 const readyStores = new WeakSet()
+
+function round6(value) {
+  return Math.round(value * 1e6) / 1e6
+}
 
 function ensureTable(store) {
   if (readyStores.has(store)) return
@@ -25,9 +30,14 @@ function ensureTable(store) {
     source TEXT NOT NULL DEFAULT 'estimated',
     duration_ms INTEGER NOT NULL DEFAULT 0,
     ok INTEGER NOT NULL DEFAULT 1,
-    error TEXT NOT NULL DEFAULT ''
+    error TEXT NOT NULL DEFAULT '',
+    units REAL NOT NULL DEFAULT 0,
+    unit TEXT NOT NULL DEFAULT ''
   );
   CREATE INDEX IF NOT EXISTS ai_usage_time ON ai_usage(time DESC, id DESC);`)
+  const columns = new Set(store.db.prepare('PRAGMA table_info(ai_usage)').all().map((column) => column.name))
+  if (!columns.has('units')) store.db.exec('ALTER TABLE ai_usage ADD COLUMN units REAL NOT NULL DEFAULT 0')
+  if (!columns.has('unit')) store.db.exec("ALTER TABLE ai_usage ADD COLUMN unit TEXT NOT NULL DEFAULT ''")
   readyStores.add(store)
 }
 
@@ -101,8 +111,10 @@ function recordAiUsage(store, entry) {
     ? entry.time.toISOString()
     : typeof entry.time === 'string' && entry.time ? entry.time : new Date().toISOString()
   const durationMs = Number.isFinite(Number(entry.durationMs)) ? Math.max(0, Math.round(Number(entry.durationMs))) : 0
-  store.db.prepare(`INSERT INTO ai_usage(time,stage,kind,model,input_tokens,output_tokens,cached_tokens,total_tokens,source,duration_ms,ok,error)
-    VALUES(?,?,?,?,?,?,?,?,?,?,?,?)`).run(
+  const units = Number.isFinite(Number(entry.units)) && Number(entry.units) > 0 ? Number(entry.units) : 0
+  const unit = String(entry.unit || '').trim().slice(0, 16)
+  store.db.prepare(`INSERT INTO ai_usage(time,stage,kind,model,input_tokens,output_tokens,cached_tokens,total_tokens,source,duration_ms,ok,error,units,unit)
+    VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?)`).run(
     time,
     String(entry.stage || '').trim() || '未分类',
     String(entry.kind || '').trim() || 'text',
@@ -115,6 +127,8 @@ function recordAiUsage(store, entry) {
     durationMs,
     ok ? 1 : 0,
     String(entry.error || '').slice(0, 300),
+    units,
+    unit,
   )
 }
 
@@ -131,7 +145,7 @@ function round1(value) {
 }
 
 function emptyBucket(key, label) {
-  return { key, label, calls: 0, tokens: 0, input_tokens: 0, output_tokens: 0 }
+  return { key, label, calls: 0, tokens: 0, input_tokens: 0, output_tokens: 0, cost_cny: 0 }
 }
 
 function buildUsageBuckets(range, now, earliestMs) {
@@ -192,7 +206,7 @@ function buildAiUsageOverview(store, options = {}) {
   ensureTable(store)
 
   const rows = store.db.prepare(`SELECT id,time,stage,kind,model,input_tokens,output_tokens,cached_tokens,
-    total_tokens,source,duration_ms,ok,error FROM ai_usage ORDER BY time DESC,id DESC`).all()
+    total_tokens,source,duration_ms,ok,error,units,unit FROM ai_usage ORDER BY time DESC,id DESC`).all()
 
   const matched = []
   let earliestMs = null
@@ -201,7 +215,7 @@ function buildAiUsageOverview(store, options = {}) {
     const validMs = Number.isFinite(ms) ? ms : now.getTime()
     if (cutoffMs !== null && validMs < cutoffMs) continue
     if (earliestMs === null || validMs < earliestMs) earliestMs = validMs
-    matched.push({ row, timestampMs: validMs })
+    matched.push({ row, timestampMs: validMs, cost: estimateUsageCost(row) })
   }
 
   const { granularity, buckets } = buildUsageBuckets(range, now, earliestMs)
@@ -220,23 +234,28 @@ function buildAiUsageOverview(store, options = {}) {
   let estimatedTokens = 0
   let todayCalls = 0
   let todayTokens = 0
+  let totalCost = 0
+  let todayCost = 0
+  let unpricedCalls = 0
 
-  const bump = (map, field, key, row) => {
+  const bump = (map, field, key, row, cost) => {
     const item = map.get(key) || {
       [field]: key, calls: 0, input_tokens: 0, output_tokens: 0, cached_tokens: 0,
-      total_tokens: 0, failed_calls: 0, estimated_calls: 0,
+      total_tokens: 0, failed_calls: 0, estimated_calls: 0, cost_cny: 0, unpriced_calls: 0,
     }
     item.calls += 1
     item.input_tokens += tokenCount(row.input_tokens)
     item.output_tokens += tokenCount(row.output_tokens)
     item.cached_tokens += tokenCount(row.cached_tokens)
     item.total_tokens += tokenCount(row.total_tokens)
+    item.cost_cny += cost.cost_cny
+    if (!cost.priced) item.unpriced_calls += 1
     if (!row.ok) item.failed_calls += 1
     if (row.ok && row.source === 'estimated') item.estimated_calls += 1
     map.set(key, item)
   }
 
-  for (const { row, timestampMs } of matched) {
+  for (const { row, timestampMs, cost } of matched) {
     const input = tokenCount(row.input_tokens)
     const output = tokenCount(row.output_tokens)
     const cached = tokenCount(row.cached_tokens)
@@ -249,6 +268,8 @@ function buildAiUsageOverview(store, options = {}) {
     outputTokens += output
     cachedTokens += cached
     totalTokens += tokens
+    totalCost += cost.cost_cny
+    if (!cost.priced) unpricedCalls += 1
     if (estimated) {
       estimatedCalls += 1
       estimatedTokens += tokens
@@ -256,6 +277,7 @@ function buildAiUsageOverview(store, options = {}) {
     if (timestampMs >= todayStartMs) {
       todayCalls += 1
       todayTokens += tokens
+      todayCost += cost.cost_cny
     }
     const bucket = bucketMap.get(bucketKeyForDate(new Date(timestampMs), granularity))
     if (bucket) {
@@ -263,20 +285,24 @@ function buildAiUsageOverview(store, options = {}) {
       bucket.tokens += tokens
       bucket.input_tokens += input
       bucket.output_tokens += output
+      bucket.cost_cny += cost.cost_cny
     }
-    bump(modelMap, 'model', String(row.model || '').trim() || '未知模型', row)
-    bump(stageMap, 'stage', String(row.stage || '').trim() || '未分类', row)
+    bump(modelMap, 'model', String(row.model || '').trim() || '未知模型', row, cost)
+    bump(stageMap, 'stage', String(row.stage || '').trim() || '未分类', row, cost)
   }
+
+  for (const bucket of buckets) bucket.cost_cny = round6(bucket.cost_cny)
 
   const finalize = (map, field) => [...map.values()]
     .sort((a, b) => b.total_tokens - a.total_tokens || b.calls - a.calls || String(a[field]).localeCompare(String(b[field])))
     .map((item) => ({
       ...item,
+      cost_cny: round6(item.cost_cny),
       share: totalCalls > 0 ? round1((item.calls / totalCalls) * 100) : 0,
       token_share: totalTokens > 0 ? round1((item.total_tokens / totalTokens) * 100) : 0,
     }))
 
-  const recent = matched.slice(0, RECENT_LIMIT).map(({ row }) => ({
+  const recent = matched.slice(0, RECENT_LIMIT).map(({ row, cost }) => ({
     id: Number(row.id),
     time: String(row.time),
     stage: String(row.stage),
@@ -290,6 +316,10 @@ function buildAiUsageOverview(store, options = {}) {
     duration_ms: tokenCount(row.duration_ms),
     ok: Boolean(row.ok),
     error: String(row.error || ''),
+    units: Number(row.units) > 0 ? Number(row.units) : 0,
+    unit: String(row.unit || ''),
+    cost_cny: cost.cost_cny,
+    priced: cost.priced,
   }))
 
   return {
@@ -308,11 +338,15 @@ function buildAiUsageOverview(store, options = {}) {
       today_calls: todayCalls,
       today_tokens: todayTokens,
       avg_tokens_per_call: totalCalls > 0 ? Math.round(totalTokens / totalCalls) : 0,
+      cost_cny: round6(totalCost),
+      today_cost_cny: round6(todayCost),
+      unpriced_calls: unpricedCalls,
     },
     trend: buckets,
     models: finalize(modelMap, 'model'),
     stages: finalize(stageMap, 'stage'),
     recent,
+    catalog: pricingCatalog(),
   }
 }
 

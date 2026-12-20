@@ -1,6 +1,7 @@
 <script setup>
 import { computed, onMounted, ref } from 'vue'
 import { storyApi } from '@/api/story.js'
+import WorkbenchIcon from '@/components/WorkbenchIcon.vue'
 
 const ranges = [
   { value: 'today', label: '今日' },
@@ -14,19 +15,21 @@ const overview = ref(null)
 const loading = ref(true)
 const refreshing = ref(false)
 const error = ref('')
-const chartMetric = ref('tokens')
+const chartMetric = ref('cost')
 const hoveredBucketKey = ref('')
 
 const summary = computed(() => overview.value?.summary || {
   total_calls: 0, success_calls: 0, failed_calls: 0,
   input_tokens: 0, output_tokens: 0, cached_tokens: 0, total_tokens: 0,
   estimated_calls: 0, estimated_tokens: 0, today_calls: 0, today_tokens: 0,
-  avg_tokens_per_call: 0,
+  avg_tokens_per_call: 0, cost_cny: 0, today_cost_cny: 0, unpriced_calls: 0,
 })
 const trend = computed(() => overview.value?.trend || [])
 const models = computed(() => overview.value?.models || [])
 const stages = computed(() => overview.value?.stages || [])
 const recent = computed(() => overview.value?.recent || [])
+const catalog = computed(() => overview.value?.catalog || null)
+const catalogModelCount = computed(() => (catalog.value?.providers || []).reduce((total, provider) => total + provider.models.length, 0))
 
 const rangeLabel = computed(() => ranges.find((item) => item.value === range.value)?.label || '全部')
 const cacheHitRate = computed(() => {
@@ -35,10 +38,7 @@ const cacheHitRate = computed(() => {
   return Math.round((Number(summary.value.cached_tokens || 0) / input) * 1000) / 10
 })
 const granularityHint = computed(() => ({ hour: '每 2 小时', day: '按日统计', month: '按月统计' }[overview.value?.granularity] || '按日统计'))
-const maxTrendValue = computed(() => {
-  const values = trend.value.map((item) => (chartMetric.value === 'calls' ? Number(item.calls || 0) : Number(item.tokens || 0)))
-  return Math.max(1, ...values)
-})
+const maxTrendValue = computed(() => Math.max(0.000001, ...trend.value.map(metricValue)))
 const activeBucket = computed(() => {
   if (!trend.value.length || !hoveredBucketKey.value) return null
   return trend.value.find((item) => item.key === hoveredBucketKey.value) || null
@@ -78,6 +78,26 @@ function formatTokens(value) {
   if (numeric >= 100000000) return `${(numeric / 100000000).toFixed(2)} 亿`
   if (numeric >= 10000) return `${(numeric / 10000).toFixed(1)} 万`
   return formatNumber(numeric)
+}
+
+function formatCost(value) {
+  const numeric = Number(value || 0)
+  if (!Number.isFinite(numeric) || numeric <= 0) return '¥0.00'
+  if (numeric >= 1000) return `¥${numeric.toLocaleString('zh-CN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`
+  if (numeric >= 1) return `¥${numeric.toFixed(2)}`
+  if (numeric >= 0.01) return `¥${numeric.toFixed(3)}`
+  if (numeric >= 0.0001) return `¥${numeric.toFixed(4)}`
+  return '< ¥0.0001'
+}
+
+function formatPrice(value) {
+  return `¥${Number(value || 0).toLocaleString('zh-CN', { minimumFractionDigits: 2, maximumFractionDigits: 4 })}`
+}
+
+function metricValue(bucket) {
+  if (chartMetric.value === 'calls') return Number(bucket.calls || 0)
+  if (chartMetric.value === 'cost') return Number(bucket.cost_cny || 0)
+  return Number(bucket.tokens || 0)
 }
 
 function formatTime(value) {
@@ -144,6 +164,11 @@ function statusLabel(item) {
 
     <div class="ai-usage-metrics">
       <div class="ai-usage-metric">
+        <span class="ai-usage-metric__label">预估花费</span>
+        <strong class="ai-usage-metric__value" :title="`约 ¥${Number(summary.cost_cny || 0).toFixed(4)}`">{{ formatCost(summary.cost_cny) }}</strong>
+        <small class="ai-usage-metric__meta">今日 {{ formatCost(summary.today_cost_cny) }} · 今日 {{ formatNumber(summary.today_calls) }} 次</small>
+      </div>
+      <div class="ai-usage-metric">
         <span class="ai-usage-metric__label">调用次数</span>
         <strong class="ai-usage-metric__value">{{ formatNumber(summary.total_calls) }}</strong>
         <small class="ai-usage-metric__meta">成功 {{ formatNumber(summary.success_calls) }} · 失败 {{ formatNumber(summary.failed_calls) }}</small>
@@ -158,23 +183,22 @@ function statusLabel(item) {
         <strong class="ai-usage-metric__value" :title="formatNumber(summary.cached_tokens)">{{ formatTokens(summary.cached_tokens) }}</strong>
         <small class="ai-usage-metric__meta">占输入 {{ cacheHitRate }}% · 估算调用 {{ formatNumber(summary.estimated_calls) }} 次</small>
       </div>
-      <div class="ai-usage-metric">
-        <span class="ai-usage-metric__label">今日消耗</span>
-        <strong class="ai-usage-metric__value" :title="formatNumber(summary.today_tokens)">{{ formatTokens(summary.today_tokens) }}</strong>
-        <small class="ai-usage-metric__meta">今日调用 {{ formatNumber(summary.today_calls) }} 次 · 单次均值 {{ formatTokens(summary.avg_tokens_per_call) }}</small>
-      </div>
     </div>
+    <p class="ai-usage-cost-note">
+      金额按内置模型目录的参考价估算（美元按 {{ catalog?.usd_to_cny || 7.2 }} 折算人民币），实际以服务商账单为准{{ summary.unpriced_calls ? `；有 ${formatNumber(summary.unpriced_calls)} 次调用的模型未收录定价，未计入金额` : '' }}。
+    </p>
 
     <section class="ai-usage-trend" aria-label="Token 消耗趋势">
       <header class="history-section-head">
         <div class="history-section-head__copy">
-          <h3>{{ chartMetric === 'tokens' ? 'Token 消耗趋势' : '调用次数趋势' }}</h3>
+          <h3>{{ chartMetric === 'tokens' ? 'Token 消耗趋势' : chartMetric === 'cost' ? '预估花费趋势' : '调用次数趋势' }}</h3>
           <span v-if="activeBucket">
-            {{ activeBucket.label }} · {{ formatNumber(activeBucket.calls) }} 次 · {{ formatNumber(activeBucket.tokens) }} Token
+            {{ activeBucket.label }} · {{ formatNumber(activeBucket.calls) }} 次 · {{ formatNumber(activeBucket.tokens) }} Token · {{ formatCost(activeBucket.cost_cny) }}
           </span>
           <span v-else>{{ granularityHint }}</span>
         </div>
         <div class="history-overview__segmented is-compact" role="group" aria-label="趋势指标">
+          <button type="button" :class="{ active: chartMetric === 'cost' }" @click="chartMetric = 'cost'">金额</button>
           <button type="button" :class="{ active: chartMetric === 'tokens' }" @click="chartMetric = 'tokens'">Token</button>
           <button type="button" :class="{ active: chartMetric === 'calls' }" @click="chartMetric = 'calls'">次数</button>
         </div>
@@ -185,9 +209,9 @@ function statusLabel(item) {
           v-for="(bucket, index) in trend"
           :key="bucket.key"
           class="history-trend-bar"
-          :class="{ 'is-hovered': hoveredBucketKey === bucket.key, 'is-empty': (chartMetric === 'calls' ? bucket.calls : bucket.tokens) <= 0 }"
+          :class="{ 'is-hovered': hoveredBucketKey === bucket.key, 'is-empty': metricValue(bucket) <= 0 }"
           tabindex="0"
-          :aria-label="`${bucket.label}：${bucket.calls} 次调用，${bucket.tokens} Token`"
+          :aria-label="`${bucket.label}：${bucket.calls} 次调用，${bucket.tokens} Token，约 ${formatCost(bucket.cost_cny)}`"
           @mouseenter="hoveredBucketKey = bucket.key"
           @focus="hoveredBucketKey = bucket.key"
           @blur="hoveredBucketKey = ''"
@@ -195,14 +219,14 @@ function statusLabel(item) {
           <div class="history-trend-bar__track">
             <div
               class="history-trend-bar__fill is-duration"
-              :style="{ height: `${barHeightPercent(chartMetric === 'calls' ? bucket.calls : bucket.tokens)}%` }"
+              :style="{ height: `${barHeightPercent(metricValue(bucket))}%` }"
             ></div>
           </div>
           <span v-if="axisTickIndexes.has(index)" class="history-trend-bar__axis" :class="axisAlignClass(index)">{{ bucket.label }}</span>
         </div>
       </div>
       <footer class="history-trend__legend">
-        <span><i class="is-duration"></i>{{ chartMetric === 'tokens' ? 'Token 消耗' : '调用次数' }}</span>
+        <span><i class="is-duration"></i>{{ chartMetric === 'tokens' ? 'Token 消耗' : chartMetric === 'cost' ? '预估花费' : '调用次数' }}</span>
       </footer>
     </section>
 
@@ -221,7 +245,7 @@ function statusLabel(item) {
               <span :title="`${formatNumber(item.total_tokens)} Token`">{{ formatNumber(item.calls) }} 次 · {{ formatTokens(item.total_tokens) }}</span>
             </div>
             <div class="ai-usage-rank__meter"><i :style="{ width: `${Math.max(2, item.token_share)}%` }"></i></div>
-            <small class="ai-usage-rank__meta">输入 {{ formatTokens(item.input_tokens) }} · 输出 {{ formatTokens(item.output_tokens) }} · 占比 {{ item.token_share }}%</small>
+            <small class="ai-usage-rank__meta">{{ item.unpriced_calls === item.calls ? '未收录定价' : `约 ${formatCost(item.cost_cny)}` }} · 输入 {{ formatTokens(item.input_tokens) }} · 输出 {{ formatTokens(item.output_tokens) }} · 占比 {{ item.token_share }}%</small>
           </li>
         </ul>
         <p v-else class="history-breakdown-empty">当前范围内暂无模型调用</p>
@@ -241,7 +265,7 @@ function statusLabel(item) {
               <span :title="`${formatNumber(item.total_tokens)} Token`">{{ formatNumber(item.calls) }} 次 · {{ formatTokens(item.total_tokens) }}</span>
             </div>
             <div class="ai-usage-rank__meter"><i :style="{ width: `${Math.max(2, item.token_share)}%` }"></i></div>
-            <small class="ai-usage-rank__meta">输入 {{ formatTokens(item.input_tokens) }} · 输出 {{ formatTokens(item.output_tokens) }} · 占比 {{ item.token_share }}%</small>
+            <small class="ai-usage-rank__meta">{{ item.unpriced_calls === item.calls ? '未收录定价' : `约 ${formatCost(item.cost_cny)}` }} · 输入 {{ formatTokens(item.input_tokens) }} · 输出 {{ formatTokens(item.output_tokens) }} · 占比 {{ item.token_share }}%</small>
           </li>
         </ul>
         <p v-else class="history-breakdown-empty">当前范围内暂无环节记录</p>
@@ -257,7 +281,7 @@ function statusLabel(item) {
       </header>
       <div v-if="recent.length" class="ai-usage-table" role="table" aria-label="最近 AI 调用记录">
         <div class="ai-usage-table__head" role="row">
-          <span>时间</span><span>环节</span><span>模型</span><span>输入</span><span>输出</span><span>合计 Token</span><span>耗时</span><span>状态</span>
+          <span>时间</span><span>环节</span><span>模型</span><span>输入</span><span>输出</span><span>合计 Token</span><span>金额</span><span>耗时</span><span>状态</span>
         </div>
         <div v-for="(item, index) in recent" :key="item.id || index" class="ai-usage-table__row" role="row">
           <time :datetime="item.time">{{ formatTime(item.time) }}</time>
@@ -266,6 +290,7 @@ function statusLabel(item) {
           <span>{{ formatNumber(item.input_tokens) }}</span>
           <span>{{ formatNumber(item.output_tokens) }}</span>
           <strong>{{ formatNumber(item.total_tokens) }}</strong>
+          <span :title="item.priced ? '' : '未收录该模型定价'">{{ item.priced ? formatCost(item.cost_cny) : '—' }}</span>
           <span>{{ formatDuration(item.duration_ms) }}</span>
           <span class="ai-usage-status" :class="item.ok ? 'is-ok' : 'is-failed'" :title="item.error || ''">{{ statusLabel(item) }}</span>
         </div>
@@ -273,5 +298,38 @@ function statusLabel(item) {
       <p v-else-if="!loading" class="history-breakdown-empty">暂无 AI 调用记录，使用 AI 生成后会在这里自动统计。</p>
       <p v-else class="history-breakdown-empty">正在读取 AI 调用记录…</p>
     </section>
+
+    <details v-if="catalog" class="ai-usage-catalog">
+      <summary>
+        <WorkbenchIcon name="chevron" />
+        <span>内置模型价格目录</span>
+        <small>{{ catalog.providers.length }} 家提供商 · {{ catalogModelCount }} 个模型 · 更新于 {{ catalog.updated_at }}</small>
+      </summary>
+      <p class="ai-usage-catalog__note">以下为参考价，单位均为人民币；国际厂商美元定价按 1 美元 ≈ {{ catalog.usd_to_cny }} 元折算，Token 价格按每百万 Token 计。实际费用以服务商账单为准，可在 desktop/desktop/model-pricing.cjs 中调整。</p>
+      <div class="ai-usage-catalog__providers">
+        <section v-for="provider in catalog.providers" :key="provider.id" class="ai-usage-catalog__provider">
+          <header>
+            <strong>{{ provider.name }}</strong>
+            <span>{{ provider.currency === 'USD' ? '美元定价' : '人民币定价' }}</span>
+          </header>
+          <ul>
+            <li v-for="model in provider.models" :key="model.id">
+              <div class="ai-usage-catalog__model">
+                <strong :title="model.name">{{ model.name }}</strong>
+                <code :title="model.id">{{ model.id }}</code>
+              </div>
+              <div class="ai-usage-catalog__prices">
+                <span v-if="model.input_cny != null">输入 {{ formatPrice(model.input_cny) }}</span>
+                <span v-if="model.cached_cny != null">缓存 {{ formatPrice(model.cached_cny) }}</span>
+                <span v-if="model.output_cny != null">输出 {{ formatPrice(model.output_cny) }}</span>
+                <span v-if="model.image_cny != null">约 {{ formatPrice(model.image_cny) }} / 张</span>
+                <span v-if="model.second_cny != null">约 {{ formatPrice(model.second_cny) }} / 秒</span>
+              </div>
+              <small v-if="model.note">{{ model.note }}</small>
+            </li>
+          </ul>
+        </section>
+      </div>
+    </details>
   </section>
 </template>

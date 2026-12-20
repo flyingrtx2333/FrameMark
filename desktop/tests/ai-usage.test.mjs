@@ -9,6 +9,7 @@ const require = createRequire(import.meta.url)
 const { Store } = require('../desktop/store.cjs')
 const { aiClient } = require('../desktop/ai.cjs')
 const { recordAiUsage, recorder, buildAiUsageOverview } = require('../desktop/ai-usage.cjs')
+const { estimateUsageCost, pricingCatalog, findModelPrice } = require('../desktop/model-pricing.cjs')
 const { startServer } = require('../desktop/server.cjs')
 
 async function withTempStore(fn) {
@@ -85,6 +86,10 @@ test('buildAiUsageOverview aggregates tokens by model and stage with range filte
     assert.equal(all.recent.length, 5)
     assert.equal(all.recent[0].time, todayLater)
     assert.equal(all.recent.at(-1).time, twentyDaysAgo)
+    assert.equal(all.summary.unpriced_calls, 1)
+    assert.ok(all.summary.cost_cny > 0)
+    assert.ok(all.summary.today_cost_cny > 0)
+    assert.equal(all.models.find((item) => item.model === 'gpt-image-1').cost_cny, 0.288)
 
     const week = buildAiUsageOverview(store, { range: '7d', now })
     assert.equal(week.summary.total_calls, 4)
@@ -145,9 +150,48 @@ test('aiClient records provider-reported and estimated usage with stage labels',
       assert.equal(overview.stages.find((item) => item.stage === '单元测试图像').total_tokens, 50)
       assert.equal(overview.models.find((item) => item.model === 'gpt-test-2026').total_tokens, 15)
       assert.equal(overview.models.find((item) => item.model === 'img-test').total_tokens, 50)
+      const imageRow = overview.recent.find((item) => item.kind === 'image')
+      assert.equal(imageRow.units, 1)
+      assert.equal(imageRow.unit, 'image')
+      assert.equal(imageRow.priced, false)
     } finally {
       global.fetch = originalFetch
     }
+  })
+})
+
+test('estimates cost from built-in pricing with token, image and video units', async () => {
+  const catalog = pricingCatalog()
+  assert.ok(catalog.providers.length >= 8)
+  assert.ok(catalog.updated_at)
+  assert.equal(findModelPrice('doubao-seedance-2-0-260128').id, 'doubao-seedance-2-0')
+  assert.equal(findModelPrice('openai/gpt-5.4-2026-03-05').id, 'gpt-5.4')
+
+  await withTempStore((store) => {
+    const now = new Date(2026, 11, 20, 14, 30, 0)
+    const time = new Date(2026, 11, 20, 10, 0, 0).toISOString()
+    recordAiUsage(store, {
+      time, stage: '剧本生成', kind: 'text', model: 'gpt-5.4',
+      usage: { prompt_tokens: 1000000, completion_tokens: 100000, total_tokens: 1100000, prompt_tokens_details: { cached_tokens: 200000 } },
+    })
+    recordAiUsage(store, { time, stage: '分镜图生成', kind: 'image', model: 'gpt-image-1', units: 1, unit: 'image' })
+    recordAiUsage(store, { time, stage: '视频生成', kind: 'video', model: 'doubao-seedance-2-0-260128', units: 5, unit: 'second' })
+    recordAiUsage(store, { time, stage: '本地生图', kind: 'image', model: 'sdxl-base', units: 1, unit: 'image' })
+    recordAiUsage(store, { time, stage: '未知模型', kind: 'text', model: 'mystery-model-1', usage: { input_tokens: 500, output_tokens: 200 } })
+
+    const overview = buildAiUsageOverview(store, { range: 'all', now })
+    assert.equal(overview.summary.unpriced_calls, 1)
+    assert.equal(overview.summary.cost_cny, 25.56 + 0.288 + 5)
+    assert.equal(overview.summary.today_cost_cny, 25.56 + 0.288 + 5)
+    assert.equal(overview.models.find((item) => item.model === 'gpt-5.4').cost_cny, 25.56)
+    assert.equal(overview.models.find((item) => item.model === 'doubao-seedance-2-0-260128').cost_cny, 5)
+    assert.equal(overview.models.find((item) => item.model === 'sdxl-base').cost_cny, 0)
+    assert.equal(overview.models.find((item) => item.model === 'mystery-model-1').unpriced_calls, 1)
+    assert.equal(overview.trend.reduce((sum, bucket) => sum + bucket.cost_cny, 0).toFixed(3), (25.56 + 0.288 + 5).toFixed(3))
+    const videoRow = overview.recent.find((item) => item.kind === 'video')
+    assert.equal(videoRow.units, 5)
+    assert.equal(videoRow.cost_cny, 5)
+    assert.equal(estimateUsageCost({ ok: 0, kind: 'text', model: 'gpt-5.4' }).cost_cny, 0)
   })
 })
 
