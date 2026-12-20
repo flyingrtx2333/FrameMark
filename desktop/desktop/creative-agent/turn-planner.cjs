@@ -179,7 +179,7 @@ function createTurnPlanner({
     const durations = options?.models.find(model => model.model_name === options.default_model)?.duration_seconds
       || Array.from({ length: 12 }, (_, i) => i + 4)
     const actionLimit = Math.max(3, context.selectedCharacters.length)
-    const { prompt, staticPrefix, toolDetails } = buildTurnPromptParts({
+    const { prompt, staticPrefix, dynamicSuffix, toolDetails } = buildTurnPromptParts({
       context, options, durations, actionLimit, autoConfirm, memory, history, attachments, rawAttachmentIds, visualImages, text,
     })
 
@@ -278,10 +278,13 @@ function createTurnPlanner({
     let reviewedCover = false
     let candidates = []
     while (!prepared) {
-      const request = [prompt, ...notes].join('\n')
+      const request = [dynamicSuffix, ...notes].join('\n')
+      // staticPrefix stays byte-identical across turns; sending it as a system
+      // message lets the provider reuse its prompt cache for every planner call.
+      const planOptions = { stage: '创作助手对话规划', system: staticPrefix }
       const raw = await (visualImages.length
-        ? ai.visionWithUsage(request, visualImages, true, { maxDimension: 960 }, { stage: '创作助手对话规划' })
-        : ai.textWithUsage(request, true, { stage: '创作助手对话规划' })).catch(error => { throw failure(error.message, 502) })
+        ? ai.visionWithUsage(request, visualImages, true, { maxDimension: 960 }, planOptions)
+        : ai.textWithUsage(request, true, planOptions)).catch(error => { throw failure(error.message, 502) })
       answer = typeof raw === 'string' ? raw : raw.content
       apiUsage = raw?.usage
       usage.push(apiUsage)

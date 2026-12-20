@@ -160,6 +160,36 @@ test('aiClient records provider-reported and estimated usage with stage labels',
   })
 })
 
+test('aiClient sends reusable instructions as a system message for prompt caching', async () => {
+  const originalFetch = global.fetch
+  const bodies = []
+  global.fetch = async (url, options) => {
+    bodies.push(JSON.parse(options.body))
+    return {
+      ok: true, status: 200, headers: new Headers(),
+      json: async () => ({
+        model: 'gpt-test',
+        choices: [{ message: { content: '好' } }],
+        usage: { prompt_tokens: 10, completion_tokens: 1, total_tokens: 11 },
+      }),
+    }
+  }
+  try {
+    const settings = () => ({ baseUrl: 'https://api.example.com/v1', textModel: 'gpt-test' })
+    const ai = aiClient(settings, async () => ({ apiKey: 'test-key' }), async () => ({ url: '/media/test' }), async () => 'data:image/png;base64,AA==')
+    await ai.textWithUsage('动态内容 A', true, { system: '固定前缀', stage: '单元测试' })
+    await ai.visionWithUsage('动态内容 B', [{ id: 'img1', label: '参考', dataUrl: 'data:image/png;base64,AA==' }], true, {}, { system: '固定前缀', stage: '单元测试' })
+    assert.equal(bodies.length, 2)
+    assert.deepEqual(bodies[0].messages.map((message) => message.role), ['system', 'user'])
+    assert.equal(bodies[0].messages[0].content, '固定前缀')
+    assert.equal(bodies[0].messages[1].content, '动态内容 A')
+    assert.deepEqual(bodies[1].messages.map((message) => message.role), ['system', 'user'])
+    assert.equal(bodies[1].messages[1].content[0].text, '动态内容 B')
+  } finally {
+    global.fetch = originalFetch
+  }
+})
+
 test('estimates cost from built-in pricing with token, image and video units', async () => {
   const catalog = pricingCatalog()
   assert.ok(catalog.providers.length >= 8)

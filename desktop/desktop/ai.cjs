@@ -77,7 +77,11 @@ function aiClient(settings, credentials, saveMedia, localImage, usageRecorder) {
       reasoningEffort = 'high'
     }
     const secret = draft || await credentials(config)
-    const body = { model, messages:[{role:'user',content:prompt}] }
+    // Keep reusable instructions in a dedicated system message: providers cache
+    // prompt prefixes at message boundaries, so a single user message whose tail
+    // changes every turn would never hit the prompt cache.
+    const system = typeof options.system === 'string' && options.system ? options.system : ''
+    const body = { model, messages:[...(system ? [{ role:'system', content:system }] : []), { role:'user', content:prompt }] }
     if (json) body.response_format = { type:'json_object' }
     if (reasoningEffort) body.reasoning_effort = reasoningEffort
     const started = Date.now()
