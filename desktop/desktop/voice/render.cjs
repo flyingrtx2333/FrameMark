@@ -14,6 +14,8 @@ const {splitScript} = require('../../shared/contracts/voice.mjs')
 function pieceKey(config,draft,text,seed) {
   const values = ['xiaoy-v1',config.voiceHost,config.voiceModel,draft.style,draft.direction,draft.speed,text]
   if (draft.speakerId && draft.speakerId!=='xiaoy') values.push(draft.speakerId)
+  const adapter = config.adapters?.[draft.speakerId || 'xiaoy']
+  if (adapter) values.push(adapter.id,adapter.digest)
   if (seed) values.push(seed)
   return digest(JSON.stringify(values))
 }
@@ -33,6 +35,19 @@ function waveHeader(size) {
   header.write('data',36)
   header.writeUInt32LE(size,40)
   return header
+}
+
+async function referenceAudio(store,directory,speakerId) {
+  let reference
+  if (speakerId && speakerId!=='xiaoy') {
+    const speaker = store.get(speakerId,'voice-speaker')
+    const media = speaker && store.get(speaker.mediaId,'media')
+    if (!media || !/^[a-f0-9-]{36}\.wav$/.test(media.name) || media.size>bytesPerSecond*15+44) throw Error('声线录音不可用')
+    const wav = await fs.readFile(path.join(directory,'media',media.name))
+    if (wav.length!==media.size || !wav.subarray(0,44).equals(waveHeader(wav.readUInt32LE(40)))) throw Error('声线录音损坏')
+    reference = wav.toString('base64')
+  }
+  return reference
 }
 
 async function render({store,directory,workId,config,draft,parts,signal,update,cacheOnly=false,onPiece=null}) {
@@ -59,16 +74,9 @@ async function render({store,directory,workId,config,draft,parts,signal,update,c
     // A long paragraph can span many chunks. Publish only once its last missing chunk arrives.
     const finalPiece = new Map(missing.map((file,index)=>[file.block,index]))
     const labels = {video:'等待视频任务完成',waiting:'等待显卡空闲',loading:'正在加载 VoxCPM2',ready:'正在连接音声模型'}
-    let reference
-    if (draft.speakerId && draft.speakerId!=='xiaoy') {
-      const speaker = store.get(draft.speakerId,'voice-speaker')
-      const media = speaker && store.get(speaker.mediaId,'media')
-      if (!media || !/^[a-f0-9-]{36}\.wav$/.test(media.name) || media.size>bytesPerSecond*15+44) throw Error('声线录音不可用')
-      const wav = await fs.readFile(path.join(directory,'media',media.name))
-      if (wav.length!==media.size || !wav.subarray(0,44).equals(waveHeader(wav.readUInt32LE(40)))) throw Error('声线录音损坏')
-      reference = wav.toString('base64')
-    }
-    await remote.run(config,{reference,style,direction,speed,texts:missing.map(f=>f.text),seeds:missing.map(f=>f.seed)},signal,(stage,index)=>{
+    const reference = await referenceAudio(store,directory,draft.speakerId)
+    const adapter = config.adapters?.[draft.speakerId || 'xiaoy']
+    await remote.run(config,{adapter,reference,style,direction,speed,texts:missing.map(f=>f.text),seeds:missing.map(f=>f.seed)},signal,(stage,index)=>{
       const message = labels[stage] || '正在生成 '+(index+1)+' / '+missing.length
       const block = missing[index]?.block
       update({message,stage,activeBlock:block,progress:Math.round(index*92/missing.length)})
@@ -125,4 +133,4 @@ async function writeWave({directory,cache,entries,signal,generated,reused}) {
     await fs.rm(partial,{force:true}).catch(()=>{})
   }
 }
-module.exports = { render, splitScript, cacheDirectory, pieceKey, writeWave, rate, waveHeader }
+module.exports = { render, splitScript, cacheDirectory, pieceKey, writeWave, rate, waveHeader, referenceAudio }

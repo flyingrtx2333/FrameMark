@@ -4,14 +4,18 @@ import { request } from './transport.js'
 /** @typedef {{title:string,script:string,speakerId?:string,blockSpeakers?:Record<string,string>,blockIds?:string[],direction:string,speed:number,pause:number,style:'calm'|'soft'}} Draft */
 /** @typedef {Draft & {id:string,revision:number,updated_at:string}} Work */
 /** @typedef {import('../../shared/types/domain').JobRecord} Job */
-/** @typedef {{id:string,speakerId?:string,speakerName?:string,style:Draft['style'],speed:number,direction:string}} Take */
+/** @typedef {{id:string,speakerId?:string,speakerName?:string,voiceVersion?:string,style:Draft['style'],speed:number,direction:string}} Take */
 /** @typedef {{id:string,title:string,updated_at:string,status?:string,jobId?:string}} Summary */
 /** @typedef {{id:string,jobId:string,url:string,duration:number,created_at:string,revision:number,style:string}} Version */
 /** @typedef {{voiceHost:string,voiceModel:string,state:string,preloading:boolean,idleSeconds?:number,error?:string}} ModelState */
-/** @typedef {{id:string,name:string,source:'builtin'|'design'|'import',description?:string,duration?:number,url?:string,peaks?:number[]}} Speaker */
+/** @typedef {{id:string,name:string,version?:string,source:'builtin'|'design'|'import',description?:string,duration?:number,url?:string,peaks?:number[]}} Speaker */
 const base = '/api/story/voice'
 
 export const voiceApi = {
+  /** @param {string} id @param {string} [action] @param {FormData | object} [data] @param {AbortSignal} [signal] */
+  lab: (id,action='',data,signal) => request(base+'/lab/'+id+(action?'/'+action:''),{
+    method:action?'POST':'GET',body:data instanceof FormData?data:JSON.stringify(data),signal,
+  }),
   /** @returns {Promise<{items:Speaker[]}>} */
   speakers: () => request(base+'/speakers'),
   /** @param {{name:string,description:string,pcm:string}} data @returns {Promise<Speaker>} */

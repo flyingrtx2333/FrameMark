@@ -7,6 +7,7 @@ import { isFavorite } from '@/composables/assetFavorites.js'
 import AssetFavoriteButton from '@/components/AssetFavoriteButton.vue'
 import AssetLibraryNav from '@/components/AssetLibraryNav.vue'
 import StoryAppChrome from '@/components/StoryAppChrome.vue'
+import SpeakerTraining from '@/components/SpeakerTraining.vue'
 import SpeakerEditor from '@/components/SpeakerEditor.vue'
 import Icon from '@/components/WorkbenchIcon.vue'
 
@@ -19,7 +20,7 @@ const dialog = ref(null)
 const playing = ref('')
 const progress = ref(0)
 const loading = ref(true)
-const sources = {builtin:'内置',design:'文字设计',import:'导入'}
+const sources = {builtin:'内置',design:'文字设计',import:'克隆'}
 const filtered = computed(()=>items.value.filter(s=>
   (!favorites.value || isFavorite('speaker',s.id)) &&
   [s.name,s.description].join(' ').toLowerCase().includes(query.value.trim().toLowerCase())))
@@ -70,7 +71,12 @@ function edit(mode,item) {
   stop()
   dialog.value = {mode,item}
 }
-function saved() {
+function saved(item) {
+  if (dialog.value.mode==='import' && item?.id) {
+    edit('train',item)
+    load()
+    return
+  }
   dialog.value = null
   query.value = ''
   favorites.value = false
@@ -93,7 +99,7 @@ onBeforeUnmount(()=>{
           <header class="music-library-heading">
             <h1>声线库 <small>{{ items.length }}</small></h1>
             <button @click="edit('design')"><Icon name="sparkles" />设计声线</button>
-            <button class="sound-upload" @click="edit('import')"><Icon name="plus" />导入声线</button>
+            <button class="sound-upload" @click="edit('import')"><Icon name="plus" />克隆声线</button>
           </header>
           <div class="sound-filters">
             <input v-model="query" type="search" placeholder="搜索声线" aria-label="搜索声线" />
@@ -106,7 +112,7 @@ onBeforeUnmount(()=>{
                 :aria-pressed="playing===item.id" @click="preview(item)"><Icon :name="playing===item.id?'pause':'play'" /></button>
               <div class="sound-title">
                 <strong :title="item.name">{{ item.name }}</strong>
-                <small :title="item.description">{{ sources[item.source] }} · {{ item.duration.toFixed(1) }} 秒 {{ item.description }}</small>
+                <small :title="item.description">{{ item.version || sources[item.source] }} · {{ item.duration.toFixed(1) }} 秒 {{ item.description }}</small>
               </div>
               <svg v-if="item.peaks" class="speaker-peaks" viewBox="0 0 192 32" aria-hidden="true">
                 <rect v-for="(peak,i) in item.peaks" :key="i" :x="i*3" :y="15-peak*.14" width="2" :height="2+peak*.28"
@@ -114,6 +120,7 @@ onBeforeUnmount(()=>{
               </svg>
               <AssetFavoriteButton kind="speaker" :asset-id="item.id" :title="item.name" />
               <button v-if="item.source!=='builtin'" title="编辑" :aria-label="'编辑'+item.name" @click="edit('rename',item)"><Icon name="edit" /></button>
+              <button @click="edit('train',item)">训练与版本</button>
               <button @click="router.push({name:'voice',query:{speaker:item.id}})">用于音声</button>
             </li>
           </ul>
@@ -121,6 +128,7 @@ onBeforeUnmount(()=>{
         </section>
       </div>
     </section>
-    <SpeakerEditor v-if="dialog" v-bind="dialog" @close="dialog=null" @saved="saved" />
+    <SpeakerTraining v-if="dialog?.mode==='train'" :item="dialog.item" @close="dialog=null" @changed="load" />
+    <SpeakerEditor v-else-if="dialog" v-bind="dialog" @close="dialog=null" @saved="saved" />
   </main>
 </template>

@@ -99,17 +99,42 @@ def load_model():
     import soundfile as sf
     import torch
     from voxcpm import VoxCPM
+    from voxcpm.model.voxcpm2 import LoRAConfig
 
     torch.set_num_threads(6)
-    model = VoxCPM.from_pretrained(str(BASE / "VoxCPM2"), load_denoiser=False,
+    adapter = LoRAConfig(enable_lm=True, enable_dit=True, enable_proj=False, r=8, alpha=16, dropout=0.0)
+    model = VoxCPM.from_pretrained(str(BASE / "VoxCPM2"), load_denoiser=False, lora_config=adapter,
                                    optimize=False, device="cuda")
+    model.set_lora_enabled(False)
     rate = model.tts_model.sample_rate
     if rate != 48000:
         raise ValueError("音声模型采样率不匹配")
     return model, rate, np, sf
 
 
+def select_version(model, adapter):
+    model.set_lora_enabled(False)
+    if not adapter:
+        return
+    key = adapter["id"]
+    if key in ("xy44", "xy88"):
+        folder = BASE.parent / "_xiaoyan_voxcpm2_20261204/checkpoints" / f"step_{int(key[2:]):07d}"
+    else:
+        import uuid
+        folder = ROOT / ("train-" + str(uuid.UUID(key))) / "checkpoints/latest"
+    if getattr(model, "_fm_adapter", None) != adapter["digest"]:
+        weights = folder / "lora_weights.safetensors"
+        if not weights.is_file() or hashlib.sha256(weights.read_bytes()).hexdigest() != adapter["digest"]:
+            raise ValueError("训练权重缺失或校验失败，请切回原版")
+        loaded, skipped = model.load_lora(str(weights))
+        if skipped or set(loaded) != set(model.get_lora_state_dict()):
+            raise ValueError("训练权重与模型不匹配")
+        model._fm_adapter = adapter["digest"]
+    model.set_lora_enabled(True)
+
+
 def render(job, model, rate, np, sf):
+    select_version(model, job.get("adapter"))
     if job.get("design"):
         synthesize(job, None, model, rate, np, sf)
     elif job.get("reference"):

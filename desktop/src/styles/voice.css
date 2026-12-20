@@ -143,3 +143,38 @@ html[data-window-controls] .voice-page { padding-top:64px; }
 @media(prefers-reduced-motion:reduce) {
   .voice-line-live i,.voice-meter .live::after { animation:none; }
 }
+
+/* 声线训练与版本 */
+.speaker-lab { display:grid; gap:18px; font-size:13px; }
+.speaker-lab :is(header,footer,label,.lab-options,.lab-status,.lab-versions > div,.lab-script > div,.lab-clip) { display:flex; align-items:center; gap:10px; min-width:0; }
+.speaker-lab :is(header,footer) { justify-content:space-between; }
+.speaker-lab small { color:var(--color-text-muted); font-size:12px; text-overflow:ellipsis; overflow:hidden; white-space:nowrap; font-variant-numeric:tabular-nums; }
+.speaker-lab button { display:inline-flex; gap:6px; align-items:center; justify-content:center; padding:0 12px; min-height:32px; white-space:nowrap; }
+.speaker-lab button[aria-pressed] { background:transparent; border-color:transparent; }
+.speaker-lab button[aria-pressed=true],.speaker-lab .lab-versions .chosen,.speaker-lab .lab-play:hover { color:var(--color-accent-strong); background:var(--button-selected-bg); }
+.speaker-lab .voice-modes button[aria-pressed=true] { background:var(--color-surface-raised); box-shadow:var(--shadow-sm); }
+.speaker-lab .voice-modes button { padding-inline:18px; }
+.speaker-lab :is(.lab-script,.lab-status) { padding:14px 16px; border-radius:12px; background:var(--color-surface-soft); }
+.speaker-lab .lab-script textarea { font:inherit; font-size:15px; line-height:1.65; resize:vertical; width:100%; padding:0 4px; color:var(--color-text); background:none; border:none; min-height:52px; }
+.speaker-lab .lab-script > div { gap:2px; margin-top:8px; }
+.speaker-lab .lab-script small,.speaker-lab .lab-options label,.speaker-lab .lab-versions :is(span,button:last-child),.speaker-lab .lab-materials header button { margin-left:auto; }
+.speaker-lab .lab-versions { display:grid; gap:6px; }
+.speaker-lab .lab-versions > div { min-height:56px; padding:10px 14px; border-radius:10px; }
+.speaker-lab .lab-versions > div:not(.chosen):hover { background:var(--color-surface-soft); }
+.speaker-lab .lab-versions span { padding:0 8px; font-weight:500; }
+.speaker-lab button.lab-play { width:34px; height:34px; padding:0; border-radius:50%; background:var(--color-surface-raised); border:1px solid var(--line-soft); }
+.speaker-lab .lab-status > div { flex:1; }
+.speaker-lab .lab-status small { margin-left:12px; }
+.speaker-lab .lab-meter { margin-top:10px; background:var(--color-border-subtle); height:5px; border-radius:6px; overflow:hidden; }
+.speaker-lab .lab-meter i { display:block; height:100%; background:var(--color-accent); border-radius:inherit; transition:width .35s ease; }
+.speaker-lab .lab-drop { min-height:76px; background:var(--color-surface-soft); border:1px dashed var(--color-border); }
+.speaker-lab input[type=checkbox] { accent-color:var(--color-accent); }
+.speaker-lab .lab-materials { max-height:36vh; overflow:auto; }
+.speaker-lab .lab-materials header { position:sticky; top:0; z-index:1; padding:6px; background:var(--color-surface); }
+.speaker-lab .lab-materials header strong { flex:none; }
+.speaker-lab .lab-clip { padding:5px; }
+.speaker-lab .lab-clip input[type=text] { min-width:0; flex:1; padding:8px; }
+.speaker-lab .lab-clip button:last-child { padding:0 6px; background:none; border:0; color:var(--color-text-muted); }
+.speaker-lab footer { border-top:1px solid var(--line-soft); padding-top:16px; }
+.speaker-lab footer small { margin-right:auto; }
+.speaker-lab input[type=number] { padding:8px; width:80px; }

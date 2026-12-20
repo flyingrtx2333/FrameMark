@@ -74,7 +74,7 @@ onBeforeUnmount(()=>{
     <RouterLink to="/speakers" aria-label="声线库" title="声线库"><Icon name="library" />声线库</RouterLink>
     <div>
       <select :value="speakerId" :disabled="busy || pending" aria-label="默认声线" @change="$emit('speaker',$event.target.value)">
-        <option v-for="speaker in speakers" :key="speaker.id" :value="speaker.id">{{ speaker.name }}</option>
+        <option v-for="speaker in speakers" :key="speaker.id" :value="speaker.id">{{ [speaker.name,speaker.version].filter(Boolean).join(' · ') }}</option>
       </select>
       <small>{{ model.voiceModel }}</small>
     </div>

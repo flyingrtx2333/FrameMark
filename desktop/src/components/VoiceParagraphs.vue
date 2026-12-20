@@ -9,7 +9,7 @@ const props = defineProps({
 const emit = defineEmits(['edit','generate','dequeue','play','select','take','speaker'])
 const tone = clip=>clip.style==='soft'?'轻声':'平静'
 const speakerNames = computed(()=>new Map(props.speakers.map(s=>[s.id,s.name])))
-const voice = clip=>speakerNames.value.get(clip.speakerId) || clip.speakerName || '小Y'
+const voice = clip=>[speakerNames.value.get(clip.speakerId) || clip.speakerName || '小Y',clip.voiceVersion].filter(Boolean).join(' · ')
 const takeLabel = clip=>[voice(clip),tone(clip),clip.speed!==1 && clip.speed+'×',clip.direction].filter(Boolean).join(' · ')
 const liveLabel = computed(()=>({rendering:'生成中',video:'等待视频任务',waiting:'等待显卡'})[props.task?.stage] || '准备中')
 const container = ref()

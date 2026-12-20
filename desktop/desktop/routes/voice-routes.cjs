@@ -7,6 +7,7 @@ const {render,splitScript,cacheDirectory} = require('../voice/render.cjs')
 const {paragraphs} = require('../../shared/contracts/voice.mjs')
 const {blocks,resolveClips,savedClips,produce,selectTake} = require('../voice/paragraphs.cjs')
 const {editQueue,consume} = require('../voice/queue.cjs')
+const {createLab,synthesisConfig} = require('../voice/lab.cjs')
 const {speakerRoutes,voiceFields} = require('../voice/speakers.cjs')
 const {cancelVoice} = require('../local-jobs.cjs')
 
@@ -31,6 +32,7 @@ function draftFields(input,store) {
 function createVoiceRoutes(deps) {
   const {store,domain,directory,settings,failure,job,mediaController} = deps
   const speakers = speakerRoutes(deps)
+  const lab = createLab(deps)
   mediaController.signal.addEventListener('abort',require('../voice/resident.cjs').close,{once:true})
   /** @param {T.Doc} work */
   function lastJob(work) {
@@ -47,7 +49,15 @@ function createVoiceRoutes(deps) {
   /** @param {string} method @param {string[]} parts @param {T.Input} data @param {import("node:http").ServerResponse} [response] */
   return async function voiceRoute(method,parts,data,response) {
     const [,,,id,action] = parts
-    if (id==='speakers') return speakers(method,action,data,response)
+    if (id==='lab') return lab(method,action,parts[5],data,response)
+    if (id==='speakers') {
+      const result = await speakers(method,action,data,response)
+      if (!action && method==='GET' && store.list('voice-choice').length) {
+        const {adapters} = synthesisConfig(store,settings())
+        for (const item of result.items) item.version = adapters[item.id]?.label
+      }
+      return result
+    }
     if (id==='model' && !action) {
       const config = settings()
       if (method==='GET') return remote.modelState(config,null,mediaController.signal)
@@ -75,7 +85,7 @@ function createVoiceRoutes(deps) {
       return store.put('voice-work',{...work,...draftFields(data,store),revision:work.revision+1})
     }
     if (method==='POST' && action==='clips') {
-      const config = remote.connection(settings())
+      const config = synthesisConfig(store,settings())
       const rows = blocks(work,config)
       const context = {store,directory,workId:id,draft:work,config,signal:mediaController.signal}
       return {clips:await (busy ? savedClips(context,rows) : resolveClips(context,rows))}
@@ -87,7 +97,7 @@ function createVoiceRoutes(deps) {
     const append = method==='POST' && action==='generate' && data.preview==='paragraph' && task?.queue
     if (busy && !append) throw failure('音声正在生成',409)
     if (method==='POST' && action==='take') {
-      const config = remote.connection(settings())
+      const config = synthesisConfig(store,settings())
       const [row] = blocks(work,config,data.block)
       if (!row || row.block!==data.block || !selectTake({store,workId:id,draft:work,config},row,data.clipId)) {
         throw failure('该段录音不可用',404)
@@ -105,13 +115,13 @@ function createVoiceRoutes(deps) {
       return {id}
     }
     if (method !== 'POST' || action !== 'generate') throw failure('不支持此音声操作',405)
-    const config = remote.connection(settings())
+    const config = synthesisConfig(store,settings())
     const draft = draftFields(work,store)
     const preview = data.preview ?? ''
     const single = preview==='paragraph'
     const rows = blocks(work,config,single ? data.block ?? '' : null)
     if (single && !rows.length) throw failure('请选择可朗读的段落',422)
-    const entry = {block:data.block,redo:data.redo===true,clipId:rows[0]?.id}
+    const entry = {block:data.block,adapters:config.adapters,redo:data.redo===true,clipId:rows[0]?.id}
     if (busy) {
       const source = task.payload_json
       if (source.voiceHost!==config.voiceHost || source.voiceModel!==config.voiceModel) {

@@ -24,12 +24,13 @@ async function consume(context,jobId) {
   }
   let result
   while (read().queue.length) {
-    const {block,redo,clipId} = read().queue[0]
+    const {block,redo,clipId,adapters} = read().queue[0]
     const draft = store.get(workId,'voice-work')
-    const [row] = blocks(draft,config,block)
+    const snapshot = adapters ? {...config,adapters} : config
+    const [row] = blocks(draft,snapshot,block)
     if (!row || row.id!==clipId) throw Error('待生成的段落已修改')
     update({activeBlock:block,stage:'preparing',message:'正在准备音声'})
-    const clip = await produce({...context,draft,single:true,
+    const clip = await produce({...context,draft,config:snapshot,single:true,
       update:fields=>{ if (fields.stage) update(fields) },
     },[row],redo)
     result = {...clip,jobId,block,preview:'paragraph'}

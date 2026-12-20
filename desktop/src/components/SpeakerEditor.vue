@@ -17,7 +17,7 @@ const start = ref(0)
 const duration = ref(0)
 const file = ref()
 const fileName = ref('')
-const title = {import:'导入声线',design:'设计声线',rename:'编辑声线'}[props.mode]
+const title = {import:'克隆声线',design:'设计声线',rename:'编辑声线'}[props.mode]
 const maxDuration = computed(()=>Math.min(15,(buffer.value?.duration || 0)-start.value))
 const saving = computed(()=>working.value==='保存中' || working.value==='删除中')
 const controller = new AbortController()
@@ -57,8 +57,9 @@ async function run(label,work) {
   finally { working.value = '' }
 }
 function read(event) {
-  const selected = event.target.files[0]
-  event.target.value = ''
+  const selected = (event.dataTransfer || event.target).files[0]
+  if (!event.dataTransfer) event.target.value = ''
+  if (working.value) return
   if (!selected) return
   run('读取中',async ()=>{
     if (selected.size>100*1024*1024) throw Error('请选择 100 MB 以内的音频或视频')
@@ -112,7 +113,7 @@ function save() {
   run(removing.value?'删除中':'保存中',async ()=>{
     if (removing.value) await voiceApi.removeSpeaker(props.item.id)
     else if (props.item) await voiceApi.renameSpeaker(props.item.id,name.value)
-    else await voiceApi.addSpeaker({name:name.value,description:description.value,pcm:await pcmClip()})
+    else return emit('saved',await voiceApi.addSpeaker({name:name.value,description:description.value,pcm:await pcmClip()}))
     emit('saved')
   })
 }
@@ -126,7 +127,7 @@ onBeforeUnmount(()=>{
 
 <template>
   <WorkbenchOverlay :title="title" width="460px" :busy="saving" @close="emit('close')">
-    <div class="speaker-editor">
+    <div class="speaker-editor" @dragover.prevent @drop.prevent="mode==='import' && read($event)">
       <p v-if="removing">删除声线「{{ item.name }}」和参考录音？</p>
       <template v-else>
         <label>名称<input v-model="name" autofocus maxlength="40" placeholder="声线名称" :disabled="saving" /></label>
@@ -139,7 +140,7 @@ onBeforeUnmount(()=>{
         <template v-if="mode==='import'">
           <input ref="file" type="file" hidden accept="audio/*,video/*" @change="read" />
           <button :disabled="!!working" @click="file.click()">
-            <Icon name="import" />{{ working || (buffer?'更换文件':'选择音频或视频') }}
+            <Icon name="import" />{{ working || (buffer?'更换文件':'拖入或选择音频、视频') }}
           </button>
           <small v-if="!buffer">3 至 15 秒，单人清晰干声</small>
         </template>
@@ -162,7 +163,7 @@ onBeforeUnmount(()=>{
       <span />
       <button :disabled="saving" @click="emit('close')">取消</button>
       <button class="primary" :disabled="!!working || (!removing && (!name.trim() || (!item && !buffer)))" @click="save">
-        {{ removing?'确认删除':'保存' }}
+        {{ removing?'确认删除':mode==='import'?'克隆并试听':'保存' }}
       </button>
     </template>
   </WorkbenchOverlay>

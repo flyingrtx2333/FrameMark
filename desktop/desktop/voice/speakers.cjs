@@ -30,7 +30,7 @@ function speakerRoutes({store,settings,mediaController,saveMedia,directory,domai
     return name
   }
   return async (method,id,data,response)=>{
-    if (!id && method==='GET') return {items:[builtin,...store.list(kind)]}
+    if (!id && method==='GET') return {items:[{...builtin},...store.list(kind)]}
     if (id==='sample' && method==='POST') {
       const stop = new AbortController()
       response?.once('close',()=>stop.abort())
@@ -74,6 +74,9 @@ function speakerRoutes({store,settings,mediaController,saveMedia,directory,domai
     const speaker = domain.require(id,kind)
     if (method==='PUT') return store.put(kind,{...speaker,name:validateName(data.name,id)})
     if (method==='DELETE') {
+      if (store.list('voice-training',id).length || store.list('voice-material',id).length) {
+        throw failure('声线含训练素材或训练记录，已保留',409)
+      }
       const used = store.list('voice-work').find(w=>w.speakerId===id || Object.values(w.blockSpeakers||{}).includes(id))
       if (used) throw failure('《'+(used.title||'未命名音声')+'》正在使用此声线，请先切换声线',409)
       const media = store.get(speaker.mediaId,'media')

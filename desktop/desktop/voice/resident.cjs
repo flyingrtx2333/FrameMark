@@ -25,12 +25,19 @@ async function release(lane,reason) {
 
 async function withVideo(host,action) {
   const lane = laneFor(host)
-  if (!lane.videos++) lane.video = Promise.withResolvers()
+  // Serialize a new reservation with teardown of the previous video lease.
+  if (lane.video && !lane.videos) await lane.video.promise
+  if (!lane.videos++) {
+    lane.video = Promise.withResolvers()
+    lane.reservation = require('./training-ssh.cjs').reserveVideo(host)
+  }
   try {
-    await release(lane,videoPriority)
+    await Promise.all([lane.reservation,release(lane,videoPriority)])
     return await action()
   } finally {
     if (!--lane.videos) {
+      const cleanup = await lane.reservation.catch(()=>null)
+      await cleanup?.()
       lane.video.resolve()
       lane.video = null
     }

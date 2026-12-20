@@ -283,7 +283,7 @@ async function startServer({
     preferredVgenvTier: videoLocal.preferredVgenvTier, videoModels: videoLocal.videoModels, comicOptions,
     h3, cloudH3, cloudKey: videoCloud.cloudKey, ai, storage, scheduler, frameLibrary, checkUpdate, performanceSnapshot, failure,
   })
-  const voiceRoute = require('./routes/voice-routes.cjs').createVoiceRoutes({ store, domain, directory, settings, failure, job, mediaController, saveMedia })
+  const voiceRoute = require('./routes/voice-routes.cjs').createVoiceRoutes({store,domain,directory,settings,failure,job,mediaController,saveMedia,ffmpeg})
   const handleLibraryRoute = createLibraryRoutes({
     UNHANDLED, store, domain, directory, ffmpeg, filmAudioTypes, styleFamilies, selectedCastImage: assets.selectedCastImage, updateEntity,
     job, projectVisualStyle: direction.projectVisualStyle, generateCharacterSheet: assets.generateCharacterSheet,

@@ -114,7 +114,7 @@ async function savedClips(context,rows,checkFiles=false) {
     }
     if (!takes.length) continue
     takes.sort((a,b)=>b.selectedAt.localeCompare(a.selectedAt))
-    clips[row.block] = {...takes[0],takes:takes.map(({id,style,speed,direction,speakerId,speakerName})=>({id,style,speed,direction,speakerId,speakerName}))}
+    clips[row.block] = {...takes[0],takes:takes.map(({id,style,speed,direction,speakerId,speakerName,voiceVersion})=>({id,style,speed,direction,speakerId,speakerName,voiceVersion}))}
   }
   return clips
 }
@@ -140,6 +140,8 @@ async function saveClip(context,row) {
     return store.transaction(()=>{
       const media = store.put('media',{name:output.name,url:output.url,size:output.size,mime_type:'audio/wav'})
       return store.put('voice-clip',{...output,id:row.id,mediaId:media.id,peaks,
+        voiceVersion:context.config.adapters?.[row.speakerId]?.label,
+        adapterId:context.config.adapters?.[row.speakerId]?.id,
         speakerId:row.speakerId,speakerName:store.get(row.speakerId,'voice-speaker')?.name || '小Y',
         ...takeFields(context.draft,context.config),sourceId:row.sourceId,selectedAt:new Date().toISOString()},workId)
     })
