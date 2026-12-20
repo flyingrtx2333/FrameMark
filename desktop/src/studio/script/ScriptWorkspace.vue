@@ -49,10 +49,11 @@ const planAnchor = ref(null)
 usePlanPopover(showPlan, planAnchor)
 watch(scriptOverview, (value) => { if (value) showPlan.value = false })
 
+const scriptDirty = computed(() => scriptDraft.value !== (episode.value?.script || ''))
 const scriptMeta = computed(() => {
   const scenes = sceneGroups.value.length ? `${sceneGroups.value.length} 个场次 · ` : ''
   const count = [...scriptDraft.value].length.toLocaleString()
-  return `${scenes}${count} 字 · ${scriptDraft.value === episode.value?.script ? '草稿已保存' : '尚未保存'}`
+  return `${scenes}${count} 字 · ${scriptDirty.value ? '尚未保存' : '草稿已保存'}`
 })
 </script>
 
@@ -191,7 +192,7 @@ const scriptMeta = computed(() => {
               <div class="panel-heading"><span>剧本内容</span><small>{{ [...scriptDraft].length.toLocaleString() }} 字</small></div>
               <textarea v-model="scriptDraft" aria-label="剧本正文" placeholder="粘贴完整剧本，AI 将识别角色、场景和对白，并按所选时长拆分分镜。"></textarea>
               <div class="editor-actions">
-                <span class="workbench-script-meta">{{ scriptMeta }}</span>
+                <span class="workbench-script-meta" :class="{ dirty: scriptDirty }">{{ scriptMeta }}</span>
                 <button type="button" :disabled="!scriptDraft.trim() || scriptDraft === episode.script || jobRunning" @click="saveScript">保存草稿</button>
                 <button class="primary" :disabled="!scriptDraft.trim() || !durationPlanValid || jobRunning" type="button"
                   @click="confirmScriptAnalysis">{{ segments.length ? '重新确认剧本' : '确认并拆分剧本' }}</button>

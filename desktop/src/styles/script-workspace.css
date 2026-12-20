@@ -1,7 +1,8 @@
 /* Project settings (script workspace): cover panel, episode directory, script editor, AI creation. */
 
-.mode-switch { display: inline-flex; align-items: center; gap: 2px; padding: 2px; border-radius: 9px; background: var(--color-surface-soft); flex: none; }
+.mode-switch { display: inline-flex; align-items: center; gap: 2px; padding: 2px; border: 1px solid var(--color-border-subtle); border-radius: 9px; background: var(--color-surface-soft); flex: none; }
 .mode-switch button { min-width: 0; height: 28px; padding: 0 11px; border: 0; border-radius: 7px; background: transparent; color: var(--color-text-muted); font-size: var(--font-size-sm); white-space: nowrap; }
+.mode-switch button:hover:not(.active):not(:disabled) { color: var(--color-text-secondary); }
 .mode-switch button.active { background: var(--color-surface-strong); color: var(--color-text); font-weight: 600; }
 .mode-switch button:disabled { opacity: .55; cursor: not-allowed; }
 .script-stage { max-width: 1480px; margin: auto; display: grid; grid-template-columns: minmax(0,1fr) 270px; gap: 12px; }
@@ -46,8 +47,8 @@
 .cast-picker > button.active i { opacity: 1; }
 .cast-picker > p { padding: 20px; color: var(--color-text-muted); font-size: var(--font-size-sm); line-height: 1.8; }
 
-.production-workbench .workbench-script-heading { width:100%; max-width:none; display:flex; flex-wrap:wrap; justify-content:flex-start; align-items:center; gap:10px 20px; margin:0 0 16px; padding:0; flex:none; }
-.production-workbench .workbench-script-heading h1 { margin:0; font-size:var(--font-size-heading); font-weight:600; letter-spacing:-.01em; }
+.production-workbench .workbench-script-heading { width:100%; max-width:none; display:flex; flex-wrap:wrap; justify-content:flex-start; align-items:center; gap:10px 20px; margin:0 0 16px; padding:0 0 14px; border-bottom:1px solid var(--color-border-subtle); flex:none; }
+.production-workbench .workbench-script-heading h1 { margin:0; font-size:20px; font-weight:600; letter-spacing:-.01em; }
 .workbench-script-heading .workbench-project-options { justify-content:flex-start; margin-inline-start:0; }
 .workbench-script-layout { display:grid; grid-template-columns:clamp(240px,26%,320px) minmax(0,1fr); gap:20px; }
 .workbench-script-sidebar { display:flex; flex-direction:column; gap:12px; min-width:0; min-height:0; align-self:start; max-height:100%; }
@@ -64,7 +65,7 @@
 .workbench-cover-panel__details p { margin:0; color:var(--color-text-muted); font-size:var(--font-size-xs); }
 .workbench-script-controls { position:relative; display:flex; align-items:center; justify-content:space-between; flex-wrap:wrap; gap:10px 12px; margin:0 0 12px; flex:none; }
 .workbench-script-title { display:flex; align-items:center; flex-wrap:wrap; gap:14px; min-width:0; }
-.workbench-script-controls h2 { min-width:0; margin:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; font-size:16px; font-weight:600; letter-spacing:-.01em; }
+.workbench-script-controls h2 { min-width:0; margin:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; font-size:15px; font-weight:600; letter-spacing:-.01em; }
 .workbench-script-actions { display:flex; align-items:center; gap:8px; flex:none; }
 .workbench-plan-anchor { position:relative; display:flex; }
 .workbench-script-actions > button,.workbench-plan-trigger,.workbench-cover-panel__details > button,.workbench-directory > header > button,.cast-picker .panel-heading > button { height:32px; min-height:32px; display:inline-flex; align-items:center; justify-content:center; gap:6px; padding:0 10px; font-size:var(--font-size-xs); white-space:nowrap; flex:none; }
@@ -75,6 +76,7 @@
 .workbench-directory { flex:0 1 auto; min-height:0; overflow:auto; padding:14px 12px; border:1px solid var(--color-border-subtle); border-radius:var(--radius-md); background:var(--color-surface-soft); }
 .workbench-directory > header { display:flex; align-items:center; justify-content:space-between; gap:6px; margin:0 4px 12px; font-size:13px; }
 .workbench-directory > button { display: flex; align-items:center; gap:8px; width: 100%; min-height: 42px; height: auto; padding: 10px 12px; margin-bottom: 5px; border: 0; background: transparent; text-align: left; color: var(--color-text-secondary); font-size: 14px; }
+.workbench-directory > button:hover:not(.active) { color: var(--color-text); }
 .workbench-directory > button.active { background: var(--color-surface-strong); color: var(--color-text); font-weight: 600; }
 .workbench-directory .workbench-directory-scene { padding-left: 24px; color: var(--color-text-muted); }
 .workbench-directory > button > small { margin-left:auto; padding:2px 8px; font-size:11px; font-weight:400; color:var(--color-accent-strong); border-radius:5px; background:var(--button-selected-bg); }
@@ -93,6 +95,7 @@
 .production-workbench .cast-picker { align-self:start; max-height:100%; overflow:auto; border-color:var(--color-border-subtle); border-radius:var(--radius-md); background:var(--color-surface-soft); }
 .production-workbench .editor-actions { border:0; border-top:1px solid var(--color-border-subtle); padding:12px 16px; gap:12px; flex:none; flex-wrap:wrap; }
 .production-workbench .editor-actions > span { color:var(--color-text-muted); font-size:var(--font-size-sm); }
+.production-workbench .editor-actions > span.dirty { color:var(--color-accent-strong); }
 .production-workbench .editor-actions button { min-width: 140px; height: 38px; font-size: 14px; }
 
 @media (max-width: 900px) {
@@ -104,7 +107,7 @@
   .production-workbench.workbench-script .studio-workspace { width:100%; padding:16px 12px 12px; }
   .workbench-script-layout { grid-template-columns:1fr; grid-template-rows:auto minmax(0,1fr); gap:12px; }
   .workbench-directory { min-height:0; display:flex; overflow-x:auto; gap:6px; padding:8px; }
-  .workbench-cover-panel { --cover-preview-height:clamp(150px,30svh,260px); }
+  .workbench-cover-panel { --cover-preview-height:clamp(120px,24svh,180px); }
   .workbench-directory > header { display: none; }
   .workbench-directory > button { flex: 0 0 auto; width: auto; white-space: nowrap; margin: 0; }
   .workbench-script-controls { align-items: flex-start; }
