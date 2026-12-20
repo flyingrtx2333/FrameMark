@@ -1,7 +1,7 @@
 /* Desktop settings (local workspace): docked section sidebar and settings cards. */
 .desktop-settings-page { --profile-sidebar-width:216px; --profile-sidebar-top:72px; }
 html[data-window-controls] .desktop-settings-page { --profile-sidebar-top:64px; }
-.desktop-settings-page.app-chrome-page:has(> .story-platform-header) .library-main { margin:0 0 0 var(--profile-sidebar-width); max-width:none; padding-top:84px; }
+.desktop-settings-page.app-chrome-page:has(> .story-platform-header) .library-main { margin:0 0 0 var(--profile-sidebar-width); max-width:none; padding-top:84px; padding-right:34px; }
 .desktop-settings-page.app-chrome-page:has(> .story-platform-header) :is(.profile-topbar,.profile-content) { max-width:1080px; margin:0 auto; padding-inline:24px; }
 .desktop-settings-page.app-chrome-page:has(> .story-platform-header) .profile-topbar { min-height:24px; }
 .desktop-settings-page.app-chrome-page:has(> .story-platform-header) .profile-content { padding-block:8px 24px; }

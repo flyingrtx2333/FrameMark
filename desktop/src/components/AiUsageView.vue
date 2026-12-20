@@ -242,9 +242,9 @@ function statusLabel(item) {
           <li v-for="item in models" :key="item.model" class="ai-usage-rank__item">
             <div class="ai-usage-rank__row">
               <strong :title="item.model">{{ item.model }}</strong>
+              <div class="ai-usage-rank__meter"><i :style="{ width: `${Math.max(2, item.token_share)}%` }"></i></div>
               <span :title="`${formatNumber(item.total_tokens)} Token`">{{ formatNumber(item.calls) }} 次 · {{ formatTokens(item.total_tokens) }}</span>
             </div>
-            <div class="ai-usage-rank__meter"><i :style="{ width: `${Math.max(2, item.token_share)}%` }"></i></div>
             <small class="ai-usage-rank__meta">{{ item.unpriced_calls === item.calls ? '未收录定价' : `约 ${formatCost(item.cost_cny)}` }} · 输入 {{ formatTokens(item.input_tokens) }} · 输出 {{ formatTokens(item.output_tokens) }} · 占比 {{ item.token_share }}%</small>
           </li>
         </ul>
@@ -262,9 +262,9 @@ function statusLabel(item) {
           <li v-for="item in stages" :key="item.stage" class="ai-usage-rank__item">
             <div class="ai-usage-rank__row">
               <strong :title="item.stage">{{ item.stage }}</strong>
+              <div class="ai-usage-rank__meter"><i :style="{ width: `${Math.max(2, item.token_share)}%` }"></i></div>
               <span :title="`${formatNumber(item.total_tokens)} Token`">{{ formatNumber(item.calls) }} 次 · {{ formatTokens(item.total_tokens) }}</span>
             </div>
-            <div class="ai-usage-rank__meter"><i :style="{ width: `${Math.max(2, item.token_share)}%` }"></i></div>
             <small class="ai-usage-rank__meta">{{ item.unpriced_calls === item.calls ? '未收录定价' : `约 ${formatCost(item.cost_cny)}` }} · 输入 {{ formatTokens(item.input_tokens) }} · 输出 {{ formatTokens(item.output_tokens) }} · 占比 {{ item.token_share }}%</small>
           </li>
         </ul>

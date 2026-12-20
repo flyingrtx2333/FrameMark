@@ -16,14 +16,15 @@
 .ai-usage-cost-note { margin: -12px 0 0; color: var(--color-text-subtle); font-size: var(--font-size-xs); line-height: 1.6; }
 
 .ai-usage-trend { display: grid; gap: 14px; padding-top: 20px; border-top: 1px solid var(--color-border-subtle); }
-.ai-usage-breakdowns { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 28px; padding-top: 20px; border-top: 1px solid var(--color-border-subtle); align-items: start; }
+.ai-usage-breakdowns { display: grid; gap: 24px; padding-top: 20px; border-top: 1px solid var(--color-border-subtle); }
 .ai-usage-block { display: grid; gap: 14px; min-width: 0; }
-.ai-usage-rank { display: grid; gap: 14px; margin: 0; padding: 0; list-style: none; align-content: start; }
+.ai-usage-block + .ai-usage-block { padding-top: 22px; border-top: 1px solid color-mix(in srgb, var(--color-border-subtle) 65%, transparent); }
+.ai-usage-rank { display: grid; gap: 14px; margin: 0; padding: 0; list-style: none; }
 .ai-usage-rank__item { display: grid; gap: 6px; min-width: 0; }
-.ai-usage-rank__row { display: flex; align-items: baseline; justify-content: space-between; gap: 12px; min-width: 0; }
-.ai-usage-rank__row strong { overflow: hidden; min-width: 0; color: var(--color-text); font-size: var(--font-size-sm); font-weight: 500; white-space: nowrap; text-overflow: ellipsis; }
-.ai-usage-rank__row span { flex: none; color: var(--color-text-muted); font-size: var(--font-size-xs); font-variant-numeric: tabular-nums; }
-.ai-usage-rank__meter { height: 4px; overflow: hidden; border-radius: 999px; background: var(--color-surface-soft); }
+.ai-usage-rank__row { display: grid; grid-template-columns: minmax(120px, 200px) minmax(80px, 1fr) auto; grid-template-areas: "name meter stats"; align-items: center; gap: 6px 16px; min-width: 0; }
+.ai-usage-rank__row strong { grid-area: name; overflow: hidden; min-width: 0; color: var(--color-text); font-size: var(--font-size-sm); font-weight: 500; white-space: nowrap; text-overflow: ellipsis; }
+.ai-usage-rank__row span { grid-area: stats; justify-self: end; color: var(--color-text-muted); font-size: var(--font-size-xs); font-variant-numeric: tabular-nums; white-space: nowrap; }
+.ai-usage-rank__meter { grid-area: meter; height: 4px; overflow: hidden; border-radius: 999px; background: var(--color-surface-soft); }
 .ai-usage-rank__meter i { display: block; height: 100%; border-radius: 999px; background: var(--color-accent); opacity: .88; transition: width var(--motion-base) var(--ease-standard); }
 .ai-usage-rank__meta { color: var(--color-text-subtle); font-size: var(--font-size-xs); font-variant-numeric: tabular-nums; }
 
@@ -59,7 +60,6 @@
 .ai-usage-catalog__provider li small { color: var(--color-text-subtle); font-size: var(--font-size-xs); }
 
 @media (max-width: 1080px) {
-  .ai-usage-breakdowns { grid-template-columns: 1fr; gap: 22px; }
   .ai-usage-catalog__providers { grid-template-columns: 1fr; }
 }
 @media (max-width: 760px) {
@@ -67,4 +67,5 @@
   .ai-usage-metric { padding: 0; }
   .ai-usage-metric + .ai-usage-metric { padding-left: 0; border-left: 0; }
   .ai-usage-toolbar__controls { flex-wrap: wrap; }
+  .ai-usage-rank__row { grid-template-columns: minmax(0, 1fr) auto; grid-template-areas: "name stats" "meter meter"; gap: 6px 12px; }
 }
