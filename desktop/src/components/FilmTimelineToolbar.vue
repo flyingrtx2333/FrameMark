@@ -1,7 +1,6 @@
 <script setup>
 import { onBeforeUnmount, onMounted, ref } from 'vue'
 import WorkbenchIcon from './WorkbenchIcon.vue'
-import { defaultFilmFps, filmFrameRates, filmResolutions, filmTargetEdge } from '../../desktop/film-target.mjs'
 
 defineProps({
   editable: Boolean,
@@ -11,11 +10,10 @@ defineProps({
   boxMode: Boolean,
   snapping: Boolean,
   subtitleFollowSpeed: Boolean,
-  film: Object,
   position: Number,
   duration: Number,
 })
-const emit = defineEmits(['toggle-box', 'toggle-snap', 'zoom', 'fit-zoom', 'reset-zoom', 'add-marker', 'add-track', 'add-location', 'toggle-subtitle-follow', 'target'])
+const emit = defineEmits(['toggle-box', 'toggle-snap', 'zoom', 'fit-zoom', 'reset-zoom', 'add-marker', 'add-track', 'add-location', 'toggle-subtitle-follow'])
 const root = ref(null)
 const menuOpen = ref(false)
 function onPointerDown(event) {
@@ -56,14 +54,5 @@ onBeforeUnmount(() => document.removeEventListener('pointerdown', onPointerDown)
       </div>
     </div>
     <span class="film-timeline-clock" :title="`当前位置 ${clock(position)} · 总时长 ${clock(duration)}`"><strong>{{ clock(position) }}</strong><em>/ {{ clock(duration) }}</em></span>
-    <div class="film-target" role="group" aria-label="短片目标">
-      目标
-      <select aria-label="目标分辨率" :value="filmTargetEdge(film?.targetShortEdge)" :disabled="!editable || trimming" @change="$emit('target', 'targetShortEdge', $event)">
-        <option v-for="(label, edge) in filmResolutions" :key="edge" :value="edge">{{ label }}</option>
-      </select>
-      <select aria-label="目标帧率" :value="film?.fps ?? defaultFilmFps" :disabled="!editable || trimming" @change="$emit('target', 'fps', $event)">
-        <option v-for="rate in filmFrameRates" :key="rate" :value="rate">{{ rate }} fps</option>
-      </select>
-    </div>
   </div>
 </template>

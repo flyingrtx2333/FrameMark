@@ -9,7 +9,7 @@ import FilmUpscaleButton from '@/components/FilmUpscaleButton.vue'
 import FilmTimelineTracks from '@/components/FilmTimelineTracks.vue'
 import FilmPreviewCaptions from '@/components/FilmPreviewCaptions.vue'
 import FilmTimelineRuler from '@/components/FilmTimelineRuler.vue'
-import { defaultFilmFps } from '../../../desktop/film-target.mjs'
+import { defaultFilmEdge, defaultFilmFps, filmFrameRates, filmResolutions, filmTargetEdge } from '../../../desktop/film-target.mjs'
 import FilmQualityWarning from '@/components/FilmQualityWarning.vue'
 import FilmSourceInfo from '@/components/FilmSourceInfo.vue'
 import FilmRifeButton from '@/components/FilmRifeButton.vue'
@@ -45,7 +45,7 @@ const { filmClipTitle, filmMotion, displayLook, filmDissolve, updateFilmPreview,
   removeFilmItems, selectFilmClip, filmSceneScoped, filmSceneOffset, filmTrackEditDuration, filmTrackEditPosition, saveQuickFilm,
   seekFilmRuler, startFilmScrub, finishFilmScrub, visibleFilmCuts, selectInlineFilmCut,
   startFilmTrim, previewFilmTrim, finishFilmTrim } = inject(timelineKey)
-const { completedVideoSegments, batchUpscaling, videoUpscaleTarget, bypassedFilmShots } = inject(statusKey)
+const { completedVideoSegments, batchUpscaling, videoUpscaleTarget, bypassedFilmShots, shotVideoProcessing } = inject(statusKey)
 const { batchUpscaleTargets, batchUpscaleHeight, batchUpscaleRows, confirmBatchUpscale } = inject(historyKey)
 const { startRife } = inject(rifeKey)
 const { exportWorkbenchDialogue } = inject(localKey)
@@ -56,6 +56,15 @@ const activeLayer=computed(()=>layerAt(layerPreview.value===undefined?wb.data.fi
 async function changeLayer(layer){
   await saveQuickFilm(draft=>{if(layer)draft.adjustment=layer;else delete draft.adjustment})
   layerPreview.value=undefined
+}
+const targetDisabled=computed(()=>!wb.ready||quickFilmSaving.value||Boolean(filmTrim.value)||Boolean(sceneFilter.value)||exportRunning.value)
+async function changeFilmTarget(field,event){
+  const select=event.target, value=Number(select.value)
+  select.value=field==='fps'?wb.data.film?.fps??defaultFilmFps:filmTargetEdge(wb.data.film?.targetShortEdge)
+  await saveQuickFilm(draft=>{
+    draft[field]=value
+    if(field==='targetShortEdge'&&value===defaultFilmEdge)draft.fps=defaultFilmFps
+  })
 }
 </script>
 
@@ -98,6 +107,21 @@ async function changeLayer(layer){
         <span v-if="currentFilmClip">{{ filmClipTitle(currentFilmClip) }}</span>
       </header>
       <div class="film-tool-panel__body">
+        <section class="film-tool-group">
+          <h3>成片目标</h3>
+          <div class="film-tool-target">
+            <label>分辨率
+              <select aria-label="目标分辨率" :value="filmTargetEdge(wb.data.film?.targetShortEdge)" :disabled="targetDisabled" @change="changeFilmTarget('targetShortEdge', $event)">
+                <option v-for="(label, edge) in filmResolutions" :key="edge" :value="edge">{{ label }}</option>
+              </select>
+            </label>
+            <label>帧率
+              <select aria-label="目标帧率" :value="wb.data.film?.fps ?? defaultFilmFps" :disabled="targetDisabled" @change="changeFilmTarget('fps', $event)">
+                <option v-for="rate in filmFrameRates" :key="rate" :value="rate">{{ rate }} fps</option>
+              </select>
+            </label>
+          </div>
+        </section>
         <FilmAdjustmentFields :value="wb.data.film?.adjustment" :disabled="!wb.ready||quickFilmSaving||!!filmTrim||exportRunning" @preview="layerPreview=$event" @change="changeLayer" />
         <section class="film-tool-group">
           <h3>片段</h3>
@@ -212,7 +236,7 @@ async function changeLayer(layer){
           <span :class="{ 'film-black-thumb': clip.kind === 'color' }">
             <img v-if="clip.source?.poster || clip.source?.kind === 'image'" :src="clip.source.poster || clip.source.url" :style="clip.mirrorX ? { transform: 'scaleX(-1)' } : undefined" alt="" @error="onShotPosterError" />
             <video v-else-if="clip.videoUrl" :src="clip.videoUrl" :style="clip.mirrorX ? { transform: 'scaleX(-1)' } : undefined" muted preload="metadata" playsinline></video>
-            <b v-else-if="clip.segment">待生成</b>
+            <b v-else-if="clip.segment" :class="{ 'is-generating': shotVideoProcessing(clip.segment) }">{{ shotVideoProcessing(clip.segment) ? '生成中' : '待生成' }}</b>
           </span>
           <i v-if="postClipIds.has(clip.id)" class="film-post-badge" role="img" aria-label="已应用后期"></i>
           <FilmQualityWarning v-if="clip.videoUrl || (!clip.kind && clip.segment?.video?.output_url)" :url="clip.videoUrl || clip.segment.video.output_url" :ratio="wb.data.film?.ratio || project.aspect_ratio" :edge="wb.data.film?.targetShortEdge" :fps="wb.data.film?.fps" />

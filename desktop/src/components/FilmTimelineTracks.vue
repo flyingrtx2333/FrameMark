@@ -3,7 +3,7 @@ import FilmCaptionFields from './FilmCaptionFields.vue'
 import FilmTimeInput from './FilmTimeInput.vue'
 import FilmTimelineToolbar from './FilmTimelineToolbar.vue'
 import { captionPresets, captionPreview, captionsAt, captionStyle } from '../../desktop/film-captions.mjs'
-import { defaultFilmEdge, defaultFilmFps, filmTargetEdge } from '../../desktop/film-target.mjs'
+import { defaultFilmFps } from '../../desktop/film-target.mjs'
 import { computed, nextTick, onBeforeUnmount, ref, watch } from 'vue'
 import { storyApi } from '@/api/story.js'
 import { planFilmTimelineMove, selectedFilmItems, useFilmTimelineSelection } from '@/composables/useFilmTimelineSelection.js'
@@ -137,16 +137,6 @@ async function addMarker() {
   if (existing) { selectMarker(existing); return }
   await saveMarker({ id: crypto.randomUUID(), time, label: `标记 ${(props.film?.markers?.length || 0) + 1}` })
 }
-async function setTarget(field, event) {
-  const select = event.target
-  const value = Number(select.value)
-  select.value = field === 'fps' ? props.film?.fps ?? defaultFilmFps : filmTargetEdge(props.film?.targetShortEdge)
-  await props.save(draft => {
-    draft[field] = value
-    if (field === 'targetShortEdge' && value === defaultFilmEdge) draft.fps = defaultFilmFps
-  })
-}
-
 function timelineKey(event) {
   if (event.defaultPrevented || event.isComposing || event.repeat || event.ctrlKey || event.altKey ||
       event.target.isContentEditable || event.target.closest('input, textarea, select, [role="textbox"]')) return
@@ -517,11 +507,11 @@ defineExpose({ scrollContainer, activeCaptions, captionEdit, moveCaption, readSu
     <button type="button" @click="markerEditor = null">取消</button>
   </form>
   <FilmTimelineToolbar :editable="editable" :trimming="trimming" :zoom="zoom" :zoom-disabled="Boolean(marquee || dragPlan || trimming)"
-    :box-mode="boxMode" :snapping="snapping" :subtitle-follow-speed="subtitleFollowSpeed" :film="film" :position="position" :duration="duration"
+    :box-mode="boxMode" :snapping="snapping" :subtitle-follow-speed="subtitleFollowSpeed" :position="position" :duration="duration"
     @toggle-box="boxMode = !boxMode" @toggle-snap="snapping = !snapping; snapGuide = null" @zoom="setZoom($event)"
     @fit-zoom="fitZoom" @reset-zoom="setZoom(100)"
     @add-marker="addMarker" @add-track="addTrack" @add-location="addLocation"
-    @toggle-subtitle-follow="toggleSubtitleFollowSpeed" @target="setTarget" @keydown="timelineKey" />
+    @toggle-subtitle-follow="toggleSubtitleFollowSpeed" @keydown="timelineKey" />
   <div ref="scrollContainer" class="episode-production-track has-film-tracks" :class="{ 'film-box-mode': boxMode, 'has-markers': markers.length }"
     :style="{ '--timeline-second': `${pixelsPerSecond}px`, '--film-drag-x': `${(dragPlan?.delta || 0) * pixelsPerSecond}px` }"
     tabindex="0" aria-label="剪辑时间轴" @keydown="timelineKey"
