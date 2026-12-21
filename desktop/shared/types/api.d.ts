@@ -340,6 +340,14 @@ export interface AiUsageOverview {
     input_tokens: number
     output_tokens: number
     cost_cny: number
+    models: Array<{
+      model: string
+      calls: number
+      input_tokens: number
+      output_tokens: number
+      tokens: number
+      cost_cny: number
+    }>
   }>
   models: Array<{
     model: string

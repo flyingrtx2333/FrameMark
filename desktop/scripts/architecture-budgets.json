@@ -19,6 +19,7 @@
     "desktop/stage/transport.py": 1054,
     "src/stage/StageInspector.vue": 874,
     "src/components/CreativeAgent.vue": 595,
+    "src/components/AiUsageView.vue": 515,
     "src/views/CharacterLibraryView.vue": 686,
     "desktop/stage/portrait.py": 625,
     "src/components/StoryPromptEditor.vue": 663,

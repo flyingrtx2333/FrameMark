@@ -145,7 +145,7 @@ function round1(value) {
 }
 
 function emptyBucket(key, label) {
-  return { key, label, calls: 0, tokens: 0, input_tokens: 0, output_tokens: 0, cost_cny: 0 }
+  return { key, label, calls: 0, tokens: 0, input_tokens: 0, output_tokens: 0, cost_cny: 0, models: [] }
 }
 
 function buildUsageBuckets(range, now, earliestMs) {
@@ -220,6 +220,7 @@ function buildAiUsageOverview(store, options = {}) {
 
   const { granularity, buckets } = buildUsageBuckets(range, now, earliestMs)
   const bucketMap = new Map(buckets.map((bucket) => [bucket.key, bucket]))
+  const bucketModelMaps = new Map()
   const modelMap = new Map()
   const stageMap = new Map()
 
@@ -279,6 +280,7 @@ function buildAiUsageOverview(store, options = {}) {
       todayTokens += tokens
       todayCost += cost.cost_cny
     }
+    const modelName = String(row.model || '').trim() || '未知模型'
     const bucket = bucketMap.get(bucketKeyForDate(new Date(timestampMs), granularity))
     if (bucket) {
       bucket.calls += 1
@@ -286,12 +288,34 @@ function buildAiUsageOverview(store, options = {}) {
       bucket.input_tokens += input
       bucket.output_tokens += output
       bucket.cost_cny += cost.cost_cny
+      let bucketModels = bucketModelMaps.get(bucket.key)
+      if (!bucketModels) {
+        bucketModels = new Map()
+        bucketModelMaps.set(bucket.key, bucketModels)
+      }
+      const segment = bucketModels.get(modelName) || {
+        model: modelName, calls: 0, input_tokens: 0, output_tokens: 0, tokens: 0, cost_cny: 0,
+      }
+      segment.calls += 1
+      segment.input_tokens += input
+      segment.output_tokens += output
+      segment.tokens += tokens
+      segment.cost_cny += cost.cost_cny
+      bucketModels.set(modelName, segment)
     }
-    bump(modelMap, 'model', String(row.model || '').trim() || '未知模型', row, cost)
+    bump(modelMap, 'model', modelName, row, cost)
     bump(stageMap, 'stage', String(row.stage || '').trim() || '未分类', row, cost)
   }
 
-  for (const bucket of buckets) bucket.cost_cny = round6(bucket.cost_cny)
+  for (const bucket of buckets) {
+    bucket.cost_cny = round6(bucket.cost_cny)
+    const bucketModels = bucketModelMaps.get(bucket.key)
+    bucket.models = bucketModels
+      ? [...bucketModels.values()]
+        .map((segment) => ({ ...segment, cost_cny: round6(segment.cost_cny) }))
+        .sort((a, b) => b.tokens - a.tokens || b.calls - a.calls || a.model.localeCompare(b.model))
+      : []
+  }
 
   const finalize = (map, field) => [...map.values()]
     .sort((a, b) => b.total_tokens - a.total_tokens || b.calls - a.calls || String(a[field]).localeCompare(String(b[field])))

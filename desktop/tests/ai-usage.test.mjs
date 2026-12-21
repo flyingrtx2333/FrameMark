@@ -106,6 +106,56 @@ test('buildAiUsageOverview aggregates tokens by model and stage with range filte
   })
 })
 
+test('trend buckets break down calls, tokens and cost by model', async () => {
+  await withTempStore((store) => {
+    const now = new Date(2026, 11, 20, 14, 30, 0)
+    const morning = new Date(2026, 11, 20, 9, 0, 0).toISOString()
+    const afternoon = new Date(2026, 11, 20, 10, 0, 0).toISOString()
+    recordAiUsage(store, {
+      time: morning, stage: '剧本生成', kind: 'text', model: 'gpt-5',
+      usage: { prompt_tokens: 1000, completion_tokens: 500, total_tokens: 1500 },
+    })
+    recordAiUsage(store, {
+      time: morning, stage: '分镜图生成', kind: 'image', model: 'gpt-image-1',
+      usage: { input_tokens: 200, output_tokens: 800, total_tokens: 1000 },
+    })
+    recordAiUsage(store, {
+      time: morning, stage: '分镜生成', kind: 'text', model: 'gpt-5', ok: false, error: '请求超时', prompt: '失败请求',
+    })
+    recordAiUsage(store, {
+      time: afternoon, stage: '剧本生成', kind: 'text', model: 'gpt-5',
+      usage: { prompt_tokens: 400, completion_tokens: 100, total_tokens: 500 },
+    })
+
+    const overview = buildAiUsageOverview(store, { range: 'today', now })
+    const bucket = overview.trend.find((item) => item.label === '08:00')
+    assert.ok(bucket)
+    assert.equal(bucket.calls, 3)
+    assert.equal(bucket.tokens, 2500)
+    assert.equal(bucket.models.length, 2)
+    assert.deepEqual(bucket.models.map((item) => item.model), ['gpt-5', 'gpt-image-1'])
+    const gpt = bucket.models[0]
+    assert.equal(gpt.calls, 2)
+    assert.equal(gpt.tokens, 1500)
+    assert.equal(gpt.input_tokens, 1000)
+    assert.equal(gpt.output_tokens, 500)
+    assert.ok(gpt.cost_cny > 0)
+    const image = bucket.models[1]
+    assert.equal(image.calls, 1)
+    assert.equal(image.tokens, 1000)
+    assert.equal(image.cost_cny, 0.288)
+    assert.equal(bucket.models.reduce((sum, item) => sum + item.cost_cny, 0).toFixed(3), bucket.cost_cny.toFixed(3))
+    assert.equal(bucket.models.reduce((sum, item) => sum + item.calls, 0), bucket.calls)
+    assert.equal(bucket.models.reduce((sum, item) => sum + item.tokens, 0), bucket.tokens)
+
+    const empty = overview.trend.find((item) => item.label === '12:00')
+    assert.deepEqual(empty.models, [])
+    const later = overview.trend.find((item) => item.label === '10:00')
+    assert.equal(later.models.length, 1)
+    assert.equal(later.models[0].model, 'gpt-5')
+  })
+})
+
 test('aiClient records provider-reported and estimated usage with stage labels', async () => {
   await withTempStore(async (store) => {
     const originalFetch = global.fetch
