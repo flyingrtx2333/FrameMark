@@ -12,7 +12,8 @@ import tempfile
 import zipfile
 from clean_workspace import safe_path
 
-ROOT = Path(__file__).resolve().parents[1]
+ROOT = Path(__file__).resolve().parents[2]
+IOS_ROOT = Path(__file__).resolve().parents[1]
 PATTERN = re.compile(r"vip-gilded-(?:diff|overlay|render|report)-v[12](?:-analysis)?\.(?:png|json)$")
 ARCHIVE = "design/archive/2026-09-06-home-vip-iterations.zip"
 
@@ -95,12 +96,12 @@ def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--apply", action="store_true")
     args = parser.parse_args()
-    if not (ROOT / "FrameMark.xcodeproj").is_dir():
+    if not (IOS_ROOT / "FrameMark.xcodeproj").is_dir():
         raise SystemExit("Not a FrameMark repository")
     report = archive_design(ROOT, apply=args.apply)
     print(json.dumps(report, ensure_ascii=False, indent=2))
     if args.apply:
-        path = ROOT / "build/verification/design-archive.json"
+        path = IOS_ROOT / "build/verification/design-archive.json"
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_text(json.dumps(report, ensure_ascii=False, indent=2) + "\n")
 

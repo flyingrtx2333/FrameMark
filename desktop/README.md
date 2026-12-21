@@ -1,6 +1,6 @@
 # 帧章 FrameMark · 桌面版
 
-[项目主页](../README.md) · [贡献指南](../CONTRIBUTING.md) · [三维演播厅使用说明](../docs/STAGE3D-MANUAL.md)
+[项目主页](../README.md) · [贡献指南](../CONTRIBUTING.md) · [三维演播厅使用说明](../docs/stage3d/MANUAL.md)
 
 本目录是 FrameMark 仓库的桌面端模块，面向 macOS（Apple Silicon）与 Windows（x64），覆盖本地项目、剧本、资产、分镜、三维演播厅、生成和剪辑流程。复用仓库内的 FrameMark 品牌与图标，数据独立保存在本机，不与 iOS 自动同步；无需部署数据库或后端服务。
 
@@ -20,7 +20,7 @@
 
 在「我的项目」中打开剧集，选择「三维演播厅」。场景与分镜共用镜号、时长、画幅和采用版本。切到「短片」可调整音轨与剪辑，并导出成片。
 
-实时视口使用 Three.js，离线渲染通过独立安装的 Blender 4.5 LTS 调用 Cycles（应用不捆绑 Blender，可用环境变量 `FRAMEMARK_BLENDER` 指定路径）。支持机位与关键帧、角色材质与光照、地形与散布、动作与表情、光追审片、多层 EXR 母版、渲染队列与双机协同。完整的操作说明、渲染参数、本机 API 与 Blender 路径见[三维演播厅使用说明](../docs/STAGE3D-MANUAL.md)；升级路线与实测数据见[三维演播厅升级路线](../docs/STAGE3D-ROADMAP.md)。
+实时视口使用 Three.js，离线渲染通过独立安装的 Blender 4.5 LTS 调用 Cycles（应用不捆绑 Blender，可用环境变量 `FRAMEMARK_BLENDER` 指定路径）。支持机位与关键帧、角色材质与光照、地形与散布、动作与表情、光追审片、多层 EXR 母版、渲染队列与双机协同。完整的操作说明、渲染参数、本机 API 与 Blender 路径见[三维演播厅使用说明](../docs/stage3d/MANUAL.md)；升级路线与实测数据见[三维演播厅升级路线](../docs/stage3d/ROADMAP.md)。
 
 ## AI 接口
 

@@ -1,6 +1,6 @@
 # FrameMark 首页视觉概念
 
-> 以下保留早期视觉探索，不等同于当前 App 的实现规范。当前落地以 `FrameMark/Design/FrameMarkTheme.swift` 和 `evidence/vip-gilded-implementation-spec.md` 为准。9 个 VIP v1/v2 中间文件已移至 `../archive/2026-09-06-home-vip-iterations.zip`；最终证据仍在 `evidence/`，归档清单与恢复说明见 `../archive/README.md`；早期白金 VIP 概念 Prompt 集已移至 `../archive/home-vip-white-gold-prompts.md`。
+> 以下保留早期视觉探索，不等同于当前 App 的实现规范。当前落地以 `ios/FrameMark/Design/FrameMarkTheme.swift` 和 `evidence/vip-gilded-implementation-spec.md` 为准。9 个 VIP v1/v2 中间文件已移至 `../archive/2026-09-06-home-vip-iterations.zip`；最终证据仍在 `evidence/`，归档清单与恢复说明见 `../archive/README.md`；早期白金 VIP 概念 Prompt 集已移至 `../archive/home-vip-white-gold-prompts.md`。
 
 本轮概念以 `current-home-reference.webp` 作为信息架构参考，保留现有的项目切换、视频记录横向浏览、左右边界箭头、参考图、描述输入和生成操作，只探索更唯美、清新的视觉语言。
 

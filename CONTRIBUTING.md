@@ -19,13 +19,13 @@ npm run check    # 样式、架构、类型检查与单元测试
 npm run build    # 生产构建
 ```
 
-需要 Node.js 22.12+（原生 SQLite 建议 22.13+ 或当前 LTS）。首次安装 Electron 与打包视频引擎需要联网。三维离线渲染与 Windows 远程节点还需要单独安装的 Blender 4.5 LTS 等环境，见[三维演播厅使用说明](docs/STAGE3D-MANUAL.md)。
+需要 Node.js 22.12+（原生 SQLite 建议 22.13+ 或当前 LTS）。首次安装 Electron 与打包视频引擎需要联网。三维离线渲染与 Windows 远程节点还需要单独安装的 Blender 4.5 LTS 等环境，见[三维演播厅使用说明](docs/stage3d/MANUAL.md)。
 
 **iOS**（在仓库根目录运行）：
 
 ```sh
-python3 -B scripts/verify.py
-python3 -B scripts/verify.py --configuration Debug
+python3 -B ios/scripts/verify.py
+python3 -B ios/scripts/verify.py --configuration Debug
 ```
 
 验证脚本不访问生成接口、不消耗 AI 额度、不上传 TestFlight。

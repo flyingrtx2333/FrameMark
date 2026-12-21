@@ -13,15 +13,16 @@ import signal
 import subprocess
 import time
 
-ROOT = Path(__file__).resolve().parents[1]
+ROOT = Path(__file__).resolve().parents[2]
+IOS_ROOT = Path(__file__).resolve().parents[1]
 
 
 def source_digest() -> str:
     paths = set()
-    for folder in (ROOT / "FrameMark", ROOT / "FrameMarkLiveActivity", ROOT / "scripts",
-                   ROOT / "ci_scripts", ROOT / "FrameMark.xcodeproj/xcshareddata"):
+    for folder in (IOS_ROOT / "FrameMark", IOS_ROOT / "FrameMarkLiveActivity", IOS_ROOT / "scripts",
+                   IOS_ROOT / "ci_scripts", IOS_ROOT / "FrameMark.xcodeproj/xcshareddata"):
         paths.update(path for path in folder.rglob("*") if path.is_file() and path.suffix in {".swift", ".py", ".sh", ".plist", ".strings", ".entitlements", ".png", ".json", ".xcscheme"})
-    paths.update([ROOT / "FrameMark-Info.plist", ROOT / "FrameMark.xcodeproj/project.pbxproj"])
+    paths.update([IOS_ROOT / "FrameMark-Info.plist", IOS_ROOT / "FrameMark.xcodeproj/project.pbxproj"])
     digest = hashlib.sha256()
     for path in sorted(paths):
         digest.update(path.relative_to(ROOT).as_posix().encode())
@@ -33,9 +34,9 @@ def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--configuration", choices=("Debug", "Release"), help="Also build for arm64 iOS Simulator, without signing")
     args = parser.parse_args()
-    for script in (ROOT / "scripts").glob("*.py"):
+    for script in (IOS_ROOT / "scripts").glob("*.py"):
         ast.parse(script.read_text(), filename=str(script))
-    output = ROOT / "build/verification"
+    output = IOS_ROOT / "build/verification"
     output.mkdir(parents=True, exist_ok=True)
     label = args.configuration or "source"
     steps = [
@@ -55,7 +56,7 @@ def main() -> int:
         log = output / f"{label}-{name}.log"
         started = time.monotonic()
         print(f"Running {name}", flush=True)
-        with subprocess.Popen(["rtk", "proxy", *command], cwd=ROOT, stdout=subprocess.PIPE,
+        with subprocess.Popen(["rtk", "proxy", *command], cwd=IOS_ROOT, stdout=subprocess.PIPE,
                               stderr=subprocess.STDOUT, start_new_session=True) as process:
             try:
                 raw, _ = process.communicate(timeout=timeout)

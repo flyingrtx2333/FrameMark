@@ -1,6 +1,6 @@
 # iOS 客户端说明
 
-[项目主页](../README.md) · 工程 `FrameMark.xcodeproj`，最低支持 iOS 17，Bundle ID `com.flyingrtx.framemark`。
+[项目主页](../../README.md) · 工程 `ios/FrameMark.xcodeproj`，最低支持 iOS 17，Bundle ID `com.flyingrtx.framemark`。
 
 iOS 端是原生视频创作客户端，使用 SwiftUI、URLSession、AVFoundation 和系统框架，不引入第三方 App 依赖。
 
@@ -56,14 +56,14 @@ Apple 登录与生成额度由服务端提供，登录凭据保存在 Keychain�
 ## 清理与发布
 
 ```sh
-python3 -B scripts/clean_workspace.py          # 预览
-python3 -B scripts/clean_workspace.py --apply  # 只清理白名单内容
+python3 -B ios/scripts/clean_workspace.py          # 预览
+python3 -B ios/scripts/clean_workspace.py --apply  # 只清理白名单内容
 ```
 
 默认只处理未跟踪的 `.DS_Store` 和明确列出的空遗留目录。加 `--development-state` 可清理两个已知 Xcode 状态文件名及其变空的目录；Xcode 正在运行时拒绝执行，不关闭应用，也不删除自定义 `.xcscheme`。构建结果、发布归档及用户数据始终保留。不要使用 `git clean -fdx` 代替项目清理。
 
-视觉中间稿独立归档：`python3 -B scripts/archive_design.py` 默认预览，增加 `--apply` 才执行。只处理明确的 VIP v1/v2 文件，先建立并验证含 SHA-256 清单的 ZIP，再移除已验证原件。最终稿和设计参考留在原位。当前归档为 `design/archive/2026-09-06-home-vip-iterations.zip`，说明见同目录 `README.md`。
+视觉中间稿独立归档：`python3 -B ios/scripts/archive_design.py` 默认预览，增加 `--apply` 才执行。只处理明确的 VIP v1/v2 文件，先建立并验证含 SHA-256 清单的 ZIP，再移除已验证原件。最终稿和设计参考留在原位。当前归档为 `design/archive/2026-09-06-home-vip-iterations.zip`，说明见同目录 `README.md`。
 
-发布说明见 [TESTFLIGHT.md](../TESTFLIGHT.md)。发布脚本会修改构建号、提交代码并上传，只有明确要求发布时才执行。当前构建号需从工程读取，线上最高构建号需从 App Store Connect 查询；二者不可混用。
+发布说明见 [TESTFLIGHT.md](TESTFLIGHT.md)。发布脚本会修改构建号、提交代码并上传，只有明确要求发布时才执行。当前构建号需从工程读取，线上最高构建号需从 App Store Connect 查询；二者不可混用。
 
-Xcode Cloud 接入说明见 [XCODE-CLOUD.md](XCODE-CLOUD.md)。仓库已包含共享 Scheme 和 `ci_scripts/ci_post_clone.sh` 云端预检入口；它只运行离线检查，不调用本机发布脚本。实际云工作流仍需远程私有 Git 仓库、源码授权与云端自动签名配置，不能把准备文件的存在当作已经启用或发布成功。
+Xcode Cloud 接入说明见 [XCODE-CLOUD.md](XCODE-CLOUD.md)。仓库已包含共享 Scheme 和 `ios/ci_scripts/ci_post_clone.sh` 云端预检入口；它只运行离线检查，不调用本机发布脚本。实际云工作流仍需远程私有 Git 仓库、源码授权与云端自动签名配置，不能把准备文件的存在当作已经启用或发布成功。

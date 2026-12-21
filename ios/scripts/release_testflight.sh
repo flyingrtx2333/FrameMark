@@ -18,7 +18,7 @@ RELEASE_CURRENT=0
 
 usage() {
     cat <<'USAGE'
-Usage: scripts/release_testflight.sh [options]
+Usage: ios/scripts/release_testflight.sh [options]
 
 Build, commit, archive, validate, upload, and wait for FrameMark TestFlight.
 The next build number is selected from App Store Connect, not guessed locally.
@@ -38,8 +38,9 @@ Environment:
   POLL_ATTEMPTS               Build-status attempts (default: 40).
   POLL_SLEEP_SECONDS          Seconds between status checks (default: 30).
 
-The script stages only shipping paths: FrameMark-Info.plist,
-FrameMark.xcodeproj, FrameMark, FrameMarkLiveActivity, and this script.
+The script stages only shipping paths: ios/FrameMark-Info.plist,
+ios/FrameMark.xcodeproj, ios/FrameMark, ios/FrameMarkLiveActivity,
+and the iOS release scripts.
 USAGE
 }
 

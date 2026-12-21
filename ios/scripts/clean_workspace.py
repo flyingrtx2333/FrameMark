@@ -10,11 +10,12 @@ import os
 from pathlib import Path
 import subprocess
 
-ROOT = Path(__file__).resolve().parents[1]
+ROOT = Path(__file__).resolve().parents[2]
+IOS_ROOT = Path(__file__).resolve().parents[1]
 SKIP = {".git", "design", "build", "DerivedData", ".build", ".swiftpm"}
 EMPTY_DIRECTORIES = (
-    "FrameMark/Features/Account", "FrameMark/Features/Assets",
-    "FrameMark/Features/Auth", "FrameMark/Features/Home", "FrameMark/Resources",
+    "ios/FrameMark/Features/Account", "ios/FrameMark/Features/Assets",
+    "ios/FrameMark/Features/Auth", "ios/FrameMark/Features/Home", "ios/FrameMark/Resources",
 )
 STATE_NAMES = {"UserInterfaceState.xcuserstate", "xcschememanagement.plist"}
 
@@ -39,7 +40,7 @@ def candidates(root: Path, tracked: set[str], development_state: bool = False) -
         for name in files:
             path = Path(parent) / name
             relative = path.relative_to(root)
-            is_state = (development_state and relative.parts[0] == "FrameMark.xcodeproj"
+            is_state = (development_state and relative.parts[:2] == ("ios", "FrameMark.xcodeproj")
                         and "xcuserdata" in relative.parts and name in STATE_NAMES)
             if (name == ".DS_Store" or is_state) and relative.as_posix() not in tracked and safe_path(root, path):
                 result.append(path)
@@ -78,7 +79,7 @@ def clean(root: Path, tracked: set[str], *, apply: bool, development_state: bool
             path.unlink()
     empty_state_directories = []
     if apply and development_state:
-        project = root / "FrameMark.xcodeproj"
+        project = root / "ios/FrameMark.xcodeproj"
         for parent, directories, files in os.walk(project, topdown=False, followlinks=False):
             path = Path(parent)
             if "xcuserdata" in path.relative_to(root).parts and safe_path(root, path):
@@ -96,7 +97,7 @@ def main() -> None:
     parser.add_argument("--apply", action="store_true")
     parser.add_argument("--development-state", action="store_true", help="Include two known Xcode state filenames; requires Xcode to be closed")
     args = parser.parse_args()
-    if not (ROOT / "FrameMark.xcodeproj").is_dir() or not (ROOT / ".git").exists():
+    if not (IOS_ROOT / "FrameMark.xcodeproj").is_dir() or not (ROOT / ".git").exists():
         raise SystemExit("Refusing to run outside FrameMark")
     output = subprocess.check_output(["rtk", "proxy", "git", "-C", str(ROOT), "ls-files", "-z"])
     tracked = set(output.decode("utf-8").split("\0"))
@@ -104,7 +105,7 @@ def main() -> None:
     report["date"] = datetime.now(timezone.utc).isoformat()
     print(json.dumps(report, ensure_ascii=False, indent=2))
     if args.apply:
-        folder = ROOT / "build/verification"
+        folder = IOS_ROOT / "build/verification"
         folder.mkdir(parents=True, exist_ok=True)
         (folder / "workspace-cleanup.json").write_text(json.dumps(report, ensure_ascii=False, indent=2) + "\n")
 

@@ -101,14 +101,19 @@ for (const [relPath, maxBytes] of Object.entries(budgets.agentsMdMaxBytes)) {
   }
 }
 
-// 1b. Active docs/*.md size budget (exclude docs/archive/)
+// 1b. Active docs size budget (exclude docs/archive/ and docs/screenshots/)
 if (budgets.docMaxBytes) {
-  const docsDir = resolve(project, '..', 'docs')
-  for (const entry of readdirSync(docsDir, { withFileTypes: true })) {
-    if (!entry.isFile() || extname(entry.name) !== '.md') continue
-    const size = statSync(join(docsDir, entry.name)).size
+  const repoRoot = resolve(project, '..')
+  const collectDocs = dir => readdirSync(dir, { withFileTypes: true }).flatMap(entry => {
+    if (entry.name === 'archive' || entry.name === 'screenshots') return []
+    const full = join(dir, entry.name)
+    if (entry.isDirectory()) return collectDocs(full)
+    return entry.isFile() && extname(entry.name) === '.md' ? [full] : []
+  })
+  for (const full of [resolve(repoRoot, 'docs'), resolve(repoRoot, 'ios', 'docs')].flatMap(collectDocs)) {
+    const size = statSync(full).size
     if (size > budgets.docMaxBytes) {
-      failures.push(`../docs/${entry.name}: ${size} bytes exceeds doc budget (${budgets.docMaxBytes} bytes); archive history under docs/archive/`)
+      failures.push(`${relative(repoRoot, full)}: ${size} bytes exceeds doc budget (${budgets.docMaxBytes} bytes); archive history under docs/archive/`)
     }
   }
 }

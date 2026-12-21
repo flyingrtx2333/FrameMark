@@ -6,20 +6,20 @@
 
 已添加并纳入版本管理的准备文件：
 
-- `FrameMark.xcodeproj/xcshareddata/xcschemes/FrameMark.xcscheme`：共享 App Scheme，归档使用 Release，LiveActivity 通过项目依赖构建。
-- `ci_scripts/ci_post_clone.sh`：云端检出后检查发布脚本语法和 plist。RTK 可选。
+- `ios/FrameMark.xcodeproj/xcshareddata/xcschemes/FrameMark.xcscheme`：共享 App Scheme，归档使用 Release，LiveActivity 通过项目依赖构建。
+- `ios/ci_scripts/ci_post_clone.sh`：云端检出后检查发布脚本语法和 plist。RTK 可选。**注意：Xcode Cloud 只读取仓库根目录下的 `ci_scripts/`；启用云端工作流时需把该目录放到仓库根目录，否则预检钩子不会执行。**
 
 ## 尚需完成的接入步骤
 
 首先将当前仓库放到用户选定的私有 GitHub、GitLab 或 Bitbucket 仓库，设置远端并推送。随后在 Xcode 的 Product > Xcode Cloud > Create Workflow 中选择 FrameMark，按向导授权 Apple 访问该仓库；不要通过复制源码或密钥到不明服务来替代正式授权。
 
-当前 App 和 LiveActivity 的 Release 配置仍为手工签名，绑定了 20260901 的旧描述文件。启用云端归档前，应为两个 target 配置自动签名（或独立的云构建配置），保留现有 Team ID、Bundle ID 与 Apple 登录 entitlement；不能以关闭签名或删除权限声明的方式绕过。旧的本地 `release_testflight.sh` 仍依赖指定的分发描述文件，切换工程签名方式时需同步调整本地发布路径，不能混用两套假设。
+当前 App 和 LiveActivity 的 Release 配置仍为手工签名，绑定了 20260901 的旧描述文件。启用云端归档前，应为两个 target 配置自动签名（或独立的云构建配置），保留现有 Team ID、Bundle ID 与 Apple 登录 entitlement；不能以关闭签名或删除权限声明的方式绕过。旧的本地 `ios/scripts/release_testflight.sh` 仍依赖指定的分发描述文件，切换工程签名方式时需同步调整本地发布路径，不能混用两套假设。
 
 建议首个工作流手动触发，确认一次成功后再启用 main 分支变更触发：
 
 | 配置项 | 选择 |
 | --- | --- |
-| 工程 / Scheme | FrameMark.xcodeproj / FrameMark |
+| 工程 / Scheme | ios/FrameMark.xcodeproj / FrameMark |
 | Xcode | 先使用与本机已验证兼容的正式版本，不自动切换 beta |
 | 检出后 | 运行 ci_post_clone.sh 的离线检查 |
 | Archive | iOS，Release，TestFlight 分发 |
