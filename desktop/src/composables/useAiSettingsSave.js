@@ -101,6 +101,7 @@ export function useAiSettingsSave({ config, form, error, textDrafts, imageDrafts
   onMounted(() => window.addEventListener('beforeunload', beforeUnload))
   onBeforeUnmount(() => {
     clearTimeout(timer)
+    if (dirty || pending) flush(true)
     window.removeEventListener('beforeunload', beforeUnload)
     delete window.frameMarkSettingsSave
   })

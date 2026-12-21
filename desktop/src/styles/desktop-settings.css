@@ -15,6 +15,8 @@ html[data-window-controls] .desktop-settings-page { --profile-sidebar-top:64px; 
 .desktop-settings-page .profile-section-heading { min-height:var(--control-height); margin-bottom:8px; }
 .desktop-settings-page .profile-section-heading h1 { font-size:var(--font-size-heading); }
 .desktop-profile-avatar { display:grid; place-items:center; flex:none; width:36px; height:36px; border-radius:50%; background:var(--button-selected-bg); color:var(--color-accent-strong); font-size:16px; font-weight:600; }
+.desktop-ai-embed { padding:16px; background:var(--color-surface-raised); border:1px solid var(--color-border); border-radius:var(--radius-sm); }
+.desktop-ai-embed .desktop-ai-columns { grid-template-columns:repeat(3,minmax(0,1fr)); }
 .desktop-settings-card { margin-top:8px; padding:16px; background:var(--color-surface-raised); border:1px solid var(--color-border); border-radius:var(--radius-sm); }
 .desktop-settings-card h2 { margin:0 0 12px; font-size:14px; font-weight:600; }
 .desktop-settings-card dl { display:grid; grid-template-columns:100px minmax(0,1fr); gap:20px; font-size:13px; }
@@ -24,6 +26,9 @@ html[data-window-controls] .desktop-settings-page { --profile-sidebar-top:64px; 
 .desktop-settings-actions { display:flex; flex-wrap:wrap; justify-content:flex-end; align-items:center; gap:8px; margin-top:12px; }
 .desktop-settings-actions > :is(button,a) { display:inline-flex; justify-content:center; align-items:center; gap:8px; min-height:var(--control-height); padding:0 12px; border:1px solid var(--color-border); border-radius:var(--radius-sm); background:var(--color-surface); color:var(--color-text); font-size:var(--font-size-control); }
 .desktop-settings-actions > .primary { background:var(--color-accent); color:white; border-color:var(--color-accent); }
+@media(max-width:1220px) {
+  .desktop-ai-embed .desktop-ai-columns { grid-template-columns:minmax(0,1fr); }
+}
 @media(max-width:900px) {
   .desktop-settings-page { --profile-sidebar-top:104px; }
   .desktop-settings-page.app-chrome-page:has(> .story-platform-header) .library-main { padding-top:116px; }

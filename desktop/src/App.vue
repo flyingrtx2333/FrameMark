@@ -1,5 +1,5 @@
 <script setup>
-import { computed, defineAsyncComponent, onBeforeUnmount, onMounted, provide, shallowRef } from 'vue'
+import { defineAsyncComponent, onBeforeUnmount, onMounted, provide, shallowRef } from 'vue'
 import { RouterView, useRoute, useRouter } from 'vue-router'
 import CreativeAgent from '@/components/CreativeAgent.vue'
 import CreativeAgentTrigger from '@/components/CreativeAgentTrigger.vue'
@@ -10,15 +10,8 @@ const route = useRoute()
 const agentPanel = shallowRef(null)
 provide('creativeAgentPanel', agentPanel)
 const router = useRouter()
-const legacyAiSettings = computed(() => route.name === 'profile' && route.query.section === 'ai')
-
 function closeAiSettings() {
   aiSettingsOpen.value = false
-  if (legacyAiSettings.value) {
-    const query = { ...route.query }
-    delete query.section
-    router.replace({ query })
-  }
 }
 
 function handleUnauthorized() {
@@ -34,5 +27,5 @@ onBeforeUnmount(() => window.removeEventListener('story:unauthorized', handleUna
   <RouterView :key="route.name === 'studio' ? route.params.episodeId : undefined" />
   <CreativeAgent ref="agentPanel" />
   <CreativeAgentTrigger />
-  <AiSettingsDialog v-if="aiSettingsOpen || legacyAiSettings" @close="closeAiSettings" />
+  <AiSettingsDialog v-if="aiSettingsOpen" @close="closeAiSettings" />
 </template>

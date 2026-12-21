@@ -10,6 +10,7 @@ import { storyApi } from '@/api/story.js'
 import { useAiSettingsSave } from '@/composables/useAiSettingsSave.js'
 import { videoProviderLogo } from '@/utils/labels.js'
 
+const props = defineProps({ embedded: Boolean })
 const emit = defineEmits(['close'])
 
 const config = ref(null)
@@ -60,6 +61,10 @@ const textProviders = [
   { value:'https://generativelanguage.googleapis.com/v1beta/openai', label:'Gemini', logo:'/provider-logos/gemini.svg', menuLabel:'Gemini · https://generativelanguage.googleapis.com/v1beta/openai' },
 ]
 const textVendorOptions = [...textProviders, { value: manualBaseUrl, label:'自定义', icon:'link', menuLabel:'自定义接口地址…' }]
+const menuTarget = computed(() => props.embedded ? 'body' : '.wb-overlay--ai-settings')
+const shellProps = computed(() => props.embedded
+  ? { class: 'desktop-ai-embed', 'aria-label': 'AI 接口' }
+  : { title: 'AI 接口', kind: 'ai-settings', width: '1040px', busy: Boolean(action) })
 const customBaseUrl = ref(false)
 const baseUrlVendor = computed(() => {
   const url = config.value?.baseUrl?.trim() || ''
@@ -221,7 +226,13 @@ async function finish() {
   const saving = flush(true)
   action.value = 'save'
   try {
-    if (await saving) emit('close')
+    if (await saving) {
+      if (props.embedded) {
+        if (!notice.value) notice.value = '已保存'
+      } else {
+        emit('close')
+      }
+    }
   } finally {
     action.value = ''
   }
@@ -257,7 +268,7 @@ onMounted(loadInitialSettings)
 </script>
 
 <template>
-  <WorkbenchOverlay title="AI 接口" kind="ai-settings" width="1040px" :busy="Boolean(action)" @close="finish">
+  <component :is="embedded ? 'section' : WorkbenchOverlay" v-bind="shellProps" @close="finish">
     <StoryLoading v-if="loading" compact message="正在读取接口设置" />
     <form v-else-if="config" ref="form" class="desktop-provider-form desktop-ai-form" tabindex="-1" novalidate
       @input="onInput" @change="schedule" @submit.prevent="finish">
@@ -267,7 +278,7 @@ onMounted(loadInitialSettings)
           <div class="desktop-video-backend">
             <span>默认运行模式</span>
             <StorySelect v-model="config.videoBackend" :options="videoBackends" :disabled="Boolean(action)"
-              aria-label="默认运行模式" menu-target=".wb-overlay--ai-settings" @change="videoFeedback = null" />
+              aria-label="默认运行模式" :menu-target="menuTarget" @change="videoFeedback = null" />
           </div>
           <template v-if="config.videoBackend==='ark'">
             <label>视频接口地址<input v-model="config.videoBaseUrl" type="url" placeholder="https://ark.cn-beijing.volces.com/api/v3" /></label>
@@ -280,7 +291,7 @@ onMounted(loadInitialSettings)
             <AiKeyField v-model="config.vgenvApiKey" kind="vgenv" label="vgenv 项目 API Key" :saved="config.hasVgenvApiKey" :masked="config.maskedKeys?.vgenv" @update:model-value="videoFeedback = null" />
             <div class="desktop-select-field">
               <span>默认视频档位</span>
-              <StorySelect v-model="config.vgenvTier" :options="config.vgenvTiers || []" :disabled="Boolean(action)" aria-label="默认视频档位" menu-target=".wb-overlay--ai-settings" />
+              <StorySelect v-model="config.vgenvTier" :options="config.vgenvTiers || []" :disabled="Boolean(action)" aria-label="默认视频档位" :menu-target="menuTarget" />
             </div>
             <div class="desktop-settings-actions">
               <button type="button" :disabled="!config.hasVgenvApiKey && !config.vgenvApiKey.trim()" @click="testVgenv">
@@ -305,12 +316,12 @@ onMounted(loadInitialSettings)
           <label>单机 SSH 主机<input v-model.trim="config.upscaleHost" placeholder="SSH 主机名" /></label>
           <div class="desktop-select-field">
             <span>超分模型</span>
-            <StorySelect v-model="config.upscaleModel" :options="config.upscaleModels || []" :disabled="Boolean(action)" aria-label="超分模型" menu-target=".wb-overlay--ai-settings" />
+            <StorySelect v-model="config.upscaleModel" :options="config.upscaleModels || []" :disabled="Boolean(action)" aria-label="超分模型" :menu-target="menuTarget" />
           </div>
           <h2 class="desktop-upscale-heading">视频补帧</h2>
           <div class="desktop-select-field">
             <span>补帧设备</span>
-            <StorySelect v-model="config.rifeDevice" :options="rifeDeviceOptions" :disabled="Boolean(action)" aria-label="补帧设备" menu-target=".wb-overlay--ai-settings" />
+            <StorySelect v-model="config.rifeDevice" :options="rifeDeviceOptions" :disabled="Boolean(action)" aria-label="补帧设备" :menu-target="menuTarget" />
           </div>
           <label v-if="config.rifeDevice === 'remote'">补帧 SSH 主机
             <input v-model.trim="config.rifeHost" required placeholder="SSH 主机名" />
@@ -321,7 +332,7 @@ onMounted(loadInitialSettings)
           <div class="desktop-select-field">
             <span>接口地址</span>
             <StorySelect :model-value="baseUrlVendor" :options="textVendorOptions" :disabled="Boolean(action)"
-              aria-label="接口地址服务商" placeholder="选择服务商" menu-auto-width menu-target=".wb-overlay--ai-settings" @change="applyTextVendor" />
+              aria-label="接口地址服务商" placeholder="选择服务商" menu-auto-width :menu-target="menuTarget" @change="applyTextVendor" />
           </div>
           <label v-if="baseUrlVendor === manualBaseUrl">自定义接口地址<input v-model.trim="config.baseUrl" type="url" placeholder="https://你的接口地址/v1" @input="onTextBaseUrlInput" /></label>
           <AiKeyField :key="'text-' + textOrigin" v-model="textDrafts[textOrigin]" kind="text" :base-url="textOrigin"
@@ -330,7 +341,7 @@ onMounted(loadInitialSettings)
             <div v-for="field in textModelFields" :key="field.key">
               <label>{{ field.label }}
                 <StorySelect :model-value="customModels[field.key] ? manualModel : config[field.key] || ''" :options="modelSelectOptions(field)"
-                  :disabled="Boolean(action)" :aria-label="field.label" menu-auto-width menu-target=".wb-overlay--ai-settings"
+                  :disabled="Boolean(action)" :aria-label="field.label" menu-auto-width :menu-target="menuTarget"
                   @change="selectModel(field.key, $event)" />
               </label>
               <input v-if="customModels[field.key]" v-model.trim="config[field.key]"
@@ -341,7 +352,7 @@ onMounted(loadInitialSettings)
           <div class="desktop-select-field">
             <span>思考程度</span>
             <StorySelect v-model="config.textReasoningEffort" :options="reasoningOptions" :disabled="!config.textModel?.trim() || Boolean(action)"
-              aria-label="思考程度" menu-target=".wb-overlay--ai-settings" @change="textFeedback = null" />
+              aria-label="思考程度" :menu-target="menuTarget" @change="textFeedback = null" />
           </div>
           <div class="desktop-settings-actions desktop-ai-text-actions">
             <button type="button" :disabled="!config.baseUrl?.trim()" @click="loadModels">{{ action === 'models' ? '正在获取…' : '获取模型' }}</button>
@@ -354,7 +365,7 @@ onMounted(loadInitialSettings)
           <div class="desktop-select-field">
             <span>远程 SSH 主机</span>
             <StorySelect :model-value="customVoiceHost ? '' : config.voiceHost" :options="voiceHostOptions" :disabled="Boolean(action)"
-              aria-label="远程 SSH 主机" menu-target=".wb-overlay--ai-settings" @change="applyVoiceHost" />
+              aria-label="远程 SSH 主机" :menu-target="menuTarget" @change="applyVoiceHost" />
           </div>
           <input v-if="customVoiceHost || !config.voiceHost" v-model.trim="config.voiceHost" aria-label="音声 SSH 主机名"
             placeholder="SSH 主机名" @input="customVoiceHost=true; voiceFeedback=null" />
@@ -362,11 +373,11 @@ onMounted(loadInitialSettings)
             <div class="desktop-select-field">
               <span>音声模型</span>
               <StorySelect v-model="config.voiceModel" :options="config.voiceModels || []" :disabled="Boolean(action)"
-                aria-label="音声模型" menu-target=".wb-overlay--ai-settings" @change="voiceFeedback = null" />
+                aria-label="音声模型" :menu-target="menuTarget" @change="voiceFeedback = null" />
             </div>
             <div class="desktop-select-field">
               <span>默认声线</span>
-              <StorySelect model-value="小Y" :options="['小Y']" disabled aria-label="默认声线" menu-target=".wb-overlay--ai-settings" />
+              <StorySelect model-value="小Y" :options="['小Y']" disabled aria-label="默认声线" :menu-target="menuTarget" />
             </div>
           </div>
           <div class="desktop-settings-actions desktop-ai-text-actions">
@@ -380,7 +391,7 @@ onMounted(loadInitialSettings)
           <div class="desktop-select-field">
             <span>绘图引擎</span>
             <StorySelect v-model="config.imageBackend" :options="imageBackendOptions" :disabled="Boolean(action)"
-              aria-label="绘图引擎" menu-target=".wb-overlay--ai-settings" />
+              aria-label="绘图引擎" :menu-target="menuTarget" />
           </div>
           <template v-if="config.imageBackend === 'comfyui'">
             <div class="desktop-settings-columns desktop-machine-fields">
@@ -398,7 +409,7 @@ onMounted(loadInitialSettings)
               <div v-for="field in imageModelFields" :key="field.key">
                 <label>{{ field.label }}
                   <StorySelect :model-value="customModels[field.key] ? manualModel : config[field.key] || ''" :options="modelSelectOptions(field)"
-                    :disabled="Boolean(action)" :aria-label="field.label" menu-auto-width menu-target=".wb-overlay--ai-settings"
+                    :disabled="Boolean(action)" :aria-label="field.label" menu-auto-width :menu-target="menuTarget"
                     @change="selectModel(field.key, $event)" />
                 </label>
                 <input v-if="customModels[field.key]" v-model.trim="config[field.key]"
@@ -429,8 +440,8 @@ onMounted(loadInitialSettings)
         <H3MachineStatus v-if="localVideo" :key="machineStatusRevision" />
         <div class="desktop-settings-actions">
           <span v-if="notice" class="studio-local-notice" role="status">{{ notice }}</span>
-          <button v-if="error" type="button" :disabled="Boolean(action)" @click="emit('close')">放弃更改</button>
-          <button class="primary" :disabled="Boolean(action)" type="submit">{{ error ? '重试' : '完成' }}</button>
+          <button v-if="error && !embedded" type="button" :disabled="Boolean(action)" @click="emit('close')">放弃更改</button>
+          <button class="primary" :disabled="Boolean(action)" type="submit">{{ embedded ? (action === 'save' ? '正在保存…' : '保存') : (error ? '重试' : '完成') }}</button>
         </div>
       </footer>
     </form>
@@ -438,7 +449,7 @@ onMounted(loadInitialSettings)
       <p class="wb-error" role="alert">{{ error }}</p>
       <div class="desktop-settings-actions"><button type="button" @click="loadInitialSettings">重试</button></div>
     </div>
-  </WorkbenchOverlay>
+  </component>
   <WorkbenchOverlay v-if="confirmTest" title="测试文本接口" kind="ai-settings-confirm" @close="confirmTest=false">
     <p>将用当前文本设置发送一条测试请求，可能产生服务商费用。</p>
     <template #footer>

@@ -1,9 +1,12 @@
 <script setup>
 import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
 import { storyApi } from '@/api/story.js'
-import { openAiSettings } from '@/composables/aiSettings.js'
+import { useRouter } from 'vue-router'
 import { useProjectCover } from '@/home/useProjectCover.js'
 import WorkbenchIcon from '@/components/WorkbenchIcon.vue'
+
+const router = useRouter()
+const openAiSettings = () => router.push({ name: 'profile', query: { section: 'ai' } })
 
 const props = defineProps({
   profile: { type: Object, required: true },

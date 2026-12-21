@@ -7,13 +7,13 @@ import WorkbenchOverlay from '@/components/WorkbenchOverlay.vue'
 import StorageCenter from '@/components/StorageCenter.vue'
 import StoryLoading from '@/components/StoryLoading.vue'
 import WorkbenchIcon from '@/components/WorkbenchIcon.vue'
-import { openAiSettings } from '@/composables/aiSettings.js'
 import { storyApi, saveStoryCreatorProfile } from '@/api/story.js'
 const route=useRoute(),profile=ref({}),info=ref({}),loading=ref(true),busy=ref(false),error=ref(''),notice=ref(''),confirm=ref(''),restoreFile=ref(null),backup=ref(null)
 const GenerationHistory = defineAsyncComponent(() => import('./GenerationHistoryView.vue'))
 const AiUsage = defineAsyncComponent(() => import('@/components/AiUsageView.vue'))
 const LocalOverview = defineAsyncComponent(() => import('@/components/LocalOverviewView.vue'))
-const section = computed(() => creatorSections.find(item => item.id !== 'ai' && item.id === route.query.section) || creatorSections[0])
+const AiSettings = defineAsyncComponent(() => import('@/components/AiSettingsDialog.vue'))
+const section = computed(() => creatorSections.find(item => item.id === route.query.section) || creatorSections[0])
 async function request(path,options={}){const response=await fetch('/api/local/'+path,{...options,headers:{'Content-Type':'application/json'}});const data=await response.json();if(!response.ok)throw new Error(data.detail||'操作失败');return data}
 async function run(action){busy.value=true;error.value='';notice.value='';try{await action()}catch(reason){error.value=reason.message}finally{busy.value=false}}
 async function load(){[profile.value,info.value]=await Promise.all([storyApi.profile(),request('info')])}
@@ -39,13 +39,10 @@ onMounted(async()=>{try{await load()}catch(reason){error.value=reason.message}fi
       <div><strong :title="profile.nickname">{{ profile.nickname }}</strong><small>桌面本地版 {{ info.version }}</small></div>
     </header>
     <nav aria-label="本机设置">
-      <template v-for="item in creatorSections" :key="item.id">
-        <button v-if="item.id === 'ai'" type="button" @click="openAiSettings"><WorkbenchIcon :name="item.icon" />{{ item.label }}</button>
-        <RouterLink v-else :to="{ name: 'profile', query: { section: item.id } }"
-          :class="{ active: section.id === item.id }" :aria-current="section.id === item.id ? 'page' : undefined">
-          <WorkbenchIcon :name="item.icon" />{{ item.label }}
-        </RouterLink>
-      </template>
+      <RouterLink v-for="item in creatorSections" :key="item.id" :to="{ name: 'profile', query: { section: item.id } }"
+        :class="{ active: section.id === item.id }" :aria-current="section.id === item.id ? 'page' : undefined">
+        <WorkbenchIcon :name="item.icon" />{{ item.label }}
+      </RouterLink>
     </nav>
   </aside>
   <section class="library-main">
@@ -56,6 +53,10 @@ onMounted(async()=>{try{await load()}catch(reason){error.value=reason.message}fi
       <LocalOverview v-if="section.id === 'overview'" :profile="profile" :info="info" />
       <GenerationHistory v-else-if="section.id === 'history'" embedded />
       <AiUsage v-else-if="section.id === 'ai-usage'" />
+      <section v-else-if="section.id === 'ai'" class="profile-section-content">
+        <header class="profile-section-heading"><h1>{{ section.label }}</h1></header>
+        <AiSettings embedded />
+      </section>
       <section v-else class="profile-section-content"><header class="profile-section-heading"><h1>{{ section.label }}</h1></header><p v-if="error" class="wb-error" role="alert">{{ error }}</p><p v-if="notice" class="studio-local-notice" role="status">{{ notice }}</p>
 <template v-if="section.id==='storage'">
 <StorageCenter :key="storageRevision" :request="request" :disabled="busy" />
