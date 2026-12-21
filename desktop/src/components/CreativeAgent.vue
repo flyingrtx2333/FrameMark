@@ -513,7 +513,7 @@ function openResult(action) {
             <footer v-else-if="action.retryToken || action.autoReview === 'held'">
               <button v-if="action.episodeId" type="button" @click="openResult(action)">打开工作台</button>
               <button v-if="action.characterId && action.reviewStatus !== 'REJECTED'" type="button" @click="openResult(action)">打开角色设定</button>
-              <button v-if="action.retryToken" class="primary" type="button" :disabled="busy" @click="decide([action], action.repairable ? 'repair' : 'retry')">{{ confirming === action.id ? '提交中…' : action.repairLabel || '重试' }}</button>
+              <button v-if="action.retryToken" class="primary" type="button" :disabled="busy" @click="decide([action], action.retryDecision || 'retry')">{{ confirming === action.id ? '提交中…' : action.repairLabel || '重试' }}</button>
             </footer>
             <footer v-else-if="action.status === 'DONE' && action.reviewStatus !== 'REJECTED' && (action.episodeId || action.asset?.id)">
               <button v-if="action.tool === 'image' && action.episodeId && action.asset?.id && !action.coverId" type="button"

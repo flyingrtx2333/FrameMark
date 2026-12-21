@@ -305,31 +305,25 @@ function createVideoOrchestrator({
     }
     let preflight
     if (nativeH3 && data.directed) {
-      const shot = checkTakeSource(segment, data.prompt)
       if (data.useCharacterReferences && !data.firstFrameUrl) {
         const cards = await filmPortraits(domain.segment(segment, data.sourcePrompt || data.prompt).characters.filter((c) => !c.video_identity_url))
         data.identityReferenceIds = Object.fromEntries(cards.filter((c) => c.cardId).map((c) => [c.id, c.cardId]))
       }
-      // Only recompile a blocked assistant prompt. Video submission stays outside this loop.
-      for (let pass = 0; ; pass++) {
+      // A shot card already contains the director's final prompt. Only unattended
+      // production or a repair with new post-review notes needs a compiler.
+      if (production || (data.reviewContext?.repairOf && data.instruction)) {
+        const shot = checkTakeSource(segment, data.prompt)
         const compiled = await prepareVideoPrompt(segment, data, true, false)
-        try {
+        if (production) {
           preflight = await reviewShotInput({
             source: data.prompt, prompt: compiled.prompt, references: compiled.references,
             shot, seconds: Number(data.durationSeconds || shot.duration_seconds), resolution: data.resolution,
-            style: projectVisualStyle(shot.project_id), writeDirection, signal: production?.signal,
+            style: projectVisualStyle(shot.project_id), writeDirection, signal: production.signal,
           })
-        } catch (error) {
-          if (pass || production || !data.reviewContext || !error.shotRevision) throw error
-          if (domain.require(segmentId, 'segment').updated_at !== segment.updated_at) throw failure('分镜已修改，请重新生成', 409)
-          if (continuity) checkedContinuityTake(segment, continuity)
-          data = { ...data, instruction: [data.instruction, '以本次开拍检查为准，修正所有相关段落：' + error.shotRevision].filter(Boolean).join('\n') }
-          continue
         }
-        if (domain.require(segmentId, 'segment').updated_at !== segment.updated_at) throw failure('检查期间分镜已修改，请重新生成', 409)
         data = { ...data, sourcePrompt: data.prompt, prompt: compiled.prompt, referenceSignature: compiled.signature, useOriginalPrompt: true }
-        break
       }
+      if (domain.require(segmentId, 'segment').updated_at !== segment.updated_at) throw failure('分镜已修改，请重新生成', 409)
     }
     if (continuity) checkedContinuityTake(segment, continuity)
     production?.beforeSubmit()

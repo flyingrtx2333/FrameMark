@@ -21,7 +21,7 @@ function projectTurns(chat, episodeIds) {
   return turns
 }
 
-function projectResearch({ store, episode, chat, scriptDraft, readable, cues = [], stage = null }) {
+function projectResearch({ store, episode, chat, scriptDraft, readable, cues = [], stage = null, currentShot = null }) {
   const catalog = researchReads(store)
   const episodes = new Map(catalog.episodes(episode.project_id).map(item => [item.id, item]))
   const episodeIds = new Set(episodes.keys())
@@ -52,6 +52,15 @@ function projectResearch({ store, episode, chat, scriptDraft, readable, cues = [
     rows.push(row)
   }
 
+  // Only the planning snapshot is condensed. The original selected review and
+  // previous version notes remain readable by their scoped version IDs.
+  const reviews = new Set()
+  for (const take of [currentShot?.selectedVideo, ...(currentShot?.videoVersions || [])]) {
+    if (!take?.review || reviews.has(take.version)) continue
+    reviews.add(take.version)
+    add('review', 'review:V' + take.version, currentShot.number + ' V' + take.version,
+      () => typeof take.review === 'string' ? take.review : JSON.stringify(take.review), episode.id)
+  }
   for (const cue of cues) {
     add('subtitle', 'cue:'+cue.number, '字幕 '+cue.number, cue.text, episode.id, null,
       {number:cue.number, startSeconds:cue.startSeconds, endSeconds:cue.endSeconds})

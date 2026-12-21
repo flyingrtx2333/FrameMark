@@ -22,6 +22,26 @@ function withTempWorkspace(fn) {
   }
 }
 
+test('Shot costume notes keep the approved sheet until a dedicated image is assigned', () => {
+  withTempWorkspace((store, domain) => {
+    const base = domain.createLibrary('character', { name:'船长', faceUrl:'/media/base.png' }).versions[0]
+    store.put('cast', { id:'captain', project_id:'p', extracted_name:'船长', character_version_id:base.id,
+      looks:[{ id:'note', name:'礼服', description:'蓝色礼服' }, { id:'photo', name:'制服', full_body_url:'/media/look.png' }],
+    }, 'p')
+    const read = id => domain.segment({ id:'s', episode_id:'e', project_id:'p',
+      character_ids:['captain'], character_look_ids:{ captain:id } }).characters[0]
+    const note = read('note')
+    assert.equal(note.character_version_id, base.id)
+    assert.equal(note.face_url, '/media/base.png')
+    assert.equal(note.look_name, '礼服')
+    assert.equal(note.description, '蓝色礼服')
+    const photo = read('photo')
+    assert.equal(photo.full_body_url, '/media/look.png')
+    assert.equal(photo.face_url, '')
+    assert.equal(photo.character_version_id, null)
+  })
+})
+
 test('Requested sheets stay out of portrait generation even when a match is missing or a prior choice changes', () => {
   withTempWorkspace((store, domain) => {
     const asset = domain.createLibrary('character', { name:'船长', aliases:['Captain'], faceUrl:'/media/one.png' })

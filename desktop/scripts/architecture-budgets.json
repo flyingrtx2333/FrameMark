@@ -23,7 +23,7 @@
     "src/views/CharacterLibraryView.vue": 686,
     "desktop/stage/portrait.py": 625,
     "src/components/StoryPromptEditor.vue": 663,
-    "desktop/domain.cjs": 585,
+    "desktop/domain.cjs": 564,
     "src/components/FilmTimelineTracks.vue": 582,
     "src/views/SceneLibraryView.vue": 580,
     "src/stage/native.js": 578,
@@ -47,10 +47,10 @@
     "src/components/WorkbenchFilmEditor.vue": 42309,
     "src/styles/project-panels.css": 40914,
     "src/views/CharacterLibraryView.vue": 40594,
-    "desktop/domain.cjs": 38628,
+    "desktop/domain.cjs": 37339,
     "desktop/server.cjs": 30093,
     "src/stage/StageInspector.vue": 34163,
-    "desktop/creative-agent/action-builder.cjs": 32657,
+    "desktop/creative-agent/action-builder.cjs": 30424,
     "src/components/FilmTimelineTracks.vue": 33197
   },
   "agentRegexBudgets": {

@@ -71,7 +71,8 @@ export function useAgentSync({ session, drafts, jobs, script, pickers, shots, fi
       return
     }
     const id = action.episodeId
-    if (['storyboard', 'replace_storyboard', 'insert_shots', 'revise_scene'].includes(action.tool)) {
+    if (['storyboard', 'replace_storyboard', 'insert_shots', 'revise_scene'].includes(action.tool)
+      || action.tool === 'rewrite_shot_prompts' && action.aspectRatio) {
       return load({ preserveDrafts: true })
     }
     const scriptBefore = episode.value.script

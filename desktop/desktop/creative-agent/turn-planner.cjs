@@ -1,15 +1,17 @@
 // @ts-check
 /** @import * as T from '../services/types' */
 const { randomUUID } = require('node:crypto')
+const { filmContinuation, filmReply } = require('../agent-film-production.cjs')
+const { fieldRepair, mergeRatioPlan, sameDraftScope, removalReply } = require('./shot-changes.cjs')
 const { projectResearch } = require('../agent-project-research.cjs')
-const { requireText, characterReferenceUrl } = require('../domain.cjs')
+const { plannerImages, readMaterials, includeRequested } = require('./planner-images.cjs')
+const { requireText } = require('../domain.cjs')
 const {
   recentMessageCount,
   sceneTitleTools,
   timelineSubtitleTools,
   scriptLimit,
   limit,
-  normalizeShotNumber,
   estimateTokens,
   contextWindowFor,
 } = require('./tools.cjs')
@@ -98,6 +100,10 @@ function createTurnPlanner({
     if (context.episode) {
       context.unsavedScript = typeof data.context?.scriptDraft === 'string' && data.context.scriptDraft !== (context.episode.script || '')
       const film = store.get('workbench-' + context.episode.id, 'workbench')?.data?.film
+      if (film?.clips?.length) {
+        context.summary.timeline = {clips:film.clips.length, audio:film.audio?.length || 0,
+          imported:film.clips.filter(/** @param {T.Input} clip */ clip=>clip.mediaId).length}
+      }
       context.summary.timelineDialogueCount = require('../film-subtitle-alignment.cjs').dialogueRows(film).length
       if (film?.subtitles?.length) {
         const { sceneTitleIndex } = require('../film-timeline-captions.cjs')
@@ -115,7 +121,7 @@ function createTurnPlanner({
       context.subtitleTrack = await readFilmSubtitles(context.episode.id)
       const track = context.subtitleTrack
       context.research = projectResearch({ store, episode:context.episode, chat, scriptDraft:data.context?.scriptDraft,
-        readable:readableImage, cues:track?.cues, stage:context.summary.stage3d })
+        readable:readableImage, currentShot:context.summary.currentShot, cues:track?.cues, stage:context.summary.stage3d })
       context.summary.filmSubtitles = track && {
         durationSeconds: track.durationSeconds, count: track.cues.length, error: track.error,
         cues: track.cues,
@@ -125,6 +131,7 @@ function createTurnPlanner({
     /** @type {T.Message[]} */
     const recent = scopedMessages.slice(-12)
     const priorActions = recent.flatMap(message => message.actions || [])
+    if (context.episode) context.summary.filmContinuation = filmContinuation(context.episode, context.labels, priorActions)
     context.continuations = new Map(priorActions.filter(action => ['shot_image', 'scene'].includes(action.tool)
       && action.episodeId === context.episode?.id && context.labels.has(action.segmentId)
       && action.status !== 'CANCELLED').map(action => [action.id, action.segmentId]))
@@ -137,30 +144,8 @@ function createTurnPlanner({
       return [imageAsset(id)]
     })
     const attachment = attachments[0] || null
-    const portraitTargets = context.selectedCharacters.length ? context.selectedCharacters
-      : (context.shot?.characters || []).map(cast => ({
-        castId: cast.id, name: cast.extracted_name,
-        lookId: context.shot.character_look_ids?.[cast.id] || null,
-      }))
-    const selectedImages = portraitTargets.flatMap(target => {
-      const cast = context.episode.cast.find(item => item.id === target.castId)
-      const look = cast.looks?.find(item => item.id === target.lookId)
-      return [
-        { url: characterReferenceUrl(cast), label: `${target.name} · 项目默认定装` },
-        ...(look ? [{ url: characterReferenceUrl(look), label: `${target.name} · ${look.name} · 当前造型参考` }] : []),
-      ].flatMap(reference => {
-        const image = [...context.research.images.values()].find(item => item.url === reference.url)
-        return image ? [{ ...image, label: reference.label }] : []
-      })
-    })
-    // Older action cards can label a rendered movie as an image. Validate
-    // optional history against the same media record the vision client reads.
-    let visualImages = conversationImages(scopedMessages, attachments).filter(image =>
+    const conversation = conversationImages(scopedMessages, attachments).filter(image =>
       isReferenceImage(store.mediaForUrl(image.url)) && readableImage(image))
-    if (selectedImages.length) {
-      const images = [...visualImages.filter(image => attachments.some(item => item.id === image.id)), ...selectedImages, ...visualImages]
-      visualImages = images.filter((image, index) => images.findIndex(other => other.id === image.id) === index).slice(0, 8)
-    }
     const previousImageId = recent.flatMap(message => [
       ...(Array.isArray(message.attachments) ? message.attachments.map(item => item.id) : []),
       message.attachment?.id,
@@ -168,6 +153,8 @@ function createTurnPlanner({
       ...(message.actions || []).filter(action => action.status !== 'CANCELLED').map(action => visibleAction(action))
         .map(action => action.asset?.mediaType === 'image' && action.reviewStatus !== 'REJECTED' ? action.asset.id : null),
     ]).findLast(id => id && isReferenceImage(store.get(id, 'media')))
+    const { pool, initial, current, deferred } = plannerImages(context, conversation, attachments, previousImageId)
+    let visualImages = initial
     const memory = summaryContext(chat)
     const scopedIds = new Set(scopedMessages.map(message => message.id))
     if (chat.messages.slice(0, memory.messageCount).some(message => !scopedIds.has(message.id))) {
@@ -179,13 +166,14 @@ function createTurnPlanner({
     const durations = options?.models.find(model => model.model_name === options.default_model)?.duration_seconds
       || Array.from({ length: 12 }, (_, i) => i + 4)
     const actionLimit = Math.max(3, context.selectedCharacters.length)
-    const { prompt, staticPrefix, dynamicSuffix, toolDetails } = buildTurnPromptParts({
-      context, options, durations, actionLimit, autoConfirm, memory, history, attachments, rawAttachmentIds, visualImages, text,
+    const { prompt, staticPrefix, dynamicSuffix, toolDetails, selectedTake } = buildTurnPromptParts({
+      context, options, durations, actionLimit, autoConfirm, memory, history, attachments, rawAttachmentIds, visualImages, deferred, text,
     })
 
     /** @param {T.AgentPlan} parsed */
     async function prepareReply(parsed) {
-      let plans = Array.isArray(parsed?.actions) ? parsed.actions.filter(Boolean) : []
+      let plans = Array.isArray(parsed?.actions) ? parsed.actions : []
+      if (plans.length > 1 && plans.some(plan => plan.tool === 'remove_shots')) throw failure('移除和调整分镜需要合并为一份预览', 422)
       const titles = plans.filter(plan => sceneTitleTools.includes(plan.tool))
       const score = plans.find(plan => plan.tool === 'score_film')
       const subtitle = plans.find(plan => timelineSubtitleTools.includes(plan.tool))
@@ -204,7 +192,7 @@ function createTurnPlanner({
         || rewrite?.script
         || (!titles.length && !timelineAction && scenePlan && plans.length && (!revision || ['scene', 'shotCount', 'targetSeconds'].some(key => revision[key] !== scenePlan[key])
           || scenePlan.syncScript && !revision.script))) {
-        throw Object.assign(failure('分镜计划未完整覆盖本场改写、增补与时长，请合并成一份完整预览', 422), { sceneConflict: true })
+        throw Object.assign(failure('分镜改动范围有冲突，未修改项目', 422), { sceneConflict: true })
       }
       if (plans.length > actionLimit) throw failure('本轮操作过多，请分批提交', 422)
       const regroup = plans.find(plan => plan.tool === 'regroup_shots')
@@ -230,14 +218,14 @@ function createTurnPlanner({
         return { ...sheet, ...plan }
       }).filter(plan => !combined.has(plan))
       let reply = limit(parsed?.reply, 16000)
-      const images = resolveMessageImages(parsed?.images, context, attachments, previousImageId, visualImages)
+      const images = resolveMessageImages(parsed?.images, context, attachments, previousImageId, pool)
       const lookup = plans.find(plan => plan.tool === 'list_subtitles')
       const listing = lookup && listSubtitles(lookup, context)
       /** @type {import('../../shared/types/domain.d.ts').CreativeAction[]} */
       const actions = []
       for (const plan of plans) {
         if (plan.tool === 'list_subtitles') continue
-        const action = await actionFor(plan, context, attachments, previousImageId, durations, visualImages, text)
+        const action = await actionFor(plan, context, attachments, previousImageId, durations, pool, text)
         if (action) actions.push(action)
       }
       if (context.selectedCharacters.length && actions.length) {
@@ -261,21 +249,19 @@ function createTurnPlanner({
       return { rejectedRebuild, actions, images, reply, choices, pendingScene }
     }
 
-    const notes = []
-    const usage = []
-    const initialImages = visualImages
+    const notes = [], usage = []
     /** @type {Partial<Awaited<ReturnType<typeof prepareReply>>>} */
     let prepared
     let answer, apiUsage, modelName
-    let lookups = 0, toolQueries = 0
-    let repairing = false
+    let lookups = 0, toolQueries = 0, repairing = false
     /** @type {T.AgentPlan} */
     let productionRepair
     /** @type {T.AgentPlan} */
     let draftRepair
-    let sceneRepair = false
-    let replyRepair = false
-    let reviewedCover = false
+    /** @type {ReturnType<typeof fieldRepair>} */
+    let patch
+    let sceneRepair = false, replyRepair = '', reviewedCover = false
+    let sceneRatio
     let candidates = []
     while (!prepared) {
       const request = [dynamicSuffix, ...notes].join('\n')
@@ -293,55 +279,60 @@ function createTurnPlanner({
       let parsed
       try { parsed = JSON.parse(answer.trim().replace(/^```(?:json)?\s*|\s*```$/gi, '')) }
       catch { throw failure('AI 未返回有效的创作结果，请重试', 502) }
-      if (Array.isArray(parsed?.lookup?.tools)) {
-        const details = toolDetails(parsed.lookup.tools)
+      const lookup = parsed?.lookup
+      const toolsRequested = Array.isArray(lookup?.tools)
+      if (toolsRequested) {
         if (toolQueries >= 2) throw failure('本轮工具说明查询次数已用完',422)
+        const details = toolDetails(lookup.tools)
         toolQueries++
-        notes.push(details ? '补充工具说明（继续原请求）：'+details : '所查工具已提供说明或当前不可用。请按可用工具目录处理原请求，无法执行时说明原因。')
-        continue
+        notes.push(details || '工具说明已给出或当前不可用，按可用工具完成原请求。')
       }
-      if (context.research && parsed?.lookup && lookups < 3) {
-        const lookup = parsed.lookup
-        const reading = Array.isArray(lookup.ids)
-        const result = reading ? context.research.read(lookup.ids, lookup.offset) : context.research.search(lookup)
-        const items = Array.isArray(result) ? result : result.items
-        const matches = items.map(item => context.research.images.get(item.imageId)).filter(Boolean)
+      if (context.research && lookup && lookups < 3 && (!toolsRequested || lookup.ids || lookup.kinds || lookup.terms)) {
+        const {result, matches, read} = readMaterials(context.research, lookup, pool)
         if (matches.length) candidates = matches
-        if (reading && matches.length) {
-          const chosen = [...new Map(matches.map(image => [image.id, image])).values()]
-          visualImages = [...chosen, ...initialImages.filter(item => !chosen.some(image => image.id === item.id))].slice(0, 8)
-        }
+        if (read && matches.length) visualImages = includeRequested(current, matches, visualImages)
         notes.push('项目查询结果：' + JSON.stringify(result))
         if (++lookups === 3) notes.push('请根据已读取的资料给出最终答复和操作。')
         continue
       }
+      if (toolsRequested) continue
       try {
+        if (patch) {
+          const corrected = patch.apply(parsed)
+          if (!corrected || parsed.actions?.length) throw storyboardDraftError('未能修正指定字段，已保留原分镜')
+          parsed = {actions:[corrected]}
+        }
+        if (Array.isArray(parsed?.actions)) {
+          parsed.actions = mergeRatioPlan(parsed.actions.filter(Boolean), failure, draftRepair?.projectRatio || sceneRatio)
+        }
         if (draftRepair) {
           const revision = Array.isArray(parsed?.actions) && parsed.actions.find(plan => plan?.tool === draftRepair.tool)
-          if (!revision || (draftRepair.tool === 'revise_scene' && (revision.scene !== draftRepair.scene
-            || revision.shotCount !== draftRepair.shotCount || revision.targetSeconds !== draftRepair.targetSeconds
-            || Boolean(revision.script) !== Boolean(draftRepair.script))) || (draftRepair.tool === 'rewrite_shot_prompts'
-            && (normalizeShotNumber(revision.firstShot) !== normalizeShotNumber(draftRepair.firstShot)
-              || normalizeShotNumber(revision.lastShot) !== normalizeShotNumber(draftRepair.lastShot)))) {
-            throw storyboardDraftError('改写草案的范围在重试时发生变化')
-          }
+          if (!sameDraftScope(revision, draftRepair)) throw storyboardDraftError('改稿范围、画幅或时长发生变化，已保留原分镜')
           parsed.actions = [revision]
         }
         if (productionRepair) {
           const revision = Array.isArray(parsed?.actions) && parsed.actions.find(plan => plan?.tool === 'produce_film')
-          const range = ['scope', 'scene', 'firstShot', 'lastShot']
+          const range = ['scope', 'scene', 'firstShot', 'lastShot', 'reviewFrom', 'rework']
           if (!revision || range.some(key => revision[key] !== productionRepair[key])) {
             throw failure('制作范围在参数重试时发生变化', 422)
           }
           parsed.actions = [revision]
         }
+        if (selectedTake && !parsed?.actions?.length && !parsed?.images?.length && parsed?.reply &&
+            (!parsed.replyType || (parsed.replyType === 'answer' && parsed.final !== true))) {
+          if (replyRepair) throw failure('助手没有提交审片操作或给出完整答复，请重试', 422)
+          replyRepair = 'shot'
+          notes.push('上轮没有执行任何操作。重新核对用户原话。要看实拍请直接返回 {"actions":[{"tool":"inspect_shot_appearance"}]}。无需审片则给出完整答复并标 final:true，或按需提问。')
+          continue
+        }
         if (!replyRepair && !parsed?.actions?.length && parsed?.reply && (!['answer', 'confirm', 'choose'].includes(parsed.replyType)
           || parsed.replyType === 'choose' && (!Array.isArray(parsed.choices) || parsed.choices.length < 2))) {
-          replyRepair = true
+          replyRepair = 'interaction'
           notes.push('上一答复缺少互动类型。保留答复内容，补全 replyType（answer、confirm 或 choose）。choose 需填 choices。仅返回完整答复，不添加新操作。', JSON.stringify(parsed))
           continue
         }
-        if (replyRepair && parsed?.actions?.length) throw failure('互动答复不能追加操作，请重试', 422)
+        if (replyRepair && parsed?.actions?.length && !(replyRepair === 'shot' && parsed.actions.length === 1 &&
+          parsed.actions[0]?.tool === 'inspect_shot_appearance')) throw failure('互动答复不能追加操作，请重试', 422)
         prepared = await prepareReply(parsed)
         if (!reviewedCover && !prepared.actions.length && prepared.images.length && priorActions.some(action =>
           action.destination === 'episode_cover' && prepared.images.some(image => image.id === visibleAction(action).asset?.id))) {
@@ -362,7 +353,8 @@ function createTurnPlanner({
         }
         if (error.sceneConflict && !sceneRepair) {
           sceneRepair = true
-          notes.push(error.message, '按用户原稿重新核对目标与范围。整场重构用一个 revise_scene，含所有原镜和新增镜、时长及要求同步的剧本。若目标有歧义，先以 replyType=choose 询问。')
+          sceneRatio = parsed.actions.find(plan => ['revise_scene','rewrite_shot_prompts'].includes(plan.tool))?.projectRatio
+          notes.push(error.message, '只发一份改稿。同步结局与剧本用 revise_scene，覆盖本场原镜、新增镜和时长，填 script。只改提示词用 rewrite_shot_prompts，省略 script。兼改画幅填同一操作的 projectRatio。')
           continue
         }
         if (error.storyboardDraft && !draftRepair) {
@@ -371,8 +363,10 @@ function createTurnPlanner({
             || plans.find(plan => plan?.tool === 'rewrite_shot_prompts')
             || plans.find(plan => plan?.tool === 'replace_storyboard')
           if (draftRepair) {
-            const range = draftRepair.firstShot ? ` 范围为 ${draftRepair.firstShot} 至 ${draftRepair.lastShot}。` : ''
-            notes.push(`分镜草案未通过预览校验：${error.message}。保持工具 ${draftRepair.tool} 和原起止范围。${range}补全每镜提示词，每镜 1 至 4000 字。输出完整修正草案。`)
+            const { tool, firstShot, lastShot, scene, shotCount, targetSeconds, script, projectRatio } = draftRepair
+            const range = JSON.stringify({tool,firstShot,lastShot,scene,shotCount,targetSeconds,projectRatio,syncScript:Boolean(script)})
+            patch = fieldRepair(draftRepair, error)
+            notes.push(`预览校验：${error.message}。保持范围 ${range}。` + (patch?.instruction || '返回完整修正草案，每镜提示词 1 至 4000 字。'))
             continue
           }
         }
@@ -399,6 +393,9 @@ function createTurnPlanner({
 
     const { rejectedRebuild, images } = prepared
     let { reply, actions } = prepared
+    if (actions.length === 1 && actions[0].tool === 'inspect_shot_appearance') {
+      reply = autoConfirm ? '' : '请确认审看镜头 ' + actions[0].shotNumber + ' · V' + actions[0].sourceVersion + '。'
+    }
     if (!actions.length && rejectedRebuild) reply = '本集已有分镜。要在哪一镜前或后新增？'
     if (actions.length === 1 && actions[0].tool === 'add_shot_image') {
       reply = `将原图添加到镜头 ${actions[0].shotNumber}。${autoConfirm ? '' : '请确认添加。'}`
@@ -416,6 +413,7 @@ function createTurnPlanner({
       const { drafts, targetSeconds } = actions[0]
       reply = `整集重做 · ${drafts.length} 镜 · ${targetSeconds} 秒`
     }
+    if (actions[0]?.tool === 'remove_shots') reply = removalReply(actions[0])
     if (actions[0]?.tool === 'regroup_shots') {
       const { oldCount, newCount } = actions[0].layout
       reply = `分场调整 · ${oldCount} 场 → ${newCount} 场。保留镜序、镜头内容和已采用的视频。`
@@ -429,11 +427,13 @@ function createTurnPlanner({
       const { drafts } = actions[0]
       reply = `改写 ${drafts[0].number} 至 ${drafts.at(-1).number} 的提示词，共 ${drafts.length} 镜。`
     }
+    if (actions[0]?.ratioChange) reply = '项目画幅改为 ' + actions[0].ratioChange.ratio + '。' + reply
     reply = await enrichActions({
-      actions, reply, context, data, text, history, attachments, visualImages, options, autoConfirm,
+      actions, reply, context, data, text, history, attachments, visualImages:pool, options, autoConfirm,
     })
     reply = sceneImageReply(actions, autoConfirm) || shotImageReply(actions, autoConfirm) || reply
     if (actions.length && actions.every(action => action.tool === 'list_projects')) reply = ''
+    if (actions[0]?.tool === 'produce_film' && actions[0].production.scope === 'episode') reply = filmReply(actions[0].productionShots)
     const scoring = actions.length === 1 && actions[0].tool === 'score_film'
     if (scoring) reply = '按当前剪辑的画面和原声' + actions[0].label + '。'
     const transcribing = actions.length === 1 && timelineSubtitleTools.includes(actions[0].tool)

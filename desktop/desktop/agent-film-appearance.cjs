@@ -49,8 +49,19 @@ async function reviewFilmAppearance({shot,video,setView,portraits,directory,ffmp
   const file = path.join(directory,'media',path.basename(video.output_url))
   const {duration,fps} = await probeMedia(ffmpeg,file)
   if (!duration) return {verdict:'uncertain',note:'无法取样核对人物和地点'}
-  const images = [{dataUrl:await shotReviewFrames({filename:file,ffmpeg,detailed:true}),label:'本次成片 · 八帧时间顺序'}]
-  for (const f of [0,0.12,0.48,0.82]) {
+  const previous = checkPicture && shot.reviewPrevious
+  const times = previous ? [] : undefined
+  const sample = await shotReviewFrames({filename:file,ffmpeg,detailed:true,sampleTimes:times})
+  const images = [{dataUrl:sample,label:'本次成片 · 八帧时间顺序'+(times ? '（秒）'+times.join('、') : '')}]
+  // Reuse one still slot for the previous shot without shrinking the cast batch.
+  if (previous) {
+    const filename = path.join(directory,'media',path.basename(previous.url))
+    const sampleTimes = []
+    const dataUrl = await shotReviewFrames({filename,ffmpeg,sampleTimes}).catch(()=>null)
+    if (!dataUrl) return {verdict:'uncertain',note:'无法读取同场前镜 '+previous.number+' 的采用版，未完成接戏核对'}
+    images.push({dataUrl,label:`同场前镜 ${previous.number} V${previous.version} · ${sampleTimes.join('、')} 秒 · 出演 ${previous.cast.join('、')}`})
+  }
+  for (const f of previous ? [0,0.4,0.82] : [0,0.12,0.48,0.82]) {
     const seconds = duration*f
     images.push(imageOf(await shotStill({filename:file,ffmpeg,seconds}),'本次成片 · '+seconds.toFixed(2)+' 秒大图'))
   }
@@ -95,8 +106,8 @@ async function reviewFilmAppearance({shot,video,setView,portraits,directory,ffmp
       '你是摄影指导和场记，核对实际成片与绑定原图。角色名、发色、衣服、角、翅膀相同只能定位人，不能据此判定同一张脸。先看定装原图的脸，再逐一在成片大图和八帧里找对应人物。对照旧版只作比较，不能把旧版的人或问题计入本次成片。',
       '逐人对照眼睛占脸比例、眼形、鼻梁与嘴唇、脸颊和下颌轮廓、年龄感、头身比，以及着色方式。动漫脸被拍成真人妆造、写实演员扮演卡通角色、群像里两个位置复用同一造型、要求出场的人消失，都判 mismatch。表情、光向和观察角度允许变化。后脑或远景按原稿需要的可辨认特征和整体画风判断，近景脸看不清时用 unreadable。原稿仅画外出声或仅拍手脚，按对应可见部分判断。',
       '逐帧统计每位列名角色的实例。参考图多视角仍是同一个人。前景新增一人而背景保留其原身、同一个人同时坐在两把轮椅上，都属于重复角色，判 mismatch。在 observed 写出秒数、位置和数量，并检查随人物复制的道具。',
-      '定装图核对身份。逐人以本镜原稿指定的画风、表情和穿戴为先，角色档案和 imageStyle 辅助核对表演媒介与年龄。逐项检查情节指定的配饰或物件此刻是否存在，连同与定装默认状态相反的要求一起核对。画面清楚违背本镜指定状态时判 mismatch 并在 observed 写出证据。遮挡或无法分辨时写明看不清。',
-      '区分定装本身的服装结构与另加的饰物。描述简洁程度或气质的形容词，结合本镜绑定的造型和创作者原话解释。判定配饰冲突时指出哪一件物品违反了哪一条明确要求。',
+      '定装图核对身份与画风。以创作者原话、剧情必需的物件和表演为准。拍法补充的妆效、尘土轻重、饰物侧别、发丝、细微眼神和光向差异不影响叙事时，人物和画面都判 match。关键道具错人、消失或明显变形仍判 mismatch。',
+      '每个 mismatch 在 observed 写清秒数和可见的重大问题。跨切穿帮要给前后两处证据。剧情冲突引用创作者原话或原稿的关键情节。不要罗列无关细节。',
       'unreadable 要区分证据不足与拍摄失败。如果原稿明确需要看清脸部表演，而实际连续取样证明摄影机一直在背后或遮挡使表演没有被拍到，填写 reshoot:true，并用 observed 指明缺失的原稿表演、时间和遮挡，fix 给出能拍清的机位。未要求露脸的背影、短暂遮挡、取样缺失或画质不足以判断身份，不据此要求重拍，reshoot:false。',
       'location.status 评价观众看到的是否是同一地点。核对主地标及其相对布局、路面、地貌、背景与光线。换了场地、主要地标或剧情依赖的道具出现明确矛盾，判 mismatch。空间一致时，背景小物的型号、纹饰或零件差异单列在 location.detail 并判 match；原稿明确要求特定道具细节或镜头以其为主体时逐项核实。特写和反打按实际可见证据判断。动作或台词正确不能抵消换脸或换地点。',
       '地点参考是一个取景范围。有未裁切原帧时核对原帧两侧的布景。以同一位置确实互相矛盾的物体、地貌或天气作为换景证据；裁幅外没有拍到的空间、换角度后才看见的道具允许存在。群像的景别和遮挡可以变化，在连续画面中追踪每个人，区分短暂遮挡与人物被替换、漏演。',
@@ -107,9 +118,15 @@ async function reviewFilmAppearance({shot,video,setView,portraits,directory,ffmp
       '返回 JSON {"characters":[{"name":"原名","status":"match|mismatch|unreadable","reference":"原图脸型及画法","observed":"具体秒数的实拍差异或相符特征","reshoot":false,"fix":"需修正时给出拍法"}],"location":{"status":"match|mismatch|unreadable","observed":"两幅图的具体空间证据","fix":"需修正时填写"}}。只评价这批列名的角色。地点没有参考图时 location 填 null。',
       'characters 只判断身份、人数、画风与剧情造型。机位、朝向、光影或动作的差异归入 picture，不能据此判错人。',
       first===0 && checkPicture ? cameraReview : '',
+      previous && first===0 ? [
+        '先审接戏。前镜拍法仅供认人，以实拍为准：'+previous.brief,
+        '在 characters 之前单独返回 continuity 数组，每个前镜角色一条，尤其本镜未列名的邻座。名单：'+JSON.stringify(previous.cast),
+        '格式 [{"name":"原名","status":"match|mismatch|unreadable","observed":"前镜秒数、邻座、手持物 → 本镜秒数、对应位置实况","fix":"修正构图"}]。每项限一句。定装只评价本镜的 characters。',
+        '选前镜最清楚的群像及收尾，对照本镜同侧视角拉开后、切反打之前。借桌沿、肩距、椅背追踪两侧应有的衣袖、身体和随身道具。紧邻人物原位露出空座、同桌变成独立工位、关键道具无故换人均判 mismatch。特写裁出、遮挡、反打、剧情离席或转场不算消失。不同秒的同一人不能累计为分身。',
+      ].join('\n') : '',
       video.edit?.mode==='POST' && first===0 ? '这是原片的后期候选。对比同秒大图，说明注意力、层次和肤色实际改变了什么，有没有压黑、偏色、失去动作细节。把原有的动作和物理问题与新增的后期问题分开。只依据收到的画面，不把后期要求当作已实现的效果。' : '',
       JSON.stringify({角色:group.map(({name,look,imageStyle,description})=>({name,look,imageStyle,description})),场景:shot.location,场景实图说明:shot.scene?.description,
-        本镜原稿:shot.video_prompt || shot.description,本次拍法:source,项目风格:style,创作者要求:userRequest,实际秒数:duration}),
+        本镜原稿:shot.reviewSource || shot.video_prompt || shot.description,本次拍法:source,项目风格:style,创作者要求:userRequest,实际秒数:duration}),
     ].join('\n')
     const result = readStoryboardJson(await writeDirection(prompt,inputs,{signal,stage:'画面与角色审片',task:checkPicture ? 'film' : undefined,detail:'high',maxDimension:1600,onImageInput:labels=>{seen=labels}}))
     if (!inputs.every(i=>seen.includes(i.label))) return {verdict:'uncertain',note:'人物定装或场景实图未完整送达审片模型'}
@@ -118,6 +135,23 @@ async function reviewFilmAppearance({shot,video,setView,portraits,directory,ffmp
       const coverageFailure = item.status==='unreadable' && item.reshoot===true && typeof item.fix==='string' && item.fix.trim()
       if (item.status==='mismatch' || coverageFailure) problems.push({name,note:item.observed,fix:item.fix || item.reference || item.observed})
       if (item.status==='unreadable' && !coverageFailure) unreadable.push(name+'：'+item.observed)
+    }
+    if (previous && first===0) {
+      clean.continuity = []
+      for (const name of previous.cast) {
+        const item = Array.isArray(result?.continuity) && result.continuity.find(row=>row?.name===name)
+        if (!item || !['match','mismatch','unreadable'].includes(item.status) || typeof item.observed!=='string' || !item.observed.trim()) {
+          unreadable.push('前镜接戏未核对：'+name)
+        } else {
+          clean.continuity.push({name,status:item.status,observed:item.observed.trim().slice(0,240)})
+          if (item.status==='mismatch') problems.push({name:'接戏 · '+name,note:item.observed,fix:item.fix || item.observed})
+        }
+      }
+      if (problems.length && result.picture) {
+        result.picture.status='mismatch'
+        result.picture.observed=problems.map(p=>p.name+'：'+p.note).join('；')+'。'+(result.picture.observed || '')
+        result.picture.fix=[...problems.map(p=>p.fix),result.picture.fix].filter(Boolean).join('；')
+      }
     }
     for (const person of group) {
       const item = result?.characters?.find(row=>row.name===person.name)
@@ -131,7 +165,7 @@ async function reviewFilmAppearance({shot,video,setView,portraits,directory,ffmp
         const picture = result.picture
         clean.picture={status:picture.status}
         for (const key of [...fields,'fix']) clean.picture[key]=typeof picture[key]==='string' ? picture[key].trim().slice(0,400) : ''
-        record(clean.picture,'画面')
+        if (!clean.continuity?.some(item=>item.status==='mismatch')) record(clean.picture,'画面')
         clean.note=clean.picture.observed
       } else unreadable.push('缺少拍摄效果的实图判断')
     }

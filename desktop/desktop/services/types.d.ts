@@ -195,7 +195,7 @@ export type ActionEnricherDeps = Pick<Agent,
 
 export type DecisionHandlerDeps = Pick<Services & AgentBoundary & Presentation & Executor,
   'kind' | 'store' | 'domain' | 'failure' | 'executing' | 'visibleAction' | 'visibleChat' | 'filmProduction' |
-  'bindGeneratedFrame' | 'queueCastPortrait' | 'execute' | 'revertAction'>
+  'bindGeneratedFrame' | 'queueCastPortrait' | 'execute' | 'revertAction' | 'invoke'>
 
 export type ExecutorDeps = { scheduledExport: Server['scheduledExport'], generateVideo: VideoOrchestrator['generateAgentVideo'] } & Pick<Services & AgentBoundary,
   'store' | 'domain' | 'ai' | 'invoke' | 'job' | 'failure' | 'imageAsset' | 'imageInput' | 'saveCover' |
@@ -226,6 +226,7 @@ type Turn = {
   text: string
 }
 export type PromptInput = Turn & {
+  deferred?: string[][]
   durations: number[]
   actionLimit: number
   memory: { text: string }
@@ -243,7 +244,7 @@ export type InsertDirection = {
 export type ShotDirection = {
   episode: EpisodeView, shot: SegmentRecord, source: string, script?: string, instruction: string,
   proposal?: string, supplied?: ImageRef[], format?: string, preserveDialogue?: boolean,
-  target?: Fields & { shotImageReferenceIds?: string[] }, continuityShotId?: string | false, requireTake?: boolean, matchTail?: boolean,
+  target?: Fields & { shotImageReferenceIds?: string[] }, continuityShotId?: string | false, requireTake?: boolean, matchTail?: boolean, matchEnvironment?: boolean,
   sceneLook?: string, reviewFrame?: { sample: number, seconds?: number, content?: string },
   allowReferenceChoice?: boolean, chooseLooks?: boolean, signal?: AbortSignal
 }

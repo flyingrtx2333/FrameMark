@@ -363,7 +363,7 @@ function creativeAgent({ scheduledExport, store, domain, directory, ffmpeg, ai, 
   }
 
   const { decide } = createDecisionHandler({
-    kind,
+    invoke, kind,
     store,
     domain,
     failure,

@@ -107,11 +107,12 @@ function createSegmentsRoutes({
       return domain.episode(segment.episode_id)
     }
     if (suffix === 'videos') {
-      // Reinspect an existing repair with denser sampling. Never queue a generation.
+      // Recheck the saved candidate only. An old repair token cannot authorize a new video.
       if (parts[6] === 'review' && method === 'POST') {
         const video = domain.require(parts[5], 'video')
-        if (video.segment_id !== id || video.status !== 'SUCCEEDED' || !video.agent_review?.repairOf || !data.retryToken
-          || require('../agent-video-review.cjs').heldRepairToken(store, video) !== data.retryToken) throw failure('待审版本已改变', 409)
+        const { recheckToken, heldRepairToken } = require('../agent-video-review.cjs')
+        const token = recheckToken(store, video) || (video.agent_review?.repairOf && heldRepairToken(store, video))
+        if (video.segment_id !== id || video.status !== 'SUCCEEDED' || !token || token !== data.retryToken) throw failure('待审版本已改变', 409)
         const { reason, preflightFeedback, ...gate } = video.agent_review
         const pending = store.put('video', { ...video, agent_review: { ...gate, state: 'pending' },
           continuity_review: { status: 'pending', previous: video.continuity_review } }, id)

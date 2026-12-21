@@ -19,7 +19,7 @@ function continuityVerdict(result, { script, request, frames }) {
   const {status, basis, quote, at, before} = result
   if (status !== 'mismatch') return {status, note}
   if (!frames.includes(at) || at.startsWith('A') || !['break','defect','story'].includes(basis)) return unknown
-  if (basis === 'break' && (!frames.includes(before) || before === at)) return unknown
+  if (basis === 'break' && (!frames.includes(before) || frames.indexOf(before) >= frames.indexOf(at))) return unknown
   if (basis === 'story' && !(typeof quote === 'string' && quote.trim()
     && [script, request].some(text => text?.includes(quote)))) return unknown
   return {status, note, basis, at, ...(basis === 'break' ? {before} : {}), ...(basis === 'story' ? {quote} : {}),
@@ -33,7 +33,7 @@ async function reviewShotContinuity({ video, previous, script, request, cast, di
   const sampleTimes = [], cutCandidates = []
   const samples = await Promise.all([previous, video].filter(Boolean).map(take => shotReviewFrames({
     ...(take === video && video.agent_review ? { sampleTimes, cutCandidates } : {}),
-    filename:path.join(directory,'media',path.basename(take.output_url)), ffmpeg, detailed: Boolean(video.agent_review && take === video), cut:take === previous ? video.continuity_source.selectedCut : undefined,
+    filename:path.join(directory,'media',path.basename(take.output_url)), ffmpeg, detailed: Boolean(video.agent_review && take === video), cut:take === previous ? video.continuity_source?.selectedCut : undefined,
   })))
   if (samples.some(sample => !sample)) return unknown
   const sampleIds = []
@@ -74,17 +74,22 @@ async function reviewShotContinuity({ video, previous, script, request, cast, di
   }
   const prompt = [
     '你是场记。仅核对影响观众理解的穿帮和剧情。以用户要求和剧本为准，按取样检查人物、动作和道具归属。前镜现场优先于定装图。允许有意换场、换机位和取样间的合理动作。',
-    '人物画面位置和所用肢体侧别分开判断。未明确规定的用手、视线、动作幅度、微小时差等调度差异，若前后连贯且剧情成立则通过。静帧不能确定对白或声音起止。',
+    '人物画面位置和肢体侧别分开判断。用手、视线、幅度、微小时差等调度差异不影响剧情则通过。道具可已有部分进度，除非明确要求从空白开始。先按衣袖、发饰和座位追踪关键动作由谁完成、与谁互动。静帧不能确定对白或声音起止。',
     '返回 JSON {"status":"consistent|mismatch|uncertain","note":"一句可见依据"}。仅在明确穿帮或关键剧情被破坏时判 mismatch，另填 at（新片格号如B5）、revision 和 basis。basis 选 break（跨切跳变，另填 before 为此前格号）、defect（清晰可见的多肢、串袖、面部崩坏等）、story（关键剧情冲突，另填 quote 逐字引用剧本或用户要求）。关键证据不足用 uncertain。',
     sound && '下附原声静音检测的末几段（秒），仅用于核对声音时序，不能识别台词内容。',
-    previous && '仅当造型穿帮且前镜最后取样是同场近景、能清晰辨认本镜全部定装人物时，加字段 useSceneFaces:true，用前镜近景统一人物造型。',
-    JSON.stringify({ transition:video.continuity_source?.mode, 剧本:script, 用户要求:request, 场景参考:script?.trim() ? undefined : video.source_prompt, ...(sampleTimes.length ? {sampleTimes, cutCandidates, sound} : {}) }),
+    previous && '对照前镜群像和本镜拉开的画面，逐人核对相邻、对坐关系与手持物。紧邻位置无故变空、同桌变单独工位或关键道具换人判穿帮。特写裁出或遮挡允许。仅当造型穿帮且前镜最后取样能清晰辨认全部定装人物时加 useSceneFaces:true。',
+    JSON.stringify({ transition:video.continuity_source?.mode, 剧本:script, 用户要求:request, 本镜确认稿:video.agent_review || !script?.trim() ? video.source_prompt : undefined, ...(sampleTimes.length ? {sampleTimes, cutCandidates, sound} : {}) }),
   ].join('\n')
   let sawBoth = false
-  const result = readStoryboardJson(await writeDirection(prompt,[...images,...castDirectionImages(cast)], {
-    stage:'镜头连贯性审片',onImageInput:seen => { sawBoth = labels.every(label => seen.includes(label)) }, signal:AbortSignal.timeout(120000),
-  }))
-  return sawBoth ? continuityVerdict(result,{script,request,frames:sampleIds}) : unknown
+  const signal = AbortSignal.timeout(210000)
+  const result = await writeDirection(prompt,[...images,...castDirectionImages(cast)], {
+    stage:'镜头连贯性审片',onImageInput:seen => { sawBoth = labels.every(label => seen.includes(label)) }, signal,
+  }).catch(error => {
+    if (signal.aborted || error.name === 'TimeoutError') return null
+    throw error
+  })
+  if (result === null) return {status:'uncertain', timeout:true, note:'审片超时'}
+  return sawBoth ? continuityVerdict(readStoryboardJson(result),{script,request,frames:sampleIds}) : unknown
 }
 
 module.exports = { reviewShotContinuity, reviewRequest, continuityVerdict }

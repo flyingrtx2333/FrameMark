@@ -63,6 +63,8 @@ function shotDirectionRequest(context, format) {
   const chooseFrame = !pick && context.previousShot?.samples?.length
   return [
     context.previousShot && 'previousShot 是用来接戏的前镜，currentPrompt 是本镜已定稿的剧情。看标为「前镜已选成片」的实图，区分前镜收尾、本镜起幅和本镜自己的上一版。同场延续视线、持物和动作进度；换场按剧本承接人物状态、环境音与光线，尽早用新地点的实物建立空间。正文直接从本镜起幅写起，只点名本镜实际出镜或发声的人，照录本镜原台词。取样提供画面，声音依据剧本和提示词。',
+    context.previousShot?.plate && '前镜候选场景图单独核对，不计入取样编号。沿用环境时，若该图是与实拍吻合的无人场景照片，优先返回 useLocationPhoto:true，参考其地形、材质、色彩和光向，按新镜重构机位。人物图或无关图禁用。',
+    context.previousShot?.matchEnvironment && '必须延续指定前镜实景，保留可辨认的地貌、空间关系、自然光和色彩，写入画面正文，替换旧版冲突布景。保留本镜剧情、角色画法和对白。选用核实的场景照片或不带离场人物的前镜取样。',
     pick && (pick.sample ? '前镜取样为审片已选的同场参考图，沿用可见的空间、光线、造型和道具。按本镜剧情另选机位和动作。' : '上镜没有合适的接戏参考，末帧仅供理解剪点。'),
     chooseFrame && '返回整数 referenceSample，选择接戏生成要使用的前镜取样。先找两镜共有且定装图没有的信息。同场会再入画的道具，优先选能认出其外形、尺度、落点和手部接触的一帧，把可见特征落实到本镜。上一刻的人物姿态仍按实际收尾承接。换场按需选共用人物或光色。取样都无助时填 0。matchTail 为 true 时用实际末帧。正文只写画面与声音。',
     chooseFrame && '逐张看取样里能认出的人，返回 referenceContent：environment 表示空景或单独的物件，returning 表示可辨认的人都在本镜出场，outgoing 表示画面里有本镜已离场的人。换人物时可按前镜画面写环境、光线和方向，切到本镜特有的动作或道具起幅。前镜人物占画面时选 0，以免生成器把已离场的人带进来。',
@@ -81,7 +83,7 @@ function shotDirectionRequest(context, format) {
     conciseShotGuidance,
     '提示词从第一幅画面直接开始。把发声者、语言、开口时机和整句台词放在一起，需要跨切时交代声音连续及谁在听。以本轮明确的改动为准，照录原话、指定画内文字和素材标记，守住相邻镜头的剧情边界。每句原对白只写一次，清掉旧稿中混入对白的表演指令和无关道具。',
     format || 'videoPrompt 用中文自然分段。出镜角色用 @项目名。对白另起一行，按 角色名（表演）：「原话」 写，之后的动作另起一行。',
-    `只返回 JSON：{${context.sceneLook === '' ? '"sceneLook":"同场画法与基础光线",' : ''}"observation":"本镜旧成片取样可见的现象，没有则留空",${chooseFrame ? '"referenceSample":0,"referenceContent":"environment|returning|outgoing",' : ''}"framing":"起幅到落幅的景别摘要","videoPrompt":"可直接生成的完整正文"}。正文只含拍摄和声音内容。`,
+    `只返回 JSON：{${context.previousShot?.plate ? '"useLocationPhoto":false,' : ''}${context.sceneLook === '' ? '"sceneLook":"同场画法与基础光线",' : ''}"observation":"本镜旧成片取样可见的现象，没有则留空",${chooseFrame ? '"referenceSample":0,"referenceContent":"environment|returning|outgoing",' : ''}"framing":"起幅到落幅的景别摘要","videoPrompt":"可直接生成的完整正文"}。正文只含拍摄和声音内容。`,
     JSON.stringify(context),
   ].filter(Boolean).join('\n')
 }

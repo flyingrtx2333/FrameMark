@@ -6,12 +6,13 @@ const { readLightCut } = require('../film-light-cut.cjs')
 const { requireText, shotLayout, projectAspectRatios, characterReferenceUrl } = require('../domain.cjs')
 const { propLibrary } = require('../shot-props.cjs')
 const { normalizeVideoModelName } = require('../vgenv-model.mjs')
+const { planShotChanges, planRatio, withRatio } = require('./shot-changes.cjs')
 const { planInsertion } = require('./insert-shots.cjs')
 const { planSceneRevision } = require('../agent-scene-revision.cjs')
 const { planSceneLayout } = require('../scene-layout.cjs')
-const { productionRange } = require('../agent-film-production.cjs')
+const { filmPlan } = require('../agent-film-production.cjs')
 const { normalizeShotImageMention } = require('../shot-image-mention.mjs')
-const { shotPromptDialogue, readStoredShotDialogue, formatStoryboardPrompt } = require('../shot-prompt.cjs')
+const { shotPromptDialogue, formatStoryboardPrompt } = require('../shot-prompt.cjs')
 const { planSubtitleEdits } = require('../subtitle-cues.cjs')
 const stageAssistant = require('../stage/assistant.cjs')
 const { tools, shotTools, sceneTitleTools, timelineSubtitleTools, limit, normalizeShotNumber } = require('./tools.cjs')
@@ -163,16 +164,10 @@ function createActionBuilder({
     }
     if (raw.tool === 'produce_film') {
       if (!episode?.segments.length) throw failure('请先打开已有分镜的剧集', 422)
-      /** @type {T.ProductionShot[]} */
-      const rows = productionRange(raw, episode, context.labels)
+      /** @type {{rows:T.ProductionShot[],scope:string,instruction:string}} */
+      const {rows,scope,instruction} = filmPlan(raw,context,message)
       const anchor = raw.sceneSourceShot && resolveShot(raw.sceneSourceShot, context)
       if (raw.sceneSourceShot && !anchor?.video?.output_url) throw failure('请指定已采用成片的场景来源镜头', 422)
-      for (const row of rows.filter(row => row.revisedPrompt && !raw.changeDialogue)) {
-        const original = episode.segments.find(s => s.id === row.id)
-        const names = readStoredShotDialogue(original.dialogue).map(d => d.speaker)
-        const read = /** @param {string} prompt */ prompt => shotPromptDialogue(prompt, episode.cast, names)
-        if (JSON.stringify(read(row.source)) !== JSON.stringify(read(row.revisedPrompt))) throw failure('镜头 ' + row.number + ' 的改稿需要保留原对白与说话人', 422)
-      }
       const options = videoModels()
       const take = rows.length === 1 && episode.segments.find(s => s.id === rows[0].id)?.video
       const modelName = normalizeVideoModelName(raw.modelName || take?.model_name || episode.project.default_video_model_name || options.default_model)
@@ -212,11 +207,11 @@ function createActionBuilder({
       const maxRetakes = raw.maxRetakes ?? (model.provider_key === 'local-h3' ? 1 : 0)
       if (![0, 1, 2].includes(maxRetakes)) throw failure('重拍次数须为 0 至 2', 422)
       /** @type {T.Fields} */
-      const production = { scope: raw.scope, scene: raw.scene, modelName, resolution, maxRetakes, captureDurations: [...model.duration_seconds].sort((a, b) => a - b), instruction: limit(raw.text || message, 12000), userRequest: limit(message, 12000), ratio: episode.project.aspect_ratio }
+      const production = { scope: raw.scope, scene: raw.scene, modelName, resolution, maxRetakes, captureDurations: [...model.duration_seconds].sort((a, b) => a - b), instruction: limit(instruction, 12000), userRequest: limit(message, 12000), ratio: episode.project.aspect_ratio }
       if (anchor) production.sceneSource = { shotId: anchor.id, videoId: anchor.video.id }
       return {
         id: randomUUID(), tool: raw.tool, label: tool.label, status: 'PROPOSED', episodeId: episode.id,
-        scope: [episode.project.title, rows[0].number + ' 至 ' + rows.at(-1).number].join(' · '),
+        scope,
         text: [rows.length + ' 镜', model.display_name, resolution.toUpperCase(), maxRetakes ? '每镜最多重拍 ' + maxRetakes + ' 次' : '不自动重拍'].join(' · '),
         production, productionShots: rows,
       }
@@ -234,13 +229,11 @@ function createActionBuilder({
       }
     }
     if (raw.tool === 'set_project_aspect_ratio') {
-      if (!episode) throw failure('请先打开要修改的项目', 422)
-      if (!projectAspectRatios.includes(raw.ratio)) throw failure(`请选择项目画幅 ${projectAspectRatios.join('、')}`, 422)
-      const previousRatio = episode.project.aspect_ratio || '16:9'
+      const change = planRatio(raw.ratio, episode, failure)
       return {
         id: randomUUID(), tool: raw.tool, label: tool.label, status: 'PROPOSED',
-        scope: `${episode.project.title} · ${previousRatio === raw.ratio ? raw.ratio : `${previousRatio} → ${raw.ratio}`}`,
-        episodeId: episode.id, projectId: episode.project_id, ratio: raw.ratio, previousRatio,
+        scope: episode.project.title + ' · ' + change.caption,
+        episodeId: episode.id, projectId: episode.project_id, ...change.ratioChange,
       }
     }
     if (raw.tool === 'edit_subtitles') {
@@ -266,33 +259,10 @@ function createActionBuilder({
     }
     if (raw.tool === 'revise_scene') {
       if (raw.script && context.unsavedScript) throw failure('请先保存当前剧本草稿，再同步分镜', 422)
-      return planSceneRevision(raw, context, normalizeShotNumber, domain)
+      return withRatio(planSceneRevision(raw, context, normalizeShotNumber, domain), raw, episode, failure)
     }
-    if (raw.tool === 'rewrite_shot_prompts') {
-      if (!episode?.segments.length) return null
-      const existing = episode.segments
-      const first = existing.findIndex(item => context.labels.get(item.id) === normalizeShotNumber(raw.firstShot))
-      const last = raw.lastShot === 'end' ? existing.length - 1
-        : existing.findIndex(item => context.labels.get(item.id) === normalizeShotNumber(raw.lastShot))
-      if (first < 0 || last < first) throw failure('请给出要改写提示词的起止镜号', 422)
-      const targets = existing.slice(first, last + 1)
-      const byNumber = new Map((Array.isArray(raw.shots) ? raw.shots : [])
-        .map(item => [normalizeShotNumber(item?.shot), item]))
-      const drafts = targets.map(item => {
-        const number = context.labels.get(item.id)
-        const row = byNumber.get(number)
-        const prompt = validateStoryboardPrompt(domain.cleanShotPrompt(row?.text), `镜头 ${number}`)
-        const seconds = promptDuration(row.duration, item, number)
-        return { id: item.id, number, seconds, durationBefore: item.duration_seconds, text: normalizeShotImageMention(prompt, number) }
-      })
-      if (raw.shots.length !== targets.length || byNumber.size !== targets.length) {
-        throw storyboardDraftError('批量改写草案含重复或范围外的镜头')
-      }
-      return {
-        id: randomUUID(), tool: raw.tool, label: tool.label, status: 'PROPOSED', episodeId: episode.id,
-        scope: `${episode.project.title} · ${drafts[0].number} 至 ${drafts.at(-1).number}`,
-        drafts, scriptBefore: episode.script || '', layoutBefore: shotLayout(existing),
-      }
+    if (raw.tool === 'rewrite_shot_prompts' || raw.tool === 'remove_shots') {
+      return planShotChanges(raw,context,tool.label,{domain,failure,validateStoryboardPrompt,promptDuration,storyboardDraftError})
     }
     if (raw.tool === 'storyboard' && episode?.segments.length) return null
     if (raw.tool === 'replace_storyboard') {
@@ -385,7 +355,7 @@ function createActionBuilder({
       : (isScene || ['character', 'create_character', 'image', 'video'].includes(raw.tool)) && raw.source != null ? resolveShotImageSource(raw.source, 'generate', context, attachmentList, previousImageId, visualImages).asset.id
       : raw.reference === 'none' ? null : raw.reference === 'previous' ? previousImageId : attachmentId
     const shotNumber = target && shotTools.has(raw.tool) ? context.labels.get(target.id) : null
-    let continuityShotId
+    /** @type {string | false | undefined} */ let continuityShotId = raw.tool === 'video' && target?.independent_opening && raw.matchTail !== true ? false : undefined
     if (['video', 'apply_shot_prompt'].includes(raw.tool) && target && raw.fromShot != null) {
       if (raw.fromShot === false) continuityShotId = false
       else {
@@ -417,10 +387,10 @@ function createActionBuilder({
           : generateSheet ? '新建角色并生成三视图' : splitStoryboard ? '保存并拆分剧本' : tool.label,
       scope, text, name, ratio, status: 'PROPOSED',
       ...(raw.tool === 'apply_shot_prompt' && raw.mode === 'polish' ? { refineDirection: true } : {}),
-      ...(raw.tool === 'apply_shot_prompt' && continuityShotId !== undefined ? { continuityShotId } : {}),
+      continuityShotId,
       ...(raw.tool === 'video' && target ? {
-        continuityShotId: continuityShotId ?? (target.independent_opening && raw.matchTail !== true ? false : undefined), matchTail: raw.matchTail === true,
-        candidateOnly: raw.candidateOnly === true,
+        matchTail: raw.matchTail === true,
+        matchEnvironment: raw.matchEnvironment === true, candidateOnly: raw.candidateOnly === true,
         modelName: limit(raw.modelName, 120) || undefined, resolution: limit(raw.resolution, 16).toLowerCase() || undefined,
       } : {}),
       splitStoryboard: splitStoryboard || undefined,

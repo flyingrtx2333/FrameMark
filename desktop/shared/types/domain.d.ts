@@ -350,6 +350,7 @@ export type StoryboardInput = Omit<ScriptInput, 'characters'> & {
 }
 export type ShotDraft = { id?: string, text: string, duration: number, speakers?: string[] }
 export type SceneRevision = {
+  ratioChange?: {ratio: string, previousRatio: string}
   episodeId: string, drafts: ShotDraft[], existing: number, layoutBefore: string, scriptBefore: string
 }
 export type CoverOptions = { title?: string, frameTime?: number }

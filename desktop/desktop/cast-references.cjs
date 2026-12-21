@@ -64,4 +64,21 @@ function isCurrentPortraitCandidate(person, candidate) {
     && (person.character_version_id || null) === candidate.versionId && needsPortrait(person, candidate.instruction)
 }
 
-module.exports = { resolveCastReferences, needsPortrait, isCurrentPortraitCandidate }
+/** @param {CastMemberRecord} cast @param {string} [lookId] @returns {CastMemberRecord} */
+function shotCast(cast, lookId) {
+  const look = lookId && cast.looks?.find(item => item.id === lookId)
+  if (!look) return cast
+  const details = { look_name: look.name, description: look.description || cast.description }
+  // A costume note alone does not replace the approved sheet. Keep explicit bindings isolated.
+  if (!look.character_version_id && !look.face_media_id && !characterReferenceUrl(look)) {
+    return { ...cast, ...details }
+  }
+  return {
+    ...cast, ...details,
+    character_version_id: look.character_version_id || null, face_media_id: look.face_media_id || null,
+    face_url: look.face_url, full_body_url: look.full_body_url, half_body_url: look.half_body_url,
+    contact_sheet_url: look.contact_sheet_url, ark_asset_id: null, ark_asset_ids: [],
+  }
+}
+
+module.exports = { resolveCastReferences, needsPortrait, isCurrentPortraitCandidate, shotCast }

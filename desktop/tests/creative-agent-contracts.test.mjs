@@ -245,6 +245,7 @@ test('单镜区分剧本要求、导演调度与实拍穿帮', () => {
   assert.equal(review({basis:'story', quote:'伸出右手'}), 'uncertain')
   assert.equal(review({basis:'story', quote:'攥住左侧角色的手'}), 'mismatch')
   assert.equal(review({basis:'break', before:'B2'}), 'uncertain')
+  assert.equal(review({basis:'break', before:'B2', at:'B1'}), 'uncertain')
   assert.equal(review({basis:'break', before:'A1'}), 'mismatch')
   assert.equal(review({basis:'defect', note:'两只手腕都接蓝袖'}), 'mismatch')
 })
@@ -304,4 +305,187 @@ test('助手单镜仅本地明确穿帮自动返修一次，通过后才采用�
       assert.equal(store.get('repair').agent_review.state, final === 'consistent' ? 'accepted' : 'held')
     } finally { store.close(); rmSync(dir,{recursive:true,force:true}) }
   }
+})
+
+test('removing and retiming shots uses the original numbers, a single preview and a restorable snapshot', async () => {
+  const { dir, store, domain, episode } = createTestEnv()
+  try {
+    const { shotNumbers } = require('../desktop/shot-numbers.mjs')
+    const { restoreRevision } = require('../desktop/revisions.cjs')
+    const { filmContinuation } = require('../desktop/agent-film-production.cjs')
+    const first = episode.segments[0]
+    const extra = domain.insertShots(episode.id, first.id, [
+      { text: '回望。', duration: 4 }, { text: '离开。', duration: 6 },
+    ], episode.segments.map(s => s.id))
+    const take = store.put('video', { output_url: '/media/selected.mp4', segment_id: extra[0], status: 'SUCCEEDED' }, extra[0])
+    domain.saveSegment(extra[0], { currentVideoId: take.id })
+    const before = domain.episode(episode.id)
+    const labels = shotNumbers(before.segments)
+    const byNumber = new Map(before.segments.map(s => [labels.get(s.id),s]))
+    const deps = { store, domain, failure }
+    const { actionFor } = createActionBuilder({ ...deps, ...createSourceResolver(deps) })
+    const { execute } = createExecutor(deps)
+    const plan = remove => actionFor({ tool:'remove_shots', remove,
+      updates:[{shot:'1-2',duration:5,text:'回望，眼眶泛红。'}] }, {episode:before,labels,byNumber}, [], '', [], [], '')
+    await assert.rejects(plan(['1-2']), { status: 422 })
+    const proposal = await plan(['1-3'])
+    assert.ok(store.get(extra[1]))
+    await execute(proposal, () => {})
+    const after = domain.episode(episode.id)
+    assert.deepEqual(after.segments.map(s => s.id), [first.id, extra[0]])
+    assert.equal(after.segments[1].duration_seconds, 5)
+    assert.equal(after.segments[1].current_video_id, take.id)
+    assert.deepEqual(filmContinuation(after,labels,[{...proposal,status:'DONE'}]).changed, ['1-2'])
+    await assert.rejects(execute(proposal, () => {}), {status:409})
+    const saved = store.list('revision',episode.id).find(r => r.label === '移除分镜前')
+    restoreRevision(deps,after,saved,store.get('workbench-'+episode.id)?.revision || 0)
+    assert.deepEqual(domain.episode(episode.id).segments.map(s => [s.id,s.duration_seconds]),
+      before.segments.map(s => [s.id,s.duration_seconds]))
+  } finally {
+    store.close()
+    rmSync(dir, {recursive:true,force:true})
+  }
+})
+
+test('Confirmed single-shot retry submits once with references and review gate, without a writer or preflight', async () => {
+  const {createVideoOrchestrator} = require('../desktop/services/video-orchestrator.cjs')
+  const {shotVideoInputs} = require('../desktop/creative-agent/tools.cjs')
+  const {dir, store, domain, episode} = createTestEnv()
+  try {
+    const shot = episode.segments[0]
+    const refs = shotVideoInputs({...shot,segment_index:4}, {
+      continuityMode:'REFERENCE',previousFrameAssetIds:['a','b'],
+      previousFrames:[{id:'a',sourceSegmentId:'s1',sourceSegmentIndex:1},{id:'b',sourceSegmentId:'s3',sourceSegmentIndex:3}],
+    }, true, 'vgenv')
+    assert.deepEqual(refs.previousFrameAssetIds,['a'])
+    let submits = 0
+    const service = createVideoOrchestrator({store,domain,failure,settings:()=>({}),vault:{load:async()=>({vgenvApiKey:'test'})},
+      videoPending:v=>v.status==='PENDING',
+      generateCloudVideo:(segment,data,quick,prompt,model,meta)=>{
+        submits++
+        assert.equal(prompt,'三人同桌。')
+        assert.deepEqual(data.previousFrameAssetIds,['a'])
+        assert.equal(meta.agent_review.actionId,'card')
+        assert.equal(meta.shot_preflight,undefined)
+        return store.put('video',{...meta,segment_id:segment.id,status:'PENDING'},segment.id)
+      }})
+    const data = {...refs,modelName:'vgenv-base',directed:true,prompt:'三人同桌。',sourcePrompt:'三人同桌。',
+      reviewContext:{actionId:'card',chatId:'chat'},instruction:'旧版检查意见'}
+    await assert.rejects(service.generateAgentVideo(shot.id,{...data,sourcePrompt:'@不存在的角色'},false), /未绑定/)
+    for (let i=0;i<2;i++) await service.generateAgentVideo(shot.id,data,false,undefined,'card')
+    assert.equal(submits,1)
+  } finally {
+    store.close()
+    rmSync(dir, {recursive:true,force:true})
+  }
+})
+
+test('A shot inspection uses the selected take and a progress-only response cannot finish the turn', async () => {
+  const { creativeAgent } = require('../desktop/creative-agent.cjs')
+  const { dir, store, domain, episode } = createTestEnv()
+  try {
+    const shot = episode.segments[0]
+    const context = {episodeId:episode.id, segmentId:shot.id, step:'shots'}
+    const v = store.put('video',{segment_id:shot.id,version_no:3,status:'SUCCEEDED',output_url:'/media/3.mp4'},shot.id)
+    domain.saveSegment(shot.id,{currentVideoId:v.id})
+    const plans = [
+      {reply:'我先看看实拍。',replyType:'answer',actions:[]},
+      {actions:[{tool:'inspect_shot_appearance'}]},
+      {replyType:'answer',final:true,reply:'当前采用 V3。'},
+    ]
+    const agent = creativeAgent({store,domain,directory:dir,failure,projectStyle:()=>'',
+      videoModels:()=>({models:[]}),readFilmSubtitles:async()=>null,
+      ai:{textWithUsage:async (request,json,options)=>{
+        assert.ok(options.system.includes('inspect_shot_appearance 审看镜头'))
+        return JSON.stringify(plans.shift())
+      }}})
+    const chat = agent.create(context)
+    const inspect = (await agent.turn(chat.id,{context,text:'这个镜头有问题，你看看'})).messages.at(-1)
+    assert.deepEqual(inspect.actions.map(a=>[a.tool,a.status,a.sourceVersion]),[['inspect_shot_appearance','PROPOSED',3]])
+    const info = (await agent.turn(chat.id,{context,text:'当前用哪一版？'})).messages.at(-1)
+    assert.equal(info.text,'当前采用 V3。')
+    assert.equal(domain.episode(episode.id).segments[0].current_video_id,v.id)
+  } finally {store.close(); rmSync(dir,{recursive:true,force:true})}
+})
+
+test('Project ratio and storyboard share one preview, a single confirmation and rollback on conflict', async () => {
+  const { creativeAgent } = require('../desktop/creative-agent.cjs')
+  const { dir, store, domain, episode } = createTestEnv()
+  try {
+    const context = { episodeId:episode.id, step:'shots' }
+    const heading = episode.script.split('\n')[0]
+    const wbId = 'workbench-' + episode.id
+    store.put('workbench', {id:wbId, revision:1, data:{film:{ratio:'16:9', clips:[]}}}, episode.id)
+    const plans = [
+      [{tool:'set_project_aspect_ratio', ratio:'9:16'}, {
+        tool:'revise_scene', scene:1, shotCount:1, targetSeconds:8,
+        script:{start:heading, until:null, heading},
+        shots:[{shot:'1-1', duration:8, text:'门开了，四人变成手办。', scriptText:'四人藏上办公桌。'}],
+      }],
+      [{tool:'rewrite_shot_prompts', projectRatio:'16:9', firstShot:'1-1', lastShot:'end',
+        shots:[{shot:'1-1', text:'横屏广角，房门打开。', duration:null}]}],
+    ]
+    let calls = 0
+    const agent = creativeAgent({store, domain, directory:dir, failure, projectStyle:() => '',
+      videoModels:() => ({models:[]}), readFilmSubtitles:async () => null,
+      ai:{textWithUsage:async () => JSON.stringify({actions:plans[calls++]})}})
+    const {id} = agent.create(context)
+    const preview = (await agent.turn(id, {text:'调整画幅和结局', context})).messages.at(-1)
+    assert.equal(calls, 1)
+    assert.equal(preview.actions.length, 1)
+    assert.equal(preview.actions[0].aspectRatio, '9:16')
+    assert.equal(domain.episode(episode.id).project.aspect_ratio, '16:9')
+    assert.equal(domain.episode(episode.id).script, episode.script)
+    const done = await agent.decide(id, preview.actions[0].id, 'confirm')
+    assert.equal(done.messages.at(-1).actions[0].status, 'DONE')
+    assert.equal(store.get(wbId).data.film.ratio, '9:16')
+    assert.ok(domain.episode(episode.id).script.includes('办公桌'))
+    const next = (await agent.turn(id, {text:'改回横屏并调整提示词', context})).messages.at(-1)
+    assert.equal(next.actions[0].aspectRatio, '16:9')
+    domain.saveProjectAspectRatio(episode.project_id, '1:1', '9:16')
+    const failed = await agent.decide(id, next.actions[0].id, 'confirm')
+    assert.equal(failed.messages.at(-1).actions[0].status, 'FAILED')
+    assert.equal(domain.episode(episode.id).segments[0].video_prompt, '门开了，四人变成手办。')
+    assert.equal(store.get(wbId).data.film.ratio, '1:1')
+  } finally {
+    store.close()
+    rmSync(dir, { recursive:true, force:true })
+  }
+})
+
+test('Planner combines tool and image reads and corrects a single bad field without replacing other shots', async () => {
+  const { creativeAgent } = require('../desktop/creative-agent.cjs')
+  const { dir, store, domain, episode } = createTestEnv()
+  try {
+    const context = {episodeId:episode.id,step:'shots'}
+    const image = store.put('media',{mime_type:'image/png',url:'/media/take.png'})
+    const plans = [
+      {lookup:{tools:['regroup_shots'],ids:[image.id]}},
+      {actions:[{tool:'revise_scene',scene:1,shotCount:2,targetSeconds:10,projectRatio:'9:16',shots:[
+        {shot:'1-1',duration:6,text:'她忽然回过头。'},{shot:'1-2',duration:0,text:'窗外亮起车灯。'},
+      ]}]},
+      {shot:'1-2',duration:4,text:'不可覆盖'},
+    ]
+    const requests = []
+    const respond = (prompt,images=[]) => {
+      requests.push({prompt, images:images.map(i=>i.id)})
+      return Promise.resolve(JSON.stringify(plans.shift()))
+    }
+    const agent = creativeAgent({store,domain,directory:dir,failure,projectStyle:()=>'',readableImage:()=>true,
+      videoModels:()=>({models:[]}),readFilmSubtitles:async()=>null,
+      ai:{textWithUsage:prompt=>respond(prompt),visionWithUsage:respond}})
+    const {id} = agent.create(context)
+    const chat = store.get(id)
+    store.put('creative-agent-chat',{...chat,messages:[
+      {id:'upload',role:'user',workspace:context,text:'上次附图',attachments:[image]},
+      {id:'response',role:'assistant',text:'已查看。'},
+    ]})
+    const result = await agent.turn(id,{context,text:'看图改写'})
+    assert.deepEqual(requests.map(r=>r.images),[[],[image.id],[image.id]])
+    assert.ok(requests[1].prompt.includes('splitBefore'))
+    assert.ok(requests[2].prompt.includes('仅修复该字段'))
+    const [card] = result.messages.at(-1).actions
+    assert.equal(card.aspectRatio,'9:16')
+    assert.deepEqual(card.shots.map(s=>[s.seconds,s.text]),[[6,'她忽然回过头。'],[4,'窗外亮起车灯。']])
+  } finally {store.close(); rmSync(dir,{recursive:true,force:true})}
 })

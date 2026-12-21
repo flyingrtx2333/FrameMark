@@ -9,7 +9,7 @@ const { normalizeShotImageMention } = require('../shot-image-mention.mjs')
 
 /** @param {T.DecisionHandlerDeps} deps */
 function createDecisionHandler({
-  kind,
+  invoke, kind,
   store,
   domain,
   failure,
@@ -56,7 +56,7 @@ function createDecisionHandler({
         return store.put(kind, chat)
       }))
     }
-    if (!['confirm', 'cancel', 'retry', 'repair', 'accept', 'reject', 'use_cover', 'remove_reference'].includes(decision)) throw failure('请选择有效操作', 422)
+    if (!['confirm', 'cancel', 'retry', 'repair', 'recheck', 'accept', 'reject', 'use_cover', 'remove_reference'].includes(decision)) throw failure('请选择有效操作', 422)
     if (decision === 'remove_reference') {
       if (action.status !== 'PROPOSED' || executing.has(actionId)) throw failure('仅可修改待确认的参考', 409)
       if (referenceKey === 'public' && drawsImage(action)) {
@@ -85,6 +85,11 @@ function createDecisionHandler({
     }
     if (executing.has(actionId)) return visibleChat(chat)
     const current = visibleAction(action)
+    if (decision === 'recheck') {
+      if (current.retryDecision !== 'recheck' || !retryToken || current.retryToken !== retryToken) throw failure('待审版本已改变', 409)
+      await invoke('/api/story/segments/' + action.segmentId + '/videos/' + action.task.id + '/review', { retryToken })
+      return visibleChat(domain.require(chatId, kind))
+    }
     if (decision === 'cancel' && action.tool === 'produce_film' && current.status === 'RUNNING') {
       filmProduction.cancel(action.task.id)
       return visibleChat(chat)
@@ -157,7 +162,7 @@ function createDecisionHandler({
     if (decision === 'repair') {
       if (!repair || (timing && current.autoReview !== 'held')) throw failure('待返修版本已改变', 409)
     } else if (decision === 'retry') {
-      if (current.repairable || !current.retryToken || current.retryToken !== retryToken) return visibleChat(chat)
+      if (current.retryDecision || current.repairable || !current.retryToken || current.retryToken !== retryToken) return visibleChat(chat)
     } else if (action.status !== 'PROPOSED') return visibleChat(chat)
     if (decision !== 'cancel' && action.tool === 'shot_image' && !action.shotNumber) {
       throw failure('这条确认卡缺少镜头绑定，请重新发送生成要求', 409)

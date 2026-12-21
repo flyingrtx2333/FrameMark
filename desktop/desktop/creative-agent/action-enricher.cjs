@@ -81,7 +81,12 @@ function createActionEnricher({
           action.videoInputs = shotVideoInputs(shot, shotSettings, action.continuityShotId === false, model.provider_key)
           action.ratio ||= project.aspect_ratio
         }
+        const matchEnvironment = directVideo && action.matchEnvironment && !action.matchTail
+        if (matchEnvironment && (!action.continuityShotId || action.videoInputs.firstFrameUrl)) {
+          throw failure('请指定环境来源镜头，并使用画面参考模式', 422)
+        }
         const plan = await directShotPrompt({
+          matchEnvironment,
           episode: context.episode, shot, script: data.context?.scriptDraft,
           source: edit?.text || action.sourcePrompt || shot.video_prompt || shot.description, proposal: action.text, instruction: text,
           chooseLooks: directVideo,
@@ -100,7 +105,7 @@ function createActionEnricher({
         action.framing = plan.framing
         if (plan.framing) action.framingBefore = shot.framing || ''
         if (actions.length === 1) {
-          nextReply = directVideo ? `将${action.continuity ? '接着镜头 ' + action.continuity.number + '，' : ''}${action.candidateOnly ? '试拍' : '生成'}镜头 ${action.shotNumber} 的视频${action.candidateOnly ? '，保留当前版本' : ''}。`
+          nextReply = directVideo ? `将${matchEnvironment ? '沿用镜头 ' + action.continuity.number + ' 的环境，' : action.continuity ? '接着镜头 ' + action.continuity.number + '，' : ''}${action.candidateOnly ? '试拍' : '生成'}镜头 ${action.shotNumber} 的视频${action.candidateOnly ? '，保留当前版本' : ''}。`
             : [plan.observation, autoConfirm ? `将更新镜头 ${action.shotNumber} 的提示词。` : `请确认镜头 ${action.shotNumber} 的新提示词。`].filter(Boolean).join('')
         }
         delete action.refineDirection

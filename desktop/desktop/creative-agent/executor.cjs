@@ -2,12 +2,13 @@
 const { saveRevision } = require('../revisions.cjs')
 const { checkProp, saveProp } = require('../shot-props.cjs')
 /** @import * as T from '../services/types' */
-const { requireText, shotLayout, characterReferenceUrl, snake } = require('../domain.cjs')
-const { shotNumbers } = require('../shot-numbers.mjs')
+const { applyShotChanges } = require('./shot-changes.cjs')
+const { requireText, characterReferenceUrl, snake } = require('../domain.cjs')
+const { shotNumbers, shotSceneKey } = require('../shot-numbers.mjs')
 const { sceneScript } = require('../agent-scene-revision.cjs')
 const { normalizeShotImageMention, hasShotImageMention } = require('../shot-image-mention.mjs')
 const { conciseShotGuidance } = require('../shot-prompt.cjs')
-const { activeStates, workspaceChanged } = require('./tools.cjs')
+const { activeStates, workspaceChanged, shotVideoInputs } = require('./tools.cjs')
 
 /** @param {T.ExecutorDeps} deps */
 function createExecutor({
@@ -143,7 +144,14 @@ function createExecutor({
         const video = store.get(action.videoId)
         if (video?.segment_id !== segmentId || !video.output_url) throw failure('原镜头视频已变更', 409)
         const inspection = job(episodeId, 'SHOT_APPEARANCE_REVIEW', async () => {
-          const check = await inspectShotAppearance(domain.segment(segment, video.source_prompt || segment.video_prompt), video, AbortSignal.timeout(210000), true, action.userRequest)
+          const previous = episode.segments[episode.segments.indexOf(segment) - 1]
+          const take = previous?.video
+          const reviewPrevious = take?.output_url && take.id === previous.current_video_id && take.segment_id === previous.id
+            && shotSceneKey(segment) && shotSceneKey(previous) === shotSceneKey(segment)
+            ? { url: take.output_url, number: shotNumbers(episode.segments).get(previous.id), version: take.version_no,
+                cast: previous.characters.map(person => person.name), brief: (take.prompt || previous.description || '').slice(0,550) } : undefined
+          const shot = { ...domain.segment(segment, video.source_prompt || segment.video_prompt), reviewPrevious }
+          const check = await inspectShotAppearance(shot, video, AbortSignal.timeout(210000), true, action.userRequest)
           const latest = store.get(video.id)
           if (latest?.output_url !== video.output_url) throw failure('原镜头视频已变更', 409)
           store.put('video', { ...latest, appearance_review: check }, segmentId)
@@ -269,29 +277,9 @@ function createExecutor({
         const insertedIds = domain.reviseScene(revision, sceneScript(revision)?.next)
         return { result: { episodeId, segmentId: action.drafts[0].id, insertedIds, step: 'shots' } }
       }
-      case 'rewrite_shot_prompts': {
-        store.transaction(() => {
-          const current = domain.episode(episodeId)
-          const changed = action.drafts.filter(draft => {
-            const shot = store.get(draft.id)
-            return shot?.video_prompt !== draft.text || draft.durationBefore != null && shot?.duration_seconds !== draft.seconds
-          })
-          if ((current.script || '') !== action.scriptBefore
-            || (changed.length && shotLayout(current.segments) !== action.layoutBefore)) {
-            throw failure('预览后剧本或分镜有改动，请重新生成提示词预览', 409)
-          }
-          if (!changed.length) return
-          snapshot(current, 'shots')
-          for (const draft of changed) {
-            const shot = domain.require(draft.id, 'segment')
-            store.put('segment', {
-              ...shot, video_prompt: draft.text,
-              ...(draft.durationBefore != null ? { duration_seconds: draft.seconds } : {}),
-            }, episodeId)
-          }
-        })
-        return { result: { episodeId, segmentId: action.drafts[0].id, step: 'shots' } }
-      }
+      case 'remove_shots':
+      case 'rewrite_shot_prompts':
+        return applyShotChanges(action,{domain,store,failure})
       case 'replace_storyboard': {
         domain.applyStoryboard(episodeId, {
           script: text, shots: /** @type {T.StoryboardInput['shots']} */ (action.drafts), targetSeconds: action.targetSeconds,
@@ -401,10 +389,11 @@ function createExecutor({
         if (!model.duration_seconds.includes(durationSeconds)) throw failure('所选视频模型不支持这个时长，请重新指定', 422)
         const source = imageAsset(attachmentId)
         const rollback = { segmentId: segment?.id || null, currentVideoId: rawSegment?.current_video_id || null, segmentStatus: rawSegment?.status || 'DRAFT' }
+        /** @type {T.VideoInput} */
         const payload = {
           modelName: model.model_name, resolution: action.resolution || options.default_resolution,
           aspectRatio: ratio, durationSeconds, prompt: text, sourcePrompt: text,
-          instruction: action.inputRevision, reviewContext: action.reviewContext,
+          instruction: action.repairOf ? action.inputRevision : undefined, reviewContext: action.reviewContext,
           ...(action.repairTier ? { vgenvTier: action.repairTier } : {}),
           directed: Boolean(segment && action.modelName), candidateOnly: action.candidateOnly,
           useCharacterReferences: Boolean(action.videoInputs?.lookChoices?.length || segment?.characters.some(c => c.role_type !== 'EXTRA' && characterReferenceUrl(c))),
@@ -413,6 +402,13 @@ function createExecutor({
           ...action.videoInputs,
           customReferenceAssetId: segment ? source?.id || action.videoInputs?.customReferenceAssetId : null,
           referenceAssetIds: !segment && source ? [source.id] : [],
+        }
+        // Failed preflight cards from older builds discarded all previous stills.
+        if (segment && action.status === 'FAILED' && action.inputRevision && !action.repairOf && action.continuityShotId === false
+          && !payload.firstFrameUrl && !payload.previousFrameAssetIds?.length) {
+          const saved = shotVideoInputs(segment, {}, true, model.provider_key)
+          payload.previousFrameAssetIds = saved.previousFrameAssetIds.filter(/** @param {string} id */ id =>
+            segment.video?.reference_assets_json?.some(ref => ref.media_asset_id === id))
         }
         const key = action.repairOf ? action.id + '/repair/' + action.repairOf : action.id
         const video = await generateVideo(segmentId, payload, !segment, action.continuity, key)

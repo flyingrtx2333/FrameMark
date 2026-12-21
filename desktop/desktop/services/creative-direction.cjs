@@ -190,7 +190,7 @@ function createCreativeDirection({
   }
 
   /** @param {T.ShotDirection} input */
-  async function directShotPrompt({ episode, shot, source, script, instruction, proposal, supplied = [], format, preserveDialogue = false, target, continuityShotId, requireTake = false, matchTail = false, allowReferenceChoice = false, chooseLooks = false, signal, reviewFrame, sceneLook }) {
+  async function directShotPrompt({ episode, shot, source, script, instruction, proposal, supplied = [], format, preserveDialogue = false, target, continuityShotId, requireTake = false, matchTail = false, matchEnvironment = false, allowReferenceChoice = false, chooseLooks = false, signal, reviewFrame, sceneLook }) {
     source = domain.cleanShotPrompt(source)
     proposal = domain.cleanShotPrompt(proposal)
     const index = episode.segments.findIndex((item) => item.id === shot.id)
@@ -230,6 +230,9 @@ function createCreativeDirection({
     const takeImage = frames ? { dataUrl: frames, label: '本镜上一版成片，八帧从左到右、从上到下按时间排列，仅供审看' }
       : review?.last_frame_url ? { url: review.last_frame_url, label: '上一版成片的末帧，仅供审看' } : null
     if (takeImage) images.unshift(takeImage)
+    const { environmentPlate, chooseContinuity } = require('../shot-environment.cjs')
+    const plate = requireTake && !matchTail && !reviewFrame && environmentPlate(previous, store, samples, matchEnvironment)
+    if (plate) images.unshift(plate)
     images.unshift(...samples)
     const request = shotDirectionRequest({
       sourceBrief: shot.pickup ? undefined : (episode.project.idea || episode.project.summary || '').slice(0, 30000),
@@ -237,7 +240,7 @@ function createCreativeDirection({
       previousShot: previous && {
         number: numbers.get(previous.id), location: previous.location, timeOfDay: previous.time_of_day,
         scene: previous.scene_key || previous.scene_order, selectedCut: previousCut, prompt: (previous.video_prompt || previous.description || '').slice(0, 4000),
-        samples: samples.map((s) => s.label), matchTail, reviewFrame,
+        samples: samples.map((s) => s.label), matchTail, reviewFrame, matchEnvironment, plate: plate?.label,
       },
       nextShot: shot.pickup ? undefined : episode.segments[index + 1]?.video_prompt?.slice(0, 600),
       scene: shot.scene_key || shot.scene_order,
@@ -290,18 +293,15 @@ function createCreativeDirection({
     }
     const reviewedPrevious = samples.some((s) => seen.includes(s.label))
     if (requireTake && !reviewedPrevious) throw failure('未能审看前镜成片，请重试接戏', 422)
-    const chosen = reviewFrame ? (reviewFrame.sample ? samples[0] : null) : matchTail ? samples.find((s) => s.url) : Number.isInteger(plan?.referenceSample) && samples[plan.referenceSample - 1]
     const targetCast = plan?.videoPrompt ? domain.segment(shot, plan.videoPrompt).characters : cast
     const castChanges = previous?.characters?.length && targetCast.length && !previous.characters.some((a) => targetCast.some((b) => a.id === b.id))
-    const content = reviewFrame?.content || plan?.referenceContent
-    const sampleFits = content !== 'outgoing' && (!castChanges || content === 'environment')
-    const sample = chosen && seen.includes(chosen.label) && (matchTail || sampleFits) ? chosen : null
-    if (matchTail && !sample) throw failure('未能核对用于续拍的末帧，请重试', 422)
+    const sample = chooseContinuity({ plan, samples, seen, reviewFrame, matchTail, plate, castChanges, environment: matchEnvironment, failure })
     const continuity = reviewedPrevious ? {
       segmentId: previous.id, videoId: previousVideo.id,
       ...(previousCut ? { selectedCut: previousCut } : {}),
       number: numbers.get(previous.id), version: previousVideo.version_no, adjacent: !continuityShotId,
       mode: sample ? (matchTail ? 'first' : 'reference') : 'cut',
+      ...(sample && sample === plate ? { locationPhoto: true } : {}),
       ...(sample && reviewFrame ? { reviewSample: reviewFrame.sample } : {}),
       ...(sample?.url ? { url: sample.url } : sample ? { seconds: sample.seconds } : {}),
     } : null

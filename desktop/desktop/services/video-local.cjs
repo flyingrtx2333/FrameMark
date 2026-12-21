@@ -8,7 +8,7 @@ const { providerFor } = require('../cloud-h3.cjs')
 const { defaultVgenvTier, vgenvTiers, vgenvResolutions } = require('../vgenv-model.mjs')
 const { validateH3Input, comicH3Prompt } = require('../h3-prompt.cjs')
 const { formatShotImageMention, shotImageMentionNameFor } = require('../shot-image-mention.mjs')
-const { shotNumbers } = require('../shot-numbers.mjs')
+const { shotNumbers, shotSceneKey } = require('../shot-numbers.mjs')
 const { propImages } = require('../shot-props.cjs')
 
 /** @param {T.VideoLocalServiceDeps} deps */
@@ -140,8 +140,14 @@ function createVideoLocalService({
     if (reviewingCuts.has(video.id)) return
     reviewingCuts.add(video.id)
     try {
-      const previous = store.get(video.continuity_source?.videoId)
+      let previous = store.get(video.continuity_source?.videoId)
       const shot = store.get(video.segment_id)
+      // Compare independent cuts with the same-scene take without binding its tail to generation.
+      if (video.agent_review && !video.continuity_source && shot && shotSceneKey(shot)) {
+        const prior = store.list('segment', shot.episode_id).find(s => s.segment_index === shot.segment_index - 1)
+        const take = prior && shotSceneKey(prior) === shotSceneKey(shot) && store.get(prior.current_video_id)
+        if (take?.output_url && take.segment_id === prior.id) previous = take
+      }
       const { reviewShotContinuity, reviewRequest } = require('../shot-continuity-review.cjs')
       const result = video.continuity_review?.finding || await reviewShotContinuity({
         request: reviewRequest(store, video.agent_review),

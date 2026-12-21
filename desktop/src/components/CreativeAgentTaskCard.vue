@@ -23,7 +23,7 @@ const icons = {
   post_shot:'sparkles', inspect_shot_appearance:'play', score_film:'audio', transcribe_subtitles:'file', align_subtitles:'file', add_scene_title:'file', edit_scene_title:'edit', delete_scene_title:'file',
   create_prop:'image', bind_prop:'link',
   create_story: 'file', import_script: 'import', apply_script: 'file', storyboard: 'batch',
-  revise_scene: 'batch', regroup_shots: 'batch', insert_shots: 'batch', replace_storyboard: 'batch', rewrite_shot_prompts: 'batch', apply_shot_prompt: 'edit', polish_prompt: 'sparkles', create_project: 'plus',
+  revise_scene: 'batch', remove_shots: 'batch', regroup_shots: 'batch', insert_shots: 'batch', replace_storyboard: 'batch', rewrite_shot_prompts: 'batch', apply_shot_prompt: 'edit', polish_prompt: 'sparkles', create_project: 'plus',
   comic: 'image', quick_video: 'play', video: 'play', edit_film: 'play', produce_film: 'play', upscale_video: 'sparkles', character: 'image', create_character: 'image',
   cast: 'batch', shot_image: 'image', image: 'image', scene: 'image', add_shot_image: 'image',
 }
@@ -84,14 +84,14 @@ const continuityLabel = computed(() => {
   if (!source) return ''
   const shot = source.version ? `${source.number} · V${source.version}` : source.number
   const reference = Number.isFinite(source.seconds) ? `取帧 ${formatSeconds(source.seconds)} 秒处` : '画面参考'
-  const usage = source.mode === 'first' ? '沿用末帧' : source.mode === 'reference' ? reference : '切镜'
+  const usage = source.locationPhoto ? '场景参考' : source.mode === 'first' ? '沿用末帧' : source.mode === 'reference' ? reference : '切镜'
   return `衔接 ${shot} · ${usage}`
 })
 const meta = computed(() => {
-  if (props.action.autoReview === 'held') return []
-  if (props.action.autoReview === 'accepted') {
+  if (props.action.autoReview === 'held' && tool.value !== 'video') return []
+  if (['held', 'accepted'].includes(props.action.autoReview)) {
     return [props.action.takeVersion && 'V' + props.action.takeVersion,
-      props.action.targetDuration && durationLabel(props.action.targetDuration)].filter(Boolean)
+      props.action.resolution?.toUpperCase(), props.action.targetDuration && durationLabel(props.action.targetDuration)].filter(Boolean)
   }
   return [
     props.action.titleRanges && props.action.status === 'DONE'
@@ -123,7 +123,7 @@ watch(() => portraitIds.value.join('|'), () => {
 const allPortraitsSelected = computed(() => chosenPortraits.value.length === portraitIds.value.length)
 const partialPortraitSelection = computed(() => chosenPortraits.value.length > 0 && !allPortraitsSelected.value)
 const statusLabels = { RUNNING: '处理中', DONE: '已完成', CANCELLED: '已取消', FAILED: '失败' }
-const actionStatusLabel = action => action.autoReview === 'held' ? '未采用'
+const actionStatusLabel = action => action.reviewIncomplete ? action.phase : action.autoReview === 'held' ? (action.tool === 'produce_film' ? '已停止' : '未采用')
   : action.autoReview === 'accepted' ? '已采用' : action.status === 'DONE'
     ? (action.upscale?.failures.length ? '部分完成' : action.coverId ? '已设为封面' : action.reviewStatus === 'REJECTED' ? '已拒绝' : action.tool === 'apply_shot_prompt' ? '已应用' : action.reviewStatus === 'ACCEPTED' ? '已接受' : action.canReview ? '待确认结果' : '已完成')
     : statusLabels[action.status] || ''
@@ -214,12 +214,11 @@ async function copyPrompt() {
       </template>
       <p v-for="credit in action.editReport.credits" :key="credit">{{ credit }}</p>
     </details>
+    <p v-if="action.autoReview === 'held' && !action.reviewIncomplete" class="agent-task-requirements">{{ action.phase }}</p>
     <details v-if="action.reviewedShots?.length" class="agent-task-script">
       <summary>逐镜审片</summary>
       <p v-for="shot in action.reviewedShots" :key="shot.id">
-        <strong>{{ shot.number }} · V{{ shot.version }} · {{ {keep:'沿用',accept:'通过',retake:'重拍',uncertain:'待核对'}[shot.verdict] }}</strong>
-        <span v-if="shot.note">　{{ shot.note }}</span>
-        <span v-if="shot.picture?.observed && shot.picture.observed !== shot.note">　{{ shot.picture.observed }}</span>
+        <strong>{{ shot.number }}{{ shot.version ? ' · V' + shot.version : '' }} · {{ {keep:'沿用',accept:'通过',retake:'未通过',uncertain:'待核对'}[shot.verdict] }}</strong>
       </p>
     </details>
     <details v-if="postValues" class="agent-task-script">

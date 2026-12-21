@@ -30,6 +30,12 @@ function manualRepairToken(shot) {
 }
 
 // A new user request can retry a held take. Recovery only ever uses the bare take ID.
+function recheckToken(store, take) {
+  if (take?.agent_review?.state !== 'held' || take.status !== 'SUCCEEDED' || !take.output_url
+    || take.continuity_review?.status !== 'uncertain' || reviewConflict(store, take)) return
+  return 'review/' + take.id + '/' + take.updated_at
+}
+
 function heldRepairToken(store, take) {
   const gate = take.agent_review
   if (gate?.state !== 'held' || take.continuity_review?.status !== 'mismatch' || reviewConflict(store, take)) return
@@ -121,7 +127,7 @@ async function finishReview({ store, domain, video, result, repairVideo, isClosi
   if (result.status !== 'mismatch' || gate.repairOf) return hold(take,
     result.status === 'mismatch' ? '返修未通过，保留原版' : '审片待核对，保留原版')
 
-  if (!canAutoRepair(take, result)) return hold(take, '未自动重拍')
+  if (take.continuity_review.previous || !canAutoRepair(take, result)) return hold(take, '未自动重拍')
 
   // Keep the finding recoverable until the replacement task is durably attached.
   save(take, { status: 'pending', finding: result }, 'repairing')
@@ -139,4 +145,4 @@ async function finishReview({ store, domain, video, result, repairVideo, isClosi
   }
 }
 
-module.exports = { finishReview, repairInput, manualRepairToken, heldRepairToken }
+module.exports = { finishReview, repairInput, manualRepairToken, heldRepairToken, recheckToken }

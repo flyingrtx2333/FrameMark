@@ -4,7 +4,7 @@ const { modelName: localModel } = require('../local-h3.cjs')
 const { prefixEstimates } = require('./tool-guide.cjs')
 const { shotNumbers } = require('../shot-numbers.mjs')
 const { sceneScript } = require('../agent-scene-revision.cjs')
-const { hasCutCandidate } = require('../agent-film-production.cjs')
+const { hasCutCandidate, filmReviewStop } = require('../agent-film-production.cjs')
 const { characterReferenceUrl } = require('../character-reference.mjs')
 const { isCurrentPortraitCandidate } = require('../cast-references.cjs')
 const {
@@ -137,12 +137,11 @@ function createPresentation({ store, domain, executing, chatSummary }) {
     if (tool === 'produce_film') {
       /** @type {T.Job} */
       const job = action.task && store.get(action.task.id)
-      const reviewedShots = job?.production_shots?.filter((row) => row.keep || row.attempts.some((a) => a.review)).map((row) => {
+      const reviewedShots = job?.production_shots?.filter((row) => row.accepted || row.attempts.some((a) => a.review)).map((row) => {
         const take = row.attempts.find((a) => a.videoId === row.accepted) || row.attempts.findLast((a) => a.review)
         const video = store.get(row.accepted || take?.videoId)
         return {
           id: row.id, number: row.number, version: video?.version_no, verdict: row.keep ? 'keep' : take?.review?.verdict,
-          note: take?.review?.note, picture: take?.review?.appearance?.picture,
         }
       })
       return { reviewedShots }
@@ -168,7 +167,7 @@ function createPresentation({ store, domain, executing, chatSummary }) {
         })),
       }
     }
-    if (tool === 'rewrite_shot_prompts') return { shots: action.drafts }
+    if (tool === 'rewrite_shot_prompts' || tool === 'remove_shots') return { shots: action.drafts }
     const episode = action.episodeId && store.get(action.episodeId)
     const task = action.task && store.get(action.task.id)
     const finished = task ? ['DONE', 'SUCCEEDED'].includes(task.status) : status === 'DONE'
@@ -263,9 +262,10 @@ function createPresentation({ store, domain, executing, chatSummary }) {
     const anchorRemoved = tool === 'insert_shots' && layout && !layout.labels.has(action.beforeSegmentId ?? action.afterSegmentId)
     const retryToken = deleted || anchorRemoved || tool === 'regroup_shots' ? undefined : action.task?.id || action.attemptId || id
     const reviewStatus = action.reviewStatus || null
-    const canReview = !action.submission && !action.splitStoryboard && !['bind_prop', 'stage3d', 'list_projects', 'create_project', 'add_shot_image', ...sceneTitleTools, ...timelineSubtitleTools, 'score_film', 'edit_film', 'edit_subtitles', 'set_project_aspect_ratio', 'regroup_shots', 'replace_storyboard', 'apply_shot_prompt', 'rewrite_shot_prompts', 'revise_scene', 'produce_film', 'inspect_shot_appearance'].includes(tool)
+    const canReview = !action.submission && !action.splitStoryboard && !['bind_prop', 'stage3d', 'list_projects', 'create_project', 'add_shot_image', ...sceneTitleTools, ...timelineSubtitleTools, 'score_film', 'edit_film', 'edit_subtitles', 'set_project_aspect_ratio', 'regroup_shots', 'remove_shots', 'replace_storyboard', 'apply_shot_prompt', 'rewrite_shot_prompts', 'revise_scene', 'produce_film', 'inspect_shot_appearance'].includes(tool)
     /** @type {T.VisibleAction} */
     const details = {
+      ...(action.ratioChange ? {aspectRatio:action.ratioChange.ratio} : {}),
       ...(action.adjustment ? {adjustment:action.adjustment,adjustmentOnly:action.adjustmentOnly,versionName:action.versionName,layerScope:action.layerScope} : {}),
       id, label, autoStarting: status === 'PROPOSED' && Date.now() - action.submittedAt < 15000, ...actionPreview(action, layout), scope: action.submission && layout?.title ? layout.title : layout ? shotScope(action, layout) : scope, text, status, error, episodeId, segmentId, tool,
       shotNumber: layout ? layout.labels.get(segmentId) : action.shotNumber,
@@ -305,9 +305,17 @@ function createPresentation({ store, domain, executing, chatSummary }) {
       details.autoReview = task.agent_review.state || 'pending'
       details.canReview = false
       if (details.autoReview === 'held' || details.autoReview === 'replaced') {
-        const token = require('../agent-video-review.cjs').heldRepairToken(store, task)
-        return { ...details, status: 'FAILED', error: null, repairable: Boolean(token), retryToken: token,
-          repairLabel: token && (details.localVideo ? '重新制作' : '付费重拍') }
+        const { recheckToken, heldRepairToken } = require('../agent-video-review.cjs')
+        const retry = recheckToken(store, task)
+        const repair = heldRepairToken(store, task)
+        const selected = store.get(segmentId)?.current_video_id === task.id
+        const uncertain = task.continuity_review?.status === 'uncertain'
+        return { ...details, ...assetResult(task, 'video'), status: 'DONE', error: null, takeVersion: task.version_no,
+          autoReview: selected ? 'accepted' : 'held', reviewIncomplete: !selected && uncertain,
+          phase: selected ? undefined : uncertain ? (task.continuity_review.timeout ? '审片超时' : '审片未完成')
+            : task.continuity_review?.status === 'mismatch' ? '审片未通过' : '采用版或分镜已变更',
+          retryDecision: retry ? 'recheck' : repair ? 'repair' : undefined, repairable: Boolean(repair), retryToken: retry || repair,
+          repairLabel: retry ? '重新审片' : repair && (details.localVideo ? '重新制作' : '付费重拍') }
       }
       if (details.autoReview === 'accepted') details.takeVersion = task.version_no
       if (task.status === 'SUCCEEDED' && task.continuity_review?.status === 'pending') {
@@ -316,6 +324,7 @@ function createPresentation({ store, domain, executing, chatSummary }) {
     } else if (tool === 'video' && !action.candidateOnly && !reviewStatus
       && task.continuity_review?.status === 'mismatch' && store.get(segmentId)?.current_video_id === task.id) {
       details.repairable = true
+      details.retryDecision = 'repair'
       details.repairLabel = details.localVideo ? '按现稿返修' : '付费重拍'
       details.retryToken = require('../agent-video-review.cjs').manualRepairToken(store.get(segmentId))
     }
@@ -323,7 +332,15 @@ function createPresentation({ store, domain, executing, chatSummary }) {
       ...details, status: 'RUNNING', progress: task.progress,
       ...(action.task.kind === 'video' ? activeVideoProgress(task) : { phase: task.message }),
     }
-    if (task.status === 'FAILED') return { ...failed(task.error_message), ...(task.retryable === false && !(tool === 'produce_film' && hasCutCandidate(task)) ? { retryToken: undefined } : {}) }
+    if (task.status === 'FAILED') {
+      const stopped = task.retryable === false && !(tool === 'produce_film' && hasCutCandidate(task))
+      const row = tool === 'produce_film' && stopped && task.production_shots?.find(/** @param {T.ProductionShot} r */ r => !r.accepted)
+      if (row && row.attempts.at(-1)?.review?.verdict === 'retake') {
+        return { ...details, status: 'FAILED', autoReview: 'held', phase: filmReviewStop(row), error: null,
+          step: 'shots', segmentId: row.id, shotNumber: row.number }
+      }
+      return { ...failed(task.error_message), ...(stopped ? { retryToken: undefined } : {}) }
+    }
     if (task.status === 'CANCELLED') return { ...details, status: 'CANCELLED' }
     const result = action.task.kind === 'video' ? task : task.result_json
     if (!['DONE', 'SUCCEEDED'].includes(task.status)) return { ...details, status: 'FAILED', error: '任务已结束' }

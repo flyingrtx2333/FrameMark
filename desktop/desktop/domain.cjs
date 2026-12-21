@@ -4,9 +4,10 @@ const { projectCard, prepareNewEpisode } = require('./episode-navigation.cjs')
 const { randomUUID } = require('node:crypto')
 const { removeShotReferenceIds, shotPromptDialogue, readStoredShotDialogue, shotPromptMentionedCharacterIds, shotPromptCharacterIds, applyPromptCast, characterNameIndex } = require('./shot-prompt.cjs')
 const { characterReferenceUrl } = require('./character-reference.mjs')
+const { shotCast } = require('./cast-references.cjs')
 const { saveRevision } = require('./revisions.cjs')
 const { sceneLayout } = require('./scene-layout.cjs')
-const projectAspectRatios = ['16:9', '9:16', '1:1']
+const { projectAspectRatios, applyProjectRatio } = require('./project-aspect-ratio.cjs')
 const shotReferenceKinds = new Set(['media','cast','character','character-version','scene','scene-version','segment','video'])
 /** @param {Partial<T.CastMemberRecord>} cast */ function castNames(cast) {
   return [cast.extracted_name, ...(Array.isArray(cast.aliases) ? cast.aliases : [])].filter(Boolean)
@@ -94,12 +95,6 @@ class Domain {
       ? shotPromptCharacterIds(source,value,cast,excluded)
       : (value.character_ids || []).filter(id=>value.manual_character_ids?.includes(id) || !excluded.includes(id))
   }
-  /** @param {T.CastMemberRecord} cast @param {T.SegmentRecord} value @returns {T.CastMemberRecord} */ shotCast(cast, value) {
-    const look = cast.looks.find(item=>item.id===value.character_look_ids?.[cast.id])
-    if (!look) return cast
-    return {...cast,character_version_id:look.character_version_id || null,face_media_id:look.face_media_id || null,
-      description:look.description,look_name:look.name,face_url:look.face_url,full_body_url:look.full_body_url,half_body_url:look.half_body_url,contact_sheet_url:look.contact_sheet_url,ark_asset_id:null,ark_asset_ids:[]}
-  }
   /** @param {T.SegmentRecord} value @param {string} [source] @param {T.ShotContext} [context]
    * @param {{video:T.VideoTakeRecord|null, pending_local_video?:T.VideoTakeRecord}} [takes] */
   segment(value, source, context, takes) {
@@ -107,7 +102,7 @@ class Domain {
     const characters = this.shotCharacterIds(value, source, allCast, context).flatMap(id => {
       const base = context ? context.castById.get(id) : allCast.find(item => item.id === id)
       if (!base) return []
-      const cast = this.shotCast(base, value)
+      const cast = shotCast(base, value.character_look_ids?.[base.id])
       // Only use the single figure extracted from this exact sheet, never another look's portrait.
       const sheet = cast.face_media_id && this.store.get(cast.face_media_id)
       const portrait = sheet?.url && sheet.url === cast.face_url && sheet.full_body_url
@@ -206,24 +201,7 @@ class Domain {
     return this.episode(episode.id)
   }
   /** @param {string} projectId @param {string} ratio @param {string} previousRatio */ saveProjectAspectRatio(projectId, ratio, previousRatio) {
-    if (!projectAspectRatios.includes(ratio)) throw Object.assign(new Error('请选择有效的项目画幅'), { status: 422 })
-    return this.store.transaction(() => {
-      const project = this.require(projectId, 'project')
-      const currentRatio = project.aspect_ratio || '16:9'
-      if (currentRatio !== ratio && currentRatio !== previousRatio) {
-        throw Object.assign(new Error('项目画幅已更新，请重新提出修改要求'), { status: 409 })
-      }
-      if (project.aspect_ratio !== ratio) this.store.put('project', { ...project, aspect_ratio: ratio })
-      for (const episode of this.store.list('episode', projectId)) {
-        const workbench = this.store.get('workbench-' + episode.id)
-        const film = workbench?.data?.film
-        if (!film?.ratio || film.ratio === ratio) continue
-        this.store.put('workbench', {
-          ...workbench, revision: workbench.revision + 1,
-          data: { ...workbench.data, film: { ...film, ratio } },
-        }, episode.id)
-      }
-    })
+    return this.store.transaction(() => applyProjectRatio(this, projectId, {ratio, previousRatio}))
   }
   /** @param {string} episodeId @param {T.DocumentInput} body */ saveScript(episodeId,body) {
     const episode=this.require(episodeId,'episode')
@@ -413,7 +391,7 @@ class Domain {
     }
     return ids
   }
-  /** @param {T.SceneRevision} input @param {string} nextScript */ reviseScene({ episodeId, drafts, existing, layoutBefore, scriptBefore }, nextScript) {
+  /** @param {T.SceneRevision} input @param {string} nextScript */ reviseScene({ episodeId, drafts, existing, layoutBefore, scriptBefore, ratioChange }, nextScript) {
     return this.store.transaction(() => {
       const previous = this.episode(episodeId)
       if (shotLayout(previous.segments) !== layoutBefore || (previous.script || '') !== scriptBefore) {
@@ -439,6 +417,7 @@ class Domain {
         this.store.put('workbench', { ...workbench, revision:workbench.revision + 1,
           data:{ ...workbench.data, film:{ ...film, storyboardIds } } }, episodeId)
       }
+      if (ratioChange) applyProjectRatio(this, previous.project_id, ratioChange)
       if (nextScript) this.saveScript(episodeId, { content:nextScript })
       return insertedIds
     })

@@ -33,25 +33,34 @@ function hasCutCandidate(job) {
   return Boolean(row && row.attempts.length > job.payload_json.production.maxRetakes && row.attempts.some(cutCandidate))
 }
 
+function filmReviewStop(row) {
+  return '镜头 ' + row.number + ' 未通过审片' + (row.initial ? '，已保留原版。' : '，未采用。')
+}
+
 // Only a saved edit against the still-selected take needs a fresh capture.
 // A later version selection supersedes it, even if that version was cut locally.
 function filmContinuation(episode, labels, actions) {
   const shots = episode?.segments
   if (!shots?.some(s => usable(s.video))) return
-  const applied = new Map(actions.filter(a => a.tool === 'apply_shot_prompt' && a.status === 'DONE'
-    && a.episodeId === episode.id).map(a => [a.segmentId,a]))
+  const applied = new Map()
+  for (const a of actions) {
+    if (a.status !== 'DONE' || a.episodeId !== episode.id) continue
+    if (a.tool === 'apply_shot_prompt') applied.set(a.segmentId,a)
+    if (a.tool === 'remove_shots') for (const draft of a.drafts || []) applied.set(draft.id,draft)
+  }
   const changed = shots.filter(s => {
     const edit = applied.get(s.id)
     const before = edit?.rollback?.segment
     return usable(s.video) && edit && edit.text === s.video_prompt && edit.text !== edit.promptBefore
       && (!before || before.current_video_id === s.current_video_id)
+      && (edit.initial === undefined || edit.initial === s.current_video_id)
       && (s.video.source_prompt !== s.video_prompt || s.video.duration_seconds !== s.duration_seconds)
   }).map(s => labels.get(s.id))
   const first = shots.find(s => !usable(s.video) || changed.includes(labels.get(s.id)))
   return first ? {from:labels.get(first.id),changed} : {keepAll:true}
 }
 
-function productionRange(raw, episode, labels, continuation = undefined) {
+function productionRange(raw, episode, labels, continuation) {
   const all = episode.segments
   let shots
   if (raw.scope === 'episode') shots = all
@@ -65,9 +74,10 @@ function productionRange(raw, episode, labels, continuation = undefined) {
   if (!shots?.length) throw Object.assign(new Error('请指定要制作的场次、整集或连续镜头范围'),{status:422})
   if (shots.length > 200) throw Object.assign(new Error('单次成片最多支持 200 镜'),{status:422})
   const resume = raw.scope === 'episode' && raw.rework !== true && continuation
-  const start = raw.reviewFrom || resume?.from
-  const reviewFrom = start ? shots.findIndex(s => labels.get(s.id) === start) : resume?.keepAll ? shots.length : 0
-  if (reviewFrom < 0) throw Object.assign(new Error('开始审片的镜头不在制作范围内'),{status:422})
+  const requested = raw.reviewFrom ? shots.findIndex(s => labels.get(s.id) === raw.reviewFrom) : 0
+  if (requested < 0) throw Object.assign(new Error('开始审片的镜头不在制作范围内'),{status:422})
+  const pending = resume?.from ? shots.findIndex(s => labels.get(s.id) === resume.from) : 0
+  const reviewFrom = resume?.keepAll && !raw.reviewFrom ? shots.length : Math.max(requested,pending)
   const kept = new Set(shots.slice(0,reviewFrom))
   for (const s of kept) {
     if (!usable(s.video)) throw Object.assign(new Error('镜头 ' + labels.get(s.id) + ' 没有可沿用的视频'),{status:422})
@@ -79,6 +89,13 @@ function productionRange(raw, episode, labels, continuation = undefined) {
     if (!shot || edits.has(shot.id) || typeof edit.prompt!=='string' || !edit.prompt.trim() || edit.prompt.length>6000
       || !Number.isInteger(edit.duration) || edit.duration < 1 || edit.duration > 60) throw Object.assign(new Error('分镜改稿或目标时长无效'),{status:422})
     if (edit.version != null && (!Number.isInteger(edit.version) || edit.version<1)) throw Object.assign(new Error('已有成片版本号无效'),{status:422})
+    if (!raw.changeDialogue) {
+      const names = readStoredShotDialogue(shot.dialogue).map(d => d.speaker)
+      const read = prompt => shotPromptDialogue(prompt,episode.cast,names)
+      if (JSON.stringify(read(sourceOf(shot))) !== JSON.stringify(read(edit.prompt.trim()))) {
+        throw Object.assign(new Error('镜头 ' + edit.shot + ' 的改稿需要保留原对白与说话人'),{status:422})
+      }
+    }
     if (edit.destinationShot != null && !episode.segments.some(s=>s.id!==shot.id && labels.get(s.id)===edit.destinationShot && usable(s.video))) {
       throw Object.assign(new Error('请指定本集中有已采用成片的去向参考镜头'),{status:422})
     }
@@ -97,6 +114,26 @@ function productionRange(raw, episode, labels, continuation = undefined) {
   return shots.map(s => ({ id:s.id, number:labels.get(s.id), seconds:s.duration_seconds,
     source:sourceOf(s), initial:s.current_video_id || null,keep:kept.has(s),
     ...(!kept.has(s) && resume?.changed?.includes(labels.get(s.id)) ? {capture:true} : {}),...edits.get(s.id) }))
+}
+
+function filmPlan(raw, context, message) {
+  const {episode,labels,summary} = context
+  const resume = raw.scope === 'episode' && raw.rework !== true && summary?.filmContinuation
+  const rows = productionRange(raw,episode,labels,resume)
+  const first = rows.find(row => !row.keep)
+  const range = first && (first === rows.at(-1) ? first.number : first.number + ' 至 ' + rows.at(-1).number)
+  const scope = !first ? '沿用全部镜头' : first !== rows[0] ? '续做 ' + range : range
+  return {rows,scope:episode.project.title + ' · ' + scope,instruction:resume ? message : raw.text || message}
+}
+
+function filmReply(rows) {
+  const parts = []
+  for (const row of rows) {
+    const label = row.keep ? '沿用' : row.capture || !row.initial || row.revisedPrompt && !row.candidateVersion ? '拍摄' : '复核'
+    if (parts.at(-1)?.label === label) parts.at(-1).end = row.number
+    else parts.push({label,start:row.number})
+  }
+  return parts.map(p => p.label + ' ' + p.start + (p.end ? ' 至 ' + p.end : '')).join('，') + '，合并导出全片。'
 }
 
 // Keep small provider overruns inside the planned cut, including the final word.
@@ -202,7 +239,8 @@ function createFilmProduction({ store, domain, planTake, submitTake, reviewTake,
       const next = snapshot.segments[shotIndex+1]
       const nextPrompt = next && planned.has(next.id) ? sourceOf(next) : ''
       const nextId = nextPrompt && canCarryFrame(shot,next,planned.get(next.id)) ? next.id : undefined
-      const inspect = (video,cutNote) => readEvidence(() => reviewTake(shot,video,previous,spec,signal,nextPrompt,cutNote,nextId,
+      const reviewShot = row.revisedPrompt ? {...shot,reviewSource:row.source} : shot
+      const inspect = (video,cutNote) => readEvidence(() => reviewTake(reviewShot,video,previous,spec,signal,nextPrompt,cutNote,nextId,
         stage => update('镜头 ' + row.number + ' · ' + stage)))
       while (!row.accepted) {
         current(row)
@@ -245,13 +283,13 @@ function createFilmProduction({ store, domain, planTake, submitTake, reviewTake,
         let attempt = row.attempts.find(a=>a.review?.verdict === 'accept') || row.attempts.at(-1)
         if (attempt?.review?.verdict === 'retake' && row.attempts.length > spec.maxRetakes) {
           const candidate = row.attempts.findLast(cutCandidate)
-          if (!candidate) throw Object.assign(new Error('镜头 ' + row.number + ' 已达重拍上限：' + attempt.review.note),{retryable:false})
+          if (!candidate) throw Object.assign(new Error(filmReviewStop(row)),{retryable:false})
           const video = store.get(candidate.videoId)
           if (!usable(video)) throw new Error('待复核的镜头版本不可用')
           update('正在复核镜头 '+row.number+' 的已有版本 V'+video.version_no+' 能否顺剪')
           const result = await inspect(video,candidate.review.note)
           current(row)
-          if (result.verdict==='uncertain') throw new Error('镜头 '+row.number+' 的剪辑复核证据不足：'+result.note)
+          if (result.verdict==='uncertain') throw new Error('镜头 '+row.number+' 的剪辑待复核')
           candidate.cutReview = result
           if (result.verdict==='accept') {
             candidate.firstReview = candidate.review
@@ -328,7 +366,7 @@ function createFilmProduction({ store, domain, planTake, submitTake, reviewTake,
           checkpoint({})
         }
         if (attempt.review.verdict === 'retake') continue
-        if (attempt.review.verdict !== 'accept') throw new Error('镜头 ' + row.number + ' 的审片证据不足：' + attempt.review.note)
+        if (attempt.review.verdict !== 'accept') throw new Error('镜头 ' + row.number + ' 暂时无法确认审片结果')
         store.transaction(() => {
           current(row)
           const draft = attempt.plan
@@ -422,4 +460,4 @@ function createFilmProduction({ store, domain, planTake, submitTake, reviewTake,
   return { start, resume, cancel, close }
 }
 
-module.exports = { createFilmProduction, filmContinuation, productionRange, productionClip, hasCutCandidate }
+module.exports = { createFilmProduction, filmContinuation, filmPlan, filmReply, filmReviewStop, productionRange, productionClip, hasCutCandidate }
