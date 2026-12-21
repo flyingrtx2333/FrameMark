@@ -1,9 +1,21 @@
 # 帧章 FrameMark
 
 [![License: MIT](https://img.shields.io/badge/license-MIT-green.svg)](LICENSE)
-[![Platform: macOS · Windows](https://img.shields.io/badge/platform-macOS%20Apple%20Silicon%20%7C%20Windows%20x64-lightgrey.svg)](#下载与安装)
-[![Node.js](https://img.shields.io/badge/node-%5E20.19%20%7C%20%3E%3D22.12-339933.svg)](desktop/package.json)
 [![Version](https://img.shields.io/badge/version-0.1.1-orange.svg)](desktop/package.json)
+[![macOS Apple Silicon](https://img.shields.io/badge/macOS-Apple%20Silicon-000000?logo=apple&logoColor=white)](#下载与安装)
+[![Windows x64](https://img.shields.io/badge/Windows-x64-0078D6?logo=windows&logoColor=white)](#下载与安装)
+[![PRs Welcome](https://img.shields.io/badge/PRs-welcome-brightgreen.svg)](CONTRIBUTING.md)
+[![GitHub stars](https://img.shields.io/github/stars/flyingrtx2333/FrameMark?logo=github&color=yellow)](https://github.com/flyingrtx2333/FrameMark/stargazers)
+[![GitHub forks](https://img.shields.io/github/forks/flyingrtx2333/FrameMark?logo=github&color=blue)](https://github.com/flyingrtx2333/FrameMark/forks)
+[![Last commit](https://img.shields.io/github/last-commit/flyingrtx2333/FrameMark?color=blueviolet&logo=git&logoColor=white)](https://github.com/flyingrtx2333/FrameMark/commits/main)
+
+[![Electron](https://img.shields.io/badge/Electron-45-47848F?logo=electron&logoColor=white)](desktop/package.json)
+[![Vue 3](https://img.shields.io/badge/Vue-3-4FC08D?logo=vuedotjs&logoColor=white)](desktop/package.json)
+[![Vite 7](https://img.shields.io/badge/Vite-7-646CFF?logo=vite&logoColor=white)](desktop/package.json)
+[![Three.js](https://img.shields.io/badge/Three.js-0.187-000000?logo=threedotjs&logoColor=white)](desktop/package.json)
+[![Node.js](https://img.shields.io/badge/node-%5E20.19%20%7C%20%3E%3D22.12-339933?logo=nodedotjs&logoColor=white)](desktop/package.json)
+[![iOS 17+](https://img.shields.io/badge/iOS-17%2B-000000?logo=apple&logoColor=white)](FrameMark.xcodeproj)
+[![Swift](https://img.shields.io/badge/Swift-5-F05138?logo=swift&logoColor=white)](FrameMark/)
 
 帧章 FrameMark 是一个**本地优先的 AI 视频创作工作台**。它把剧本、分镜、角色与场景资产、AI 图片/视频生成、三维演播厅和短片剪辑放进同一个桌面应用：从一句创意到可导出的成片，项目、素材与草稿默认只保存在本机。
 
@@ -34,6 +46,7 @@
 - [开发与验证](#开发与验证)
 - [iOS 客户端](#ios-客户端)
 - [参与贡献](#参与贡献)
+- [Star 历史](#star-历史)
 - [许可证](#许可证)
 
 ## 为什么选择帧章
@@ -259,6 +272,10 @@ iOS 端是原生视频创作客户端，使用 SwiftUI、URLSession、AVFoundati
 ## 参与贡献
 
 欢迎提交 Issue 与 Pull Request。开始前请阅读 [CONTRIBUTING.md](CONTRIBUTING.md)；安全问题请按 [SECURITY.md](SECURITY.md) 私下报告，不要直接公开 Issue。
+
+## Star 历史
+
+[![Star History Chart](https://api.star-history.com/svg?repos=flyingrtx2333/FrameMark&type=Date)](https://star-history.com/#flyingrtx2333/FrameMark&Date)
 
 ## 许可证
 
