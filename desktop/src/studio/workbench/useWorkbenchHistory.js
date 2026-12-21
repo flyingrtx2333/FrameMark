@@ -18,21 +18,27 @@ export function useWorkbenchHistory({ state, context, episodeId, projectId, guar
     state.menu = state.error = ''
     state.history = []
     state.historyPreview = null
+    state.historyPreviewLoading = false
     state.historyLoading = true
+    let latest = null
     try {
       const result = await storyApi.workbenchHistory(episodeId(), scope)
-      if (current === request) state.history = result.items
+      if (current !== request) return
+      state.history = result.items
+      latest = result.items.at(-1) || null
     } catch (error) {
       if (current === request) state.error = error.message
     } finally {
       if (current === request) state.historyLoading = false
     }
+    if (latest && current === request && state.modal === 'history') void previewHistory(latest)
   }
 
   /** @param {{id:string}} item */
   async function previewHistory(item) {
     const current = ++request
     state.historyPreview = null
+    state.historyPreviewLoading = true
     state.error = ''
     try {
       const detail = await storyApi.workbenchRevision(episodeId(), item.id)
@@ -40,6 +46,8 @@ export function useWorkbenchHistory({ state, context, episodeId, projectId, guar
       state.historyPreview = state.historyScope === 'script' ? {...detail, script:detail.content} : detail
     } catch (error) {
       if (current === request) state.error = error.message
+    } finally {
+      if (current === request) state.historyPreviewLoading = false
     }
   }
 

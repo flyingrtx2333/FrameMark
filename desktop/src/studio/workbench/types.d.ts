@@ -14,7 +14,7 @@ export type Confirmation = {title:string, message:string, action:Action, confirm
 export type State = {
   data:WorkbenchData, revision:number, ready:boolean, syncError:string,
   busy:boolean, confirming:boolean, error:string, modal:string, menu:string, confirm:Confirmation | null,
-  historyScope:string, history:RevisionSummary[], historyPreview:Revision | null, historyLoading:boolean,
+  historyScope:string, history:RevisionSummary[], historyPreview:Revision | null, historyLoading:boolean, historyPreviewLoading:boolean,
   importBase:string, importRemoved:string[], importRows:ShotImport[], importFilename:string, importUndoId:string,
   batchAssetKind:AssetKind | '', batchAssets:Asset[], selected:string[], batchType:string,
   asset:Asset | null, assetKind:AssetKind, assetVariantName:string, assetName:string, assetPrompt:string, assetMedia:Variant | null,

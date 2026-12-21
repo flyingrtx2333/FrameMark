@@ -14,7 +14,7 @@ export function useWorkbench(context) {
   /** @type {W.State} */
   const state = reactive({
     data: {}, revision: 0, ready: false, syncError: '', busy: false, confirming: false, error: '', modal: '', menu: '',
-    historyScope: 'shots', history: [], historyPreview: null, historyLoading: false,
+    historyScope: 'shots', history: [], historyPreview: null, historyLoading: false, historyPreviewLoading: false,
     batchAssetKind: '', batchAssets: [], importBase:'', importRemoved:[], importRows: [], importFilename: '', importUndoId: '', selected: [], batchType: 'video',
     asset: null, assetKind: 'character', assetVariantName: '', assetName: '', assetPrompt: '', assetMedia: null,
     voiceTab: 'library', voiceSearch: '', voiceGender: '', voiceAge: '', voiceSelection: null,
