@@ -5,11 +5,12 @@ import { useVisiblePoll } from '@/composables/previewVisibility.js'
 import { storyApi } from '@/api/story.js'
 import { openAiSettings } from '@/composables/aiSettings.js'
 import {
-  creativeAgentAttachments, creativeAgentContext, creativeAgentOpen, openCreativeAgent,
+  creativeAgentAttachments, creativeAgentOpen, openCreativeAgent,
   creativeAgentTaskChat, creativeAgentHandoff, quickPromptDraft, creativeAgentTrigger,
   creativeAgentUnreadCount as unreadCount,
 } from '@/composables/creativeAgent.js'
 import { useAgentAttachments } from '@/composables/useAgentAttachments.js'
+import { useCreativeAgentScope } from '@/composables/creativeAgentScope.js'
 import ImagePreviewModal from '@/components/ImagePreviewModal.vue'
 import FrameLibraryGrid from '@/components/FrameLibraryGrid.vue'
 import StorySelect from '@/components/StorySelect.vue'
@@ -21,10 +22,7 @@ import CreativeAgentContextMeter from './CreativeAgentContextMeter.vue'
 const AgentReply = shallowRef(null)
 const route = useRoute()
 const router = useRouter()
-const context = computed(() => route.name === 'studio' && route.params.episodeId === creativeAgentContext.value?.episodeId
-  ? creativeAgentContext.value : null)
-const activeProjectId = computed(() => route.name === 'studio'
-  ? context.value?.projectId || null : String(route.params.projectId || ''))
+const { context, activeProjectId } = useCreativeAgentScope(route)
 const selectionScope = ref(null)
 const scopePending = computed(() => activeProjectId.value === null || selectionScope.value !== activeProjectId.value)
 const selectionKey = projectId => projectId ? `framemark-creative-agent-chat:${projectId}` : 'framemark-creative-agent-chat'

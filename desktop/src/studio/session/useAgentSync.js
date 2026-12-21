@@ -15,7 +15,12 @@ export function useAgentSync({ session, drafts, jobs, script, pickers, shots, fi
 
   watchEffect(() => {
     const value = episode.value
-    if (!value || value.id !== route.params.episodeId) {
+    if (!value) {
+      if (route.name !== 'profile') creativeAgentContext.value = null
+      return
+    }
+    if (route.name === 'profile') return
+    if (value.id !== route.params.episodeId) {
       creativeAgentContext.value = null
       return
     }
@@ -108,6 +113,5 @@ export function useAgentSync({ session, drafts, jobs, script, pickers, shots, fi
   onMounted(() => window.addEventListener('story:agent-updated', syncAgentWorkspace))
   onBeforeUnmount(() => {
     window.removeEventListener('story:agent-updated', syncAgentWorkspace)
-    creativeAgentContext.value = null
   })
 }

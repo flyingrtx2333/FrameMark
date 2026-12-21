@@ -1,6 +1,7 @@
 import { createRouter, createWebHistory } from 'vue-router'
 
 import { hasStorySession } from '@/api/story.js'
+import { settingsReturnPath } from '@/composables/settingsNavigation.js'
 
 const router = createRouter({
   history: createWebHistory(import.meta.env.BASE_URL),
@@ -42,6 +43,10 @@ router.beforeEach((to) => {
     return { name: 'home', query: { auth: 'login', redirect: to.fullPath } }
   }
   return true
+})
+
+router.afterEach((to, from) => {
+  if (to.name === 'profile' && from.name && from.name !== 'profile') settingsReturnPath.value = from.fullPath
 })
 
 export default router
