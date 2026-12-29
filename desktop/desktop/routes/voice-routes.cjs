@@ -33,7 +33,6 @@ function createVoiceRoutes(deps) {
   const {store,domain,directory,settings,failure,job,mediaController} = deps
   const speakers = speakerRoutes(deps)
   const lab = createLab(deps)
-  mediaController.signal.addEventListener('abort',require('../voice/resident.cjs').close,{once:true})
   /** @param {T.Doc} work */
   function lastJob(work) {
     const task = store.get(work.jobId,'job')
@@ -47,7 +46,7 @@ function createVoiceRoutes(deps) {
     return {id:work.id,title:work.title,updated_at:work.updated_at,status,jobId:task?.id}
   }
   /** @param {string} method @param {string[]} parts @param {T.Input} data @param {import("node:http").ServerResponse} [response] */
-  return async function voiceRoute(method,parts,data,response) {
+  async function voiceRoute(method,parts,data,response) {
     const [,,,id,action] = parts
     if (id==='lab') return lab(method,action,parts[5],data,response)
     if (id==='speakers') {
@@ -59,14 +58,13 @@ function createVoiceRoutes(deps) {
       return result
     }
     if (id==='model' && !action) {
-      const config = settings()
-      if (method==='GET') return remote.modelState(config,null,mediaController.signal)
-      if (method!=='POST' || !['preload','unload'].includes(data.action)) throw failure('不支持的模型操作',405)
-      const target = remote.connection(config)
-      if (target.voiceHost!==data.voiceHost || target.voiceModel!==data.voiceModel) throw failure('音声接口已切换，请重试',409)
-      return remote.modelState(config,data.action,mediaController.signal)
+      if (method!=='GET') throw failure('共享语音模型由网站管理',405)
+      return remote.modelState(mediaController.signal)
     }
-    if (id === 'probe' && method === 'POST') return remote.probe(data)
+    if (id === 'probe' && method === 'POST') {
+      const key = typeof data.voiceApiKey==='string' ? data.voiceApiKey.trim() : ''
+      return remote.modelState(mediaController.signal,key)
+    }
     if (!id && method === 'GET') return {items:store.list('voice-work').map(summary)}
     if (!id && method === 'POST') return store.put('voice-work',{...draftFields(data,store),revision:1})
     const work = domain.require(id,'voice-work')
@@ -163,5 +161,6 @@ function createVoiceRoutes(deps) {
     if (!single) return started
     return store.put('job',{...started,queue:[entry],completed:0,total:1,activeBlock:entry.block},id)
   }
+  return remote.withVault(deps.vault,voiceRoute)
 }
 module.exports = {createVoiceRoutes}

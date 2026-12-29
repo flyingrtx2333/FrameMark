@@ -48,7 +48,7 @@
     "src/styles/project-panels.css": 40914,
     "src/views/CharacterLibraryView.vue": 40594,
     "desktop/domain.cjs": 37339,
-    "desktop/server.cjs": 30093,
+    "desktop/server.cjs": 30087,
     "src/stage/StageInspector.vue": 34163,
     "desktop/creative-agent/action-builder.cjs": 30424,
     "src/components/FilmTimelineTracks.vue": 33197

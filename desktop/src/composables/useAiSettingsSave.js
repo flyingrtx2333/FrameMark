@@ -2,7 +2,7 @@ import { onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { storyApi } from '@/api/story.js'
 import { aiSettingsRevision } from './aiSettings.js'
 
-const keyFields = ['videoApiKey', 'compshareApiKey', 'autodlApiKey', 'vgenvApiKey', 'minimaxApiKey']
+const keyFields = ['videoApiKey', 'compshareApiKey', 'autodlApiKey', 'vgenvApiKey', 'minimaxApiKey', 'voiceApiKey']
 const machineFields = ['videoBackend', 'h3EncodeHost', 'h3EncodePort', 'h3RenderHost', 'h3RenderPort']
 
 function clearSaved(drafts, submitted) {

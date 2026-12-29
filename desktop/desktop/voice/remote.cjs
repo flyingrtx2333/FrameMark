@@ -1,152 +1,117 @@
-const { spawn, execFile } = require('node:child_process')
-const { createHash, randomUUID } = require('node:crypto')
+const { AsyncLocalStorage } = require('node:async_hooks')
 const fs = require('node:fs/promises')
 const path = require('node:path')
 const os = require('node:os')
-const { promisify } = require('node:util')
-const { createInterface } = require('node:readline')
-const { sshArgs } = require('../local-h3.cjs')
 const { renderHost } = require('../machine-defaults.cjs')
 const { validUpscaleHost } = require('../video-upscale.cjs')
+const { withSpeech } = require('./resident.cjs')
+const { reference16, audio24 } = require('./speech-pcm.cjs')
 
-const resident = require('./resident.cjs')
-const exec = promisify(execFile)
-const python = 'D:/ASMR/_xiaoyan_clean/.venv/Scripts/python.exe'
-const root = 'D:/ASMR/_voice_studio'
-const worker = path.join(__dirname, 'voxcpm.py')
+const credentials = new AsyncLocalStorage()
+const endpoint = 'https://api.flyingrtx.com/v1/audio/'
+const trainingHost = renderHost || 'xjs4080'
 const voiceModels = ['VoxCPM2']
 
 function connection(settings) {
-  const voiceHost = settings.voiceHost ?? renderHost
+  const voiceHost = settings.voiceHost || trainingHost
   const voiceModel = settings.voiceModel ?? voiceModels[0]
-  if (!validUpscaleHost(voiceHost)) throw Object.assign(new Error('请填写有效的音声 SSH 主机名'), {status:422})
+  if (!validUpscaleHost(voiceHost)) throw Object.assign(new Error('请填写有效的训练 SSH 主机名'), {status:422})
   if (!voiceModels.includes(voiceModel)) throw Object.assign(new Error('请选择有效的音声模型'), {status:422})
   return { voiceHost, voiceModel }
 }
 
 async function options(settings) {
-  const aliases = new Set([renderHost].filter(Boolean))
+  const aliases = new Set([trainingHost])
   const config = await fs.readFile(path.join(os.homedir(), '.ssh', 'config'), 'utf8').catch(() => '')
   for (const line of config.split('\n')) {
     const [key,...names] = line.split('#')[0].trim().split(/[\s=]+/)
     if (key.toLowerCase() === 'host') for (const name of names.filter(validUpscaleHost)) aliases.add(name)
   }
-  return { voiceHost:settings.voiceHost ?? renderHost, voiceModel:settings.voiceModel ?? voiceModels[0],
+  return { voiceHost:settings.voiceHost || trainingHost, voiceModel:settings.voiceModel ?? voiceModels[0],
     voiceHosts:[...aliases], voiceModels }
 }
 
-const connect = config => (lifetime,first,onClose)=>exchange(config.voiceHost,lifetime,first,onClose)
+// Credentials follow the request and its background job, never a saved draft or job payload.
+function withVault(vault,route) {
+  return (...args)=>credentials.run(vault,route,...args)
+}
 
-function modelState(settings,action,signal) {
-  const config = connection(settings)
-  if (action==='preload') return resident.preload(config,signal,connect(config))
-  if (action==='unload') return resident.unload(config)
-  return resident.status(config)
+function failure(message,status=502) {
+  return Object.assign(Error(message),{status})
+}
+
+async function keyForRequest() {
+  const keys = await credentials.getStore()?.load()
+  const key = keys?.voiceApiKey || process.env.FLYINGRTX_TTS_API_KEY ||
+    await fs.readFile(path.join(os.homedir(),'.config','flyingrtx','tts','framemark.key'),'utf8').catch(()=>'')
+  if (!key.trim()) throw failure('请在 AI 接口中设置 Flyingrtx 语音密钥',422)
+  return key.trim()
+}
+
+async function request(signal,payload,probeKey) {
+  signal.throwIfAborted()
+  const key = probeKey || await keyForRequest()
+  const timeout = AbortSignal.timeout(payload ? 180000 : 15000)
+  try {
+    const response = await fetch(endpoint+(payload?'speech':'voices'),{
+      method:payload?'POST':'GET',redirect:'error',signal:AbortSignal.any([signal,timeout]),
+      headers:{Authorization:'Bearer '+key,'Content-Type':'application/json'},
+      body:payload ? JSON.stringify(payload) : undefined,
+    })
+    if (!response.ok) {
+      await response.body?.cancel()
+      const messages = {401:'Flyingrtx 语音密钥无效',403:'密钥缺少私有声线权限',429:'语音队列已满，请稍后重试',
+        400:'请检查声线、参考录音和版本',422:'合成参数不符合语音接口要求'}
+      throw failure(messages[response.status] || 'Flyingrtx 语音服务不可用，请稍后重试',response.status)
+    }
+    if (!payload) return await response.json()
+    if (response.headers.get('content-type')?.split(';')[0]!=='audio/wav' ||
+        Number(response.headers.get('content-length'))>9000000) {
+      await response.body?.cancel()
+      throw failure('语音接口返回的音频无效')
+    }
+    return Buffer.from(await response.arrayBuffer())
+  } catch (error) {
+    signal.throwIfAborted()
+    if (timeout.aborted) throw failure('Flyingrtx 语音请求超时',504)
+    if (error.status) throw error
+    throw failure('无法连接 Flyingrtx 语音接口')
+  }
+}
+
+async function modelState(signal,key) {
+  const info = await request(signal,null,key)
+  if (!info.studio) throw failure('请检查密钥的私有声线权限和服务状态',403)
+  if (info.status!=='ready' || info.sample_rate!==48000 || !info.data?.some(v=>v.id==='xiaoyan')) {
+    throw failure('VoxCPM2 暂未就绪',503)
+  }
+  return {voiceModel:'VoxCPM2',state:info.busy?'rendering':'loaded',queued:info.queued}
 }
 
 async function run(settings,batch,signal,report,receive) {
-  const config = connection(settings)
-  return resident.run(config,signal,batch,report,receive,connect(config))
-}
-
-async function* exchange(host,signal,request,onClose) {
-  let {batch,report,receive} = request || {}
-  request = null
-  const flags = sshArgs(host)
-  const name = 'framemark-' + randomUUID()
-  const remote = root + '/' + name
-  const command = (...args) => ['ssh', [...flags,'-T','--',host,...args]]
-  const shell = (script, config) => exec(...command('powershell','-NoProfile','-NonInteractive','-EncodedCommand',
-    Buffer.from("$ErrorActionPreference='Stop'; "+script,'utf16le').toString('base64')), config)
-  let local, uploaded = false, child, closed, killTimer
-  const stop = ()=>{
-    child.stdin.end()
-    killTimer = setTimeout(()=>child.kill(),5000)
-    killTimer.unref()
+  connection(settings)
+  const {adapter,reference,design,style,direction,texts,seeds,speed} = batch
+  const studio = {profile:design?'design':style}
+  if (reference) studio.reference_pcm16 = reference16(reference)
+  if (adapter) {
+    if (!adapter.id || !adapter.digest) throw failure('声线版本不可用，请重新选择',422)
+    studio.adapter = {id:adapter.id,digest:adapter.digest}
   }
-  try {
-    if (batch) {
-      local = await fs.mkdtemp(path.join(os.tmpdir(),'framemark-voice-'))
-      const source = path.join(local,'worker.py')
-      await fs.copyFile(worker,source)
-      const setup = { signal,timeout:25000,windowsHide:true }
-      await shell("New-Item -ItemType Directory -Path '"+remote+"' | Out-Null",setup)
-      uploaded = true
-      await exec('scp',[...flags,'-q','--',source,host+':'+remote+'/worker.py'],setup)
-    }
+  report('ready',0)
+  for (const [index,input] of texts.entries()) {
     signal.throwIfAborted()
-    const args = batch ? [remote+'/worker.py'] : ['-','--probe']
-    child = spawn(...command(python,'-X','utf8','-B','-u',...args),{windowsHide:true})
-    closed = new Promise(resolve => {
-      child.on('error', () => resolve(-1))
-      child.on('close', resolve)
+    const payload = {
+      model:'voxcpm2',voice:'xiaoyan',response_format:'wav',studio,input,
+      instructions:design || direction || '',speed,seed:seeds[index] || (style==='soft'?73:42),
+      steps:12,limit:Math.max(48,Math.min(300,Array.from(input).length*5)),
+    }
+    const wav = await withSpeech(trainingHost,signal,stage=>report(stage,index),()=>{
+      report('rendering',index)
+      return request(signal,payload)
     })
-    if (onClose) child.once('close',onClose)
-    signal.addEventListener('abort',stop,{once:true})
-    child.stderr.resume()
-    child.stdin.on('error',()=>{})
-    if (batch) child.stdin.write(JSON.stringify(batch)+'\n')
-    else child.stdin.end(await fs.readFile(worker))
-    let ready, current = 0, buffers = [], length = 0
-    for await (const line of createInterface({input:child.stdout,crlfDelay:Infinity})) {
-      signal.throwIfAborted()
-      if (!line.startsWith('FMVOICE ')) continue
-      const msg = JSON.parse(line.slice(8))
-      if (msg.stage === 'error') throw Object.assign(new Error(msg.message),{status:502})
-      if (msg.stage === 'ready') ready = { gpu:msg.gpu, free:msg.free }
-      if (msg.stage === 'data') {
-        const chunk = Buffer.from(msg.chunk,'base64')
-        length += chunk.length
-        if (length > 64*1024*1024) throw Error('音声片段过大')
-        buffers.push(chunk)
-      } else if (msg.stage === 'piece') {
-        const pcm = Buffer.concat(buffers)
-        if (msg.index !== current || !length || length % 3 || createHash('sha256').update(pcm).digest('hex') !== msg.digest) {
-          throw Error('音频传输不完整')
-        }
-        await receive(current++,pcm)
-        buffers = []
-        length = 0
-      } else if (msg.stage === 'next') {
-        if (current !== batch.texts.length || length) throw Error('SSH')
-        batch = report = receive = null
-        const next = yield
-        signal.throwIfAborted()
-        batch = next.batch
-        report = next.report
-        receive = next.receive
-        current = 0
-        child.stdin.write(JSON.stringify(batch)+'\n')
-      } else report?.(msg.stage,current)
-    }
     signal.throwIfAborted()
-    if (await closed !== 0 || !ready || batch) throw Error('SSH')
-    return ready
-  } catch (error) {
-    signal.throwIfAborted()
-    if (error.status || error.code === 'ENOSPC') throw error
-    throw Object.assign(new Error('无法完成音声任务，请检查 '+host+' 的 SSH 连接和 VoxCPM2 环境'), {status:502,disconnected:error.message==='SSH'})
-  } finally {
-    signal.removeEventListener('abort',stop)
-    if (child && !killTimer) child.kill()
-    await closed
-    clearTimeout(killTimer)
-    if (local) await fs.rm(local,{recursive:true,force:true}).catch(()=>{})
-    if (uploaded) await shell("Remove-Item -LiteralPath '"+remote+"' -Force -Recurse",{timeout:8000,windowsHide:true}).catch(()=>{})
+    await receive(index,audio24(wav))
   }
 }
 
-const probe = async settings => exchange(connection(settings).voiceHost,AbortSignal.timeout(25000)).next().then(step=>step.value).catch(error => {
-  if (error.name === 'TimeoutError') throw Object.assign(new Error('音声连接超时'),{status:504})
-  throw error
-})
-async function builtinSample(config,signal) {
-  const host = config.voiceHost
-  const script = "[Convert]::ToBase64String([IO.File]::ReadAllBytes('D:/ASMR/_xiaoyan_clean/frontdesk.wav'))"
-  const args = [...sshArgs(host),'-T','--',host,'powershell','-NoProfile','-NonInteractive','-EncodedCommand',Buffer.from(script,'utf16le').toString('base64')]
-  const {stdout} = await exec('ssh',args,{signal,timeout:20000,windowsHide:true}).catch(()=>{throw Error('无法读取小Y录音，请检查音声接口')})
-  const wav = Buffer.from(stdout.trim(),'base64')
-  if (createHash('sha256').update(wav).digest('hex')!=='2c184d5fdcda169462e964ef4c7a1d8f88b6542ce853309b9d81be4f2b906992') throw Error('小Y参考音频版本不一致')
-  return wav.toString('base64')
-}
-module.exports = { builtinSample, options, connection, probe, run, modelState }
+module.exports = { options, connection, withVault, run, modelState }

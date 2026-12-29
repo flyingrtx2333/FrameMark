@@ -11,6 +11,13 @@
 - `src/api/story.js` 是公共入口，按功能读同目录 projects、assets、generation、editing、stage。
 - `transport.js` 管网络、会话错误与流式响应；服务端在 `desktop/routes/`。
 
+## 音声合成
+
+- 配音、声线设计、参考录音克隆和版本试听都由本地服务的 `desktop/voice/remote.cjs` 调用 `https://api.flyingrtx.com/v1/audio/speech`，模型为 `voxcpm2`。状态查询用 `GET /v1/audio/voices`，客户端无权装卸共享模型。
+- 在「AI 接口 → 音声生成」填入同时具备 `speech:use`、`speech:studio` 的个人密钥。优先读取本机凭证库，未设置时依次读取 `FLYINGRTX_TTS_API_KEY` 和用户目录下的 `.config/flyingrtx/tts/framemark.key`。密钥不随工作区或应用安装包分发。
+- 网站接收本段台词、表演要求、必要的参考音频和已选权重的编号与摘要。小Y 使用 `xiaoyan`，自建声线使用 48 kHz 单声道 PCM16 参考音频。返回的 48 kHz PCM16 WAV 在本地去除头尾空白后存入 PCM24 编辑轨。原有成品和已选片段会保留。
+- SSH 只负责训练素材处理、训练和检查点管理。合成节点必须已有对应的权重文件且摘要校验通过。语音调用失败时显示错误，不切换声线或重发。视频预约会等待本端在途片段完成，再阻止下一片段提交，直至视频任务结束。
+
 ## 首页与项目
 - `src/views/QuickHomeView.vue` 管会话和新建。
 - `src/home/`：HomeProjects 管列表与封面，HomeCreation → HomeResourcePicker 管创作素材。

@@ -9,30 +9,15 @@ defineEmits(['sample','speaker'])
 const model = ref({})
 const sending = ref(false)
 const error = ref('')
-const labels = {
-  unloaded:'未加载',connecting:'连接中',waiting:'等待显卡',loading:'加载中',
-  loaded:'已加载',rendering:'已加载 · 生成中',releasing:'释放中',video:'视频占用',failed:'加载失败',
-}
+const labels = {loaded:'可用',rendering:'生成中'}
 const state = computed(()=>model.value.state)
-const action = computed(()=>{
-  if (model.value.preloading) return '取消预加载'
-  if (state.value==='loaded') return '释放'
-  if (state.value==='unloaded') return '预加载'
-  if (state.value==='failed') return '重试'
-  return ''
-})
-const remaining = computed(()=>{
-  const seconds = model.value.idleSeconds
-  return seconds==null ? '' : Math.floor(seconds/60)+':'+String(seconds%60).padStart(2,'0')
-})
-
 let timer,serial = 0
-async function refresh(command) {
+async function refresh() {
   const id = ++serial
   clearTimeout(timer)
-  sending.value = Boolean(command)
+  sending.value = true
   try {
-    const result = command ? await voiceApi.controlModel(model.value,command) : await voiceApi.modelState()
+    const result = await voiceApi.modelState()
     if (id!==serial) return
     model.value = result
     error.value = result.error || ''
@@ -44,8 +29,7 @@ async function refresh(command) {
     if (id===serial) {
       sending.value = false
       if (!document.hidden) {
-        const slow = !props.pending && (!state.value || ['unloaded','failed'].includes(state.value))
-        timer = setTimeout(()=>refresh(),slow ? 5000 : 1000)
+        timer = setTimeout(refresh,props.pending ? 10000 : 30000)
       }
     }
   }
@@ -68,7 +52,7 @@ onBeforeUnmount(()=>{
 
 <template>
   <header><h2>配音设置</h2>
-    <button class="voice-host" @click="openAiSettings"><Icon name="server" />{{ model.voiceHost || 'AI 接口' }}</button>
+    <button class="voice-host" @click="openAiSettings"><Icon name="server" />Flyingrtx</button>
   </header>
   <div class="voice-speaker">
     <RouterLink to="/speakers" aria-label="声线库" title="声线库"><Icon name="library" />声线库</RouterLink>
@@ -82,9 +66,8 @@ onBeforeUnmount(()=>{
   </div>
   <div class="voice-model" :data-state="state">
     <span role="status" aria-label="模型状态">{{ labels[state] || (error ? '状态不可用' : '查询中') }}</span>
-    <small v-if="remaining" title="空闲自动释放倒计时">{{ remaining }} 后释放</small>
-    <button v-if="action" :disabled="sending || (pending && state==='loaded')"
-      @click="refresh(model.preloading || state==='loaded' ? 'unload' : 'preload')">{{ action }}</button>
+    <small v-if="model.queued">排队 {{ model.queued }}</small>
+    <button v-if="error" :disabled="sending" @click="refresh">重试</button>
     <small v-if="error" role="alert">{{ error }}</small>
   </div>
 </template>

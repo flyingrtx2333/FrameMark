@@ -73,8 +73,8 @@ function indexLegacy(context,rows,legacy) {
   for (const version of store.list('voice-version',workId)) add(version,version)
   for (const row of rows) {
     for (const fields of settings.values()) {
-      const key = pieceKey(fields,fields,row.text)
-      const clip = legacy.get(clipId(workId,row.block,key))
+      const find = version=>legacy.get(clipId(workId,row.block,pieceKey(fields,fields,row.text,undefined,version)))
+      const clip = find('xiaoy-v1') || find('flyingrtx-v1')
       if (!clip) continue
       Object.assign(clip,fields,{sourceId:row.sourceId,selectedAt:clip.updated_at})
       store.put('voice-clip',clip,workId)

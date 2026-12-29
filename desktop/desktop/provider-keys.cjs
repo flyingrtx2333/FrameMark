@@ -1,7 +1,7 @@
 // @ts-check
 /** @typedef {Record<string,string>} Keys */
 /** @typedef {{baseUrl?:string,imageBaseUrl?:string}} Config */
-const providerKeys = { text: 'apiKey', image: 'imageApiKey', video: 'videoApiKey', compshare: 'compshareApiKey', autodl: 'autodlApiKey', vgenv: 'vgenvApiKey', minimax: 'minimaxApiKey' }
+const providerKeys = { text: 'apiKey', image: 'imageApiKey', video: 'videoApiKey', compshare: 'compshareApiKey', autodl: 'autodlApiKey', vgenv: 'vgenvApiKey', minimax: 'minimaxApiKey', voice: 'voiceApiKey' }
 
 /** @param {string} field @param {string} [url] */
 function slot(field, url) {
@@ -57,6 +57,7 @@ function keyState(keys) {
     hasCompshareApiKey: Boolean(keys.compshareApiKey),
     hasAutodlApiKey: Boolean(keys.autodlApiKey),
     hasVgenvApiKey: Boolean(keys.vgenvApiKey),
+    hasVoiceApiKey: Boolean(keys.voiceApiKey),
     hasMinimaxApiKey: Boolean(keys.minimaxApiKey),
     maskedKeys: Object.fromEntries(Object.entries(providerKeys).map(([kind, field]) => [kind, mask(keys[field])])),
   }

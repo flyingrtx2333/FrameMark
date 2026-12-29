@@ -17,7 +17,7 @@ test('Voice scripts preserve spoken text and paragraph boundaries across long li
   assert.throws(()=>remote.connection({voiceHost:'-oProxyCommand=invalid'}))
 })
 
-test('Voice resume retains completed pieces and can change pause without SSH',async t=>{
+test('Voice resume retains completed pieces and can change pause without another request',async t=>{
   const directory = await mkdtemp(path.join(tmpdir(),'voice-cache-'))
   t.after(()=>rm(directory,{recursive:true,force:true}))
   await mkdir(path.join(directory,'media'))
@@ -110,65 +110,6 @@ test('Paragraph queue accepts clicks during synthesis, skips duplicates and remo
   assert.ok(calls[1].seeds[0])
 })
 
-test('Voice residency spans jobs and expires ten minutes after the last response',async t=>{
-  const pool = await import('../desktop/voice/resident.cjs').then(m=>m.default)
-  t.mock.timers.enable({apis:['setTimeout']})
-  t.after(()=>pool.close())
-  let loads = 0, exits = 0
-  async function* worker(signal,request) {
-    loads++
-    try {
-      while (request) {
-        await request.receive(0,Buffer.alloc(3))
-        request = yield
-      }
-    } finally { exits++ }
-  }
-  const submit = ()=>pool.run({voiceHost:'studio'},new AbortController().signal,
-    {texts:['你好'],seeds:[42]},()=>{},()=>{},worker)
-  await submit()
-  t.mock.timers.tick(599999)
-  await submit()
-  t.mock.timers.tick(599999)
-  assert.equal(loads,1)
-  assert.equal(exits,0)
-  t.mock.timers.tick(1)
-  await new Promise(resolve=>setImmediate(resolve))
-  assert.equal(exits,1)
-})
-
-test('Same-host video preempts speech and resumes only unfinished audio after video ends',async t=>{
-  const pool = await import('../desktop/voice/resident.cjs').then(m=>m.default)
-  t.after(()=>pool.close())
-  const started = Promise.withResolvers()
-  const events = []
-  async function* worker(signal,request) {
-    const {texts} = request.batch
-    events.push(texts.join(''))
-    await request.receive(0,texts[0])
-    if (texts.length>1) {
-      started.resolve()
-      await new Promise(resolve=>signal.addEventListener('abort',resolve,{once:true}))
-      events.push('released')
-      signal.throwIfAborted()
-    }
-    yield
-  }
-  const results = []
-  const work = pool.run({voiceHost:'studio'},new AbortController().signal,
-    {texts:['甲','乙'],seeds:[42,73]},()=>{},(i,v)=>results.push([i,v]),worker)
-  await started.promise
-  await pool.withVideo('other',async()=>events.push('other'))
-  await pool.withVideo('studio',async()=>{
-    events.push('video')
-    await new Promise(resolve=>setImmediate(resolve))
-    events.push('done')
-  })
-  await work
-  assert.deepEqual(events,['甲乙','other','released','video','done','乙'])
-  assert.deepEqual(results,[[0,'甲'],[1,'乙']])
-})
-
 test('Voice settings preserve verified legacy takes and a mix uses each chosen recording',async t=>{
   const {Store} = await import('../desktop/store.cjs')
   const {blocks,resolveClips,produce,selectTake} = await import('../desktop/voice/paragraphs.cjs')
@@ -206,37 +147,17 @@ test('Voice settings preserve verified legacy takes and a mix uses each chosen r
   assert.deepEqual(Object.keys(await resolveClips(context,rows())),['line-1'])
 })
 
-test('Preload waits for model readiness, shares the first generation and clears a disconnected session',async t=>{
-  const pool = await import('../desktop/voice/resident.cjs').then(m=>m.default)
-  t.after(()=>pool.close())
-  const config = {voiceHost:'warm-studio',voiceModel:'VoxCPM2'}
-  const signal = new AbortController().signal
-  const loaded = Promise.withResolvers()
-  let loads = 0, disconnect
-  async function* worker(lifetime,request,onClose) {
-    loads++
-    disconnect = onClose
-    assert.deepEqual(request.batch.texts,[])
-    request.report('ready',0)
-    assert.equal(pool.status(config).state,'connecting')
-    request.report('loading',0)
-    await loaded.promise
-    const speech = yield
-    speech.report('rendering',0)
-    await speech.receive(0,'sample')
-    yield
-  }
-  pool.preload(config,signal,worker)
-  await new Promise(resolve=>setImmediate(resolve))
-  assert.equal(pool.preload(config,signal,worker).state,'loading')
-  const data = []
-  const queued = pool.run(config,signal,{texts:['你好'],seeds:[42]},()=>{},(i,v)=>data.push(v),worker)
-  loaded.resolve()
-  await queued
-  assert.equal(loads,1)
-  assert.deepEqual(data,['sample'])
-  assert.equal(pool.status(config).state,'loaded')
-  disconnect()
-  await new Promise(resolve=>setImmediate(resolve))
-  assert.equal(pool.status(config).state,'unloaded')
+
+test('A video lease waits for accepted speech, then blocks only new pieces on its host',async ()=>{
+  const {withSpeech,withVideo} = await import('../desktop/voice/resident.cjs')
+  const events = [], finish = Promise.withResolvers()
+  const submit = (host,fn)=>withSpeech(host,new AbortController().signal,stage=>events.push(stage),fn)
+  const first = submit('studio',async ()=>{events.push('first');await finish.promise})
+  const video = withVideo('Studio',async ()=>events.push('video start'))
+  const next = submit('studio',async ()=>events.push('next'))
+  await submit('other',async ()=>events.push('other'))
+  assert.deepEqual(events,['first','video','other'])
+  finish.resolve()
+  await Promise.all([first,video,next])
+  assert.deepEqual(events,['first','video','other','video start','next'])
 })

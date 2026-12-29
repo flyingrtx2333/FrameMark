@@ -268,7 +268,7 @@ async function startServer({
     host: () => settings().upscaleHost || defaultUpscaleHost, notify: notifyAgentJob,
   })
   const storage = storageCenter(directory)
-  const UNHANDLED = Symbol('unhandled')
+  const UNHANDLED = Symbol()
 
   const handleSettingsRoute = createSettingsRoutes({
     UNHANDLED, store, domain, directory, vault, settings, getProfile, textConnection,
@@ -276,7 +276,7 @@ async function startServer({
     preferredVgenvTier: videoLocal.preferredVgenvTier, videoModels: videoLocal.videoModels, comicOptions,
     h3, cloudH3, cloudKey: videoCloud.cloudKey, ai, storage, scheduler, frameLibrary, checkUpdate, performanceSnapshot, failure,
   })
-  const voiceRoute = require('./routes/voice-routes.cjs').createVoiceRoutes({store,domain,directory,settings,failure,job,mediaController,saveMedia,ffmpeg})
+  const voiceRoute = require('./routes/voice-routes.cjs').createVoiceRoutes({vault,store,domain,directory,settings,failure,job,mediaController,saveMedia,ffmpeg})
   const handleLibraryRoute = createLibraryRoutes({
     UNHANDLED, store, domain, directory, ffmpeg, filmAudioTypes, styleFamilies, selectedCastImage: assets.selectedCastImage, updateEntity,
     job, projectVisualStyle: direction.projectVisualStyle, generateCharacterSheet: assets.generateCharacterSheet,

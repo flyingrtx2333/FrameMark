@@ -11,8 +11,8 @@ const digest = value => createHash('sha256').update(value).digest('hex')
 const cacheDirectory = (directory,id) => path.join(directory,'voice-cache',digest(id))
 const {splitScript} = require('../../shared/contracts/voice.mjs')
 
-function pieceKey(config,draft,text,seed) {
-  const values = ['xiaoy-v1',config.voiceHost,config.voiceModel,draft.style,draft.direction,draft.speed,text]
+function pieceKey(config,draft,text,seed,version='flyingrtx-v1') {
+  const values = [version,config.voiceHost,config.voiceModel,draft.style,draft.direction,draft.speed,text]
   if (draft.speakerId && draft.speakerId!=='xiaoy') values.push(draft.speakerId)
   const adapter = config.adapters?.[draft.speakerId || 'xiaoy']
   if (adapter) values.push(adapter.id,adapter.digest)
@@ -73,7 +73,7 @@ async function render({store,directory,workId,config,draft,parts,signal,update,c
   if (missing.length) {
     // A long paragraph can span many chunks. Publish only once its last missing chunk arrives.
     const finalPiece = new Map(missing.map((file,index)=>[file.block,index]))
-    const labels = {video:'等待视频任务完成',waiting:'等待显卡空闲',loading:'正在加载 VoxCPM2',ready:'正在连接音声模型'}
+    const labels = {video:'等待视频任务完成',waiting:'等待上一条音声完成',ready:'正在连接 Flyingrtx'}
     const reference = await referenceAudio(store,directory,draft.speakerId)
     const adapter = config.adapters?.[draft.speakerId || 'xiaoy']
     await remote.run(config,{adapter,reference,style,direction,speed,texts:missing.map(f=>f.text),seeds:missing.map(f=>f.seed)},signal,(stage,index)=>{

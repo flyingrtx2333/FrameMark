@@ -132,7 +132,7 @@ async function load() {
   const saved = await storyApi.aiSettings()
   customVoiceHost.value = Boolean(saved.voiceHost && !saved.voiceHosts?.includes(saved.voiceHost))
   customBaseUrl.value = Boolean(saved.baseUrl && !textProviders.some(item => item.value === saved.baseUrl))
-  config.value = { textReasoningEffort: '', imageBackend: 'openai', imageBaseUrl: '', imageHost: '', imagePort: 8194, comfyImageModel: 'juggernautXL_juggXIByRundiffusion.safetensors', minimaxBaseUrl: 'https://api.minimaxi.com', useMinimaxIr: false, ...saved, videoApiKey: '', compshareApiKey: '', autodlApiKey: '', vgenvApiKey: '', minimaxApiKey: '' }
+  config.value = { textReasoningEffort: '', imageBackend: 'openai', imageBaseUrl: '', imageHost: '', imagePort: 8194, comfyImageModel: 'juggernautXL_juggXIByRundiffusion.safetensors', minimaxBaseUrl: 'https://api.minimaxi.com', useMinimaxIr: false, ...saved, videoApiKey: '', compshareApiKey: '', autodlApiKey: '', vgenvApiKey: '', minimaxApiKey: '', voiceApiKey: '' }
 }
 
 async function loadInitialSettings() {
@@ -250,9 +250,8 @@ function test() {
 function testVoice() {
   return run('voice-test', async () => {
     voiceFeedback.value = null
-    const {voiceHost, voiceModel} = config.value
-    const {gpu} = await voiceApi.probe({voiceHost, voiceModel})
-    voiceFeedback.value = {message:gpu + ' · 小Y 可用'}
+    const {voiceModel} = await voiceApi.probe({voiceApiKey:config.value.voiceApiKey})
+    voiceFeedback.value = {message:voiceModel + ' · 小Y 可用'}
   })
 }
 
@@ -361,13 +360,18 @@ onMounted(loadInitialSettings)
           <p v-if="action === 'test'" class="desktop-ai-text-feedback is-pending" role="status">正在测试文本连接，请稍候…</p>
           <p v-else-if="textFeedback" class="desktop-ai-text-feedback" :class="{ 'wb-error':textFeedback.error }"
             :role="textFeedback.error ? 'alert' : 'status'">{{ textFeedback.message }}</p>
-          <h2 class="desktop-upscale-heading">音声生成</h2>
-          <div class="desktop-select-field">
-            <span>远程 SSH 主机</span>
-            <StorySelect :model-value="customVoiceHost ? '' : config.voiceHost" :options="voiceHostOptions" :disabled="Boolean(action)"
-              aria-label="远程 SSH 主机" :menu-target="menuTarget" @change="applyVoiceHost" />
+          <h2 class="desktop-upscale-heading">音声生成 · Flyingrtx</h2>
+          <div class="desktop-ai-key">
+            <label for="speech-key">语音 API Key</label>
+            <input id="speech-key" v-model.trim="config.voiceApiKey" type="password" autocomplete="new-password"
+              :placeholder="config.maskedKeys?.voice || 'api.flyingrtx.com'" @input="voiceFeedback=null" />
           </div>
-          <input v-if="customVoiceHost || !config.voiceHost" v-model.trim="config.voiceHost" aria-label="音声 SSH 主机名"
+          <div class="desktop-select-field">
+            <span>训练 SSH 主机</span>
+            <StorySelect :model-value="customVoiceHost ? '' : config.voiceHost" :options="voiceHostOptions" :disabled="Boolean(action)"
+              aria-label="训练 SSH 主机" :menu-target="menuTarget" @change="applyVoiceHost" />
+          </div>
+          <input v-if="customVoiceHost || !config.voiceHost" v-model.trim="config.voiceHost" aria-label="训练 SSH 主机名"
             placeholder="SSH 主机名" @input="customVoiceHost=true; voiceFeedback=null" />
           <div class="desktop-settings-columns">
             <div class="desktop-select-field">
@@ -381,7 +385,7 @@ onMounted(loadInitialSettings)
             </div>
           </div>
           <div class="desktop-settings-actions desktop-ai-text-actions">
-            <button type="button" :disabled="!config.voiceHost" @click="testVoice">{{ action==='voice-test' ? '正在检测…' : '测试音声连接' }}</button>
+            <button type="button" @click="testVoice">{{ action==='voice-test' ? '正在检测…' : '测试音声连接' }}</button>
           </div>
           <p v-if="voiceFeedback" class="desktop-ai-text-feedback" :class="{ 'wb-error':voiceFeedback.error }"
             :role="voiceFeedback.error ? 'alert' : 'status'">{{ voiceFeedback.message }}</p>

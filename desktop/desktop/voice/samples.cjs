@@ -21,7 +21,7 @@ async function prepare(deps,id,data,response,music) {
   const cwd = await fs.mkdtemp(path.join(os.tmpdir(),'fm-speech-'))
   const staged = []
   try {
-    const ref = await referenceAudio(store,directory,id) || await remote.builtinSample(remote.connection(settings()),signal)
+    const ref = await referenceAudio(store,directory,id) || await require('./training-ssh.cjs').builtinSample(remote.connection(settings()),signal)
     await fs.writeFile(path.join(cwd,'reference.wav'),ref,'base64')
     await fs.writeFile(path.join(cwd,'input'),data.bytes)
     await exec(ffmpeg,['-nostdin','-v','error','-protocol_whitelist','file,pipe','-i','input',

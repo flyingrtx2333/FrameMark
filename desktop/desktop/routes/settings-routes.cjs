@@ -148,7 +148,7 @@ function createSettingsRoutes({
       }
     }
     if (p === '/api/local/settings/key' && method === 'POST') {
-      if (!Object.hasOwn(providerKeys, data.kind)) throw failure('无效的密钥类型', 422)
+      if (data.kind === 'voice' || !Object.hasOwn(providerKeys, data.kind)) throw failure('无效的密钥类型', 422)
       const keys = activeKeys(await vault.load(), settings())
       const field = providerKeys[data.kind]
       const scoped = data.kind === 'text' || data.kind === 'image'

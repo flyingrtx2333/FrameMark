@@ -36,10 +36,9 @@ function speakerRoutes({store,settings,mediaController,saveMedia,directory,domai
       response?.once('close',()=>stop.abort())
       const signal = AbortSignal.any([stop.signal,mediaController.signal])
       const config = remote.connection(settings())
-      if (data.builtin===true) return {wav:await remote.builtinSample(config,signal)}
-      const description = descriptionOf(data)
-      if (!description) throw invalid('请填写声线描述')
-      const batch = {design:description,style:'calm',direction:'',speed:1,seeds:[randomInt(100,2147483647)],
+      const description = data.builtin===true ? '' : descriptionOf(data)
+      if (!description && data.builtin!==true) throw invalid('请填写声线描述')
+      const batch = {design:description,style:'calm',direction:'',speed:1,seeds:[description ? randomInt(100,2147483647) : 42],
         texts:['你好，很高兴认识你。今天的阳光很好，我们一起出去走走吧。']}
       let wav
       await remote.run(config,batch,signal,()=>{},async (_,pcm)=>{ wav = wave(pcm).toString('base64') })

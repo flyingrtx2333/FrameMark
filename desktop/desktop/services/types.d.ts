@@ -177,7 +177,7 @@ export type SegmentsRoutesDeps = { videoLocal: Pick<VideoLocal, 'h3Asset' | 'nex
   'shotSourcePrompt' | 'shotReferenceImage' | 'shotImageInput' | 'shotCreativeContext' | 'characterSourceImage'
   | 'appendProjectStyle' | 'bindGeneratedFrame' | 'rulesFor' | 'job' | 'failure'>
 
-export type VoiceRoutesDeps = Pick<Server, 'store'|'domain'|'directory'|'settings'|'failure'|'job'|'mediaController'|'saveMedia'|'ffmpeg'>
+export type VoiceRoutesDeps = Pick<Server, 'vault'|'store'|'domain'|'directory'|'settings'|'failure'|'job'|'mediaController'|'saveMedia'|'ffmpeg'>
 export type SettingsRoutesDeps = Pick<Services,
   'UNHANDLED' | 'store' | 'domain' | 'directory' | 'vault' | 'settings' | 'getProfile' | 'textConnection' |
   'validateTextReasoningEffort' | 'providerKeys' | 'localVideoConfig' | 'preferredVgenvTier' |

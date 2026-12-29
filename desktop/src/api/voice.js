@@ -7,7 +7,7 @@ import { request } from './transport.js'
 /** @typedef {{id:string,speakerId?:string,speakerName?:string,voiceVersion?:string,style:Draft['style'],speed:number,direction:string}} Take */
 /** @typedef {{id:string,title:string,updated_at:string,status?:string,jobId?:string}} Summary */
 /** @typedef {{id:string,jobId:string,url:string,duration:number,created_at:string,revision:number,style:string}} Version */
-/** @typedef {{voiceHost:string,voiceModel:string,state:string,preloading:boolean,idleSeconds?:number,error?:string}} ModelState */
+/** @typedef {{voiceModel:string,state:string,queued:number}} ModelState */
 /** @typedef {{id:string,name:string,version?:string,source:'builtin'|'design'|'import',description?:string,duration?:number,url?:string,peaks?:number[]}} Speaker */
 const base = '/api/story/voice'
 
@@ -28,9 +28,7 @@ export const voiceApi = {
   speakerSample: (data,signal) => request(base+'/speakers/sample',{method:'POST',body:JSON.stringify(data),signal}),
   /** @returns {Promise<ModelState>} */
   modelState: () => request(base+'/model'),
-  /** @param {ModelState} model @param {'preload'|'unload'} action @returns {Promise<ModelState>} */
-  controlModel: ({voiceHost,voiceModel},action) => request(base+'/model',{method:'POST',body:JSON.stringify({voiceHost,voiceModel,action})}),
-  /** @param {{voiceHost:string,voiceModel:string}} config @returns {Promise<{gpu:string,free:number}>} */
+  /** @param {{voiceApiKey?:string}} config @returns {Promise<ModelState>} */
   probe: config => request(base+'/probe',{method:'POST',body:JSON.stringify(config)}),
   /** @returns {Promise<{items:Summary[]}>} */
   list: () => request(base),

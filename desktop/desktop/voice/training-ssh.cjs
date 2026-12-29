@@ -122,4 +122,13 @@ async function reserveVideo(host) {
     throw error
   }
 }
-module.exports={submit,state,track,download,reserveVideo}
+async function builtinSample(config,signal) {
+  const host = config.voiceHost
+  const script = "[Convert]::ToBase64String([IO.File]::ReadAllBytes('D:/ASMR/_xiaoyan_clean/frontdesk.wav'))"
+  const args = [...sshArgs(host),'-T','--',host,'powershell','-NoProfile','-NonInteractive','-EncodedCommand',Buffer.from(script,'utf16le').toString('base64')]
+  const {stdout} = await exec('ssh',args,{signal,timeout:20000,windowsHide:true}).catch(()=>{throw Error('无法读取小Y录音，请检查音声接口')})
+  const wav = Buffer.from(stdout.trim(),'base64')
+  if (createHash('sha256').update(wav).digest('hex')!=='2c184d5fdcda169462e964ef4c7a1d8f88b6542ce853309b9d81be4f2b906992') throw Error('小Y参考音频版本不一致')
+  return wav.toString('base64')
+}
+module.exports={builtinSample,submit,state,track,download,reserveVideo}

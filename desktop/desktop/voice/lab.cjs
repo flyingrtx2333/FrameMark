@@ -34,7 +34,7 @@ function synthesisConfig(store,settings) {
   for (const row of store.list('voice-choice')) {
     if (!onMachine(row,config) || row.version==='base') continue
     const selected = versions(store,row.speakerId,config).find(v=>v.id===row.version)
-    if (selected) adapters[row.speakerId] = selected
+    adapters[row.speakerId] = selected || {id:row.version,label:'版本不可用'}
   }
   return {...config,adapters}
 }
@@ -70,8 +70,6 @@ function createLab(deps) {
           if (!/^[a-f0-9]{64}$/.test(digest)) throw Error('训练权重校验失败')
           await ssh.download(task,digest,directory)
           next.digest = digest
-        } else if (state==='waiting' && resident.status(task).state==='loaded') {
-          resident.unload(task)
         } else if (state==='submitting' && Date.now()-Date.parse(task.created_at)>120000) {
           next.state = 'failed'
           next.error = '远程机器未接收任务，请检查登录状态与训练环境'
@@ -125,7 +123,7 @@ function createLab(deps) {
     if (store.list('voice-training').some(t=>active(t) && (t.speakerId===id || onMachine(t,config)))) {
       throw failure('已有训练任务，请等待完成',409)
     }
-    if (resident.status(config).state==='video') throw failure('请等待视频任务完成',409)
+    if (resident.hasVideo(config.voiceHost)) throw failure('请等待视频任务完成',409)
     if (id!=='xiaoy') domain.require(id,'voice-speaker')
     const number = store.list('voice-training',id).length+1
     const task = save({id:randomUUID(),speakerId:id,...config,label:'V'+number+' · '+steps+' 步',
@@ -133,7 +131,6 @@ function createLab(deps) {
       samples:samples.map(({audio,...row})=>row),count:history?88:samples.length-1})
     const untrack = ssh.track(task)
     try {
-      resident.unload(config)
       await ssh.submit(task,{history,samples,steps})
     } catch (error) {
       if (error.notSubmitted && !signal.aborted) {
