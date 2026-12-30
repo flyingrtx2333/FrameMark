@@ -46,7 +46,7 @@ onMounted(async()=>{try{await load()}catch(reason){error.value=reason.message}fi
     </nav>
   </aside>
   <section class="library-main">
-    <header v-if="section.id !== 'ai-usage' && section.id !== 'overview'" class="library-topbar profile-topbar">
+    <header v-if="!['ai-usage', 'overview', 'history'].includes(section.id)" class="library-topbar profile-topbar">
       <div><span>本机工作区</span><i>/</i><strong>{{ section.label }}</strong></div>
     </header>
     <div class="library-content profile-content">

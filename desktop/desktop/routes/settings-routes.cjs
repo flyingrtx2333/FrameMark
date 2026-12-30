@@ -14,6 +14,7 @@ const comfyImage = require('../comfy-image.cjs')
 const voice = require('../voice/remote.cjs')
 const presets = require('../style-presets.json')
 const { slot, activeKeys, indexKeys, keyState } = require('../provider-keys.cjs')
+const { deleteProjectDocuments } = require('../project-cleanup.cjs')
 
 /** @param {T.SettingsRoutesDeps} deps */
 function createSettingsRoutes({
@@ -169,6 +170,15 @@ function createSettingsRoutes({
     if (p === '/api/local/storage' && method === 'GET') return { ...await storage.report(), performance: performanceSnapshot?.(), queue: scheduler.status() }
     if (p === '/api/local/storage/policy' && method === 'PUT') return storage.save(data)
     if (p === '/api/local/storage/clean' && method === 'POST') return storage.clean(data)
+    if (p === '/api/local/storage/project-clean' && method === 'POST') {
+      const result = await storage.cleanProject(data, (/** @type {string} */ projectId) => deleteProjectDocuments(store, projectId))
+      const removed = new Set(result.removedNames || [])
+      if (removed.size) {
+        const media = store.list('media').filter(item => typeof item.url === 'string' && removed.has(path.basename(item.url)))
+        store.transaction(() => { for (const item of media) store.delete(item.id) })
+      }
+      return { project: result.project, removed: result.removed, failed: result.failed, kept: result.kept, keptBytes: result.keptBytes }
+    }
     if (p === '/api/local/info') return { directory, canCheckUpdate: Boolean(checkUpdate), version: require('../../package.json').version, projects: store.count('project'), media: store.count('media') }
     if (p === '/api/local/restore' && method === 'POST') {
       if (data.confirm !== true) throw failure('请确认导入备份，已有相同编号内容将被覆盖', 422)

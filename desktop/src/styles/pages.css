@@ -118,7 +118,7 @@ main:has(> .story-platform-header) { --app-rail-width:0px; --button-height:var(-
 .app-chrome-page:has(> .story-platform-header) .library-main { max-width:1824px; margin:0 auto; padding-top:72px; }
 .app-chrome-page:has(> .story-platform-header) .library-topbar { position:relative; top:auto; height:auto; min-height:36px; padding:0 32px; border:0; background:transparent; box-shadow:none; }
 .app-chrome-page:has(> .story-platform-header) .library-content { max-width:none; padding:16px 32px 48px; }
-.app-chrome-page:has(> .story-platform-header) .library-heading h1,.app-chrome-page:has(> .story-platform-header) .generation-history-heading h1 { font-size:18px; }
+.app-chrome-page:has(> .story-platform-header) .library-heading h1 { font-size:18px; }
 .app-chrome-page:has(> .story-platform-header) .library-topbar form input,.app-chrome-page:has(> .story-platform-header) .library-topbar input[type=search] { font-size:13px; }
 .story-asset-types { display:flex; align-items:center; gap:6px; margin:0 0 16px; }
 .story-asset-types a { display:grid; place-items:center; height:30px; padding:0 12px; border-radius:6px; font-size:13px; text-decoration:none; color:var(--color-text-muted); }

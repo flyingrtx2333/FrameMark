@@ -117,3 +117,26 @@ test('store.videoHistory respects range parameter alongside state filter', () =>
     assert.equal(week.items[0].id, 'recent-ok')
   })
 })
+
+test('history keeps every source filterable and sums only recorded charges in their own units', () => {
+  withTempStore(store => {
+    for (let index = 1; index <= 7; index++) {
+      store.put('project', { id: 'p' + index, title: '同名项目' })
+      store.put('segment', { id: 's' + index, project_id: 'p' + index })
+      store.put('video', { id: 'take' + index, segment_id: 's' + index, model_name: 'model' + index,
+        provider_price: { currency: 'CNY', amount_micros: 35000 }, status: index === 7 ? 'FAILED' : 'SUCCEEDED' })
+    }
+    store.put('video', { status: 'SUCCEEDED', consumed_points: 20 })
+    store.put('video', { status: 'SUCCEEDED', edit: { source_video_id: 'take1' },
+      provider_price: { currency: 'CNY', amount_micros: 35000 } })
+    const overview = buildVideoHistoryOverview(store)
+    assert.equal(overview.projects.length, 8)
+    assert.equal(overview.models.length, 8)
+    assert.deepEqual(overview.summary.cost_micros, { CNY: 210000, points: 20000000 })
+    assert.equal(overview.summary.priced_count, 7)
+    const source = overview.projects.find(item => item.id === 'project:p6')
+    assert.deepEqual(source.cost_micros, { CNY: 35000 })
+    assert.deepEqual(store.videoHistory('ALL', 0, 20, '同名', 'all', source.id).items.map(v => v.id), ['take6'])
+    assert.equal(store.videoHistory('ALL', 0, 20, '', 'all', '__quick__').total, 2)
+  })
+})

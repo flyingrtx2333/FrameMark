@@ -405,6 +405,12 @@ function createCloudH3(fetchRequest, readAsset, fetchVgenvAlternate) {
     return request('vgenv', key, vgenvQuote, vgenvQuoteBody(body))
   }
 
+  async function listVgenvVideos(key, after) {
+    const params = new URLSearchParams({ limit: '100' })
+    if (after) params.set('after', after)
+    return request('vgenv', key, vgenvVideos + '?' + params)
+  }
+
   async function cancelVgenv(key, taskId) {
     const path = providerFor('vgenv').query + encodeURIComponent(taskId)
     try {
@@ -450,7 +456,8 @@ function createCloudH3(fetchRequest, readAsset, fetchVgenvAlternate) {
             ['total_seconds','input_seconds','output_seconds','input_image_count'].filter(name=>Number.isFinite(task.usage[name]))
               .map(name=>[name,task.usage[name]]),
           )
-          return {bytes,resolution:task.resolution,duration:task.duration,usage}
+          return {bytes,resolution:task.resolution,duration:task.duration,usage,
+            price:task.price, consumedPoints:task.consumed_points}
         }
         if (['failed', 'failure', 'error', 'cancelled', 'canceled', 'blocked'].includes(state)) {
           const code = providerKey === 'vgenv' ? safeCode(task.error?.code) : ''
@@ -477,7 +484,7 @@ function createCloudH3(fetchRequest, readAsset, fetchVgenvAlternate) {
     }
     return null
   }
-  return { balance, testVgenv, quoteVgenv, framePairTiers, prepare, submit, cancelVgenv, waitForVideo, close() {
+  return { balance, testVgenv, quoteVgenv, listVgenvVideos, framePairTiers, prepare, submit, cancelVgenv, waitForVideo, close() {
     controller.abort()
     void vgenvAgent.destroy()
     void ipv4Agent.destroy()

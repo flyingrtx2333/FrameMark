@@ -107,7 +107,11 @@ export interface ShotImageRef {
   [key: string]: any
 }
 
+export type VideoPrice = { currency: 'CNY' | 'USD', amount_micros: number }
+
 export interface VideoTakeRecord extends StoreDocument {
+  provider_price?: VideoPrice
+  consumed_points?: number
   segment_id?: string | null
   episode_id?: string | null
   project_id?: string | null

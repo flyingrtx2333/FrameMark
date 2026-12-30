@@ -1,16 +1,21 @@
 <script setup>
 import { computed, ref } from 'vue'
+import WorkbenchIcon from '@/components/WorkbenchIcon.vue'
+import { costTotals } from '@/utils/historyCost.js'
 
 const props = defineProps({
   overview: { type: Object, default: null },
   range: { type: String, default: 'all' },
   activeState: { type: String, default: 'ALL' },
   keyword: { type: String, default: '' },
+  projectId: { type: String, default: '' },
+  syncingPrices: Boolean,
+  priceError: { type: String, default: '' },
   loading: { type: Boolean, default: false },
   resolveModelName: { type: Function, default: null },
 })
 
-const emit = defineEmits(['update:range', 'select-state', 'select-project'])
+const emit = defineEmits(['update:range', 'select-state', 'select-project', 'sync-prices'])
 
 const ranges = [
   { value: 'today', label: '今日' },
@@ -21,7 +26,7 @@ const ranges = [
 
 const collapsed = ref(false)
 const chartMetric = ref('count')
-const breakdownTab = ref('models')
+const breakdownTab = ref('projects')
 const hoveredBucketKey = ref('')
 
 const summary = computed(() => props.overview?.summary || {
@@ -39,8 +44,13 @@ const summary = computed(() => props.overview?.summary || {
 })
 
 const trend = computed(() => props.overview?.trend || [])
-const models = computed(() => props.overview?.models || [])
-const projects = computed(() => props.overview?.projects || [])
+const costs = computed(() => costTotals(summary.value.cost_micros))
+const isProjects = computed(() => breakdownTab.value === 'projects')
+const breakdown = computed(() => (props.overview?.[breakdownTab.value] || []).map(item => ({
+  ...item,
+  label: isProjects.value ? item.title : displayModelName(item.model_name),
+  costs: costTotals(item.cost_micros),
+})))
 
 const maxTrendValue = computed(() => {
   const values = trend.value.map((item) => (chartMetric.value === 'duration' ? Number(item.duration_seconds || 0) : Number(item.total || 0)))
@@ -52,29 +62,14 @@ const activeBucket = computed(() => {
   return trend.value.find((item) => item.key === hoveredBucketKey.value) || null
 })
 
-const granularityHint = computed(() => {
-  const map = { hour: '每 2 小时', day: '按日统计', month: '按月统计' }
-  return map[props.overview?.granularity] || '按日统计'
-})
-
-const rangeLabel = computed(() => ranges.find((item) => item.value === props.range)?.label || '全部')
-
-const durationParts = computed(() => {
-  const total = Math.round(Number(summary.value.total_duration_seconds || 0))
-  if (!Number.isFinite(total) || total <= 0) return [{ value: '0', unit: '秒' }]
-  if (total < 60) return [{ value: String(total), unit: '秒' }]
-  const hours = Math.floor(total / 3600)
-  const minutes = Math.floor((total % 3600) / 60)
-  const remain = total % 60
-  if (hours > 0) {
-    return minutes > 0
-      ? [{ value: String(hours), unit: '小时' }, { value: String(minutes), unit: '分' }]
-      : [{ value: String(hours), unit: '小时' }]
-  }
-  return remain > 0
-    ? [{ value: String(minutes), unit: '分' }, { value: String(remain), unit: '秒' }]
-    : [{ value: String(minutes), unit: '分' }]
-})
+function durationParts(seconds) {
+  const total = Number.isFinite(seconds) ? Math.max(0, Math.round(seconds)) : 0
+  return [
+    { value: Math.floor(total / 3600), unit: '小时' },
+    { value: Math.floor(total / 60) % 60, unit: '分钟' },
+    { value: total % 60, unit: '秒' },
+  ]
+}
 
 const axisTickIndexes = computed(() => {
   const count = trend.value.length
@@ -93,22 +88,7 @@ function formatNumber(value) {
 }
 
 function formatDuration(seconds) {
-  const total = Math.round(Number(seconds || 0))
-  if (!Number.isFinite(total) || total <= 0) return '0 秒'
-  if (total < 60) return `${total} 秒`
-  const hours = Math.floor(total / 3600)
-  const minutes = Math.floor((total % 3600) / 60)
-  const remain = total % 60
-  if (hours > 0) return minutes > 0 ? `${hours} 小时 ${minutes} 分` : `${hours} 小时`
-  return remain > 0 ? `${minutes} 分 ${remain} 秒` : `${minutes} 分`
-}
-
-function formatCompactDuration(seconds) {
-  const total = Number(seconds || 0)
-  if (!Number.isFinite(total) || total <= 0) return '0s'
-  if (total < 60) return `${Number(total.toFixed(1))}s`
-  if (total < 3600) return `${Number((total / 60).toFixed(1))}m`
-  return `${Number((total / 3600).toFixed(1))}h`
+  return durationParts(seconds).map(({ value, unit }) => value + unit).join('')
 }
 
 function barHeightPercent(value) {
@@ -129,27 +109,18 @@ function axisAlignClass(index) {
 }
 
 function displayModelName(modelName) {
-  if (modelName === '__other__') return '其他模型'
   if (typeof props.resolveModelName === 'function') {
     return props.resolveModelName({ model_name: modelName }) || modelName
   }
   return modelName || '未知模型'
 }
 
-function onSelectProject(item) {
-  if (!item || item.source_type !== 'SEGMENT' || !item.title || item.title === '未命名项目') return
-  emit('select-project', item.title)
-}
 </script>
 
 <template>
-  <section class="history-overview" :class="{ 'is-collapsed': collapsed, 'is-loading': loading }" aria-label="生成记录概览看板">
+  <section class="history-overview" :aria-busy="loading">
     <header class="history-overview__toolbar">
-      <div class="history-overview__title">
-        <h2>产出概览</h2>
-        <span>{{ rangeLabel }}</span>
-        <span v-if="keyword.trim()" class="history-overview__filter-chip">筛选：{{ keyword.trim() }}</span>
-      </div>
+      <h1>生成记录</h1>
       <div class="history-overview__controls">
         <div class="history-overview__segmented" role="tablist" aria-label="统计时间范围">
           <button
@@ -170,7 +141,7 @@ function onSelectProject(item) {
           :aria-expanded="!collapsed"
           @click="collapsed = !collapsed"
         >
-          {{ collapsed ? '展开' : '收起' }}
+          {{ collapsed ? '展开概览' : '收起概览' }}<WorkbenchIcon name="chevron" />
         </button>
       </div>
     </header>
@@ -185,18 +156,18 @@ function onSelectProject(item) {
         >
           <span class="history-metric__label">生成总量</span>
           <strong class="history-metric__value">{{ formatNumber(summary.total) }}</strong>
-          <small class="history-metric__meta">项目分镜 {{ formatNumber(summary.segment_count) }} · 快速生成 {{ formatNumber(summary.quick_count) }}</small>
+          <small class="history-metric__meta">分镜 {{ formatNumber(summary.segment_count) }} · 快速生成 {{ formatNumber(summary.quick_count) }}</small>
         </button>
 
-        <div class="history-metric is-static">
-          <span class="history-metric__label">累计产出时长</span>
+        <div class="history-metric">
+          <span class="history-metric__label">产出时长</span>
           <strong class="history-metric__value">
-            <template v-for="(part, idx) in durationParts" :key="idx">
+            <template v-for="(part, idx) in durationParts(summary.total_duration_seconds)" :key="idx">
               <span>{{ part.value }}</span><em>{{ part.unit }}</em>
             </template>
           </strong>
           <small class="history-metric__meta">
-            单条均值 {{ summary.avg_duration_seconds ? `${summary.avg_duration_seconds} 秒` : '—' }} · 今日 +{{ formatCompactDuration(summary.today_duration_seconds) }}
+            平均 {{ summary.avg_duration_seconds ? `${summary.avg_duration_seconds} 秒` : '—' }} · 今日 {{ formatDuration(summary.today_duration_seconds) }}
           </small>
         </div>
 
@@ -206,7 +177,7 @@ function onSelectProject(item) {
           :class="{ active: activeState === 'SUCCEEDED' }"
           @click="emit('select-state', 'SUCCEEDED')"
         >
-          <span class="history-metric__label">完成与成功率</span>
+          <span class="history-metric__label">成功率</span>
           <strong class="history-metric__value">
             <template v-if="summary.success_rate !== null"><span>{{ summary.success_rate }}</span><em>%</em></template>
             <template v-else>—</template>
@@ -217,27 +188,44 @@ function onSelectProject(item) {
         <button
           type="button"
           class="history-metric"
-          :class="{ active: activeState === 'ACTIVE', 'is-running': summary.active > 0 }"
+          :class="{ active: activeState === 'ACTIVE' }"
           @click="emit('select-state', 'ACTIVE')"
         >
           <span class="history-metric__label">
             <i v-if="summary.active > 0" class="history-metric__dot" aria-hidden="true"></i>
-            当前进行中
+            生成中
           </span>
           <strong class="history-metric__value">{{ formatNumber(summary.active) }}</strong>
           <small class="history-metric__meta">今日新增 {{ formatNumber(summary.today_count) }} 条</small>
         </button>
+
+        <div class="history-metric">
+          <span class="history-metric__label">已记录花费</span>
+          <strong class="history-metric__value history-cost-total" :title="costs.join(' · ')">{{ costs[0] || '—' }}</strong>
+          <small v-if="syncingPrices" class="history-metric__meta" role="status">正在同步花费…</small>
+          <button v-else-if="summary.missing_price_count" type="button" class="history-cost-sync"
+            :title="priceError || '同步 vgenv 花费'" @click="emit('sync-prices')">
+            {{ priceError ? '同步失败，重试' : `同步 ${formatNumber(summary.missing_price_count)} 条` }}
+          </button>
+          <small v-else class="history-metric__meta" :title="costs.join(' · ')">
+            {{ [...costs.slice(1), `${formatNumber(summary.priced_count)} 条`].join(' · ') }}
+          </small>
+        </div>
       </div>
 
       <div class="history-overview__workspace">
         <section class="history-overview__trend" aria-label="产出趋势">
           <header class="history-section-head">
-            <div class="history-section-head__copy">
-              <h3>产出趋势</h3>
+            <h3>产出趋势</h3>
+            <div class="history-trend__legend">
               <span v-if="activeBucket" class="history-trend__inspect">
-                {{ activeBucket.label }} · {{ activeBucket.total }} 条（完成 {{ activeBucket.succeeded }} / 失败 {{ activeBucket.failed }}）· {{ formatDuration(activeBucket.duration_seconds) }}
+                {{ activeBucket.label }} · {{ formatDuration(activeBucket.duration_seconds) }} · {{ activeBucket.total }} 条 · 失败 {{ activeBucket.failed }}
               </span>
-              <span v-else>{{ granularityHint }}</span>
+              <template v-else-if="chartMetric === 'count'">
+                <span><i class="is-succeeded"></i>已完成</span>
+                <span><i class="is-active"></i>进行中</span>
+                <span><i class="is-failed"></i>失败</span>
+              </template>
             </div>
             <div class="history-overview__segmented is-compact" role="group" aria-label="趋势指标">
               <button type="button" :class="{ active: chartMetric === 'count' }" @click="chartMetric = 'count'">条数</button>
@@ -246,14 +234,14 @@ function onSelectProject(item) {
           </header>
 
           <div
-            class="history-trend-chart"
+            class="history-trend-chart" :data-metric="chartMetric"
             :class="{ 'has-hover': Boolean(hoveredBucketKey) }"
             @mouseleave="hoveredBucketKey = ''"
           >
             <div class="history-trend-chart__grid" aria-hidden="true">
+              <span>{{ chartMetric === 'count' ? maxTrendValue : formatDuration(maxTrendValue) }}</span>
               <span></span>
-              <span></span>
-              <span></span>
+              <span>0</span>
             </div>
             <div
               v-for="(bucket, index) in trend"
@@ -304,90 +292,38 @@ function onSelectProject(item) {
             </div>
           </div>
 
-          <footer class="history-trend__legend">
-            <template v-if="chartMetric === 'count'">
-              <span><i class="is-succeeded"></i>已完成</span>
-              <span><i class="is-active"></i>进行中</span>
-              <span><i class="is-failed"></i>失败</span>
-            </template>
-            <template v-else>
-              <span><i class="is-duration"></i>成功视频时长</span>
-            </template>
-          </footer>
         </section>
 
-        <section class="history-overview__breakdown" aria-label="模型与项目分布">
+        <section class="history-overview__breakdown" aria-label="项目与模型分布">
           <header class="history-section-head">
-            <div class="history-section-head__copy">
-              <h3>{{ breakdownTab === 'models' ? '模型分布' : '项目与来源' }}</h3>
-              <span>{{ breakdownTab === 'models' ? '按调用次数排行' : '点击项目快速筛选列表' }}</span>
-            </div>
-            <div class="history-overview__segmented is-compact" role="tablist" aria-label="分布维度">
-              <button
-                type="button"
-                role="tab"
-                :aria-selected="breakdownTab === 'models'"
-                :class="{ active: breakdownTab === 'models' }"
-                @click="breakdownTab = 'models'"
-              >
-                模型
-              </button>
-              <button
-                type="button"
-                role="tab"
-                :aria-selected="breakdownTab === 'projects'"
-                :class="{ active: breakdownTab === 'projects' }"
-                @click="breakdownTab = 'projects'"
-              >
-                项目
-              </button>
+            <h3>{{ isProjects ? '项目与来源' : '模型分布' }} <span>{{ breakdown.length }}</span></h3>
+            <div class="history-overview__segmented is-compact" role="group" aria-label="分布维度">
+              <button type="button" :aria-pressed="isProjects" :class="{ active: isProjects }" @click="breakdownTab = 'projects'">项目</button>
+              <button type="button" :aria-pressed="!isProjects" :class="{ active: !isProjects }" @click="breakdownTab = 'models'">模型</button>
             </div>
           </header>
 
-          <ul v-if="breakdownTab === 'models' && models.length" class="history-breakdown-list">
-            <li v-for="item in models" :key="item.model_name" class="history-breakdown-item">
-              <div class="history-breakdown-item__row">
-                <strong :title="displayModelName(item.model_name)">{{ displayModelName(item.model_name) }}</strong>
-                <span>{{ formatNumber(item.count) }} 次 · {{ formatCompactDuration(item.duration_seconds) }}</span>
-              </div>
-              <div class="history-breakdown-item__meter">
-                <i :style="{ width: `${Math.max(3, item.share)}%` }"></i>
-              </div>
+          <ul v-if="breakdown.length" :key="`${breakdownTab}-${range}-${keyword}`"
+            class="history-breakdown-list" :aria-label="isProjects ? '项目列表' : '模型列表'" tabindex="0">
+            <li v-for="item in breakdown" :key="item.id || item.model_name">
+              <component :is="isProjects ? 'button' : 'div'" class="history-breakdown-item"
+                :type="isProjects ? 'button' : undefined"
+                :aria-pressed="isProjects ? projectId === item.id : undefined"
+                @click="isProjects && emit('select-project', item)">
+                <strong :title="item.label">{{ item.label }}</strong>
+                <span>{{ formatNumber(item.count) }} 次</span>
+                <span class="history-breakdown-duration">{{ formatDuration(item.duration_seconds) }}</span>
+                <span class="history-breakdown-cost">
+                  <span v-for="value in item.costs" :key="value">{{ value }}</span>
+                  <template v-if="!item.costs.length">—</template>
+                </span>
+                <span class="history-breakdown-meter" aria-hidden="true">
+                  <i :style="{ width: `${item.share}%` }"></i>
+                </span>
+              </component>
             </li>
           </ul>
-
-          <ul v-else-if="breakdownTab === 'projects' && projects.length" class="history-breakdown-list">
-            <li v-for="item in projects" :key="item.id" class="history-breakdown-item">
-              <button
-                v-if="item.source_type === 'SEGMENT' && item.title !== '未命名项目'"
-                type="button"
-                class="history-breakdown-item__trigger"
-                @click="onSelectProject(item)"
-              >
-                <div class="history-breakdown-item__row">
-                  <strong :title="item.title">{{ item.title }}</strong>
-                  <span>{{ formatNumber(item.count) }} 次 · {{ formatCompactDuration(item.duration_seconds) }}</span>
-                </div>
-                <div class="history-breakdown-item__meter">
-                  <i :style="{ width: `${Math.max(3, item.share)}%` }"></i>
-                </div>
-              </button>
-              <template v-else>
-                <div class="history-breakdown-item__row">
-                  <strong :title="item.title">
-                    {{ item.title }}
-                    <em v-if="item.source_type === 'QUICK'" class="history-breakdown-item__tag">快速</em>
-                  </strong>
-                  <span>{{ formatNumber(item.count) }} 次 · {{ formatCompactDuration(item.duration_seconds) }}</span>
-                </div>
-                <div class="history-breakdown-item__meter">
-                  <i :style="{ width: `${Math.max(3, item.share)}%` }"></i>
-                </div>
-              </template>
-            </li>
-          </ul>
-
-          <p v-else class="history-breakdown-empty">当前范围内暂无记录</p>
+          <p v-else class="history-breakdown-empty">暂无记录</p>
         </section>
       </div>
     </div>

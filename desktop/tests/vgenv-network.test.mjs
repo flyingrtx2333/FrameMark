@@ -85,12 +85,13 @@ test('an accepted vgenv job downloads its MP4 without forwarding API credentials
   const cloud = createCloudH3(async (url, options) => {
     calls.push({ url, options })
     if (url === output) return new Response(bytes)
-    return Response.json({ status: 'succeeded', output: { url: output } })
+    return Response.json({ status: 'succeeded', price: { currency: 'CNY', amount_micros: 320000 }, output: { url: output } })
   })
   t.after(() => cloud.close())
   const result = await cloud.waitForVideo('vgenv', async () => 'key', 'job_done',
     (_, message) => assert.fail(message), 1)
   assert.deepEqual(result.bytes, bytes)
+  assert.deepEqual(result.price, { currency: 'CNY', amount_micros: 320000 })
   assert.equal(calls.length, 2)
   assert.equal(calls[1].url, output)
   assert.ok(calls[1].options.dispatcher)

@@ -53,6 +53,7 @@ function buildTurnPromptParts({
     hasSegments && `新增镜头可选秒数：${durations.join('、')}。`,
     hasResearch && '项目场景与最近项目对话（完整资料可通过 lookup 调取）：' + JSON.stringify(directoryForPrompt(context.research, history.length)),
     `当前工作区：${JSON.stringify(workspace)}`,
+    hasSegments && '制作范围由本轮限定。第N幕或第N场全部做完用 produce_film(scope=scene,scene=N)，只到 filmContinuation.byScene[N].end。全局 from 仅供整集使用。指定起止镜号用 range。',
     scope==='shots' && context.summary?.timeline && 'edit_film 用于剪辑时间线，text 写交付要求，仅审看整片加 reviewOnly=true。尊重现有剪辑、音轨与字幕。待拍镜头用 produce_film。',
     context.episode?.project?.ai_writer_instruction && '本项目的创作要求（仅用于写作，本轮明确修改的事项优先）：' + context.episode.project.ai_writer_instruction,
     memory?.text && `较早对话的摘要（续聊资料。当前工作区、最近对话及本轮要求优先）：${JSON.stringify(memory.text)}`,

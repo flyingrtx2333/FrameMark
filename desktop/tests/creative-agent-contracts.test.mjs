@@ -453,7 +453,7 @@ test('Project ratio and storyboard share one preview, a single confirmation and 
   }
 })
 
-test('Planner combines tool and image reads and corrects a single bad field without replacing other shots', async () => {
+test('Planner combines tool and image reads and keeps cast and other shots during field repair', async () => {
   const { creativeAgent } = require('../desktop/creative-agent.cjs')
   const { dir, store, domain, episode } = createTestEnv()
   try {
@@ -461,7 +461,7 @@ test('Planner combines tool and image reads and corrects a single bad field with
     const image = store.put('media',{mime_type:'image/png',url:'/media/take.png'})
     const plans = [
       {lookup:{tools:['regroup_shots'],ids:[image.id]}},
-      {actions:[{tool:'revise_scene',scene:1,shotCount:2,targetSeconds:10,projectRatio:'9:16',shots:[
+      {actions:[{tool:'cast',text:'整理小明的造型'},{tool:'revise_scene',scene:1,shotCount:2,targetSeconds:10,projectRatio:'9:16',shots:[
         {shot:'1-1',duration:6,text:'她忽然回过头。'},{shot:'1-2',duration:0,text:'窗外亮起车灯。'},
       ]}]},
       {shot:'1-2',duration:4,text:'不可覆盖'},
@@ -480,11 +480,13 @@ test('Planner combines tool and image reads and corrects a single bad field with
       {id:'upload',role:'user',workspace:context,text:'上次附图',attachments:[image]},
       {id:'response',role:'assistant',text:'已查看。'},
     ]})
-    const result = await agent.turn(id,{context,text:'看图改写'})
+    const result = await agent.turn(id,{context,text:'看图完善角色和分镜'})
     assert.deepEqual(requests.map(r=>r.images),[[],[image.id],[image.id]])
     assert.ok(requests[1].prompt.includes('splitBefore'))
     assert.ok(requests[2].prompt.includes('仅修复该字段'))
-    const [card] = result.messages.at(-1).actions
+    const [card,cast] = result.messages.at(-1).actions
+    assert.equal(cast.text,'整理小明的造型')
+    await assert.rejects(agent.decide(id,cast.id,'confirm'), /先确认或取消同组分镜/)
     assert.equal(card.aspectRatio,'9:16')
     assert.deepEqual(card.shots.map(s=>[s.seconds,s.text]),[[6,'她忽然回过头。'],[4,'窗外亮起车灯。']])
   } finally {store.close(); rmSync(dir,{recursive:true,force:true})}

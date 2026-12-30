@@ -2,6 +2,7 @@
 /** @import * as T from '../services/types' */
 const { randomUUID } = require('node:crypto')
 const { archiveScene } = require('../agent-scene-archive.cjs')
+const { sceneScript } = require('../agent-scene-revision.cjs')
 const { saveProp } = require('../shot-props.cjs')
 const { drawsImage } = require('../agent-photo-research.cjs')
 const { precedingShotPrompt, workspaceChanged } = require('./tools.cjs')
@@ -164,6 +165,11 @@ function createDecisionHandler({
     } else if (decision === 'retry') {
       if (current.retryDecision || current.repairable || !current.retryToken || current.retryToken !== retryToken) return visibleChat(chat)
     } else if (action.status !== 'PROPOSED') return visibleChat(chat)
+    const draft = action.tool === 'cast' && chat.messages[messageIndex].actions.find(item =>
+      item.episodeId === action.episodeId && ['rewrite_shot_prompts', 'revise_scene'].includes(item.tool))
+    if (draft && decision !== 'cancel' && draft.status === 'PROPOSED') {
+      throw failure('请先确认或取消同组分镜，再整理角色', 409)
+    }
     if (decision !== 'cancel' && action.tool === 'shot_image' && !action.shotNumber) {
       throw failure('这条确认卡缺少镜头绑定，请重新发送生成要求', 409)
     }
@@ -185,6 +191,13 @@ function createDecisionHandler({
           const plan = repair?.plan || (decision === 'retry' && action.videoRepair)
           const edit = precedingShotPrompt(chat.messages[messageIndex].actions, action)
           let input = decision === 'retry' && !retryPortrait ? { ...action, result: null } : action
+          if (draft && draft.status !== 'CANCELLED') {
+            if (draft.status !== 'DONE') throw failure('分镜未应用，角色设定未修改', 409)
+            if (draft.scriptChange) {
+              const { scriptBefore, scriptChange, drafts } = draft
+              input = { ...input, scriptBefore: sceneScript({scriptBefore, scriptChange, drafts}).next }
+            }
+          }
           if (edit) {
             if (edit.status !== 'DONE' || edit.reviewStatus === 'REJECTED' || !edit.text) {
               throw failure('请先应用同组的镜头提示词，再重试视频', 409)

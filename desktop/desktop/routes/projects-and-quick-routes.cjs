@@ -2,14 +2,19 @@
 /** @import * as T from '../services/types' */
 const { episodePicker, setCompletion, projectCard } = require('../episode-navigation.cjs')
 const { snake, requireText } = require('../domain.cjs')
+const { createHistoryPriceSync } = require('../services/history-prices.cjs')
+const { isLocalDerivative } = require('../../shared/contracts/video-cost.mjs')
 const { cloudProviderForModel } = require('../cloud-h3.cjs')
 const { vgenvTierForModel } = require('../vgenv-model.mjs')
 const { projectTitleGuidance, parseProjectTitle } = require('../creative-script.cjs')
+const { deleteProjectDocuments } = require('../project-cleanup.cjs')
 
 /** @param {T.ProjectsAndQuickRoutesDeps} deps */
 function createProjectsAndQuickRoutes({
   UNHANDLED,
   store,
+  cloudH3,
+  vault,
   domain,
   settings,
   ai,
@@ -23,6 +28,8 @@ function createProjectsAndQuickRoutes({
   videoPending,
   failure,
 }) {
+  const syncPrices = createHistoryPriceSync({ store, cloudH3, vault })
+
   /** @param {string} method @param {URL} url @param {string} p @param {string[]} parts @param {T.Input} data */
   async function handleProjectsRoute(method, url, p, parts, data) {
     if (p === '/api/story/comic-projects' && method === 'POST') return createComicProject(data)
@@ -69,13 +76,7 @@ function createProjectsAndQuickRoutes({
           return updateEntity('project', id, data)
         }
         if (method === 'DELETE') {
-          store.transaction(() => {
-            const episodes = store.list('episode', id).map((item) => item.id)
-            const segments = episodes.flatMap((episodeId) => store.list('segment', episodeId).map((item) => item.id))
-            const parents = [id, ...episodes, ...segments]
-            store.db.prepare(`DELETE FROM documents WHERE parent IN (${parents.map(() => '?').join(',')}) OR json_extract(body,'$.project_id') = ?`).run(...parents, id)
-            store.delete(id)
-          })
+          deleteProjectDocuments(store, id)
           return { deleted: true }
         }
       }
@@ -137,6 +138,7 @@ function createProjectsAndQuickRoutes({
     if (parts[2] === 'jobs' && method === 'GET') return domain.require(parts[3], 'job')
     if (parts[2] === 'videos' && method === 'GET') return domain.require(parts[3], 'video')
     if (p === '/api/story/quick-videos/conversation') return { items: store.list('video', 'quick').reverse(), has_more: false, next_cursor: null }
+    if (method === 'POST' && p === '/api/story/generation-history/sync-prices') return syncPrices(data.manual === true)
     if (p === '/api/story/generation-history/overview') {
       const { buildVideoHistoryOverview } = require('../history-overview.cjs')
       const range = url.searchParams.get('range') || 'all'
@@ -153,12 +155,12 @@ function createProjectsAndQuickRoutes({
       const keyword = (url.searchParams.get('keyword') || '').trim().toLowerCase()
       const offset = Math.max(0, parseInt(url.searchParams.get('offset'), 10) || 0)
       const limit = Math.max(1, Math.min(100, parseInt(url.searchParams.get('limit'), 10) || 20))
-      const { items, total } = store.videoHistory(state, offset, limit, keyword, range)
+      const { items, total } = store.videoHistory(state, offset, limit, keyword, range, url.searchParams.get('source') || '')
       /** @param {T.Video} video */
       function generationProviderInfo(video) {
         let original = video
         const seen = new Set([video.id])
-        while (original.edit?.source_video_id || original.upscale?.source_video_id) {
+        while (isLocalDerivative(original)) {
           const source = store.get(original.edit?.source_video_id || original.upscale?.source_video_id, 'video')
           if (!source || seen.has(source.id)) break
           seen.add(source.id)

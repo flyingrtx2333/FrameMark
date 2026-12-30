@@ -56,13 +56,26 @@ function filmContinuation(episode, labels, actions) {
       && (edit.initial === undefined || edit.initial === s.current_video_id)
       && (s.video.source_prompt !== s.video_prompt || s.video.duration_seconds !== s.duration_seconds)
   }).map(s => labels.get(s.id))
-  const first = shots.find(s => !usable(s.video) || changed.includes(labels.get(s.id)))
-  return first ? {from:labels.get(first.id),changed} : {keepAll:true}
+  const byScene = {}
+  let from
+  for (const shot of shots) {
+    const number = labels.get(shot.id)
+    const scene = byScene[number.split('-')[0]] ||= {}
+    scene.end = number
+    if (!usable(shot.video) || changed.includes(number)) {
+      from ||= number
+      scene.from ||= number
+    }
+  }
+  return from ? {from,changed,byScene} : {keepAll:true,byScene}
 }
 
 function productionRange(raw, episode, labels, continuation) {
   const all = episode.segments
   let shots
+  if (raw.scope === 'episode' && (raw.scene != null || raw.firstShot || raw.lastShot)) {
+    throw Object.assign(new Error('整集与局部制作范围冲突，未提交'),{status:422})
+  }
   if (raw.scope === 'episode') shots = all
   else if (raw.scope === 'scene' && Number.isInteger(raw.scene) && raw.scene > 0) {
     shots = all.filter(shot => labels.get(shot.id).split('-')[0] === String(raw.scene))
@@ -81,6 +94,14 @@ function productionRange(raw, episode, labels, continuation) {
   const kept = new Set(shots.slice(0,reviewFrom))
   for (const s of kept) {
     if (!usable(s.video)) throw Object.assign(new Error('镜头 ' + labels.get(s.id) + ' 没有可沿用的视频'),{status:422})
+  }
+  // A scene has its own boundaries, independent of unfinished shots in other scenes.
+  if (raw.scope === 'scene' && !raw.rework && !raw.reviewFrom) {
+    const edits = new Set(raw.shotEdits?.map(edit => edit.shot))
+    for (const shot of shots) {
+      const number = labels.get(shot.id)
+      if (usable(shot.video) && !edits.has(number) && !continuation?.changed?.includes(number)) kept.add(shot)
+    }
   }
   const edits = new Map()
   for (const edit of raw.shotEdits || []) {
@@ -113,27 +134,28 @@ function productionRange(raw, episode, labels, continuation) {
   }
   return shots.map(s => ({ id:s.id, number:labels.get(s.id), seconds:s.duration_seconds,
     source:sourceOf(s), initial:s.current_video_id || null,keep:kept.has(s),
-    ...(!kept.has(s) && resume?.changed?.includes(labels.get(s.id)) ? {capture:true} : {}),...edits.get(s.id) }))
+    ...(!kept.has(s) && (resume || raw.scope === 'scene' && !raw.rework) && continuation?.changed?.includes(labels.get(s.id)) && !edits.has(s.id) ? {capture:true} : {}),...edits.get(s.id) }))
 }
 
 function filmPlan(raw, context, message) {
   const {episode,labels,summary} = context
   const resume = raw.scope === 'episode' && raw.rework !== true && summary?.filmContinuation
-  const rows = productionRange(raw,episode,labels,resume)
-  const first = rows.find(row => !row.keep)
-  const range = first && (first === rows.at(-1) ? first.number : first.number + ' 至 ' + rows.at(-1).number)
-  const scope = !first ? '沿用全部镜头' : first !== rows[0] ? '续做 ' + range : range
+  const rows = productionRange(raw,episode,labels,summary?.filmContinuation)
+  const active = rows.filter(row => !row.keep)
+  const first = active[0]
+  const range = first && (first === active.at(-1) ? first.number : first.number + ' 至 ' + active.at(-1).number)
+  const scope = !first ? (raw.scope === 'scene' ? '沿用第' + raw.scene + '幕' : '沿用全部镜头') : first !== rows[0] ? '续做 ' + range : range
   return {rows,scope:episode.project.title + ' · ' + scope,instruction:resume ? message : raw.text || message}
 }
 
-function filmReply(rows) {
+function filmReply(rows, scope = 'episode') {
   const parts = []
   for (const row of rows) {
     const label = row.keep ? '沿用' : row.capture || !row.initial || row.revisedPrompt && !row.candidateVersion ? '拍摄' : '复核'
     if (parts.at(-1)?.label === label) parts.at(-1).end = row.number
     else parts.push({label,start:row.number})
   }
-  return parts.map(p => p.label + ' ' + p.start + (p.end ? ' 至 ' + p.end : '')).join('，') + '，合并导出全片。'
+  return parts.map(p => p.label + ' ' + p.start + (p.end ? ' 至 ' + p.end : '')).join('，') + (scope === 'scene' ? '，仅导出第' + rows[0].number.split('-')[0] + '幕。' : '，合并导出全片。')
 }
 
 // Keep small provider overruns inside the planned cut, including the final word.

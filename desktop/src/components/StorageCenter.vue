@@ -3,7 +3,7 @@ import { computed, onMounted, ref } from 'vue'
 import WorkbenchOverlay from './WorkbenchOverlay.vue'
 
 const props = defineProps({ request: { type: Function, required: true }, disabled: Boolean })
-const report = ref(null), policy = ref(null), pending = ref(false), confirming = ref(false)
+const report = ref(null), policy = ref(null), pending = ref(false), confirming = ref(false), cleaning = ref(null)
 const error = ref(''), notice = ref(''), search = ref(''), limit = ref(30)
 const busy = computed(() => props.disabled || pending.value)
 const labels = [
@@ -43,6 +43,17 @@ function clean() {
   run(async () => {
     const result = await props.request('storage/clean', { method: 'POST', body: JSON.stringify({ confirm: true }) })
     notice.value = '已清理 ' + size(result.removed) + (result.failed ? '，' + result.failed + ' 项未清理' : '')
+    await refresh()
+  })
+}
+function cleanProject() {
+  const target = cleaning.value
+  cleaning.value = null
+  if (!target) return
+  run(async () => {
+    const result = await props.request('storage/project-clean', { method: 'POST', body: JSON.stringify({ confirm: true, projectId: target.id }) })
+    const kept = result.kept ? `，保留共用素材 ${result.kept} 个（${size(result.keptBytes)}）` : ''
+    notice.value = `已清理《${target.title}》，释放 ${size(result.removed)}${result.failed ? `，${result.failed} 项未清理` : ''}${kept}`
     await refresh()
   })
 }
@@ -99,9 +110,11 @@ onMounted(() => run(refresh))
         <div class="storage-line"><h2>项目素材 · {{ report.projects.length }}</h2><span>跨项目共享 {{ size(report.shared) }}，各项目分别计入</span></div>
         <div class="storage-table">
           <table>
-            <thead><tr><th>项目</th><th>文件</th><th>其中 EXR</th><th>合计</th></tr></thead>
+            <thead><tr><th>项目</th><th>文件</th><th>其中 EXR</th><th>合计</th><th>可释放</th><th>操作</th></tr></thead>
             <tbody><tr v-for="item in report.projects" :key="item.id">
               <td>{{ item.title }}</td><td>{{ item.count }}</td><td>{{ item.masters ? size(item.masters) : '—' }}</td><td>{{ size(item.bytes) }}</td>
+              <td :title="item.sharedCount ? `另有 ${item.sharedCount} 个共用文件（${size(item.sharedBytes)}）保留` : ''">{{ item.exclusiveCount ? size(item.exclusiveBytes) : '—' }}</td>
+              <td><button type="button" :disabled="busy || !item.exclusiveCount" :title="item.exclusiveCount ? '删除项目并清理专属素材' : '没有可清理的专属素材'" @click="cleaning=item">清理</button></td>
             </tr></tbody>
           </table>
         </div>
@@ -127,6 +140,15 @@ onMounted(() => run(refresh))
       <template #footer>
         <button @click="confirming=false">取消</button>
         <button class="primary" :disabled="busy" @click="clean">确认清理</button>
+      </template>
+    </WorkbenchOverlay>
+    <WorkbenchOverlay v-if="cleaning" title="清理项目及专属素材？" :busy="pending" @close="cleaning=null">
+      <p>将删除项目《{{ cleaning.title }}》及其专属素材，预计释放 {{ size(cleaning.exclusiveBytes) }}（{{ cleaning.exclusiveCount }} 个文件）。项目内的剧本、分镜、版本和生成记录也会一并删除。</p>
+      <p v-if="cleaning.sharedCount">另有 {{ cleaning.sharedCount }} 个文件（{{ size(cleaning.sharedBytes) }}）与其他项目或素材库共用，会保留。</p>
+      <p>此操作不可恢复。</p>
+      <template #footer>
+        <button @click="cleaning=null">取消</button>
+        <button class="primary" :disabled="busy" @click="cleanProject">确认清理</button>
       </template>
     </WorkbenchOverlay>
   </div>

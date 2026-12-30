@@ -308,16 +308,15 @@ async function startServer({
     filmExportJobs: filmPost.filmExportJobs, completedFilmExport: filmPost.completedFilmExport,
     scheduledExport, rifeRemote: filmPost.rifeRemote, failure,
   })
-  const { handleProjectsRoute, handleQuickAndMiscRoute } = createProjectsAndQuickRoutes({
-    UNHANDLED, store, domain, settings, ai, createComicProject: comic.createComicProject, cancelVgenvVideo: videoCloud.cancelVgenvVideo,
+  const projectRoutes = createProjectsAndQuickRoutes({
+    UNHANDLED, store, cloudH3, vault, domain, settings, ai, createComicProject: comic.createComicProject, cancelVgenvVideo: videoCloud.cancelVgenvVideo,
     updateEntity, selectedCastImage: assets.selectedCastImage, saveCastImage: assets.saveCastImage,
     projectVisualStyle: direction.projectVisualStyle, generateVideo: videoOrch.generateVideo, videoPending: videoLocal.videoPending, failure,
   })
 
   const route = createRouter({
     store, domain, failure, UNHANDLED, stage, voiceRoute, agent, notifyAgentCompleted, handleStudioRoute,
-    handleSettingsRoute, handleProjectsRoute, handleLibraryRoute, handleEpisodesRoute,
-    handleSegmentsRoute, handleQuickAndMiscRoute,
+    handleSettingsRoute, ...projectRoutes, handleLibraryRoute, handleEpisodesRoute, handleSegmentsRoute,
   })
 
   let originHost = ''

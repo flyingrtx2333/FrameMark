@@ -3,7 +3,7 @@
 
 const ACTIVE_STATUSES = new Set(['PENDING', 'SUBMITTING', 'QUEUED', 'RUNNING'])
 const VALID_RANGES = new Set(['today', '7d', '30d', 'all'])
-const MAX_BREAKDOWN_ITEMS = 6
+const { videoCost, needsVideoPrice } = require('../shared/contracts/video-cost.mjs')
 
 /** @param {string | null | undefined} value @returns {'today' | '7d' | '30d' | 'all'} */
 function normalizeHistoryRange(value) {
@@ -201,6 +201,10 @@ function buildVideoHistoryOverview(store, options = {}) {
   let quickCount = 0
   let segmentCount = 0
   let totalDurationSeconds = 0
+  let pricedCount = 0
+  let missingPriceCount = 0
+  /** @type {Record<string, number>} */
+  const costMicros = {}
 
   for (const entry of matched) {
     const { video, timestampMs, isSucceeded, isFailed, isActive, durationSeconds } = entry
@@ -224,7 +228,7 @@ function buildVideoHistoryOverview(store, options = {}) {
 
     const modelKey = String(video.model_name || '').trim() || '未知模型'
     const modelStat = modelMap.get(modelKey) || {
-      model_name: modelKey, count: 0, succeeded: 0, failed: 0, duration_seconds: 0,
+      model_name: modelKey, cost_micros: {}, count: 0, succeeded: 0, failed: 0, duration_seconds: 0,
     }
     modelStat.count += 1
     if (isSucceeded) modelStat.succeeded += 1
@@ -244,12 +248,21 @@ function buildVideoHistoryOverview(store, options = {}) {
       sourceType = 'SEGMENT'
     }
     const projectStat = projectMap.get(projectKey) || {
-      id: projectKey, title: projectTitle, source_type: sourceType, count: 0, succeeded: 0, duration_seconds: 0,
+      id: projectKey, title: projectTitle, source_type: sourceType, cost_micros: {}, count: 0, succeeded: 0, duration_seconds: 0,
     }
     projectStat.count += 1
     if (isSucceeded) projectStat.succeeded += 1
     projectStat.duration_seconds = round1(projectStat.duration_seconds + durationSeconds)
     projectMap.set(projectKey, projectStat)
+
+    if (needsVideoPrice(video)) missingPriceCount++
+    const cost = videoCost(video)
+    if (cost) {
+      pricedCount++
+      for (const totals of [costMicros, modelStat.cost_micros, projectStat.cost_micros]) {
+        totals[cost.currency] = (totals[cost.currency] || 0) + cost.amount_micros
+      }
+    }
   }
 
   const total = matched.length
@@ -257,35 +270,14 @@ function buildVideoHistoryOverview(store, options = {}) {
   const successRate = settled > 0 ? round1((succeeded / settled) * 100) : null
   const avgDurationSeconds = succeeded > 0 ? round1(totalDurationSeconds / succeeded) : 0
 
-  /** @param {Array<any>} rows @param {(rest: Array<any>) => any} collapse */
-  const finalizeBreakdown = (rows, collapse) => {
-    const sorted = rows.sort((a, b) => b.count - a.count || b.duration_seconds - a.duration_seconds)
-    const top = sorted.length > MAX_BREAKDOWN_ITEMS
-      ? [...sorted.slice(0, MAX_BREAKDOWN_ITEMS - 1), collapse(sorted.slice(MAX_BREAKDOWN_ITEMS - 1))]
-      : sorted
-    return top.map((item) => ({
+  /** @param {Map<string, any>} groups */
+  const finalizeBreakdown = (groups) => [...groups.values()]
+    .sort((a, b) => b.count - a.count || b.duration_seconds - a.duration_seconds)
+    .map((item) => ({
       ...item,
       duration_seconds: round1(item.duration_seconds),
       share: total > 0 ? round1((item.count / total) * 100) : 0,
     }))
-  }
-
-  const models = finalizeBreakdown([...modelMap.values()], (rest) => ({
-    model_name: '__other__',
-    count: rest.reduce((sum, item) => sum + item.count, 0),
-    succeeded: rest.reduce((sum, item) => sum + item.succeeded, 0),
-    failed: rest.reduce((sum, item) => sum + item.failed, 0),
-    duration_seconds: rest.reduce((sum, item) => sum + item.duration_seconds, 0),
-  }))
-
-  const projects = finalizeBreakdown([...projectMap.values()], (rest) => ({
-    id: '__other__',
-    title: `其他 ${rest.length} 个项目`,
-    source_type: 'OTHER',
-    count: rest.reduce((sum, item) => sum + item.count, 0),
-    succeeded: rest.reduce((sum, item) => sum + item.succeeded, 0),
-    duration_seconds: rest.reduce((sum, item) => sum + item.duration_seconds, 0),
-  }))
 
   return {
     range,
@@ -298,14 +290,17 @@ function buildVideoHistoryOverview(store, options = {}) {
       success_rate: successRate,
       total_duration_seconds: round1(totalDurationSeconds),
       avg_duration_seconds: avgDurationSeconds,
+      cost_micros: costMicros,
+      priced_count: pricedCount,
+      missing_price_count: missingPriceCount,
       quick_count: quickCount,
       segment_count: segmentCount,
       today_count: todayCount,
       today_duration_seconds: round1(todayDurationSeconds),
     },
     trend: buckets,
-    models,
-    projects,
+    models: finalizeBreakdown(modelMap),
+    projects: finalizeBreakdown(projectMap),
   }
 }
 

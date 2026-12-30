@@ -9,6 +9,7 @@ const { characterNameIndex } = require('../shot-prompt.cjs')
 const { formatShotFrameMentions, formatShotImageMention, shotImageMentionNameFor } = require('../shot-image-mention.mjs')
 const { promptMentionParts } = require('../prompt-mentions.mjs')
 const { replacementInput } = require('./person-replacement.cjs')
+const { providerPrice } = require('../../shared/contracts/video-cost.mjs')
 const { propImages } = require('../shot-props.cjs')
 
 /** @param {T.VideoCloudServiceDeps} deps */
@@ -126,7 +127,10 @@ function createVideoCloudService({
         : result.bytes
       const media = await saveMedia(bytes, '.mp4', 'video/mp4')
       const lastFrameUrl = video.segment_id && await saveVideoTail(media.url)
+      const price = providerPrice(result.price)
       const completed = completeGeneratedVideo(video.id, {
+        ...(price && { provider_price: price }),
+        ...(Number.isFinite(result.consumedPoints) && result.consumedPoints >= 0 && { consumed_points: result.consumedPoints }),
         phase: 'done', output_url: media.url, error_message: '',
         ...(result.resolution ? { actual_resolution: result.resolution } : {}),
         ...(Number(result.duration) > 0 ? { actual_duration_seconds: Number(result.duration) } : {}),

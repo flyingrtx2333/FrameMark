@@ -6,6 +6,27 @@ const { shotLayout } = require('../domain.cjs')
 const { normalizeShotImageMention } = require('../shot-image-mention.mjs')
 const { normalizeShotNumber } = require('./tools.cjs')
 
+/** @param {T.AgentPlan[]} plans @param {T.Input} scenePlan @param {T.ActionBuilderDeps['failure']} failure */
+function orderDraftPlans(plans, scenePlan, failure) {
+  const revision = plans.find(plan => plan.tool === 'revise_scene')
+  const rewrite = plans.find(plan => plan.tool === 'rewrite_shot_prompts')
+  const draft = revision || rewrite
+  const cast = plans.find(plan => plan.tool === 'cast')
+  let conflict
+  if (scenePlan && plans.length && (!revision ||
+    ['scene', 'shotCount', 'targetSeconds'].some(key => revision[key] !== scenePlan[key]) ||
+    scenePlan.syncScript && !revision.script)) {
+    conflict = '分镜草案与已确认的场次、镜数、时长或剧本同步要求不符'
+  } else if (rewrite?.script) {
+    conflict = '批量改写提示词不能同时改剧本'
+  } else if (draft && plans.length > 1 && !(cast && plans.length === 2)) {
+    conflict = '一轮只能提交一份分镜改稿，可同时整理一次角色设定'
+  }
+  if (conflict) throw Object.assign(failure(conflict + '，未修改项目', 422), { sceneConflict:true })
+  // Cast analysis binds people to shots and advances their versions. Apply the preview first.
+  return draft && cast ? [draft, cast] : plans
+}
+
 // Coalesce the standalone ratio tool before enforcing the single-draft rule.
 /** @param {T.AgentPlan[]} plans @param {T.ActionBuilderDeps['failure']} failure @param {string} [expectedRatio] */
 function mergeRatioPlan(plans, failure, expectedRatio) {
@@ -201,4 +222,4 @@ function removalReply(action) {
   return ['移除 ' + remove,...updates].join('，') + '。'
 }
 
-module.exports = {fieldRepair, mergeRatioPlan, sameDraftScope, planRatio, withRatio, planShotChanges,applyShotChanges,removalReply}
+module.exports = {fieldRepair, mergeRatioPlan, orderDraftPlans, sameDraftScope, planRatio, withRatio, planShotChanges,applyShotChanges,removalReply}

@@ -139,8 +139,8 @@ class Store {
   revisionList(id, scope) {
     return scope ? this.historyByScope.all(id, scope) : this.history.all(id)
   }
-  /** @param {string} state @param {number} offset @param {number} limit @param {string} keyword @param {string} [range] */
-  videoHistory(state, offset, limit, keyword, range = 'all') {
+  /** @param {string} state @param {number} offset @param {number} limit @param {string} keyword @param {string} [range] @param {string} [source] */
+  videoHistory(state, offset, limit, keyword, range = 'all', source = '') {
     const { rangeCutoffIso } = require('./history-overview.cjs')
     let where = `kind='video' AND coalesce(json_extract(body,'$.copied_from_video_id'),'')=''`
     const args = []
@@ -148,6 +148,14 @@ class Store {
     else if (state !== 'ALL') {
       where += ` AND json_extract(body,'$.status')=?`
       args.push(state)
+    }
+    if (source === '__quick__') where += ` AND coalesce(json_extract(body,'$.segment_id'),'')=''`
+    else if (source) {
+      where += ` AND coalesce(json_extract(body,'$.segment_id'),'')!=''
+        AND 'project:' || coalesce(nullif(json_extract(body,'$.project_id'),''),
+          (SELECT json_extract(s.body,'$.project_id') FROM documents s WHERE s.id=json_extract(documents.body,'$.segment_id')),
+          '__unknown_project__')=?`
+      args.push(source)
     }
     const cutoffIso = rangeCutoffIso(range)
     if (cutoffIso) {

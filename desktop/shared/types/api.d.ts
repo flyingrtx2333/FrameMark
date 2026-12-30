@@ -279,6 +279,9 @@ export interface GenerationHistoryOverview {
     success_rate: number | null
     total_duration_seconds: number
     avg_duration_seconds: number
+    cost_micros: Record<string, number>
+    priced_count: number
+    missing_price_count: number
     quick_count: number
     segment_count: number
     today_count: number
@@ -295,6 +298,7 @@ export interface GenerationHistoryOverview {
   }>
   models: Array<{
     model_name: string
+    cost_micros: Record<string, number>
     count: number
     succeeded: number
     failed: number
@@ -305,6 +309,7 @@ export interface GenerationHistoryOverview {
     id: string
     title: string
     source_type: string
+    cost_micros: Record<string, number>
     count: number
     succeeded: number
     duration_seconds: number
@@ -431,6 +436,7 @@ export interface GenerationApi extends LegacyGeneration {
   quickVideoConversation(options?: { limit?: number, cursor?: { created_at: string, id: string } }): Promise<Items<VideoTakeRecord> & {has_more:boolean,next_cursor:Payload|null}>
   quickVideoHistory(params?: Record<string, string>): Promise<VideoPage>
   generationHistory(params?: Record<string, string>): Promise<VideoPage>
+  syncGenerationPrices(manual?: boolean): Promise<{ updated: number }>
   generationHistoryOverview(params?: Record<string, string>): Promise<GenerationHistoryOverview>
   aiUsageOverview(params?: Record<string, string>): Promise<AiUsageOverview>
   quickVideo(videoId: string): Promise<VideoTakeRecord>

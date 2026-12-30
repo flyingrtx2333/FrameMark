@@ -41,6 +41,9 @@ export const generationApi = {
   quickVideoHistory: (params = {}) => request(`/api/story/quick-videos/history?${new URLSearchParams(params)}`),
   generationHistory: (params = {}) => request(`/api/story/generation-history?${new URLSearchParams(params)}`),
   generationHistoryOverview: (params = {}) => request(`/api/story/generation-history/overview?${new URLSearchParams(params)}`),
+  syncGenerationPrices: (manual = false) => request('/api/story/generation-history/sync-prices', {
+    method: 'POST', body: JSON.stringify({ manual }),
+  }),
   aiUsageOverview: (params = {}) => request(`/api/story/ai-usage/overview?${new URLSearchParams(params)}`),
   quickVideo: (videoId) => request(`/api/story/quick-videos/${videoId}`),
   deleteQuickVideo: (videoId) => request(`/api/story/quick-videos/${videoId}`, { method: 'DELETE' }),

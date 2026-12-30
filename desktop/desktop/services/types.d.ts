@@ -166,7 +166,7 @@ export type LibraryRoutesDeps = Pick<Services,
   'isClosing' | 'failure'>
 
 export type ProjectsAndQuickRoutesDeps = Pick<Services,
-  'UNHANDLED' | 'store' | 'domain' | 'settings' | 'ai' | 'createComicProject' | 'cancelVgenvVideo' |
+  'UNHANDLED' | 'store' | 'domain' | 'settings' | 'ai' | 'cloudH3' | 'vault' | 'createComicProject' | 'cancelVgenvVideo' |
   'updateEntity' | 'selectedCastImage' | 'saveCastImage' | 'projectVisualStyle' | 'generateVideo' |
   'videoPending' | 'failure'>
 

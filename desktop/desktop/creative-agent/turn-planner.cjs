@@ -2,7 +2,7 @@
 /** @import * as T from '../services/types' */
 const { randomUUID } = require('node:crypto')
 const { filmContinuation, filmReply } = require('../agent-film-production.cjs')
-const { fieldRepair, mergeRatioPlan, sameDraftScope, removalReply } = require('./shot-changes.cjs')
+const { fieldRepair, mergeRatioPlan, orderDraftPlans, sameDraftScope, removalReply } = require('./shot-changes.cjs')
 const { projectResearch } = require('../agent-project-research.cjs')
 const { plannerImages, readMaterials, includeRequested } = require('./planner-images.cjs')
 const { requireText } = require('../domain.cjs')
@@ -186,14 +186,7 @@ function createTurnPlanner({
       else if (timelineAction) plans = [timelineAction]
       const lastPlan = scopedMessages.at(-1)?.scenePlan
       const scenePlan = lastPlan?.episodeId === context.episode?.id ? lastPlan : null
-      const revision = plans.find(plan => plan.tool === 'revise_scene')
-      const rewrite = plans.find(plan => plan.tool === 'rewrite_shot_prompts')
-      if (((revision || rewrite) && plans.length > 1)
-        || rewrite?.script
-        || (!titles.length && !timelineAction && scenePlan && plans.length && (!revision || ['scene', 'shotCount', 'targetSeconds'].some(key => revision[key] !== scenePlan[key])
-          || scenePlan.syncScript && !revision.script))) {
-        throw Object.assign(failure('分镜改动范围有冲突，未修改项目', 422), { sceneConflict: true })
-      }
+      plans = orderDraftPlans(plans, titles.length || timelineAction ? null : scenePlan, failure)
       if (plans.length > actionLimit) throw failure('本轮操作过多，请分批提交', 422)
       const regroup = plans.find(plan => plan.tool === 'regroup_shots')
       if (regroup) {
@@ -258,6 +251,8 @@ function createTurnPlanner({
     let productionRepair
     /** @type {T.AgentPlan} */
     let draftRepair
+    /** @type {T.AgentPlan} */
+    let castPlan
     /** @type {ReturnType<typeof fieldRepair>} */
     let patch
     let sceneRepair = false, replyRepair = '', reviewedCover = false
@@ -310,6 +305,9 @@ function createTurnPlanner({
           if (!sameDraftScope(revision, draftRepair)) throw storyboardDraftError('改稿范围、画幅或时长发生变化，已保留原分镜')
           parsed.actions = [revision]
         }
+        if (castPlan && parsed.actions?.length === 1 && ['revise_scene','rewrite_shot_prompts'].includes(parsed.actions[0].tool)) {
+          parsed.actions.push(castPlan)
+        }
         if (productionRepair) {
           const revision = Array.isArray(parsed?.actions) && parsed.actions.find(plan => plan?.tool === 'produce_film')
           const range = ['scope', 'scene', 'firstShot', 'lastShot', 'reviewFrom', 'rework']
@@ -353,8 +351,11 @@ function createTurnPlanner({
         }
         if (error.sceneConflict && !sceneRepair) {
           sceneRepair = true
+          const cast = parsed.actions.filter(plan => plan.tool === 'cast')
+          if (cast.length === 1) castPlan = cast[0]
           sceneRatio = parsed.actions.find(plan => ['revise_scene','rewrite_shot_prompts'].includes(plan.tool))?.projectRatio
-          notes.push(error.message, '只发一份改稿。同步结局与剧本用 revise_scene，覆盖本场原镜、新增镜和时长，填 script。只改提示词用 rewrite_shot_prompts，省略 script。兼改画幅填同一操作的 projectRatio。')
+          notes.push(error.message, '上次操作：' + parsed.actions.map(plan => plan.tool).join('、'),
+            '重新提交完整计划。角色设定合入一个 cast，分镜只发一份改稿。同步剧本用 revise_scene，填 script。跨场改提示词用一次 rewrite_shot_prompts，省略 script。兼改画幅填同一操作的 projectRatio。')
           continue
         }
         if (error.storyboardDraft && !draftRepair) {
@@ -363,6 +364,7 @@ function createTurnPlanner({
             || plans.find(plan => plan?.tool === 'rewrite_shot_prompts')
             || plans.find(plan => plan?.tool === 'replace_storyboard')
           if (draftRepair) {
+            castPlan = plans.find(plan => plan.tool === 'cast')
             const { tool, firstShot, lastShot, scene, shotCount, targetSeconds, script, projectRatio } = draftRepair
             const range = JSON.stringify({tool,firstShot,lastShot,scene,shotCount,targetSeconds,projectRatio,syncScript:Boolean(script)})
             patch = fieldRepair(draftRepair, error)
@@ -428,12 +430,13 @@ function createTurnPlanner({
       reply = `改写 ${drafts[0].number} 至 ${drafts.at(-1).number} 的提示词，共 ${drafts.length} 镜。`
     }
     if (actions[0]?.ratioChange) reply = '项目画幅改为 ' + actions[0].ratioChange.ratio + '。' + reply
+    if (actions[0]?.drafts && actions[1]?.tool === 'cast') reply += '随后整理角色设定。'
     reply = await enrichActions({
       actions, reply, context, data, text, history, attachments, visualImages:pool, options, autoConfirm,
     })
     reply = sceneImageReply(actions, autoConfirm) || shotImageReply(actions, autoConfirm) || reply
     if (actions.length && actions.every(action => action.tool === 'list_projects')) reply = ''
-    if (actions[0]?.tool === 'produce_film' && actions[0].production.scope === 'episode') reply = filmReply(actions[0].productionShots)
+    if (actions[0]?.tool === 'produce_film' && actions[0].production.scope !== 'range') reply = filmReply(actions[0].productionShots, actions[0].production.scope)
     const scoring = actions.length === 1 && actions[0].tool === 'score_film'
     if (scoring) reply = '按当前剪辑的画面和原声' + actions[0].label + '。'
     const transcribing = actions.length === 1 && timelineSubtitleTools.includes(actions[0].tool)

@@ -11,7 +11,7 @@ const { workspaceSteps } = require('../../shared/contracts/agent-context.mjs')
 /** @type {Record<string,string[]>} */
 const initial = {
   episode:['apply_script','storyboard','character','cast','image'],
-  script:['apply_script','replace_storyboard','regroup_shots','rewrite_shot_prompts','revise_scene','set_project_aspect_ratio'],
+  script:['apply_script','replace_storyboard','regroup_shots','rewrite_shot_prompts','revise_scene','cast','set_project_aspect_ratio'],
   assets:['cast','character','create_character','scene','image','create_prop','bind_prop'],
   shots:['video','inspect_shot_appearance','shot_image','apply_shot_prompt','insert_shots','add_shot_image','cast','revise_scene','rewrite_shot_prompts','set_project_aspect_ratio'],
   stage3d:['stage3d'],
@@ -52,7 +52,7 @@ function buildGuide(scope,hasResearch) {
       hasSegments && '仅审看或试听现有成片、检查声画同步和配乐时，使用 edit_film 并设置 reviewOnly=true，保留现有剪辑。已有视频按时间码、剪辑表、镜序、裁切、交叉剪辑、变速、声画分离、混音、转场、统一调色或返修成片，只用一次 edit_film，字幕与声音一起完成。可重复用镜。工具读取原始要求、实拍与当前剪辑，勿转交用户手动操作。无需生成新镜头时优先于 produce_film。',
     ]],
     ['produce_film', [
-      hasSegments && '需要拍摄的成场、连续数镜或整集出片只发一个 produce_film，按工作台顺序逐镜拍摄、审音画、返修和剪辑。整集续做用 episode，按 filmContinuation.from 起做，changed 按工作台新稿拍摄，之前沿用，后续先审已有视频。同场逐镜审片自动为下一镜选帧，仅用户指定固定场景来源时填 sceneSourceShot。text 写相关角色和结尾要求。',
+      hasSegments && '需要拍摄的成场、连续数镜或整集出片只发一个 produce_film，按工作台顺序逐镜拍摄、审音画、返修和剪辑。整集才用 episode，按 filmContinuation.from 续做。同场逐镜审片自动为下一镜选帧，仅用户指定固定场景来源时填 sceneSourceShot。text 写相关角色和结尾要求。',
       hasSegments && '按本轮要求和实际素材判断媒介。单镜自动审片重拍或检查修复已有视频用 produce_film，range 起止同镜，先审采用版再修正、生成、复查。仅明确要图或续改图片时用 shot_image。',
       hasSegments && '全片指交付范围。已有视频默认保留各镜时长，不按项目目标重新分秒或填 shotEdits。只有明确要求改稿、改总时长、指定版本、从头复核或重拍时才设 rework=true，按需填 reviewFrom 和 shotEdits。新片按目标时长分配。',
       hasSegments && '点名视频版本（含未采用版）必须按 videoVersions 填 produce_film.shotEdits 对应镜头的 version，仅写 text 无效。只换审片版本时逐字保留工作台 prompt 及当前 duration。',
@@ -62,6 +62,7 @@ function buildGuide(scope,hasResearch) {
       '空项目用 create_project。创意成剧用 create_story，自动写剧本并拆镜。text 逐人写明用户指定沿用的角色设定图、对应库名和来源项目。导入新项目用 import_script，保留原文。',
     ]],
     ['set_project_aspect_ratio revise_scene rewrite_shot_prompts', [
+      hasSegments && '同时完善角色和已有分镜时，提交一份 rewrite_shot_prompts 和一个 cast。跨场按工作台镜序合在同一范围，未指定局部时从首镜到 end，保留镜号、时长、剧情和对白。cast.text 汇总人物设定，沿用分镜中的角色名。明确重构某场时用 revise_scene 代替改写提示词。',
       hasEpisode && '只改项目画幅用 set_project_aspect_ratio。兼改分镜时只发一次 revise_scene（改结局同步剧本）或 rewrite_shot_prompts（仅改提示词），同一操作填 projectRatio=目标画幅，按新构图和附图重写。仅用户指定改画幅时填写，影响全部剧集和剪辑画布。',
     ]],
     ['add_shot_image shot_image scene', [
@@ -134,7 +135,7 @@ function buildGuide(scope,hasResearch) {
     hasSegments && `shot 用界面镜号如 1-3，可省时默认当前镜。保留有效素材标记，按 shotImages 引用如 ${shotImageMention}。核对 hasReference，按 @角色标准名 写动作。已绑定定装实图优先于旧图和冲突文字，保持物种、年龄、脸、体型、服装及剧情变身。`,
     '展示图片或反问时用 images，如 {kind:"shot",shot:"2-4",imageNumber:1}、{kind:"character",name}、{kind:"scene",shot或name}、{kind:"attachment"}、{kind:"previous"}。图片工具 reference=previous 续用，none 直接生成。',
     hasResearch && '优先本轮和当前工作台。PROPOSED 尚未确认，CANCELLED、REJECTED 已撤销。缺原文、实图或跨镜资料才查。lookup 可一次合查工具和资料：{"lookup":{"tools":["工具名"],"ids":["资料id或imageId"]}}。读本集剧本用 scriptLookup.id。检索用 lookup={kinds:[script,shot,scene,character,prop,frame,memory,upload,result,subtitle,stage],terms:[检索词],offset:0}，选所需类。可查全项目历史。审片详情按 reviewId 读。按视觉细节判断前用 ids 看原图，已有充分依据就直接提交。项目图填 {kind:"project",imageId,purpose:"scene"}，查后仍有歧义展示候选只问差异。',
-    scope==='shots' && '物件、载具用 create_prop 或 bind_prop，查参数后再操作。拍摄交付整集或续拍到结尾直接用 produce_film，scope=episode，text=交付要求，按需填 reviewFrom=指定起镜、modelName、resolution。按 filmContinuation.from 续做，沿用已拍时长和版本。改稿、指定版本、重拍、补拍或局部范围须查该工具完整说明。仅剪现有素材用 edit_film。',
+    scope==='shots' && '物件、载具查 create_prop 或 bind_prop。拍摄用 produce_film，text=交付要求。单幕 scope=scene，scene=整数幕号，已有采用版自动沿用。整集或续拍到片尾才用 scope=episode。按需填 modelName、resolution。改稿、重拍、补拍或镜号范围查工具说明。仅剪现有素材用 edit_film。',
     queryGuide,
     '其他工具：'+entries.filter(([key])=>!loaded.has(key)).map(([key,t])=>key+'（'+t.label+'）').join('、'),
     hasEpisode && '下列参数足够就直接操作，否则用 {"lookup":{"tools":["工具名"]}} 合查缺少的说明。查询后继续原请求。回复只写已能给出的结果或必要提问，禁止只预告下一步。',

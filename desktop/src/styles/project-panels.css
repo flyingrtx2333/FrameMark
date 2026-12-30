@@ -234,13 +234,6 @@
   .creative-generation-progress ol { overflow-x: auto; grid-template-columns: repeat(5,minmax(82px,1fr)); padding-bottom: 3px; scrollbar-width: none; }
   .creative-generation-progress ol::-webkit-scrollbar { display: none; }
   .creative-start-spec i { display: none; }
-  .generation-history-topbar { min-height: 48px; grid-template-columns: minmax(0,1fr) auto; }
-  .generation-history-topbar > button { height: var(--button-height-touch); }
-  .generation-history-content { padding-top: 22px; }
-  .generation-history-heading { min-height: 42px; margin-bottom: 14px; }
-  .generation-history-heading h1 { font-size: 26px; }
-  .generation-state-tabs { overflow-x: auto; }
-  .generation-state-tabs button { min-width: 72px; height: var(--button-height-touch); }
   .history-preview-layer { align-items: end; padding: 8px; }
   .history-preview-layer > section > header { min-height: 52px; padding: 0 13px; }
   .history-preview-stage { padding: 10px; }

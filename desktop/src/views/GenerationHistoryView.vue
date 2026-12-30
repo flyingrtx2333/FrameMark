@@ -4,11 +4,12 @@ import StoryLoading from '@/components/StoryLoading.vue'
 import H3MachineStatus from '@/components/H3MachineStatus.vue'
 import GenerationHistoryOverview from '@/components/GenerationHistoryOverview.vue'
 import WorkbenchIcon from '@/components/WorkbenchIcon.vue'
-import { formatCnyCredits } from '@/utils/billingUnits.js'
+import { recordBilling } from '@/utils/historyCost.js'
+import { isLocalDerivative } from '../../shared/contracts/video-cost.mjs'
 import { localH3ProgressLabel } from '@/utils/videoProgress.js'
 import { localVideoThumbnailUrl } from '@/utils/videoThumbnail.js'
 import { normalizeVideoModelName, vgenvModelName, vgenvTiers } from '../../desktop/vgenv-model.mjs'
-import { computed, onMounted, ref, watch } from 'vue'
+import { computed, onMounted, onUnmounted, ref, watch } from 'vue'
 import { useVisiblePoll } from '@/composables/previewVisibility.js'
 import { useRoute, useRouter } from 'vue-router'
 
@@ -27,6 +28,13 @@ const pageSize = 20
 const state = ref('ALL')
 const range = ref('all')
 const keyword = ref('')
+const searchInput = ref('')
+const project = ref(null)
+const filtersBar = ref(null)
+const syncingPrices = ref(false)
+const priceError = ref('')
+let requestId = 0
+let disposed = false
 const overview = ref(null)
 const loading = ref(true)
 const refreshing = ref(false)
@@ -47,6 +55,7 @@ const filters = [
 ]
 
 onMounted(load)
+onUnmounted(() => { disposed = true })
 
 async function load() {
   loading.value = true
@@ -59,6 +68,7 @@ async function load() {
     if (profile) user.value = profile
     options.value = videoOptions
     await loadHistory(true)
+    if (overview.value?.summary?.missing_price_count) syncPrices(false)
   } catch (requestError) {
     error.value = requestError.message
   } finally {
@@ -66,7 +76,22 @@ async function load() {
   }
 }
 
+async function syncPrices(manual) {
+  if (syncingPrices.value || disposed) return
+  priceError.value = ''
+  syncingPrices.value = true
+  try {
+    await storyApi.syncGenerationPrices(manual)
+  } catch (err) {
+    priceError.value = err.message
+  } finally {
+    if (!disposed) await loadHistory(false, true)
+    syncingPrices.value = false
+  }
+}
+
 async function loadHistory(resetPage = false, silent = false) {
+  const id = ++requestId
   stopPolling()
   if (resetPage) page.value = 1
   if (!silent) refreshing.value = true
@@ -77,6 +102,7 @@ async function loadHistory(resetPage = false, silent = false) {
       storyApi.generationHistory({
         keyword: trimmedKeyword,
         state: state.value,
+        source: project.value?.id || '',
         range: range.value,
         limit: pageSize,
         offset: (page.value - 1) * pageSize,
@@ -86,7 +112,8 @@ async function loadHistory(resetPage = false, silent = false) {
         range: range.value,
       }),
     ])
-    records.value = payload.items || []
+    if (id !== requestId || disposed) return
+    records.value = (payload.items || []).map(item => ({ ...item, billing: recordBilling(item) }))
     total.value = Number(payload.total || 0)
     overview.value = overviewPayload || null
     await openRequestedRecord()
@@ -97,9 +124,9 @@ async function loadHistory(resetPage = false, silent = false) {
     if (hasActiveRecords.value) schedulePoll()
     else stopPolling()
   } catch (requestError) {
-    error.value = requestError.message
+    if (id === requestId) error.value = requestError.message
   } finally {
-    refreshing.value = false
+    if (id === requestId) refreshing.value = false
   }
 }
 
@@ -132,9 +159,13 @@ function selectRange(value) {
   loadHistory(true)
 }
 
-function filterByProject(projectTitle) {
-  const next = keyword.value.trim() === projectTitle ? '' : projectTitle
-  keyword.value = next
+function filterByProject(item) {
+  project.value = project.value?.id === item?.id ? null : item
+  loadHistory(true)
+}
+
+function search() {
+  keyword.value = searchInput.value.trim()
   loadHistory(true)
 }
 
@@ -142,7 +173,7 @@ function changePage(nextPage) {
   if (nextPage < 1 || nextPage > pageCount.value || nextPage === page.value) return
   page.value = nextPage
   loadHistory()
-  window.scrollTo({ top: 0, behavior: 'smooth' })
+  filtersBar.value?.scrollIntoView({ behavior: 'smooth' })
 }
 
 function openPreview(record) {
@@ -231,7 +262,7 @@ function isActive(status) {
 function statusText(status) {
   return ({
     PENDING: '等待提交', SUBMITTING: '正在提交', QUEUED: '排队中', RUNNING: '生成中',
-    SUCCEEDED: '已完成', FAILED: '失败', STALE: '已失效',
+    SUCCEEDED: '已完成', FAILED: '失败', STALE: '已失效', CANCELLED: '已取消', REJECTED: '未通过',
   })[status] || status
 }
 
@@ -240,55 +271,15 @@ function modelLabel(record) {
   if (modelName === 'FrameMark-H3-Q3') return '本地 MiniMax H3 Q3'
   if (modelName === 'MiniMax-H3') return '优云智算 MiniMax H3'
   if (modelName === vgenvModelName) {
-    const label = vgenvTiers.find(option => option.value === record.generation_tier)?.label
+    const label = vgenvTiers.find(option => option.value === (record.generation_tier || record.request_json?.tier))?.label
     return ['vgenv · MiniMax H3 Base', label].filter(Boolean).join(' · ')
   }
   return options.value.models?.find((item) => item.model_name === modelName)?.display_name || modelName
 }
 
-function recordProvider(record) {
-  return ({ compshare: '优云智算', autodl: 'AutoDL', vgenv: 'vgenv' })[record.generation_provider || record.cloud_h3_provider] || ''
-}
-
-function balanceLabel(record) {
-  const provider = recordProvider(record)
-  if (record.edit || record.upscale) return provider || '本地处理'
-  if (record.billing_status === 'NO_CHARGE_EDIT') return '免费剪辑'
-  if (record.billing_mode === 'LOCAL_H3' || record.billing_mode === 'LOCAL_GPU' || record.local_h3_config) return '本地机器'
-  if (record.credential_mode === 'LOCAL_COMPSHARE' || record.billing_mode === 'LOCAL_COMPSHARE' || record.billing_status === 'LOCAL_COMPSHARE') {
-    return '优云智算'
-  }
-  if (record.credential_mode === 'PLATFORM_H3' || record.billing_status === 'PLATFORM_H3') {
-    return '平台统一提供'
-  }
-  if (record.credential_mode === 'BYOK' || record.billing_mode === 'BYOK' || record.billing_status === 'BYOK') {
-    return provider || '自有 API'
-  }
-  if (record.billing_mode === 'PROVIDER') return provider || '服务商计费'
-  if (record.billing_mode === 'LOCAL' || record.billing_mode === 'IMPORT') return provider || '本机素材'
-  if (record.balance_consumed_cny !== null && record.balance_consumed_cny !== undefined) {
-    return `${formatCnyCredits(record.balance_consumed_cny || 0)}`
-  }
-  if (record.status === 'FAILED' || record.billing_status === 'RELEASED') return '0 积分'
-  return record.billing_mode ? '待结算' : '未记录'
-}
-
-function balanceDetail(record) {
-  const provider = recordProvider(record)
-  if (record.upscale) return '超分 · 无新增生成费用'
-  if (record.edit) return '剪辑 · 无新增生成费用'
-  if (provider && ['LOCAL', 'IMPORT'].includes(record.billing_mode)) return '来源素材 · 费用未记录'
-  if (provider && record.billing_mode === 'PROVIDER') return '服务商计费'
-  if (record.credential_mode === 'LOCAL_COMPSHARE' || record.billing_mode === 'LOCAL_COMPSHARE'
-    || record.billing_status === 'LOCAL_COMPSHARE'
-    || (provider && [record.billing_mode, record.credential_mode, record.billing_status].includes('BYOK'))) {
-    return '自有 API'
-  }
-  return ''
-}
-
 function balanceText(record) {
-  return [balanceLabel(record), balanceDetail(record)].filter(Boolean).join(' · ')
+  const billing = recordBilling(record)
+  return [billing.amount || billing.label, billing.detail].filter(Boolean).join(' · ')
 }
 
 function formatDate(value) {
@@ -329,47 +320,59 @@ function logout() {
   <component :is="embedded ? 'section' : 'main'"
     :class="embedded ? 'profile-section-content profile-history' : 'library-page generation-history-page app-chrome-page'">
     <StoryAppChrome v-if="!embedded" :tenant-name="user.tenant_name" @logout="logout" />
-    <header v-else class="profile-section-heading">
-      <h1>生成记录</h1><span v-if="!loading">共 {{ total }} 条</span>
-    </header>
 
     <section :class="{ 'library-main': !embedded }">
-      <header class="generation-history-topbar" :class="{ 'library-topbar': !embedded }">
-        <div v-if="!embedded"><span>生成历史</span><i>/</i><strong>{{ user.tenant_name || '帧章创作空间' }}</strong></div>
-        <nav class="generation-state-tabs" aria-label="生成状态">
-          <button v-for="item in filters" :key="item.value" :class="{ active: state === item.value }" type="button" @click="selectState(item.value)">{{ item.label }}</button>
-        </nav>
-        <form class="generation-history-search" @submit.prevent="loadHistory(true)"><span>⌕</span><input v-model="keyword" maxlength="200" placeholder="搜索项目或提示词" /><button type="submit">搜索</button></form>
-        <button type="button" :disabled="refreshing" @click="loadHistory()">{{ refreshing ? '正在刷新…' : '刷新' }}</button>
-      </header>
-
       <div class="generation-history-content" :class="{ 'library-content': !embedded }">
-        <header v-if="!embedded" class="generation-history-heading"><h1>生成记录</h1><span>共 {{ total }} 条</span></header>
-        <H3MachineStatus />
         <GenerationHistoryOverview
           v-if="!loading || overview"
           :overview="overview"
           :range="range"
           :active-state="state"
+          :project-id="project?.id"
           :keyword="keyword"
           :loading="refreshing"
+          :syncing-prices="syncingPrices"
+          :price-error="priceError"
           :resolve-model-name="modelLabel"
           @update:range="selectRange"
           @select-state="selectState"
           @select-project="filterByProject"
+          @sync-prices="syncPrices(true)"
         />
+        <H3MachineStatus />
+
+        <header ref="filtersBar" class="generation-history-topbar">
+          <nav class="generation-state-tabs" aria-label="生成状态">
+            <button v-for="item in filters" :key="item.value" :class="{ active: state === item.value }" type="button"
+              :aria-pressed="state === item.value" @click="selectState(item.value)">{{ item.label }}</button>
+          </nav>
+          <button v-if="project" class="history-project-filter" type="button" :aria-label="`取消筛选：${project.title}`" @click="filterByProject(null)">
+            <span>{{ project.title }}</span><WorkbenchIcon name="close" />
+          </button>
+          <span v-if="!loading" class="history-record-count">{{ total.toLocaleString('zh-CN') }} 条</span>
+          <div class="history-list-tools">
+            <form class="generation-history-search" @submit.prevent="search">
+              <input v-model="searchInput" type="search" maxlength="200" placeholder="搜索项目或提示词" aria-label="搜索项目或提示词"
+                @input="!searchInput && keyword && search()" />
+              <button type="submit" aria-label="搜索" title="搜索">
+                <svg viewBox="0 0 24 24" class="wb-icon" aria-hidden="true"><circle cx="10.5" cy="10.5" r="6.5"/><path d="m16 16 5 5"/></svg>
+              </button>
+            </form>
+            <button type="button" :disabled="refreshing" aria-label="刷新" title="刷新" @click="loadHistory()"><WorkbenchIcon name="reset" /></button>
+          </div>
+        </header>
 
         <p v-if="error" class="quick-message error">{{ error }}</p>
         <p v-else-if="notice" class="quick-message">{{ notice }}</p>
 
         <StoryLoading v-if="loading" compact message="正在读取生成记录" />
         <section v-else-if="records.length" class="generation-history-list">
-          <header><span>时间</span><span>状态</span><span>所属项目</span><span>视频</span><span>提示词</span><span>生成规格</span><span>计费方式</span><span>操作</span></header>
+          <header><span>时间</span><span>状态</span><span>所属项目</span><span>视频</span><span>提示词</span><span>生成规格</span><span>花费</span><span>操作</span></header>
           <article v-for="record in records" :key="record.id">
             <time class="generation-record-time" :datetime="record.created_at">{{ formatDate(record.created_at) }}</time>
             <span class="generation-record-status" :class="record.status?.toLowerCase()">{{ statusText(record.status) }}</span>
             <div class="generation-record-project" :title="record.project_title">
-              <strong>{{ record.project_title || '—' }}</strong>
+              <strong>{{ record.project_title || (record.source_type === 'QUICK' ? '快速生成' : '未命名项目') }}</strong>
               <small v-if="record.segment_index">分镜 {{ record.segment_index }}</small>
             </div>
             <button class="generation-record-thumbnail" type="button" aria-label="查看视频记录" @click="openPreview(record)">
@@ -384,13 +387,15 @@ function logout() {
               </span>
             </button>
             <div class="generation-record-spec"><strong :title="modelLabel(record)">{{ modelLabel(record) }}</strong><span>{{ formatRecordSpec(record) }}</span><small v-if="localH3ProgressLabel(record)">{{ localH3ProgressLabel(record) }}</small></div>
-            <div class="generation-record-balance" :class="{ pending: ['待结算', '未记录'].includes(balanceLabel(record)) }">
-              <span>{{ balanceLabel(record) }}</span><small v-if="balanceDetail(record)">{{ balanceDetail(record) }}</small>
+            <div class="generation-record-balance">
+              <strong v-if="record.billing.amount">{{ record.billing.amount }}</strong>
+              <span v-else>{{ record.billing.label }}</span>
+              <small v-if="record.billing.detail">{{ record.billing.detail }}</small>
             </div>
             <div class="generation-record-actions"><button type="button" @click="openPreview(record)">查看</button><button v-if="record.source_type === 'SEGMENT'" type="button" @click="openRecordProject(record)">打开项目</button><button v-else type="button" @click="reuseRecord(record)">再次生成</button><button v-if="record.source_type !== 'SEGMENT'" class="danger" type="button" :disabled="isActive(record.status)" @click="deleteCandidate = record">删除</button></div>
           </article>
         </section>
-        <section v-else class="library-empty generation-history-empty"><h2>暂无生成记录</h2><button class="primary" type="button" @click="router.push('/')">生成视频</button></section>
+        <section v-else class="library-empty generation-history-empty"><h2>暂无生成记录</h2><button v-if="!keyword && !project && state === 'ALL' && range === 'all'" class="primary" type="button" @click="router.push('/')">生成视频</button></section>
 
         <nav v-if="total > pageSize" class="generation-pagination" aria-label="历史记录分页"><button type="button" :disabled="page <= 1" @click="changePage(page - 1)">上一页</button><span>{{ page }} / {{ pageCount }}</span><button type="button" :disabled="page >= pageCount" @click="changePage(page + 1)">下一页</button></nav>
       </div>
@@ -406,7 +411,7 @@ function logout() {
             <div v-else><i v-if="isActive(previewRecord.status)"></i><strong>{{ statusText(previewRecord.status) }}</strong><span v-if="localH3ProgressLabel(previewRecord)">{{ localH3ProgressLabel(previewRecord) }}</span><span v-if="previewRecord.error_message">{{ previewRecord.error_message }}</span></div>
           </div>
         </div>
-        <dl><div><dt>来源</dt><dd>{{ recordSource(previewRecord) }}{{ previewRecord.edit ? ' · 剪辑版' : '' }}</dd></div><div><dt>模型</dt><dd>{{ modelLabel(previewRecord) }}</dd></div><div><dt>规格</dt><dd>{{ formatRecordSpec(previewRecord) }}</dd></div><div><dt>计费方式</dt><dd>{{ balanceText(previewRecord) }}</dd></div></dl>
+        <dl><div><dt>来源</dt><dd>{{ recordSource(previewRecord) }}{{ isLocalDerivative(previewRecord) ? (previewRecord.upscale ? ' · 超分版' : ' · 剪辑版') : '' }}</dd></div><div><dt>模型</dt><dd>{{ modelLabel(previewRecord) }}</dd></div><div><dt>规格</dt><dd>{{ formatRecordSpec(previewRecord) }}</dd></div><div><dt>花费</dt><dd>{{ balanceText(previewRecord) }}</dd></div></dl>
         <template v-if="hasPromptOptimization(previewRecord)">
           <div class="history-preview-prompt is-original"><span>原始提示词</span><p>{{ previewRecord.original_prompt_snapshot }}</p></div>
           <div class="history-preview-prompt is-optimized"><span>优化后提示词</span><p>{{ previewRecord.prompt_snapshot }}</p></div>

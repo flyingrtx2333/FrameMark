@@ -3,7 +3,7 @@ const fs = require('node:fs')
 const path = require('node:path')
 const { DatabaseSync } = require('node:sqlite')
 const { parentPort, workerData } = require('node:worker_threads')
-const { directory, clean, policy } = workerData
+const { directory, clean, policy, projectId, names: purgeNames } = workerData
 const {cacheFolder,entryName} = require('./film-export-cache.cjs')
 const join = path.join
 // A render task can remove its scratch directory during the scan.
@@ -73,6 +73,64 @@ function purge(items) {
   return { removed, failed, ...(clean === 'proxy' ? {overLimit:remaining > 2 * 1024 ** 3} : {}) }
 }
 
+function loadFiles() {
+  const files = new Map()
+  const root = join(directory, 'media')
+  if (!stat(root)?.isDirectory()) return files
+  for (const name of readDirectory(root)) {
+    const info = stat(join(root, name))
+    if (info?.isFile()) files.set(name, info.size)
+  }
+  return files
+}
+
+// Match the documents removed by deleteProjectDocuments so size estimates and
+// cleanup targets stay aligned with the actual project deletion.
+function deletedProjectDocs(nodes, id) {
+  const episodes = new Set(), segments = new Set()
+  for (const [docId, record] of nodes) if (record.kind === 'episode' && record.parent === id) episodes.add(docId)
+  for (const [docId, record] of nodes) if (record.kind === 'segment' && episodes.has(record.parent)) segments.add(docId)
+  const parents = new Set([id, ...episodes, ...segments])
+  const deleted = new Set([id])
+  for (const [docId, record] of nodes) {
+    if (parents.has(record.parent) || record.projectId === id) deleted.add(docId)
+  }
+  return deleted
+}
+
+// Media files remain in use when another document references them directly or
+// through a media record. Media records themselves do not keep their own file.
+function remainingReferences(nodes, excluded) {
+  const refs = new Set(), linked = new Set()
+  for (const [id, record] of nodes) {
+    if (excluded?.has(id) || record.kind === 'media') continue
+    for (const name of record.files) refs.add(name)
+    for (const link of record.links) {
+      if (nodes.get(link)?.kind === 'media') linked.add(link)
+    }
+  }
+  for (const id of linked) {
+    const target = nodes.get(id)
+    if (target && !excluded?.has(id)) for (const name of target.files) refs.add(name)
+  }
+  return refs
+}
+
+function reachableFiles(graph, id) {
+  const seen = new Set([id]), names = new Set()
+  for (const current of seen) {
+    const record = graph.nodes.get(current)
+    if (!record) continue
+    for (const link of record.links) seen.add(link)
+    for (const name of record.files) {
+      names.add(name)
+      const media = graph.registered.get(name)
+      if (media) seen.add(media.id)
+    }
+  }
+  return names
+}
+
 function mediaIndex(files) {
   const db = new DatabaseSync(join(directory, 'story.sqlite'), { readOnly: true })
   const nodes = new Map(), projects = [], referenced = new Set(), registered = new Map()
@@ -91,11 +149,14 @@ function mediaIndex(files) {
   try {
     db.exec('BEGIN')
     for (const { id, kind, parent } of db.prepare('SELECT id,kind,parent FROM documents').iterate()) {
-      node(id).kind = kind
+      const record = node(id)
+      record.kind = kind
+      record.parent = parent || null
       if (parent) node(parent).links.add(id)
     }
     for (const { id, kind, body } of db.prepare('SELECT id,kind,body FROM documents').iterate()) {
       const data = JSON.parse(body), current = node(id)
+      current.projectId = typeof data?.project_id === 'string' ? data.project_id : ''
       if (kind === 'project') projects.push({ id, title: data.title })
       if (kind === 'media' && typeof data.url === 'string') registered.set(path.basename(data.url), { id, name: data.name })
       // Include archived cuts, library versions and nested workbench snapshots.
@@ -128,28 +189,30 @@ function mediaIndex(files) {
       }
     }
   } finally { db.close() }
+  const graph = { nodes, registered }
   const owners = new Map()
   for (const project of projects) {
-    const seen = new Set([project.id]), names = new Set()
-    for (const id of seen) {
-      const record = nodes.get(id)
-      for (const link of record.links) seen.add(link)
-      for (const name of record.files) {
-        names.add(name)
-        const media = registered.get(name)
-        if (media) seen.add(media.id)
-      }
-    }
+    const names = reachableFiles(graph, project.id)
+    const remaining = remainingReferences(nodes, deletedProjectDocs(nodes, project.id))
     project.bytes = 0
     project.count = 0
     project.masters = 0
+    project.exclusiveBytes = 0
+    project.exclusiveCount = 0
     for (const name of names) {
       if (!files.has(name)) continue
-      project.bytes += files.get(name)
-      if (name.endsWith('.exr')) project.masters += files.get(name)
+      const bytes = files.get(name)
+      project.bytes += bytes
+      if (name.endsWith('.exr')) project.masters += bytes
       project.count++
       owners.set(name, (owners.get(name) || 0) + 1)
+      if (!remaining.has(name)) {
+        project.exclusiveBytes += bytes
+        project.exclusiveCount++
+      }
     }
+    project.sharedBytes = project.bytes - project.exclusiveBytes
+    project.sharedCount = project.count - project.exclusiveCount
   }
   let shared = 0
   const candidates = []
@@ -159,7 +222,42 @@ function mediaIndex(files) {
     if (!name.startsWith('.') && !/\.(exr|json)$/i.test(name) && !owners.has(name) && !referenced.has(name) && !referenced.has(media?.id))
       candidates.push({ name, label: media?.name || name, size, registered: Boolean(media) })
   }
-  return { shared, projects: projects.sort((a,b) => b.bytes - a.bytes), candidates: candidates.sort((a,b) => b.size - a.size) }
+  return { shared, projects: projects.sort((a,b) => b.bytes - a.bytes), candidates: candidates.sort((a,b) => b.size - a.size), graph }
+}
+
+function projectPlan(id) {
+  const files = loadFiles()
+  const index = mediaIndex(files)
+  const project = index.projects.find(item => item.id === id)
+  if (!project) return { missing: true }
+  const names = [...reachableFiles(index.graph, id)].filter(name => files.has(name))
+  return { project: { id: project.id, title: project.title }, names }
+}
+
+function projectPurge(names) {
+  const root = join(directory, 'media')
+  if (!stat(root)?.isDirectory()) return { removed: 0, failed: 0, kept: 0, keptBytes: 0, removedNames: [] }
+  const files = loadFiles()
+  const remaining = remainingReferences(mediaIndex(files).graph.nodes)
+  let removed = 0, failed = 0, kept = 0, keptBytes = 0
+  const removedNames = []
+  for (const name of Array.isArray(names) ? names : []) {
+    if (typeof name !== 'string' || path.basename(name) !== name || name.startsWith('.')) continue
+    const file = join(root, name)
+    const info = stat(file)
+    if (!info?.isFile() || info.nlink !== 1) continue
+    if (remaining.has(name)) {
+      kept++
+      keptBytes += info.size
+      continue
+    }
+    try {
+      fs.unlinkSync(file)
+      removed += info.size
+      removedNames.push(name)
+    } catch { failed++ }
+  }
+  return { removed, failed, kept, keptBytes, removedNames }
 }
 
 function report(items) {
@@ -184,11 +282,16 @@ function report(items) {
     }
   }
   walk(directory)
+  const index = mediaIndex(files)
   return {
     total: Object.values(groups).reduce((a,b) => a+b, 0), groups, skipped,
     available: disk.bavail * disk.bsize, capacity: disk.blocks * disk.bsize,
-    cleanable: sizeOf(items), ...mediaIndex(files)
+    cleanable: sizeOf(items), shared: index.shared, projects: index.projects, candidates: index.candidates
   }
 }
-const items = cacheEntries()
-parentPort.postMessage(clean ? purge(items) : report(items))
+if (clean === 'project-plan') parentPort.postMessage(projectPlan(projectId))
+else if (clean === 'project-purge') parentPort.postMessage(projectPurge(purgeNames))
+else {
+  const items = cacheEntries()
+  parentPort.postMessage(clean ? purge(items) : report(items))
+}

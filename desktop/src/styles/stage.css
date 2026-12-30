@@ -328,6 +328,7 @@ html .studio-page .s3 :is(input,select) {color:var(--s-text)}
 .storage-table :is(th,td) { padding:9px 6px; text-align:right; border-bottom:1px solid var(--line-soft); white-space:nowrap; }
 .storage-table :is(th,td):first-child { text-align:left; white-space:normal; overflow-wrap:anywhere; }
 .storage-table th { position:sticky; top:0; background:var(--color-surface-raised); }
+.storage-table td button { min-height:26px; padding:0 10px; border:1px solid var(--color-border); border-radius:var(--radius-sm); background:var(--color-surface); color:var(--color-text); font-size:12px; cursor:pointer; }
 .storage-table small { display:block; margin-top:4px; }
 .storage-center [disabled] { opacity:.55; cursor:default; }
 

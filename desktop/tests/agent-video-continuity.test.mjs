@@ -74,3 +74,24 @@ test('审片超时保留视频，重新审片不重拍，版本变更或重复�
   assert.equal(store.get('v').agent_review.state,'held')
   assert.equal(shot.current_video_id,'old')
 })
+
+test('单幕续拍只用本幕采用版和缺镜，其他幕进度不改变范围', async () => {
+  const {filmContinuation,filmPlan,filmReply} = await import('../desktop/agent-film-production.cjs')
+  const numbers = ['3-6','4-1','4-2','4-3','4-4','4-5','4-6','5-1','5-8']
+  const labels = new Map(numbers.map(number=>[number,number]))
+  const segments = numbers.map(id=>({id,...(id==='4-1' && {
+    current_video_id:'v',video:{id:'v',status:'SUCCEEDED',output_url:'/media/previous.mp4'},
+  })}))
+  const episode = {segments,project:{title:'电影'}}
+  const summary = {filmContinuation:filmContinuation(episode,labels,[])}
+  assert.deepEqual(summary.filmContinuation.byScene[4],{from:'4-2',end:'4-6'})
+  const plan = raw=>filmPlan(raw,{episode,labels,summary},'把第四幕视频都做好')
+  const {rows,scope} = plan({scope:'scene',scene:4})
+  assert.deepEqual(rows.map(row=>row.number),numbers.slice(1,7))
+  assert.deepEqual(rows.filter(row=>row.keep).map(row=>row.number),['4-1'])
+  assert.equal(scope,'电影 · 续做 4-2 至 4-6')
+  assert.equal(filmReply(rows,'scene'),'沿用 4-1，拍摄 4-2 至 4-6，仅导出第4幕。')
+  assert.throws(()=>plan({scope:'episode',scene:4}),/冲突/)
+  assert.equal(plan({scope:'episode'}).rows.at(-1).number,'5-8')
+  assert.equal(plan({scope:'scene',scene:4,rework:true}).rows[0].keep,false)
+})

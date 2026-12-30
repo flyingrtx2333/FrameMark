@@ -39,9 +39,9 @@ function storageCenter(directory) {
       policy = validate(JSON.parse(fs.readFileSync(config, 'utf8')))
   } catch { policy = defaults }
 
-  function work(clean) {
+  function work(clean, extra = {}) {
     return new Promise((resolve, reject) => {
-      const worker = new Worker(path.join(__dirname, 'storage-worker.cjs'), { workerData: { directory, clean, policy } })
+      const worker = new Worker(path.join(__dirname, 'storage-worker.cjs'), { workerData: { directory, clean, policy, ...extra } })
       worker.once('message', resolve)
       worker.once('error', reject)
       worker.once('exit', () => reject(invalid('存储扫描中断', 500)))
@@ -89,6 +89,21 @@ function storageCenter(directory) {
     clean(data) {
       if (data?.confirm !== true) throw invalid('请确认清理缓存')
       return sweep('manual')
+    },
+    cleanProject(data, removeProject) {
+      if (data?.confirm !== true) throw invalid('请确认清理项目素材')
+      if (typeof data.projectId !== 'string' || !data.projectId) throw invalid('请选择要清理的项目')
+      if (closed) throw invalid('帧章正在退出', 503)
+      if (lock.sweep || lock.readers || scan) throw invalid('存储正在使用，请稍后重试', 409)
+      const task = (async () => {
+        const plan = await work('project-plan', { projectId: data.projectId })
+        if (plan?.missing) throw invalid('项目不存在或已删除', 404)
+        await removeProject(data.projectId)
+        const result = await work('project-purge', { names: plan.names })
+        return { project: plan.project, ...result }
+      })().finally(() => { lock.sweep = null })
+      lock.sweep = task
+      return task
     },
     save(data) {
       if (closed || lock.sweep) throw invalid('正在清理，请稍后重试', 409)
